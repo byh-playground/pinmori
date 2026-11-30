@@ -950,7 +950,8 @@ async function createSpriteSheet(device) {
 
 // 아군 병종은 파츠를 매 프레임 조립하지 않는다. 시작할 때 동작 장면을 한 장에 구워
 // 게임에서는 병사 한 명이 아틀라스 조각 하나를 그리게 한다.
-const UNIT_DENSITY = 2.5;
+// 휴대폰에서 병사가 화면에 그려지는 크기에 가깝게 굽는다. 크게 구워 줄이면 mipmap이 없어 지글거린다.
+const UNIT_DENSITY = 1.25;
 
 async function createUnitFrames(device) {
     const images = new Map(
