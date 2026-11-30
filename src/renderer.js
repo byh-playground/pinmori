@@ -893,37 +893,121 @@ export class GameRenderer {
         }
     }
 
+    // 충격 압착기의 예고: 붉게 차오르는 원. 안쪽 면이 가장자리에 닿으면 내려찍는다.
     drawWarning(source) {
         const { x, y, radius, durationMs, remainingMs } = source.telegraph;
         if (!this.visible(project(x, y).x, project(x, y).y, radius)) return;
         const fraction = clamp(1 - remainingMs / durationMs, 0, 1);
         const point = project(x, y);
         const ctx = this.ctx;
+        const beat = this.reducedMotion ? 0 : Math.sin(fraction * fraction * TAU * 6);
+        const dense = this.denseCombat ? 0.55 : 1;
         ctx.save();
         ctx.translate(point.x, point.y);
         ctx.scale(1, PITCH_SIN);
-        ctx.fillStyle = [
-            1,
-            0.24,
-            0.32,
-            this.denseCombat ? 0.055 + fraction * 0.04 : 0.095 + fraction * 0.13,
-        ];
+        ctx.fillStyle = [1, 0.16, 0.2, (0.2 + fraction * 0.14 + beat * 0.04) * dense];
         ctx.beginPath();
         ctx.arc(0, 0, radius, 0, TAU);
         ctx.fill();
-        ctx.lineWidth = 2.4;
-        ctx.strokeStyle = '#ffa097';
-        ctx.setLineDash([10, 6]);
+        ctx.fillStyle = [1, 0.3, 0.16, (0.18 + fraction * 0.16) * dense];
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(1, radius * fraction), 0, TAU);
+        ctx.fill();
+        // 어두운 밑선이 노란 배선 위에서도 테두리를 살린다.
+        ctx.lineWidth = 8;
+        ctx.strokeStyle = '#5a1e2a';
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, TAU);
         ctx.stroke();
-        ctx.setLineDash([]);
         ctx.lineWidth = 4;
-        ctx.strokeStyle = '#ffb396';
+        ctx.strokeStyle = '#ff6b6b';
+        ctx.stroke();
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = '#fff0c7';
         ctx.beginPath();
         ctx.arc(0, 0, radius, -Math.PI / 2, -Math.PI / 2 + TAU * fraction);
         ctx.stroke();
         ctx.restore();
-        this.line(point.x - 6, point.y, point.x + 6, point.y, danger, 2);
-        this.line(point.x, point.y - 4, point.x, point.y + 4, danger, 2);
+        this.line(point.x - 11, point.y, point.x + 11, point.y, '#fff0c7', 3);
+        this.line(point.x, point.y - 7, point.x, point.y + 7, '#fff0c7', 3);
+    }
+
+    // 내려찍은 충격: 번쩍이는 면, 두 겹의 고리, 튀어 오르는 파편.
+    drawShockwave(effect, t) {
+        const { x, y, radius } = effect;
+        const point = project(x, y);
+        const fades = 1 - t;
+        const front = radius * Math.min(1, 0.45 + t * 1.3);
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.translate(point.x, point.y);
+        ctx.scale(1, PITCH_SIN);
+        ctx.fillStyle = [1, 0.72, 0.3, 0.36 * fades * fades];
+        ctx.beginPath();
+        ctx.arc(0, 0, front, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+        // 맞은 자리의 균열. 서서히 사라진다.
+        const phase = idPhase(effect.id);
+        if (effect.type === 'pulse') {
+            this.ctx.globalAlpha = Math.min(0.7, fades);
+            for (let i = 0; i < 7; i++) {
+                const angle = phase + (i * TAU) / 7;
+                const near = radius * 0.34;
+                let from = project(x + Math.cos(angle) * near, y + Math.sin(angle) * near);
+                for (let step = 2; step <= 3; step++) {
+                    const bend = angle + (step % 2 ? 0.22 : -0.22);
+                    const reach = radius * (0.16 + step * 0.13 + (i % 3) * 0.04);
+                    const to = project(x + Math.cos(bend) * reach, y + Math.sin(bend) * reach);
+                    this.line(from.x, from.y, to.x, to.y, '#3d1c14', 4.6 - step * 1.1);
+                    from = to;
+                }
+            }
+        }
+        // 압착기 위의 낙하선.
+        if (effect.type === 'stamp' && t < 0.45) {
+            this.ctx.globalAlpha = 1 - t / 0.45;
+            for (const [dx, high, wide] of [[-17, 92, 3], [0, 108, 5], [17, 84, 3]])
+                this.line(point.x + dx, point.y - high, point.x + dx, point.y - 36, '#fff8e0', wide);
+        }
+        // 때리는 순간의 섬광.
+        if (t < 0.2) {
+            const flash = radius * 0.3;
+            this.painter.ellipse(
+                point.x,
+                point.y,
+                flash,
+                flash * PITCH_SIN,
+                [1, 0.98, 0.9, 0.6 * (1 - t / 0.2)],
+                24,
+            );
+        }
+        this.ctx.globalAlpha = fades;
+        this.ring(x, y, front, '#7a2b24', 3 + 3 * fades);
+        this.ring(x, y, front, '#ff9b4a', 1.6 + 2.4 * fades);
+        this.ring(x, y, front * 0.68, '#fff4c0', 1 + 2 * fades);
+        if (this.reducedMotion) return;
+        const count = effect.type === 'pulse' ? 12 : 8;
+        for (let i = 0; i < count; i++) {
+            const angle = phase + (i * TAU) / count;
+            const distance = radius * (0.25 + t * (0.75 + (i % 3) * 0.1));
+            const height = 6 + Math.sin(t * Math.PI) * (24 + (i % 3) * 10);
+            const q = project(
+                x + Math.cos(angle) * distance,
+                y + Math.sin(angle) * distance,
+                height,
+            );
+            const size = (i % 2 ? 3.5 : 5) * (1 - t * 0.5);
+            this.painter.tri(
+                q.x - size,
+                q.y + size * 0.5,
+                q.x,
+                q.y - size,
+                q.x + size,
+                q.y + size * 0.7,
+                i % 2 ? '#fff4c0' : '#ff9b4a',
+            );
+        }
     }
 
     drawSpecialWarning(special) {
@@ -1847,17 +1931,24 @@ export class GameRenderer {
             this.drawSpecialEffect(effect, t);
         } else if (turret) {
             this.drawTurretEffect(effect, turret, t);
-        } else if (effect.type === 'pulse' || effect.type === 'ring') {
+        } else if (effect.type === 'pulse') {
+            this.drawShockwave(effect, t);
+        } else if (effect.type === 'stamp') {
+            // 압착기는 마을 판 위에 있다.
+            const village = this.villageFrame(effect.villageId);
+            this.ctx.save();
+            if (village) this.ctx.translate(0, -this.getDeckHeight(village) * PITCH_COS);
+            this.drawShockwave(effect, t);
+            this.ctx.restore();
+        } else if (effect.type === 'ring') {
             const max = effect.radius || 38;
             this.ring(
                 effect.x,
                 effect.y,
                 max * Math.max(0.09, t),
-                effect.type === 'pulse' ? danger : cyan,
+                cyan,
                 Math.max(1, 5 * fades),
             );
-            if (effect.type === 'pulse')
-                this.sprite('dangerGlow', p.x, p.y, (max / 24) * 0.58, (max / 24) * 0.35);
         } else if (effect.type === 'hit' || effect.type === 'kill') {
             const big = effect.type === 'kill';
             const size = big ? (this.denseCombat ? 18 : 24) : this.denseCombat ? 8 : 14;

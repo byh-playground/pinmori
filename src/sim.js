@@ -3461,6 +3461,8 @@ function slamPulse(state, rt, source, weapon, spot) {
         side: 1,
         durationMs: 650,
     });
+    // 추가 판을 때린 자리에도 작은 충격파를 남긴다.
+    effect(state, 'stamp', source.x, source.y, { radius: 70, side: 1, durationMs: 450 });
     event(world, 'pulse', '', { x: spot.x, y: spot.y });
 }
 function updatePulseTurret(state, rt, building, mount, weapon) {
