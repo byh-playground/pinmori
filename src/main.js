@@ -11,6 +11,7 @@ import {
     canResearch,
     snapshotGame,
     restoreGame,
+    OUTDATED_SAVE,
 } from '@game/sim';
 import { BASIC_TYPES, FORMATIONS, RECIPES, TECH_FOR } from '@game/content';
 import { GameRenderer } from '@game/renderer';
@@ -199,6 +200,7 @@ const englishNames = {
     piercer: 'Piercer',
     charger: 'Charger',
     electric: 'Shock unit',
+    bomber: 'Bomber',
     repairUnit: 'Repair unit',
     core: 'Village core',
     generator: 'Capacitor station',
@@ -233,6 +235,7 @@ const englishDescriptions = {
     artillery: 'Lobs a shell that pushes units away from the marked impact.',
     piercer: 'Takes aim and fires through a line of enemies.',
     charger: 'Charges into contact and pushes back the enemy frontline.',
+    bomber: 'Lights its fuse next to enemies and explodes. The blast pushes both sides.',
     electric: 'Chains a shock between nearby enemies.',
     repairUnit: 'Uses power to repair damaged allies and the core.',
     factory: '+1 simultaneous production slot',
@@ -503,6 +506,8 @@ const expedition = { rank: null, preview: null, outpostsKey: '' };
 const HUD_INTERVAL_MS = 200;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 let saveIssue = null;
+// 이어 할 수 없는 이전 형식의 원정이 남아 있다. 새 원정을 저장하면 덮어쓴다.
+let outdatedSave = false;
 let savedAt = null;
 let lastHUDMs = 0,
     lastFrame = 0,
@@ -540,6 +545,7 @@ const TECH_ICONS = {
     charger: 'move',
     electric: 'energy',
     repair: 'repair',
+    bomber: 'focus',
     attackTuning: 'sword',
     hullTuning: 'shield',
     gridTuning: 'energy',
@@ -563,6 +569,7 @@ const TECH_SHORT_NAMES = {
         charger: '돌파',
         electric: '전격',
         repair: '수리',
+        bomber: '자폭',
         attackTuning: '증폭',
         hullTuning: '적층',
         gridTuning: '발전',
@@ -585,17 +592,20 @@ const TECH_SHORT_NAMES = {
         charger: 'Charge',
         electric: 'Shock',
         repair: 'Repair',
+        bomber: 'Bomb',
         attackTuning: 'Attack',
         hullTuning: 'Hull',
         gridTuning: 'Power',
         serviceTuning: 'Tools',
     },
 };
+const isOutdatedCampaign = (campaign) => campaign?.schema === 1 || campaign?.schema === 2;
 function validateRecord(record) {
     if (!record || typeof record !== 'object') throw new Error('Invalid save record');
     if (record.savedAt != null && (!Number.isFinite(record.savedAt) || record.savedAt < 0))
         throw new Error('Invalid save timestamp');
-    if (record.campaign !== null) {
+    // 이전 형식의 원정은 읽지 않고 새 원정을 안내한다. 설정은 그대로 쓴다.
+    if (record.campaign !== null && !isOutdatedCampaign(record.campaign)) {
         const restored = restoreGame(record.campaign);
         if (restored.mode !== 'campaign') throw new Error('Campaign data only');
     }
@@ -662,6 +672,8 @@ function syncSaveNotice() {
             '저장할 수 없어요. 설정에서 원정 기록을 내보낼 수 있습니다.',
             'Saving is unavailable. You can export your expedition in Settings.',
         );
+    else if (outdatedSave)
+        message = tr(OUTDATED_SAVE, 'Saves from an earlier version cannot be continued. Start a new expedition.');
     $('save-notice').hidden = !message;
     $('save-notice').textContent = message;
     $('storage-note').textContent =
@@ -703,8 +715,9 @@ async function saveGame() {
             }
             draft.settings = currentSettings;
         });
-        savedCampaign = storage.data.campaign;
-        savedAt = storage.data.savedAt;
+        savedCampaign = isOutdatedCampaign(storage.data.campaign) ? null : storage.data.campaign;
+        savedAt = savedCampaign ? storage.data.savedAt : null;
+        if (snapshot) outdatedSave = false;
         syncSaveNotice();
         manualSaveCommits++;
         toast(
@@ -1168,7 +1181,7 @@ function handleEvents(current) {
                 {
                     build: 'produce',
                     repair: 'produce',
-                    boss: 'unlock',
+                    unlock: 'unlock',
                     blueprint: 'unlock',
                     challenge: 'unlock',
                     rebuild: 'produce',
@@ -1187,7 +1200,7 @@ function handleEvents(current) {
                 'warning',
                 'research',
                 'build',
-                'boss',
+                'unlock',
                 'repair',
                 'merge',
                 'blueprint',
@@ -1236,7 +1249,7 @@ function eventEnglish(event) {
     if (event.type === 'build')
         return event.upgrade ? 'Capacitor station upgraded.' : 'Construction started.';
     if (event.type === 'repair') return 'Core repaired: +500 HP.';
-    if (event.type === 'boss')
+    if (event.type === 'unlock')
         return state.challenge.unlocked
             ? 'Frontier challenges unlocked.'
             : 'A new circuit is open!';
@@ -1297,7 +1310,7 @@ function pointCommand(x, y, selectDeck = false) {
                 .map((village) => village.base),
         ];
         for (const unit of enemies) {
-            const height = unit.isCore || unit.type === 'boss' ? 28 : 12;
+            const height = unit.isCore ? 28 : 12;
             const screen = renderer.worldToScreen(unit.x, unit.y, height);
             const distance = Math.hypot(screen.x - x, screen.y - y);
             if (distance < Math.max(22, unit.radius * renderer.camera.zoom) && distance < best) {
@@ -1571,10 +1584,7 @@ function updateMission(view) {
     }
     document.querySelectorAll('.route-dots span').forEach((el, i) => {
         el.classList.toggle('active', i === stage);
-        el.classList.toggle(
-            'complete',
-            state.defeatedBosses.includes(i) || state.clearedRegions.includes(i),
-        );
+        el.classList.toggle('complete', state.clearedRegions.includes(i));
         if (i === stage) setAttribute(el, 'aria-current', 'step');
         else el.removeAttribute('aria-current');
     });
@@ -1721,7 +1731,7 @@ function readResearchView() {
                     : Number(Boolean(state.research[id])),
                 check: canResearch(state, id),
                 buildingReady: !tech.building || Boolean(completedFacility(tech.building)),
-                boardReady: tech.board == null || state.defeatedBosses.includes(tech.board),
+                boardReady: tech.board == null || state.clearedRegions.includes(tech.board),
                 blueprintReady: !tech.blueprint || Boolean(state.blueprints[tech.blueprint]),
             },
         ]),
@@ -2168,8 +2178,7 @@ function updateMinimap() {
     };
     for (const unit of state.units) {
         if (unit.side !== 1 || unit.hp <= 0 || unit.board > state.unlockedBoard) continue;
-        const boss = unit.type === 'boss';
-        markEnemy(unit.x, unit.y, boss ? 3 : 1, boss ? '#f2bd7d' : '#dd8f85', 0.8);
+        markEnemy(unit.x, unit.y, 1, '#dd8f85', 0.8);
     }
     for (const village of state.villages) {
         if (!village.id || village.base.hp <= 0 || !village.discovered) continue;
@@ -2216,6 +2225,7 @@ const MERGE_ICONS = {
     charger: 'move',
     electric: 'energy',
     repair: 'repair',
+    bomber: 'focus',
 };
 
 function buildArmyUI() {
@@ -2984,8 +2994,8 @@ function updateHelp() {
             'threat',
             tr('적의 공격 예고를 읽어요', 'Watch for enemy attack warnings.'),
             tr(
-                '돌진 압축체의 직선과 펄스 포격체의 표적 원을 피하세요. 적 무리 속 퓨즈 폭주체는 멀리서 공격하세요. 폭발은 양쪽 병력을 밀어내고 가까운 퓨즈를 점화해요.',
-                'Step out of a rammer’s lane or pulse lobber’s target circle. Attack fuse runners inside enemy packs from a distance. Their blasts push both sides and light nearby fuses.',
+                '돌파병의 직선, 곡사포병과 충격 압착기의 표적 원을 피하세요. 적 무리 속 자폭병은 멀리서 공격하세요. 폭발은 양쪽 병력을 밀어내고 가까운 자폭병을 점화해요.',
+                'Step out of a charger’s lane and the target circles of artillery and stamp towers. Attack bombers inside enemy packs from a distance. Their blasts push both sides and light nearby bombers.',
             ),
         ],
     ];
@@ -3052,7 +3062,7 @@ function showResult() {
         '유닛과 일부 자원을 잃었어요. 시설·연구·설계도를 갖고 안전한 지점에서 기본 유닛과 다시 시작합니다. 현재 세계의 진행도 이어집니다.',
         'You lost your units and some resources. Rebuild in a safe spot with a basic crew, your facilities, research, and blueprints. World progress carries on.',
     );
-    const cleared = state.defeatedBosses.length + state.clearedRegions.length;
+    const cleared = state.clearedRegions.length;
     $('result-stats').innerHTML =
         `<div><strong>${state.stats.kills}</strong><small>${tr('적 처치', 'Defeated')}</small></div><div><strong>${state.stats.produced}</strong><small>${tr('생산한 유닛', 'Units built')}</small></div><div><strong>${cleared}</strong><small>${tr('격파한 지역 목표', 'Area goals cleared')}</small></div>`;
     $('result-primary').textContent = tr('안전한 곳에서 재건', 'Rebuild at a safe site');
@@ -3467,8 +3477,9 @@ async function boot() {
     hydrateIcons();
     try {
         await storage.load();
-        savedCampaign = storage.data.campaign;
-        savedAt = storage.data.savedAt;
+        outdatedSave = isOutdatedCampaign(storage.data.campaign);
+        savedCampaign = outdatedSave ? null : storage.data.campaign;
+        savedAt = outdatedSave ? null : storage.data.savedAt;
         settings = { ...settings, ...storage.data.settings };
     } catch (error) {
         saveError(error);
@@ -3481,6 +3492,7 @@ async function boot() {
     setRoute(navigation.snapshot());
     translate();
     bindButtons();
+    if (outdatedSave) syncSaveNotice();
     window.addEventListener('resize', () => {
         renderer.resize();
         scheduleVillageFrame();

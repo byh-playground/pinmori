@@ -7,6 +7,7 @@ export const RECIPES = {
     charger: { melee: 4 },
     electric: { melee: 1, ranged: 3 },
     repair: { worker: 2, ranged: 1 },
+    bomber: { melee: 2 },
 };
 export const TECH_FOR = {
     shield: 'shields',
@@ -17,7 +18,7 @@ export const TECH_FOR = {
     ),
 };
 export const OUTPOSTS = [
-    { id: 'copper', name: '동박 압축 프레스', board: 3, x: 6670, y: 490, recipes: ['charger'] },
+    { id: 'copper', name: '동박 압축 프레스', board: 3, x: 6670, y: 490, recipes: ['charger', 'bomber'] },
     {
         id: 'capacitor',
         name: '축전기 탄도 시험장',
@@ -40,12 +41,37 @@ export const SITES = [
     { x: 11900, y: 1100 },
 ];
 export const FORMATIONS = [
-    { name: '압축 전열', units: ['shield', 'charger'], turret: 'rapidTurret', melee: 70 },
+    { name: '압축 전열', units: ['shield', 'charger', 'bomber'], turret: 'rapidTurret', melee: 70 },
     { name: '곡사 화망', units: ['artillery', 'shield'], turret: 'capacitorTurret', melee: 40 },
     { name: '직선 관통대', units: ['piercer', 'charger'], turret: 'rapidTurret', melee: 35 },
     { name: '코일 수리대', units: ['electric', 'repair'], turret: 'coilTurret', melee: 30 },
     { name: '장갑 보급대', units: ['shield', 'repair'], turret: 'coilTurret', melee: 55 },
     { name: '축전 포열', units: ['artillery', 'electric'], turret: 'capacitorTurret', melee: 30 },
+];
+// 기판의 연결 버스 앞을 지키는 마을. 코어를 부수면 다음 기판이 열린다. 자리를 옮기지 않고 일꾼을 두지 않는다.
+export const GATES = [
+    {
+        board: 0, x: 1480, y: 750, factionId: 1, name: '새싹 관문 마을',
+        stage: 0, hp: 3000, parts: 300, army: 8, units: [], melee: 60, loot: 250, prepareMs: 10000,
+        mounts: [['core', 2, 1], ['factory', 0, 0], ['generator', 4, 0], ['lab', 4, 3], ['pulseTurret', 0, 2]],
+    },
+    {
+        board: 1, x: 3530, y: 750, factionId: 1, name: '메모리 관문 마을',
+        stage: 1, hp: 15000, parts: 1200, army: 20, units: ['shield', 'bomber'], melee: 55, loot: 500, prepareMs: 16000,
+        mounts: [
+            ['core', 2, 1], ['factory', 0, 0], ['factory', 2, 0], ['generator', 4, 0], ['lab', 6, 0],
+            ['pulseTurret', 0, 2], ['pulseTurret', 0, 4], ['rapidTurret', 5, 3],
+        ],
+    },
+    {
+        board: 2, x: 5630, y: 750, factionId: 1, name: '황금 관문 마을',
+        stage: 2, hp: 50000, parts: 3000, army: 40, units: ['charger', 'artillery'], melee: 40, loot: 750, prepareMs: 24000,
+        mounts: [
+            ['core', 2, 1], ['factory', 0, 0], ['factory', 2, 0], ['factory', 6, 0], ['generator', 4, 0],
+            ['generator', 8, 0], ['lab', 6, 2], ['pulseTurret', 0, 2], ['pulseTurret', 0, 4],
+            ['pulseTurret', 8, 4], ['rapidTurret', 5, 3],
+        ],
+    },
 ];
 export const SETTLEMENTS = [
     { key: 'press', board: 3, x: 6750, y: 760, factionId: 2, name: '동박 정찰 IC', formation: 0 },
@@ -176,6 +202,16 @@ export function extendContent(config) {
             145,
             '#9fbb82',
         ],
+        [
+            'bomber',
+            '자폭병',
+            '적 무리 앞에서 도화선에 불을 붙이고 터집니다. 폭발은 양쪽 병력을 밀어내고 가까운 자폭병을 점화합니다.',
+            55,
+            0,
+            65,
+            5,
+            '#f4c274',
+        ],
     ];
     for (const [id, name, description, hp, damage, speed, range, color] of roster) {
         config.units[id] = {
@@ -207,8 +243,42 @@ export function extendContent(config) {
     config.techs.repair.requires = [];
     config.techs.piercer.requires = ['focusedFire'];
     config.techs.electric.requires = ['supportWeapons', 'reinforcedArmor'];
-    config.units.artillery.special = { ...config.units.lobber.special, damage: 85 };
-    config.units.charger.special = { ...config.units.rammer.special, damage: 60 };
+    config.units.bomber.radius = 9;
+    config.units.bomber.attackIntervalMs = 1200;
+    config.units.artillery.special = {
+        kind: 'artillery',
+        tellMs: 1000,
+        range: 300,
+        minRange: 100,
+        blastRadius: 75,
+        flightMs: 800,
+        shellRadius: 7,
+        recoverMs: 350,
+        cooldownMs: 4000,
+        damage: 85,
+        impulse: 255,
+    };
+    config.units.charger.special = {
+        kind: 'charger',
+        tellMs: 1000,
+        range: 185,
+        distance: 180,
+        width: 58,
+        chargeMs: 500,
+        recoverMs: 550,
+        cooldownMs: 4200,
+        damage: 60,
+        impulse: 255,
+    };
+    config.units.bomber.special = {
+        kind: 'fuse',
+        tellMs: 1000,
+        chainTellMs: 450,
+        range: 60,
+        blastRadius: 75,
+        damage: 25,
+        impulse: 255,
+    };
     config.units.piercer.special = {
         kind: 'piercer',
         tellMs: 550,
