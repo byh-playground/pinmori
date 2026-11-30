@@ -1,0 +1,160 @@
+{
+  "product": "핀모리 / Pinmori",
+  "productVersion": "0.2.2",
+  "prdVersion": "1.3",
+  "scope": "Name, terminology, document alignment, preservation and packaging",
+  "prdChaptersPreserved": 12,
+  "prdAcceptanceIdsPreserved": [
+    "AC01",
+    "AC02",
+    "AC03",
+    "AC04",
+    "AC05",
+    "AC06",
+    "AC07",
+    "AC08",
+    "AC09",
+    "AC10",
+    "AC11",
+    "AC12",
+    "AC13",
+    "AC14",
+    "AC15",
+    "AC16",
+    "AC17",
+    "AC18",
+    "AC19",
+    "AC20",
+    "AC21",
+    "AC22",
+    "AC23",
+    "AC24",
+    "AC25",
+    "AC26",
+    "AC27",
+    "AC28",
+    "AC29",
+    "AC30",
+    "AC31",
+    "AC32",
+    "AC33",
+    "AC34",
+    "AC35",
+    "AC36",
+    "AC37",
+    "AC38",
+    "AC39",
+    "AC40",
+    "AC41",
+    "AC42",
+    "AC43",
+    "AC44"
+  ],
+  "allPreviousExternalUrlsPreserved": true,
+  "approvedAssetsBytePreserved": {
+    "assets/approved-ic-village.png": "3e323a2e95f7ec14776f3bb0e06d07a372be4ba8aa522bb81c84737461d11ab6",
+    "assets/approved-pcb-world.png": "fdeb0ee4171e96ba232648a22b56374f4aa8cd65eb0796ced7ca79cca7d7494f",
+    "assets/dip-reference.png": "8ccfcdba542d4422174d1699bea9834dd161a565407003007f1e4b738b2d473d"
+  },
+  "relativeDocumentLinks": [
+    {
+      "document": "PRD.md",
+      "target": "CONTRACT.md"
+    },
+    {
+      "document": "PRD.md",
+      "target": "HISTORY.md"
+    },
+    {
+      "document": "PRD.md",
+      "target": "assets/approved-ic-village.png"
+    },
+    {
+      "document": "PRD.md",
+      "target": "assets/approved-pcb-world.png"
+    },
+    {
+      "document": "PRD.md",
+      "target": "assets/dip-reference.png"
+    },
+    {
+      "document": "CONTRACT.md",
+      "target": "PRD.md"
+    },
+    {
+      "document": "CONTRACT.md",
+      "target": "HISTORY.md"
+    },
+    {
+      "document": "CONTRACT.md",
+      "target": "PRD.md"
+    },
+    {
+      "document": "CONTRACT.md",
+      "target": "README.md"
+    },
+    {
+      "document": "CONTRACT.md",
+      "target": "HISTORY.md"
+    },
+    {
+      "document": "HISTORY.md",
+      "target": "CONTRACT.md"
+    },
+    {
+      "document": "HISTORY.md",
+      "target": "PRD.md"
+    }
+  ],
+  "isolatedBuildMatches": true,
+  "threeHtmlAliasesMatch": true,
+  "html": {
+    "bytes": 736415,
+    "sha256": "15c81d83d5056f58725351b49b168c82d93a5e6c05f71f1cf66c51a3c7d8cbe5"
+  },
+  "documents": {
+    "PRD.md": {
+      "bytes": 129222,
+      "sha256": "358c375f98cacfb38aa844741bec6ac12c68747e9cd4f7c5854eaad07152a065"
+    },
+    "README.md": {
+      "bytes": 8582,
+      "sha256": "3822972b410c86e9ba54870244e0320a25a9b3681f304a4229970edf4dae1b26"
+    },
+    "CONTRACT.md": {
+      "bytes": 27617,
+      "sha256": "66d0a25a5156941ef7730f87ba89d60d500b52e62cb38ed72def141925da513a"
+    },
+    "HISTORY.md": {
+      "bytes": 40633,
+      "sha256": "f22ed7553063ed40e91993b1aba917c8bee97638a92a60974aa00d99e0c02f37"
+    },
+    "REVIEW-NOTES.md": {
+      "bytes": 6611,
+      "sha256": "dbbe7d8a53ab568de98bb2b94e9ade6599fe094ef031446e3b7dd7b163756868"
+    },
+    "pinmori-verification.txt": {
+      "bytes": 11263,
+      "sha256": "e300ae2888642654f624c05eb085df24f302cfbb83479bd848f1b22f532df84a"
+    },
+    "pin-village-0.2.1-verification.txt": {
+      "bytes": 12387,
+      "sha256": "a30bc1b295267aa263f3d14bcf9ba1c7f8e6bb333ae689be3ae603ae0a1724c4"
+    }
+  },
+  "source": {
+    "src/art.js": "c03ef17920d6e21ea801b8b0cbfcf0ee020e0709bb8ee4499c66c143cf0dd634",
+    "src/content.js": "17630c1a274c8d6f9c5f6556d8f12db9a632cd66c2e4ee6ec452bfd6a0b716ba",
+    "src/main.js": "abf24e1199d0379fd06d8ba893515d149c4e75a7a7604d9ce37d5c9324eb61f0",
+    "src/renderer.js": "70cfa166a21f40dba1c32961827feca2ee2f65c5a7a691c67793812b89e499da",
+    "src/sim.js": "d01df5d0df2040c2ff0330aae046a9e161c36ea51e2aeb92cb868d39dc207d84",
+    "src/style.css": "29b7c36c886aac530ed0ecde9d3b3ab716d944be438c389daf29f670acf0ed56",
+    "src/template.html": "aa261922953dc61542bfe50534258b010cf59d8ca06ffc3f87270949b895ad5e",
+    "src/village-footprint.js": "e62fa27add166cc46bcca67bf44dd1ed64fdf2a63fe58b3df5e4f472072d2488"
+  },
+  "limitations": [
+    "No new real-device WebGL or mobile touch measurement",
+    "No new long-duration memory or full-campaign balance measurement",
+    "Known worker-ratio text discrepancy remains documented"
+  ]
+}

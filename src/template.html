@@ -1,0 +1,762 @@
+<!doctype html>
+<html lang="ko">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+        <meta name="theme-color" content="#173e35" />
+        <meta
+            name="description"
+            content="핀모리 — 걸어 다니는 반도체 마을을 키우고, 유닛을 합쳐 싸우는 게임."
+        />
+        <title>핀모리 · Pinmori</title>
+        <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800;900&family=Outfit:wght@400;500;600;700;800&display=swap"
+            rel="stylesheet"
+        />
+        <style>
+            /*__CSS__*/
+        </style>
+    </head>
+    <body>
+        <canvas
+            id="world"
+            aria-label="회로기판 전장"
+            data-aria-key="battlefield"
+            tabindex="0"
+        ></canvas>
+        <div id="world-labels" aria-hidden="true"></div>
+        <div id="shade"></div>
+        <div id="boot" role="status">
+            <div class="boot-chip"><i></i><b>⌁</b><i></i></div>
+            <h1>핀모리</h1>
+            <p id="boot-label">회로에 생명을 불어넣는 중…</p>
+            <div class="boot-track"><span></span></div>
+            <small>Pinmori</small>
+        </div>
+        <div id="fatal" class="full-overlay" hidden>
+            <section class="dialog">
+                <div class="eyebrow">CONNECTION CHECK</div>
+                <h2>마을을 불러오지 못했어요</h2>
+                <p id="fatal-message"></p>
+                <button id="reload" class="primary">다시 불러오기</button>
+            </section>
+        </div>
+        <header id="brandbar" data-gamekit-ui>
+            <button class="brand" id="home-button" aria-label="게임 메뉴" data-aria-key="gameMenu">
+                <span class="brand-chip" data-icon="chip"></span
+                ><span>Pinmori<small>핀모리</small></span>
+            </button>
+            <div class="header-actions">
+                <span id="demo-badge" class="pill" hidden>전투 체험 · 저장 안 함</span
+                ><button
+                    id="demo-size"
+                    class="pill"
+                    hidden
+                    title="전투 규모 바꾸기"
+                    data-title-key="battleSize"
+                >
+                    100 × 100</button
+                ><button
+                    id="help-button"
+                    class="icon-button"
+                    aria-label="조작 방법"
+                    data-aria-key="controlsHelp"
+                    title="조작 방법"
+                    data-title-key="controlsHelp"
+                    data-icon="help"
+                ></button
+                ><button
+                    id="settings-button"
+                    class="icon-button"
+                    aria-label="설정"
+                    data-aria-key="settings"
+                    title="설정"
+                    data-title-key="settings"
+                    data-icon="settings"
+                ></button>
+            </div>
+        </header>
+        <main id="home" data-gamekit-ui>
+            <div class="home-copy">
+                <p class="eyebrow">
+                    <span class="live-dot"></span> A LITTLE VILLAGE. A GROWING EXPEDITION.
+                </p>
+                <h1>
+                    <span data-t="hero1">작은 핀에서,</span><br /><em data-t="hero2"
+                        >든든한 유닛 부대로.</em
+                    >
+                </h1>
+                <p class="hero-description" data-t="heroDescription">
+                    우리의 마을은 멈추지 않아요.<br />회로 위를 걷고, 모으고, 함께 강해지세요.
+                </p>
+                <div class="home-actions">
+                    <button id="continue-button" class="primary" hidden>
+                        <span data-t="continue">이어서 원정</span></button
+                    ><button id="start-button" class="primary">
+                        <span data-t="newGame">새 원정 시작</span></button
+                    ><button id="showcase-button" class="secondary">
+                        <span data-icon="swarm"></span
+                        ><span data-t="showcase">대규모 전투 체험</span>
+                    </button>
+                </div>
+                <div id="save-notice" class="notice" hidden></div>
+                <div class="home-features">
+                    <span
+                        ><i data-icon="chip"></i
+                        ><span data-t="walkingVillage">걷는 마을</span></span
+                    ><span
+                        ><i data-icon="swarm"></i><span data-t="swarmCombat">유닛 전투</span></span
+                    ><span
+                        ><i data-icon="sprout"></i
+                        ><span data-t="growTogether">함께 성장</span></span
+                    >
+                </div>
+            </div>
+            <div class="home-caption">
+                <span class="scene-number">01 — 03</span>
+                <p data-t="sceneCaption">에메랄드 기판, 첫 번째 원정</p>
+                <span class="caption-line"></span>
+            </div>
+            <div class="home-footer">
+                <span>VERSION {{GAME_VERSION}} · PLAYABLE BUILD</span
+                ><span data-t="homeHint">PC · 마우스와 키보드 / 모바일 · 터치</span>
+            </div>
+        </main>
+        <section id="hud" hidden data-gamekit-ui>
+            <div class="resourcebar">
+                <div
+                    class="resource"
+                    title="살아 있는 유닛 / 최대 정원"
+                    data-title-key="populationSummary"
+                >
+                    <i data-icon="swarm"></i>
+                    <div>
+                        <span class="resource-label" data-t="population">유닛</span
+                        ><strong
+                            ><span id="population">5</span
+                            ><small id="population-cap"> / 25</small></strong
+                        ><span class="resource-source" id="workers-source">일꾼 3기</span>
+                    </div>
+                </div>
+                <button
+                    id="parts-info"
+                    class="resource resource-parts"
+                    aria-label="부품 획득 경로 보기"
+                    aria-controls="resource-details"
+                    aria-expanded="false"
+                >
+                    <i data-icon="parts"></i
+                    ><span
+                        ><span class="resource-label" data-t="parts">부품</span
+                        ><strong id="parts">50</strong
+                        ><span class="resource-source" id="parts-source">일꾼 운반 0</span></span
+                    ></button
+                ><button
+                    id="energy-info"
+                    class="resource resource-energy"
+                    aria-label="전류 수급 보기"
+                    aria-controls="resource-details"
+                    aria-expanded="false"
+                >
+                    <i data-icon="energy"></i
+                    ><span
+                        ><span class="resource-label" data-t="energy">전류</span
+                        ><strong
+                            ><span id="energy">50</span
+                            ><small id="energy-cap"> / 100</small></strong
+                        ><span class="resource-source" id="energy-source">코어 +5/초</span></span
+                    >
+                </button>
+            </div>
+
+            <aside class="mission-card collapsed">
+                <div class="mission-top">
+                    <span class="eyebrow" id="region">01 / 에메랄드 기판</span
+                    ><button
+                        id="collapse-mission"
+                        class="bare-button"
+                        aria-label="목표 펼치기"
+                        aria-expanded="false"
+                        data-icon="chevron"
+                    ></button>
+                </div>
+                <h2 id="objective">유닛 부대의 첫걸음</h2>
+                <p id="objective-detail"></p>
+                <div class="route-dots" id="route-dots"></div>
+                <button id="world-progress" class="small-button">
+                    <i data-icon="flag"></i><span data-t="exploration">탐험</span>
+                </button>
+            </aside>
+            <div class="village-status">
+                <span class="base-icon" data-icon="chip"></span>
+                <div>
+                    <div class="base-status-head">
+                        <b data-t="villageCore">마을 코어</b><span id="core-hp">100%</span>
+                    </div>
+                    <div class="meter"><span id="core-bar"></span></div>
+                    <p id="base-action">모두 함께, 출발 준비</p>
+                </div>
+                <button
+                    id="repair-button"
+                    class="icon-button"
+                    title="부품으로 코어 수리"
+                    aria-label="코어 수리"
+                    data-aria-key="coreRepair"
+                    data-icon="repair"
+                ></button>
+            </div>
+            <div class="camera-actions">
+                <button
+                    id="zoom-in"
+                    class="icon-button"
+                    title="확대"
+                    data-title-key="zoomIn"
+                    aria-label="확대"
+                    data-aria-key="zoomIn"
+                    data-icon="plus"
+                ></button
+                ><button
+                    id="zoom-out"
+                    class="icon-button"
+                    title="축소"
+                    data-title-key="zoomOut"
+                    aria-label="축소"
+                    data-aria-key="zoomOut"
+                    data-icon="minus"
+                ></button
+                ><button
+                    id="focus-button"
+                    class="icon-button"
+                    title="마을로 이동 (F)"
+                    data-title-key="focusVillageShortcut"
+                    aria-label="마을로 이동"
+                    data-aria-key="focusVillage"
+                    data-icon="focus"
+                ></button>
+            </div>
+            <aside class="minimap-wrap">
+                <div class="map-tools">
+                    <button
+                        id="minimap-toggle"
+                        class="small-button"
+                        aria-label="회로 지도 열기"
+                        aria-expanded="false"
+                    >
+                        <i data-icon="map"></i><span data-t="mapToggle">지도</span></button
+                    ><button
+                        id="map-close"
+                        class="icon-button"
+                        aria-label="지도 닫기"
+                        data-aria-key="closeMap"
+                        data-icon="close"
+                    ></button>
+                </div>
+                <div class="minimap-heading">
+                    <b data-t="worldMap">회로 지도</b><span id="map-region">1 / 3</span>
+                </div>
+                <svg
+                    id="minimap"
+                    viewBox="0 0 300 100"
+                    role="img"
+                    aria-label="월드 미니맵"
+                    data-aria-key="worldMinimap"
+                ></svg>
+                <p data-t="mapHint">지도를 눌러 둘러보기</p>
+            </aside>
+            <div id="tutorial" class="tutorial">
+                <span class="tutorial-icon" data-icon="pointer"></span>
+                <div>
+                    <b id="tutorial-title">유닛이 앞장서고 마을이 따라와요</b>
+                    <p id="tutorial-body">땅을 누르면 진격 · 적을 누르면 집중 공격</p>
+                </div>
+                <button
+                    id="dismiss-tutorial"
+                    aria-label="안내 닫기"
+                    data-aria-key="dismissGuide"
+                    class="bare-button"
+                    data-icon="close"
+                ></button>
+            </div>
+            <div class="commandbar">
+                <div class="command-group">
+                    <button
+                        id="cmd-attack"
+                        class="command selected"
+                        data-command="attack"
+                        aria-label="진격"
+                        aria-pressed="true"
+                        aria-keyshortcuts="1"
+                        title="전투 유닛을 먼저 보냅니다 (1)"
+                    >
+                        <i data-icon="sword"></i><span data-t="attack">진격</span
+                        ><kbd>1</kbd></button
+                    ><button
+                        id="cmd-move"
+                        class="command"
+                        data-command="move"
+                        aria-label="마을 이동"
+                        aria-pressed="false"
+                        aria-keyshortcuts="2"
+                        title="마을 직접 이동 (2)"
+                    >
+                        <i data-icon="move"></i><span data-t="move">마을 이동</span
+                        ><kbd>2</kbd></button
+                    ><button
+                        id="cmd-recall"
+                        class="command"
+                        data-command="recall"
+                        aria-label="집결"
+                        aria-keyshortcuts="3"
+                        title="유닛을 마을로 불러옵니다 (3)"
+                    >
+                        <i data-icon="return"></i><span data-t="recall">집결</span><kbd>3</kbd>
+                    </button>
+                </div>
+                <span class="command-divider"></span
+                ><button id="growth-button" class="growth-button">
+                    <i data-icon="sprout"></i><span data-t="growth">성장</span
+                    ><span class="available-dot" hidden></span></button
+                ><span class="command-divider"></span
+                ><button
+                    id="speed-button"
+                    class="speed-button"
+                    aria-label="게임 속도"
+                    data-aria-key="gameSpeed"
+                >
+                    1×</button
+                ><button
+                    id="pause-button"
+                    class="icon-button"
+                    aria-label="일시정지"
+                    data-icon="pause"
+                ></button>
+            </div>
+            <div class="bottom-meta">
+                <span id="save-status">수동 저장 · 설정에서 지금 저장</span
+                ><span id="battle-count"></span>
+            </div>
+        </section>
+        <aside
+            id="resource-details"
+            class="resource-details"
+            hidden
+            aria-labelledby="resource-title"
+            data-gamekit-ui
+        >
+            <div class="resource-details-head">
+                <h3 id="resource-title"></h3>
+                <button
+                    id="close-resource"
+                    class="bare-button"
+                    aria-label="자원 설명 닫기"
+                    data-aria-key="closeResources"
+                    data-icon="close"
+                ></button>
+            </div>
+            <div id="resource-body"></div>
+            <div class="resource-detail-actions">
+                <button id="locate-resource" class="small-button">공급원 보기</button
+                ><button id="resource-production" class="bare-link">자동 생산 보기</button>
+            </div>
+        </aside>
+        <div id="pause-indicator" hidden>
+            <span data-icon="pause"></span><b data-t="paused">잠시 쉬어가요</b
+            ><button id="resume-button" data-t="resume">원정 계속</button>
+        </div>
+        <section
+            id="growth-panel"
+            class="panel"
+            hidden
+            data-gamekit-ui
+            aria-label="마을 성장"
+            data-aria-key="villageGrowth"
+        >
+            <div class="panel-header">
+                <div class="panel-heading">
+                    <h2 data-t="growthTitle">더 강한 우리 마을</h2>
+                    <p class="panel-state"><span id="growth-status">원정 진행 중</span></p>
+                </div>
+                <div class="panel-actions">
+                    <button
+                        id="sheet-recall"
+                        class="icon-button"
+                        aria-label="집결"
+                        title="집결"
+                        data-icon="return"
+                    ></button
+                    ><button
+                        id="sheet-pause"
+                        class="icon-button"
+                        aria-label="일시정지"
+                        title="일시정지"
+                        data-icon="pause"
+                    ></button
+                    ><button
+                        id="collapse-growth"
+                        class="icon-button"
+                        aria-label="성장 패널 접기"
+                        title="패널 접기"
+                        aria-expanded="true"
+                        data-icon="chevron"
+                    ></button
+                    ><button
+                        id="close-growth"
+                        class="icon-button"
+                        aria-label="성장 닫기"
+                        data-aria-key="closeGrowth"
+                        title="전장으로"
+                        data-title-key="backToBattlefield"
+                        data-icon="close"
+                    ></button>
+                </div>
+            </div>
+            <nav class="panel-tabs">
+                <button data-tab="army" class="active">
+                    <i data-icon="swarm"></i><span data-t="army">유닛</span></button
+                ><button data-tab="build">
+                    <i data-icon="build"></i><span data-t="build">건설</span></button
+                ><button data-tab="tech">
+                    <i data-icon="research"></i><span data-t="research">연구</span></button
+                ><button data-tab="expedition">
+                    <i data-icon="flag"></i><span data-t="exploration">탐험</span>
+                </button>
+            </nav>
+            <div id="army-tab" class="tab-content">
+                <section class="basic-production" aria-labelledby="basic-heading">
+                    <div class="production-card">
+                        <div class="production-heading">
+                            <i data-icon="factory"></i><b data-t="productionQueue">생산 현황</b
+                            ><span id="queue-count"></span>
+                            <button id="production-toggle" class="production-toggle">
+                                <i id="production-icon" data-icon="pause"></i>
+                                <span id="production-action">생산 중지</span>
+                            </button>
+                        </div>
+                        <p id="production-status"></p>
+                        <div id="queue-orders" class="queue-orders" hidden>
+                            <p id="queue-cost"></p>
+                            <div class="meter"><span id="queue-progress"></span></div>
+                        </div>
+                    </div>
+                    <div class="section-heading">
+                        <h3 id="basic-heading" data-t="productionRatio">기본 유닛 생산 비율</h3>
+                        <span class="pill" id="ratio-total">100%</span>
+                    </div>
+                    <p class="ratio-hint" data-t="ratioHint">다음 생산부터 적용돼요.</p>
+                    <div id="ratio-rows"></div>
+                    <p id="workforce-target"></p>
+                    <button
+                        id="emergency-worker"
+                        class="small-button"
+                        data-t="emergencyWorker"
+                        hidden
+                    >
+                        긴급 일꾼 생산
+                    </button>
+                </section>
+                <section class="merge-section" aria-labelledby="merge-heading">
+                    <div class="section-heading">
+                        <h3 id="merge-heading" data-t="mergeHeading">특수 유닛 합성</h3>
+                        <span class="pill" id="special-count"></span>
+                    </div>
+                    <p class="ratio-hint" data-t="mergeHint">
+                        마을 근처에서 싸우지 않는 유닛을 합쳐요. 한 번 누르면 1기, 누르고 있으면
+                        반복합니다.
+                    </p>
+                    <div id="merge-cards"></div>
+                </section>
+            </div>
+            <div id="build-tab" class="tab-content" hidden>
+                <div id="facility-browser">
+                    <div id="building-options"></div>
+                    <section class="facility-detail" aria-labelledby="facility-name">
+                        <div class="facility-detail-head">
+                            <h3 id="facility-name"></h3>
+                            <span id="facility-cost"></span>
+                        </div>
+                        <p id="facility-description"></p>
+                        <p id="facility-status"></p>
+                        <div class="build-actions">
+                            <button id="facility-inspect" class="small-button" hidden></button>
+                            <button id="facility-requirement" class="small-button" hidden></button>
+                            <button id="facility-place" class="primary" data-t="enterPlacement">
+                                배치하기
+                            </button>
+                        </div>
+                    </section>
+                </div>
+                <div id="build-placement" hidden>
+                    <div id="build-selection"><b></b><span></span></div>
+                    <p id="build-turret-stats" hidden></p>
+                    <div id="build-reason" class="grid-feedback" role="status"></div>
+                    <p id="build-upgrade-note" class="upgrade-note" hidden></p>
+                    <div class="build-actions">
+                        <button id="build-tree" class="small-button">
+                            <i data-icon="build"></i><span data-t="facilityMap">시설 지도</span>
+                        </button>
+                        <button id="build-focus" class="small-button">
+                            <i data-icon="focus"></i><span data-t="showVillage">마을 보기</span>
+                        </button>
+                        <button
+                            id="build-done"
+                            class="small-button"
+                            data-t="returnToPlacement"
+                            hidden
+                        >
+                            배치 계속
+                        </button>
+                        <button id="generator-purchase" class="primary" hidden>강화</button>
+                    </div>
+                </div>
+            </div>
+            <div id="tech-tab" class="tab-content" hidden>
+                <div class="research-tools">
+                    <div class="research-legend">
+                        <span data-branch="전투" data-t="combatResearch">전투</span>
+                        <span data-branch="마을" data-t="villageResearch">마을</span>
+                        <span data-branch="생산" data-t="industryResearch">생산</span>
+                        <span data-branch="합성" data-t="fusionResearch">합성</span>
+                        <span data-branch="개량" data-t="upgradeResearch">개량</span>
+                    </div>
+                    <span class="research-stock">
+                        <i data-icon="parts"></i><span data-t="parts">부품</span>
+                        <b id="research-parts">0</b>
+                    </span>
+                    <button id="tech-fit" class="small-button">
+                        <i data-icon="focus"></i><span data-t="fitResearch">전체 보기</span>
+                    </button>
+                </div>
+                <div id="tech-root"></div>
+            </div>
+            <div id="expedition-tab" class="tab-content" hidden>
+                <section class="expedition-card" aria-labelledby="expedition-goal">
+                    <h3 id="expedition-goal"></h3>
+                    <p id="expedition-goal-detail"></p>
+                </section>
+                <section class="expedition-card" aria-labelledby="outpost-heading">
+                    <h3 id="outpost-heading" data-t="blueprintOutposts">설계도 거점</h3>
+                    <div id="outpost-list"></div>
+                </section>
+                <section
+                    id="challenge-card"
+                    class="expedition-card"
+                    aria-labelledby="challenge-heading"
+                >
+                    <h3 id="challenge-heading" data-t="challengeHeading">외곽 도전</h3>
+                    <p id="challenge-progress"></p>
+                    <div id="challenge-selector" hidden>
+                        <div class="challenge-stepper">
+                            <label for="challenge-rank" data-t="challengeRank">도전 등급</label>
+                            <button
+                                id="challenge-lower"
+                                class="small-button"
+                                aria-label="이전 등급"
+                                title="이전 등급"
+                                data-icon="minus"
+                            ></button>
+                            <input
+                                id="challenge-rank"
+                                type="number"
+                                inputmode="numeric"
+                                min="1"
+                                value="1"
+                            />
+                            <button
+                                id="challenge-higher"
+                                class="small-button"
+                                aria-label="다음 등급"
+                                title="다음 등급"
+                                data-icon="plus"
+                            ></button>
+                        </div>
+                        <p id="challenge-enemy"></p>
+                        <p id="challenge-reward"></p>
+                        <p id="challenge-reason" class="expedition-note"></p>
+                        <div class="challenge-actions">
+                            <button
+                                id="challenge-location"
+                                class="small-button"
+                                data-t="challengeLocation"
+                            >
+                                도전 지점 보기
+                            </button>
+                            <button id="challenge-start" class="primary" data-t="challengeStart">
+                                도전 시작
+                            </button>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </section>
+        <div id="settings-overlay" class="full-overlay" hidden data-gamekit-ui>
+            <section
+                class="dialog settings-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="settings-title"
+            >
+                <div class="dialog-heading">
+                    <div>
+                        <p class="eyebrow">MAKE YOURSELF AT HOME</p>
+                        <h2 id="settings-title" data-t="settings">설정</h2>
+                    </div>
+                    <button
+                        id="close-settings"
+                        class="icon-button"
+                        aria-label="설정 닫기"
+                        data-aria-key="closeSettings"
+                        data-icon="close"
+                    ></button>
+                </div>
+                <div class="setting-row">
+                    <label for="music-volume" data-t="music">음악</label
+                    ><input id="music-volume" type="range" min="0" max="100" value="30" />
+                </div>
+                <div class="setting-row">
+                    <label for="volume" data-t="sound">효과음</label
+                    ><input id="volume" type="range" min="0" max="100" value="45" />
+                </div>
+                <div class="setting-row">
+                    <span data-t="allSound">전체 소리</span
+                    ><button
+                        id="mute-button"
+                        class="icon-button"
+                        aria-label="전체 소리 끄기"
+                        data-icon="volume"
+                    ></button>
+                </div>
+                <div class="setting-row">
+                    <span data-t="language">언어</span>
+                    <div class="segmented">
+                        <button id="lang-ko" class="active">한국어</button
+                        ><button id="lang-en">English</button>
+                    </div>
+                </div>
+                <div class="setting-row">
+                    <label for="motion-toggle" data-t="reducedMotion">화면 흔들림 줄이기</label
+                    ><input id="motion-toggle" type="checkbox" />
+                </div>
+                <div class="settings-separator"></div>
+                <div class="setting-row">
+                    <span data-t="saveProgress">원정 기록</span
+                    ><button id="save-button" class="small-button" data-t="saveNow">
+                        지금 저장
+                    </button>
+                </div>
+                <div class="two-buttons">
+                    <button id="export-button" class="secondary" data-t="export">
+                        기록 내보내기</button
+                    ><button id="import-button" class="secondary" data-t="import">
+                        기록 불러오기</button
+                    ><input id="import-file" type="file" accept="application/json,.json" hidden />
+                </div>
+                <p id="storage-note" class="small muted">
+                    지금 저장을 누르면 원정 기록과 설정을 이 브라우저에 보관합니다.
+                </p>
+                <details id="performance-details" class="performance-details">
+                    <summary data-t="performanceTitle">끊김 진단</summary>
+                    <p data-t="performanceHint">
+                        최근 프레임과 느려진 순간만 정해진 용량 안에 기록해요. 끊김을 느낀 뒤 복사해
+                        주세요.
+                    </p>
+                    <button id="performance-copy" class="secondary" data-t="performanceCopy">
+                        진단 내용 복사
+                    </button>
+                    <p id="performance-status" role="status" aria-live="polite"></p>
+                    <textarea
+                        id="performance-report"
+                        readonly
+                        hidden
+                        aria-label="Performance diagnostic report"
+                        spellcheck="false"
+                    ></textarea>
+                </details>
+                <button id="menu-button" class="menu-link">
+                    <span data-icon="home"></span><span data-t="backMenu">메인 메뉴로</span>
+                </button>
+                <div class="version-note">Pinmori {{GAME_VERSION}} · BLOOM GameKit 0.67.3</div>
+            </section>
+        </div>
+        <div id="help-overlay" class="full-overlay" hidden data-gamekit-ui>
+            <section
+                class="dialog help-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="help-title"
+            >
+                <div class="dialog-heading">
+                    <div>
+                        <p class="eyebrow">A SMALL GUIDE TO BIG THINGS</p>
+                        <h2 id="help-title" data-t="guideTitle">마을과 함께 떠나는 법</h2>
+                    </div>
+                    <button
+                        id="close-help"
+                        class="icon-button"
+                        aria-label="도움말 닫기"
+                        data-aria-key="closeHelp"
+                        data-icon="close"
+                    ></button>
+                </div>
+                <div id="help-content"></div>
+                <button id="help-done" class="primary" data-t="gotIt">좋아, 출발하자</button>
+            </section>
+        </div>
+        <div id="result-overlay" class="full-overlay" hidden data-gamekit-ui>
+            <section class="dialog result-dialog" role="dialog" aria-modal="true">
+                <div id="result-symbol" class="result-symbol" data-icon="flag"></div>
+                <p id="result-kicker" class="eyebrow"></p>
+                <h2 id="result-title"></h2>
+                <p id="result-description"></p>
+                <div id="result-stats" class="result-stats"></div>
+                <button id="result-primary" class="primary"></button
+                ><button id="result-menu" class="secondary" data-t="backMenu">메인 메뉴로</button>
+            </section>
+        </div>
+        <div id="confirm-overlay" class="full-overlay" hidden data-gamekit-ui>
+            <section
+                class="dialog"
+                role="alertdialog"
+                aria-modal="true"
+                aria-labelledby="confirm-title"
+            >
+                <p class="eyebrow">ONE MORE THING</p>
+                <h2 id="confirm-title"></h2>
+                <p id="confirm-description"></p>
+                <div class="two-buttons">
+                    <button id="confirm-no" class="secondary" data-t="cancel">취소</button
+                    ><button id="confirm-yes" class="primary" data-t="confirm">확인</button>
+                </div>
+            </section>
+        </div>
+        <div id="toasts" role="status" aria-live="polite"></div>
+        <script>
+            window.addEventListener('error', function (e) {
+                var p = document.getElementById('fatal-message');
+                if (p && document.getElementById('boot').hidden !== true) {
+                    document.getElementById('fatal').hidden = false;
+                    p.textContent =
+                        '외부 라이브러리 연결 또는 WebGL 초기화를 확인해주세요. ' +
+                        (e.message || '네트워크 오류');
+                }
+            });
+            document.getElementById('reload').onclick = function () {
+                location.reload();
+            };
+            setTimeout(function () {
+                if (!window.__pinVillageReady) {
+                    document.getElementById('boot-label').textContent =
+                        '연결이 늦어지고 있어요. 인터넷 연결을 확인해주세요.';
+                }
+            }, 15000);
+        </script>
+        <script type="importmap">
+            /*__IMPORTMAP__*/
+        </script>
+        <script type="module">
+            /*__MAIN__*/
+        </script>
+    </body>
+</html>

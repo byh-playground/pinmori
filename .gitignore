@@ -1,0 +1,15 @@
+# 재생성 가능 배포물 및 로컬 도구 출력
+/dist/
+/.openai/
+/.cache/
+__pycache__/
+*.py[cod]
+node_modules/
+.coverage/
+playwright-report/
+test-results/
+
+# 한 번 확인하는 임시 검수 증거
+/evidence/
+*.log
+.DS_Store

@@ -1,0 +1,2179 @@
+import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
+import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering';
+import { PresentationRuntime, RenderObject } from '@gamekit/interpolation';
+import { CONFIG, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond } from '@game/sim';
+import { villageShape } from '@game/village-footprint';
+import {
+    ART_ATLAS,
+    CELL,
+    FACILITY_HEIGHTS,
+    SPECIAL_ENEMY_ART,
+    TURRET_ART,
+    createArt,
+    project,
+    PITCH_COS,
+    PITCH_SIN,
+    YAW_COS,
+    YAW_SIN,
+} from '@game/art';
+
+const TAU = Math.PI * 2;
+// Anchor salvage groups in fixed board cells. Camera movement does not regroup a battle.
+const LOOT_CELL = 96;
+const LOOT_COLS = Math.ceil(CONFIG.worldWidth / LOOT_CELL);
+const LOOT_CELLS = LOOT_COLS * Math.ceil(CONFIG.boards[0].h / LOOT_CELL);
+const initialCenter = { x: 614, y: 835 };
+const danger = '#ff7f8b';
+const sunlight = '#ffda8b';
+const cyan = '#99fbec';
+const FACTION_COLORS = ['#91e6c7', '#ff8c92', '#ffb06f', '#c1a3ff', '#85d8f0'];
+const factionColor = (id = 0) => FACTION_COLORS[id % FACTION_COLORS.length];
+const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+const phaseProgress = ({ remainingMs, durationMs }) => clamp(1 - remainingMs / durationMs, 0, 1);
+const presentUnit = (unit) =>
+    unit.hp > 0 ||
+    unit.fuseQueued ||
+    (unit.special?.kind === 'fuse' && unit.special.phase === 'warning');
+
+// Only declared presentation fields are sampled; authoritative simulation objects
+// remain untouched. Stable IDs let the SDK keep spawn/despawn and movement together.
+class VillagePose extends RenderObject {
+    static renderSchema = {
+        x: this.POSITION_X,
+        y: this.POSITION_Y,
+        hp: this.STEP,
+        maxHp: this.STEP,
+        stage: this.STEP,
+        cols: this.STEP,
+        rows: this.STEP,
+        moving: this.STEP,
+        target: this.STEP,
+    };
+}
+class UnitPose extends RenderObject {
+    static renderSchema = {
+        id: this.STEP,
+        x: this.POSITION_X,
+        y: this.POSITION_Y,
+        dir: this.ANGLE,
+        type: this.STEP,
+        side: this.STEP,
+        factionId: this.STEP,
+        villageId: this.STEP,
+        hp: this.STEP,
+        maxHp: this.STEP,
+        radius: this.STEP,
+        action: this.STEP,
+        board: this.STEP,
+        carry: this.STEP,
+        attackMs: this.DECAY,
+        hitMs: this.DECAY,
+        telegraph: this.STEP,
+        'special.kind': this.STEP,
+        'special.phase': this.STATE_KEY,
+        'special.originX': this.STEP,
+        'special.originY': this.STEP,
+        'special.targetX': this.STEP,
+        'special.targetY': this.STEP,
+        'special.radius': this.STEP,
+        'special.width': this.STEP,
+        'special.angle': this.STEP,
+        'special.durationMs': this.STEP,
+        'special.remainingMs': this.COUNTDOWN_MS,
+        'impact.vxFP': this.LINEAR,
+        'impact.vyFP': this.LINEAR,
+        'impact.durationMs': this.STEP,
+        'impact.remainingMs': this.COUNTDOWN_MS,
+        fuseQueued: this.STEP,
+    };
+}
+class LootPose extends RenderObject {
+    static renderSchema = {
+        id: this.STEP,
+        x: this.POSITION_X,
+        y: this.POSITION_Y,
+        parts: this.STEP,
+        force: this.STEP,
+        carriers: this.STEP,
+    };
+}
+class ShotPose extends RenderObject {
+    static renderSchema = {
+        x: this.POSITION_X,
+        y: this.POSITION_Y,
+        tx: this.LINEAR,
+        ty: this.LINEAR,
+        side: this.STEP,
+        factionId: this.STEP,
+        villageId: this.STEP,
+        turret: this.STEP,
+        ageMs: this.LINEAR,
+        speed: this.STEP,
+        startDistance: this.STEP,
+        special: this.STEP,
+        durationMs: this.STEP,
+        originX: this.STEP,
+        originY: this.STEP,
+        blastRadius: this.STEP,
+    };
+}
+class EffectPose extends RenderObject {
+    static renderSchema = {
+        id: this.STEP,
+        x: this.POSITION_X,
+        y: this.POSITION_Y,
+        type: this.STEP,
+        ageMs: this.LINEAR,
+        durationMs: this.STEP,
+        value: this.STEP,
+        side: this.STEP,
+        factionId: this.STEP,
+        villageId: this.STEP,
+        command: this.STEP,
+        radius: this.STEP,
+        turret: this.STEP,
+        tx: this.STEP,
+        ty: this.STEP,
+        buildingId: this.STEP,
+        hop: this.STEP,
+        attackKind: this.STEP,
+        dir: this.STEP,
+    };
+}
+
+class BoardProjection extends OrthographicProjection {
+    constructor() {
+        super({ degrees: (Math.asin(PITCH_SIN) * 180) / Math.PI });
+    }
+
+    projectInto(x, y, z, out) {
+        return project(x, y, z, out);
+    }
+
+    groundInto(x, y, out, z = 0) {
+        const axis = (y + z * PITCH_COS) / PITCH_SIN;
+        out.x = x * YAW_COS - axis * YAW_SIN;
+        out.y = x * YAW_SIN + axis * YAW_COS;
+        out.z = z;
+        return out;
+    }
+}
+
+const scenery = [
+    ['capBlue', 537, 666, 1.05],
+    ['capBlue', 565, 703, 0.82],
+    ['capTeal', 492, 710, 0.55],
+    ['resistor', 545, 583, 0.72],
+    ['ledGreen', 666, 641, 0.84],
+    ['crate', 669, 596, 0.65],
+    ['fixedChip', 209, 1099, 0.95],
+    ['crate', 272, 1116, 0.8],
+    ['spool', 140, 1073, 0.72],
+    ['resistor', 190, 1241, 1.1],
+    ['capBlue', 278, 1370, 1.22],
+    ['capBlue', 333, 1385, 0.8],
+    ['fixedChip', 250, 481, 1.13],
+    ['ledAmber', 275, 435, 0.54],
+    ['resistor', 156, 550, 0.66],
+    ['capBlue', 259, 332, 1.16],
+    ['capTeal', 308, 340, 0.85],
+    ['capBlue', 301, 261, 1],
+    ['capBlue', 1115, 345, 1.23],
+    ['capTeal', 1156, 362, 0.79],
+    ['spool', 1125, 394, 0.58],
+    ['fixedChip', 1519, 381, 1.22],
+    ['ledAmber', 1592, 422, 0.81],
+    ['resistor', 1547, 253, 1.04],
+    ['ledGreen', 798, 1326, 1.22],
+    ['ledAmber', 832, 1305, 0.85],
+    ['crate', 800, 1381, 0.8],
+    ['capBlue', 1167, 1169, 1.28],
+    ['capBlue', 1205, 1217, 1.09],
+    ['capTeal', 1251, 1175, 0.84],
+    ['fixedChip', 1592, 1180, 1.33],
+    ['ledPink', 1640, 1099, 1.01],
+    ['spool', 1508, 1217, 0.82],
+    ['resistor', 345, 145, 1],
+    ['spool', 400, 126, 0.88],
+    ['ledGreen', 690, 228, 0.7],
+    ['fixedChip', 822, 166, 0.62],
+    ['capTeal', 1595, 1354, 1.27],
+    ['capBlue', 1649, 1382, 1],
+    ['crate', 82, 680, 0.63],
+    ['crate', 110, 709, 0.71],
+    ['resistor', 84, 923, 0.73],
+    ['spool', 1706, 506, 0.8],
+    ['capBlue', 1646, 526, 0.75],
+    ['resistor', 1602, 965, 0.86],
+    ['ledGreen', 669, 1044, 0.62],
+    ['crate', 710, 1119, 0.85],
+    ['resistor', 636, 1220, 0.92],
+];
+
+function sceneScenery() {
+    return [
+        ...CONFIG.boards.flatMap((board, i) =>
+            scenery.map(([asset, x, y, scale]) => ({
+                asset:
+                    i % 3 === 1 && asset === 'capBlue'
+                        ? 'capTeal'
+                        : i % 3 === 2 && asset === 'capTeal'
+                          ? 'capPink'
+                          : asset,
+                x: board.x + x,
+                y: board.y + y,
+                scale,
+            })),
+        ),
+        ...(CONFIG.landmarks ?? []),
+    ];
+}
+
+// Board geometry is fixed in the projection plane. Only the viewport moves.
+const sceneryItems = sceneScenery().map((item) => ({
+    kind: 'scenery',
+    p: project(item.x, item.y),
+    item,
+}));
+
+function idPhase(id) {
+    if (typeof id === 'number') return id * 2.399;
+    const value = String(id);
+    let phase = 0;
+    for (let i = 0; i < value.length; i += 1) phase += value.charCodeAt(i) * (i + 3);
+    return phase * 0.47;
+}
+
+export class GameRenderer {
+    constructor(canvas) {
+        this.canvas = canvas;
+        let contextError = '';
+        canvas.addEventListener('webglcontextcreationerror', (event) => {
+            contextError = event.statusMessage;
+        });
+        try {
+            this.device = new WebGLDevice(canvas, {
+                alpha: false,
+                antialias: true,
+                depth: false,
+                stencil: false,
+                textureAtlas: ART_ATLAS,
+            });
+        } catch (error) {
+            if (!contextError) throw error;
+            throw new Error(`${error.message}: ${contextError}`, { cause: error });
+        }
+        this.ctx = new VectorContext(this.device, { initialVertices: 8192, maxVertices: 65536 });
+        this.painter = new PrimitivePainter(this.ctx);
+        this.viewport = new CameraViewport({ projection: new BoardProjection() });
+        this.deckPickView = new CameraViewport({ projection: this.viewport.projection });
+        this.deckPickFrame = { source: null };
+        this.camera = { ...initialCenter, zoom: 1 };
+        this.focusTarget = { ...initialCenter };
+        this.renderList = [];
+        this.lootCounts = new Uint16Array(LOOT_CELLS);
+        this.lootAnchors = Array(LOOT_CELLS).fill(null);
+        this.occupiedLootCells = new Uint16Array(LOOT_CELLS);
+        this.lootCellCount = 0;
+        this.denseCombat = false;
+        this.projectedPoint = {};
+        this.buildingPoint = {};
+        this.polygonFans = [];
+        this.captureEntities = [];
+        this.poseRecords = new WeakMap();
+        const stepMs = 1000 / CONFIG.tickRate;
+        this.presentation = new PresentationRuntime({
+            stepMs,
+            delayMs: stepMs,
+            clock: 'bounded',
+            snapDistance: 250,
+        });
+        this.presentationState = null;
+        this.presentationEpoch = 0;
+        this.presentationTick = -1;
+        this.presentationRevision = -1;
+        this.presentationRate = 1;
+        this.presentationPaused = false;
+        this.displayState = null;
+        this.displaySource = null;
+        this.villageFrameOffset = null;
+        this.displayUnits = [];
+        this.displayCarriers = [];
+        this.displayNodes = [];
+        this.displayShots = [];
+        this.displayEffects = [];
+        this.displayVillages = [];
+        this.villagePoses = new Map();
+        this.villageViews = new WeakMap();
+        this.lastFrameNowMs = null;
+        this.resourceFocus = null;
+        this.planning = false;
+        this.stats = { drawCalls: 0, visibleUnits: 0 };
+        this.art = null;
+        this.ready = createArt(this.device, CONFIG.boards).then((art) => {
+            this.art = art;
+            return this;
+        });
+        this.resize();
+    }
+
+    queuePose(source, type, prefix, identity) {
+        let record = this.poseRecords.get(source);
+        if (!record) {
+            record = {
+                id: identity ?? (prefix ? prefix + source.id : 'village'),
+                generation: 0,
+                type,
+                source,
+            };
+            this.poseRecords.set(source, record);
+        }
+        this.captureEntities.push(record);
+    }
+
+    capture(state, tickTimeMs, reset = false) {
+        if (!state || !Number.isFinite(tickTimeMs)) return;
+        const discontinuity =
+            reset || state !== this.presentationState || state.tick < this.presentationTick;
+        if (!discontinuity && state.tick === this.presentationTick) return;
+        if (discontinuity) this.presentationEpoch += 1;
+        // The SDK captures field values synchronously. Stable entity descriptors carry no snapshot data.
+        const entities = this.captureEntities;
+        entities.length = 0;
+        this.queuePose(state.base, VillagePose, '');
+        for (const village of state.villages ?? []) {
+            if (village.id !== 0 && village.base.hp > 0)
+                this.queuePose(village.base, VillagePose, 'village:', `village:${village.id}`);
+        }
+        for (const unit of state.units)
+            if (presentUnit(unit)) this.queuePose(unit, UnitPose, 'unit:');
+        for (const node of state.nodes) if (node.parts > 0) this.queuePose(node, LootPose, 'loot:');
+        for (const shot of state.projectiles) this.queuePose(shot, ShotPose, 'shot:');
+        for (const fx of state.effects) this.queuePose(fx, EffectPose, 'effect:');
+        this.presentation.capture(
+            {
+                revision: this.presentationEpoch,
+                sequence: state.tick,
+                timeMs: state.elapsedMs || 0,
+                mode: discontinuity ? 'reset' : 'continuous',
+                entities,
+            },
+            tickTimeMs,
+        );
+        this.presentationState = state;
+        this.presentationTick = state.tick;
+        this.presentationRevision = state.revision;
+    }
+
+    displayFrame(state, options) {
+        const frameNowMs = Number.isFinite(options.frameNowMs)
+            ? options.frameNowMs
+            : state.elapsedMs || 0;
+        const paused = Boolean(options.paused);
+        const reset =
+            state !== this.presentationState ||
+            state.tick < this.presentationTick ||
+            (paused && (!this.presentationPaused || state.revision !== this.presentationRevision));
+        if (reset || this.presentationTick < 0) this.capture(state, frameNowMs, true);
+        // Standalone deterministic scene capture may not own a simloop callback.
+        else if (state.tick !== this.presentationTick) this.capture(state, frameNowMs);
+        const rate = paused ? 0 : options.speed || 1;
+        if (rate !== this.presentationRate) {
+            this.presentation.setRate(rate, frameNowMs);
+            this.presentationRate = rate;
+        }
+        this.presentationPaused = paused;
+        const frame = this.presentation.frame(frameNowMs);
+        this.lastFrameNowMs = frameNowMs;
+        this.displayUnits.length =
+            this.displayNodes.length =
+            this.displayShots.length =
+            this.displayEffects.length =
+                0;
+        this.displayCarriers.length = 0;
+        this.displayVillages.length = 0;
+        this.villagePoses.clear();
+        let base = null;
+        frame.forEach((model, id) => {
+            if (id === 'village') base = model;
+            else if (id.startsWith('village:')) this.villagePoses.set(id, model);
+            else if (id.startsWith('unit:')) {
+                this.displayUnits.push(model);
+                if (model.side === 0 && model.carry > 0) this.displayCarriers.push(model);
+            } else if (id.startsWith('loot:')) this.displayNodes.push(model);
+            else if (id.startsWith('shot:')) this.displayShots.push(model);
+            else if (id.startsWith('effect:')) this.displayEffects.push(model);
+        });
+        for (const village of state.villages ?? []) {
+            const pose = village.id === 0 ? base : this.villagePoses.get(`village:${village.id}`);
+            if (!pose) continue;
+            let view = this.villageViews.get(village);
+            if (!view) {
+                view = {};
+                this.villageViews.set(village, view);
+            }
+            Object.assign(view, village, {
+                base: pose,
+                elapsedMs: frame.timeMs ?? state.elapsedMs,
+                effects: this.displayEffects,
+            });
+            this.displayVillages.push(view);
+        }
+        this.displaySource = state;
+        this.displayState = {
+            ...state,
+            // The shared simulation exposes player fields as non-enumerable
+            // accessors. Copy that village's values without invoking its setters.
+            ...state.villages?.[0],
+            base,
+            units: this.displayUnits,
+            nodes: this.displayNodes,
+            projectiles: this.displayShots,
+            effects: this.displayEffects,
+            villages: this.displayVillages,
+            elapsedMs: frame.timeMs ?? state.elapsedMs,
+        };
+        return this.displayState;
+    }
+
+    screenToBuildCell(clientX, clientY, state) {
+        const frame = this.deckPickFrame;
+        const drawn = frame.source === state;
+        const view = drawn ? this.deckPickView : this.viewport;
+        const base = drawn ? frame : state.base;
+        const z = drawn ? frame.deckZ : this.getDeckHeight(state) + 0.2;
+        const screen = view.clientToScreenInto(clientX, clientY, {});
+        const point = {};
+        view.screenToGroundInto(screen.x, screen.y, point, { z });
+        const col = Math.floor((point.x - base.x + (base.cols * CELL.width) / 2) / CELL.width);
+        const row = Math.floor((point.y - base.y + (base.rows * CELL.height) / 2) / CELL.height);
+        return {
+            ...point,
+            col,
+            row,
+            inBounds: col >= 0 && row >= 0 && col < base.cols && row < base.rows,
+            inspectId: this.pickTurret(state.buildings, base, z + 0.8, screen, view),
+        };
+    }
+
+    pickTurret(buildings, base, deck, screen, view) {
+        let id;
+        let closest = -Infinity;
+        const zoom = view.camera.zoom;
+        const head = {};
+        for (const building of buildings) {
+            const art = TURRET_ART[building.type];
+            if (!art) continue;
+            const { x, y } = getBuildingPosition(base, building, this.buildingPoint);
+            view.worldToScreenInto(x, y, deck + art.muzzleHeight, head);
+            const depth = y * YAW_COS - x * YAW_SIN;
+            if (
+                depth > closest &&
+                Math.abs(screen.x - head.x) <= 9 * zoom &&
+                screen.y >= head.y - 4 * zoom &&
+                screen.y <= head.y + art.muzzleHeight * PITCH_COS * zoom
+            ) {
+                id = building.id;
+                closest = depth;
+            }
+        }
+        return id;
+    }
+
+    focusVillage(state, { planning = false, area } = {}) {
+        if (!state) return;
+        state = this.displaySource === state && this.displayState?.base ? this.displayState : state;
+        const { base } = state;
+        const shape = villageShape(base);
+        const width = area?.width || this.viewport.width;
+        const height = area?.height || this.viewport.height;
+        const centerX = (area?.left || 0) + width / 2;
+        const centerY = (area?.top || 0) + height / 2;
+        if (area || planning) {
+            const corners = [
+                project(base.x - shape.halfWidth, base.y - shape.halfHeight - 42, 0),
+                project(base.x + shape.halfWidth, base.y + shape.halfHeight + 42, 0),
+                project(
+                    base.x + shape.halfWidth,
+                    base.y - shape.halfHeight,
+                    this.getDeckHeight(state) + 100,
+                ),
+                project(base.x - shape.halfWidth, base.y + shape.halfHeight + 42, 0),
+            ];
+            const left = Math.min(...corners.map((p) => p.x));
+            const right = Math.max(...corners.map((p) => p.x));
+            const top = Math.min(...corners.map((p) => p.y));
+            const bottom = Math.max(...corners.map((p) => p.y));
+            if (planning)
+                this.camera.zoom = clamp(
+                    Math.min((width - 40) / (right - left), (height - 40) / (bottom - top)),
+                    0.44,
+                    1.65,
+                );
+            const planeX =
+                (left + right) / 2 - (centerX - this.viewport.width / 2) / this.camera.zoom;
+            const planeY =
+                (top + bottom) / 2 - (centerY - this.viewport.height / 2) / this.camera.zoom;
+            const world = this.viewport.projection.groundInto(planeX, planeY, {});
+            this.villageFrameOffset = { x: world.x - base.x, y: world.y - base.y };
+            Object.assign(this.focusTarget, { x: world.x, y: world.y });
+            Object.assign(this.camera, this.focusTarget);
+            this.syncCamera();
+        } else this.focus(base.x, base.y, true);
+    }
+
+    resourceMarkers(state) {
+        const shown = this.displaySource === state && this.displayState ? this.displayState : state;
+        if (!shown?.base || !this.art) return [];
+        const markers = [];
+        const inside = (p) =>
+            p.x > 12 &&
+            p.x < this.viewport.width - 12 &&
+            p.y > 30 &&
+            p.y < this.viewport.height - 20;
+        const visibleLoot = [];
+        const point = this.projectedPoint;
+        for (const node of shown.nodes) {
+            if (node.parts <= 0 || this.groupLooseLoot(node)) continue;
+            this.viewport.worldToScreenInto(node.x, node.y, 48, point);
+            if (!inside(point)) continue;
+            const dx = node.x - shown.base.x;
+            const dy = node.y - shown.base.y;
+            visibleLoot.push({ node, x: point.x, y: point.y, distanceSquared: dx * dx + dy * dy });
+        }
+        visibleLoot.sort((a, b) => a.distanceSquared - b.distanceSquared);
+        const limit = this.resourceFocus === 'parts' ? 10 : 4;
+        for (let i = 0; i < Math.min(limit, visibleLoot.length); i++) {
+            const { node, x, y } = visibleLoot[i];
+            markers.push({ id: `parts:${node.id}`, kind: 'parts', x, y, amount: node.parts });
+        }
+        const carriers =
+            shown === this.displayState
+                ? this.displayCarriers
+                : shown.units.filter((unit) => unit.side === 0 && unit.carry > 0);
+        const carryLimit = Math.min(carriers.length, this.resourceFocus === 'parts' ? 8 : 2);
+        for (let i = 0; i < carryLimit; i++) {
+            const unit = carriers[i];
+            const p = this.worldToScreen(unit.x, unit.y, 64);
+            if (inside(p))
+                markers.push({ id: `carry:${unit.id}`, kind: 'carry', ...p, amount: unit.carry });
+        }
+        const deck = this.getDeckHeight(shown);
+        for (const building of state.buildings) {
+            if (building.progress < 1 || !['core', 'generator'].includes(building.type)) continue;
+            const wx =
+                shown.base.x + (building.col + building.w / 2 - shown.base.cols / 2) * CELL.width;
+            const wy =
+                shown.base.y + (building.row + building.h / 2 - shown.base.rows / 2) * CELL.height;
+            const p = this.worldToScreen(wx, wy, deck + FACILITY_HEIGHTS[building.type] + 38);
+            if (inside(p))
+                markers.push({
+                    id: `energy:${building.id}`,
+                    kind: 'energy',
+                    ...p,
+                    rate: getBuildingPowerPerSecond(building),
+                    full: state.resources.energy >= state.energyCap,
+                });
+        }
+        for (const fx of shown.effects) {
+            if (fx.type !== 'deposit' || !(fx.value > 0)) continue;
+            const p = this.worldToScreen(fx.x, fx.y, 110 + (fx.ageMs / fx.durationMs) * 35);
+            if (inside(p))
+                markers.push({ id: `deposit:${fx.id}`, kind: 'deposit', ...p, amount: fx.value });
+        }
+        return markers;
+    }
+
+    resize() {
+        const box = this.canvas.getBoundingClientRect();
+        const wasNarrow = this.narrow;
+        const width = Math.max(1, box.width);
+        const height = Math.max(1, box.height);
+        const dpr = Math.min(1.75, globalThis.devicePixelRatio || 1);
+        this.narrow = width < 690;
+        if (wasNarrow !== this.narrow) {
+            this.camera.zoom = this.narrow ? 0.79 : 1.02;
+            if (this.narrow && this.camera.x === initialCenter.x) {
+                this.camera.x = 499;
+                this.focusTarget.x = 499;
+            }
+        }
+        this.viewport
+            .setViewport({ width, height, dpr, left: box.left, top: box.top })
+            .resizeCanvas(this.canvas);
+        this.syncCamera();
+    }
+
+    syncCamera() {
+        const plane = project(this.camera.x, this.camera.y);
+        this.viewport.setCamera({ x: plane.x, y: plane.y, zoom: this.camera.zoom });
+    }
+
+    worldToScreen(x, y, z = 0) {
+        return this.viewport.worldToScreenInto(x, y, z, {});
+    }
+
+    screenToWorld(clientX, clientY, z = 0) {
+        const screen = this.viewport.clientToScreenInto(clientX, clientY, {});
+        const world = {};
+        this.viewport.screenToGroundInto(screen.x, screen.y, world, { z });
+        return world;
+    }
+
+    getDeckHeight(state) {
+        const { base, elapsedMs = 0 } = state;
+        return 35 + base.stage * 2 + (base.moving ? Math.cos(elapsedMs / 56) * 1.35 : 0);
+    }
+
+    focus(x, y, instant = false) {
+        this.focusTarget.x = clamp(x, 0, CONFIG.worldWidth);
+        this.focusTarget.y = clamp(y, -130, 1560);
+        if (instant) {
+            Object.assign(this.camera, this.focusTarget);
+            this.syncCamera();
+        }
+    }
+
+    pan(dx, dy) {
+        const from = this.viewport.projection.groundInto(0, 0, {});
+        const to = this.viewport.projection.groundInto(
+            -dx / this.camera.zoom,
+            -dy / this.camera.zoom,
+            {},
+        );
+        this.focus(this.camera.x + to.x - from.x, this.camera.y + to.y - from.y, true);
+    }
+
+    zoomBy(factor, clientX, clientY) {
+        if (!Number.isFinite(factor) || factor <= 0) return;
+        const x = Number.isFinite(clientX) ? clientX : this.viewport.left + this.viewport.width / 2;
+        const y = Number.isFinite(clientY) ? clientY : this.viewport.top + this.viewport.height / 2;
+        const before = this.screenToWorld(x, y);
+        this.camera.zoom = clamp(this.camera.zoom * factor, 0.44, 1.65);
+        this.syncCamera();
+        const after = this.screenToWorld(x, y);
+        this.focus(this.camera.x + before.x - after.x, this.camera.y + before.y - after.y, true);
+    }
+
+    updateCamera(state, { follow, frameTimeMs, growthOpen }) {
+        if (follow && growthOpen && this.villageFrameOffset) {
+            this.camera.x = state.base.x + this.villageFrameOffset.x;
+            this.camera.y = state.base.y + this.villageFrameOffset.y;
+            Object.assign(this.focusTarget, { x: this.camera.x, y: this.camera.y });
+            this.syncCamera();
+            return;
+        }
+        if (follow) {
+            const lead = this.narrow ? 112 : 240;
+            this.focus(state.base.x + lead, state.base.y - 10);
+        }
+        const target = project(this.focusTarget.x, this.focusTarget.y);
+        this.viewport.follow(target.x, target.y, clamp(frameTimeMs || 16, 0, 60), 130);
+        this.viewport.projection.groundInto(
+            this.viewport.camera.x,
+            this.viewport.camera.y,
+            this.camera,
+        );
+    }
+
+    visible(x, y, margin = 80) {
+        const scale = this.camera.zoom;
+        const camera = this.viewport.camera;
+        return (
+            Math.abs(x - camera.x) <= this.viewport.width / (2 * scale) + margin &&
+            Math.abs(y - camera.y) <= this.viewport.height / (2 * scale) + margin
+        );
+    }
+
+    sprite(name, x, y, scaleX = 1, scaleY = scaleX, flip = false) {
+        const { region, sprites } = this.art;
+        const sprite = sprites[name];
+        if (!sprite) return;
+        const { left, top, w, h, source } = sprite;
+        if (flip) {
+            this.ctx.save();
+            this.ctx.translate(x, y);
+            this.ctx.scale(-1, 1);
+            this.ctx.drawRegion(region, left * scaleX, top * scaleY, w * scaleX, h * scaleY, {
+                source,
+            });
+            this.ctx.restore();
+            return;
+        }
+        this.ctx.drawRegion(region, x + left * scaleX, y + top * scaleY, w * scaleX, h * scaleY, {
+            source,
+        });
+    }
+
+    fill(pts, color) {
+        this.painter.poly(
+            pts.map(({ x, y }) => [x, y]),
+            color,
+        );
+    }
+
+    line(x1, y1, x2, y2, color, width) {
+        this.painter.line(x1, y1, x2, y2, width, color);
+    }
+
+    polyWorld(points, color) {
+        // VectorContext consumes the fan into its vertex stream before returning.
+        const fan = (this.polygonFans[points.length] ??= Array.from(
+            { length: points.length },
+            () => [0, 0],
+        ));
+        for (let i = 0; i < points.length; i++) {
+            const [x, y, z] = points[i];
+            const point = project(x, y, z, this.projectedPoint);
+            fan[i][0] = point.x;
+            fan[i][1] = point.y;
+        }
+        this.ctx.fillTriangleFan(fan, color);
+    }
+
+    lineWorld(points, color, size) {
+        const ctx = this.ctx;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = size;
+        ctx.beginPath();
+        const [x, y, z] = points[0];
+        const point = project(x, y, z, this.projectedPoint);
+        ctx.moveTo(point.x, point.y);
+        for (let i = 1; i < points.length; i++) {
+            const vertex = points[i];
+            project(vertex[0], vertex[1], vertex[2], point);
+            ctx.lineTo(point.x, point.y);
+        }
+        ctx.stroke();
+    }
+
+    worldRect(left, top, right, bottom, z, color) {
+        this.polyWorld(
+            [
+                [left, top, z],
+                [right, top, z],
+                [right, bottom, z],
+                [left, bottom, z],
+            ],
+            color,
+        );
+    }
+
+    ring(x, y, radius, color, width, dashed = false) {
+        const point = project(x, y);
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.translate(point.x, point.y);
+        ctx.scale(1, PITCH_SIN);
+        ctx.lineWidth = width;
+        ctx.strokeStyle = color;
+        if (dashed) ctx.setLineDash([radius / 12, radius / 20]);
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, TAU);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    layFloor() {
+        const ctx = this.ctx;
+        const view = this.viewport;
+        const camera = view.camera;
+        const width = view.width / camera.zoom;
+        const height = view.height / camera.zoom;
+        const x = camera.x - width / 2;
+        const y = camera.y - height / 2;
+        // The exposed space under the PCB has a subdued antistatic work mat.
+        const pitch = 72;
+        const startX = Math.floor(x / pitch) * pitch;
+        const startY = Math.floor(y / pitch) * pitch;
+        ctx.fillStyle = '#294b48';
+        for (let i = startX; i < x + width; i += pitch) {
+            for (let j = startY; j < y + height; j += pitch) ctx.fillRect(i, j, 2, 2);
+        }
+        for (const board of this.art.boards) {
+            if (
+                board.x + board.width < x ||
+                board.x > x + width ||
+                board.y + board.height < y ||
+                board.y > y + height
+            )
+                continue;
+            ctx.drawRegion(board.region, board.x, board.y, board.width, board.height);
+        }
+    }
+
+    drawBridge(bridge, unlocked) {
+        const { x, y, w, h } = bridge;
+        const end = x + w;
+        const bottom = y + h;
+        const center = project(x + w / 2, y + h / 2);
+        if (!this.visible(center.x, center.y, 300)) return;
+        const noAccess = !unlocked;
+        this.polyWorld(
+            [
+                [x - 14, y + 7, -16],
+                [end + 14, y + 7, -16],
+                [end + 14, bottom + 9, -16],
+                [x - 14, bottom + 9, -16],
+            ],
+            '#0a2229',
+        );
+        this.polyWorld(
+            [
+                [x - 12, y, 0],
+                [x - 12, bottom, 0],
+                [x - 12, bottom, -19],
+                [x - 12, y, -19],
+            ],
+            '#897451',
+        );
+        this.polyWorld(
+            [
+                [x - 12, bottom, 0],
+                [end + 12, bottom, 0],
+                [end + 12, bottom, -19],
+                [x - 12, bottom, -19],
+            ],
+            '#6b5848',
+        );
+        this.worldRect(x - 12, y, end + 12, bottom, 0, '#85906a');
+        for (let i = 0; i < 8; i += 1) {
+            const yy = y + 15 + (i * (h - 30)) / 8;
+            this.worldRect(x - 18, yy, end + 18, yy + 15, 5, noAccess ? '#8e805b' : '#e0a450');
+            this.lineWorld(
+                [
+                    [x - 17, yy + 3, 7],
+                    [end + 17, yy + 3, 7],
+                ],
+                noAccess ? '#baa675' : '#ffecaa',
+                2.5,
+            );
+        }
+        for (const xx of [x + 15, x + w * 0.5, end - 15]) {
+            this.worldRect(xx - 7, y - 6, xx + 7, bottom + 6, 9, '#b99a59');
+            this.lineWorld(
+                [
+                    [xx - 7, y - 4, 9],
+                    [xx - 7, bottom + 4, 9],
+                ],
+                '#fbe0a1',
+                2.7,
+            );
+        }
+        this.lineWorld(
+            [
+                [x + 12, bottom + 1, -3],
+                [end - 12, bottom + 1, -3],
+            ],
+            noAccess ? '#b27567' : '#73d4c4',
+            3.4,
+        );
+        const px = x + w / 2;
+        if (noAccess) {
+            this.worldRect(px - 15, y, px + 15, bottom, 15, '#583d49');
+            this.lineWorld(
+                [
+                    [px, y + 6, 17],
+                    [px, bottom - 6, 17],
+                ],
+                '#f18a72',
+                4.1,
+            );
+            this.painter.circle(center.x, center.y - 20, 16, '#412c3a');
+            this.painter.circle(center.x, center.y - 20, 13, '#7a4b53');
+            this.ctx.strokeStyle = '#fde4a7';
+            this.ctx.lineWidth = 2;
+            this.ctx.beginPath();
+            this.ctx.arc(center.x, center.y - 22, 4, Math.PI, TAU);
+            this.ctx.stroke();
+            this.ctx.fillStyle = '#fde4a7';
+            this.ctx.fillRect(center.x - 6, center.y - 22, 12, 8);
+            this.ctx.fillStyle = '#69404f';
+            this.ctx.fillRect(center.x - 1, center.y - 20, 2, 4);
+        }
+    }
+
+    drawWarning(unit) {
+        const { x, y, radius, durationMs, remainingMs } = unit.telegraph;
+        if (!this.visible(project(x, y).x, project(x, y).y, radius)) return;
+        const fraction = clamp(1 - remainingMs / durationMs, 0, 1);
+        const point = project(x, y);
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.translate(point.x, point.y);
+        ctx.scale(1, PITCH_SIN);
+        ctx.fillStyle = [
+            1,
+            0.24,
+            0.32,
+            this.denseCombat ? 0.055 + fraction * 0.04 : 0.095 + fraction * 0.13,
+        ];
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, TAU);
+        ctx.fill();
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = '#ffa097';
+        ctx.setLineDash([10, 6]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = '#ffb396';
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, -Math.PI / 2, -Math.PI / 2 + TAU * fraction);
+        ctx.stroke();
+        ctx.restore();
+        this.line(point.x - 6, point.y, point.x + 6, point.y, danger, 2);
+        this.line(point.x, point.y - 4, point.x, point.y + 4, danger, 2);
+    }
+
+    drawSpecialWarning(special) {
+        const { kind, originX, originY, targetX, targetY, radius } = special;
+        const progress = phaseProgress(special);
+        // The piercing unit has a straight aiming trace, emitted as pierce-tell.
+        if (kind === 'piercer') {
+            if (this.denseCombat) {
+                const from = project(originX, originY, 15),
+                    to = project(targetX, targetY, 15);
+                this.line(from.x, from.y, to.x, to.y, '#46375c', 3 / this.camera.zoom);
+                this.line(
+                    from.x,
+                    from.y,
+                    to.x,
+                    to.y,
+                    '#dacaff',
+                    (1 + progress * 0.45) / this.camera.zoom,
+                );
+                this.ring(targetX, targetY, 8, '#e5d6ff', 1.6);
+            }
+            return;
+        }
+        if (kind === 'rammer') this.drawChargeLane(special, progress);
+        else if (kind === 'lobber') this.drawRadialThreat(targetX, targetY, radius, kind, progress);
+        else this.drawRadialThreat(originX, originY, radius, kind, progress);
+    }
+
+    drawChargeLane(special, progress) {
+        const { originX, originY, targetX, targetY, width, angle } = special;
+        const point = project(originX, originY);
+        if (
+            !this.visible(
+                point.x,
+                point.y,
+                Math.hypot(targetX - originX, targetY - originY) + width,
+            )
+        )
+            return;
+        const { accent, hot } = SPECIAL_ENEMY_ART.rammer;
+        const nx = (-Math.sin(angle) * width) / 2;
+        const ny = (Math.cos(angle) * width) / 2;
+        const at = (t, side) => [
+            originX + (targetX - originX) * t + nx * side,
+            originY + (targetY - originY) * t + ny * side,
+            0,
+        ];
+        const cap = (x, y, start) =>
+            Array.from({ length: 7 }, (_, i) => {
+                const direction = angle + start + (i * Math.PI) / 6;
+                return [
+                    x + (Math.cos(direction) * width) / 2,
+                    y + (Math.sin(direction) * width) / 2,
+                    0,
+                ];
+            });
+        const lane = [
+            ...cap(targetX, targetY, -Math.PI / 2),
+            ...cap(originX, originY, Math.PI / 2),
+        ];
+        this.ctx.globalAlpha = this.denseCombat ? 0.085 : 0.21;
+        this.polyWorld(lane, accent);
+        this.ctx.globalAlpha = this.denseCombat ? 0.11 : 0.24;
+        this.polyWorld([at(0, -1), at(progress, -1), at(progress, 1), at(0, 1)], accent);
+        this.ctx.globalAlpha = 0.92;
+        const stroke = 2 / this.camera.zoom;
+        this.lineWorld([...lane, lane[0]], '#693b45', stroke + 1.8);
+        this.lineWorld([...lane, lane[0]], accent, stroke);
+        for (const t of [0.27, 0.54, 0.81]) {
+            this.lineWorld(
+                [at(t - 0.055, -0.6), at(t + 0.055, 0), at(t - 0.055, 0.6)],
+                t <= progress ? hot : accent,
+                stroke,
+            );
+        }
+        this.ctx.globalAlpha = 1;
+    }
+
+    drawRadialThreat(x, y, radius, kind, progress, airborne = false) {
+        const point = project(x, y);
+        if (!this.visible(point.x, point.y, radius)) return;
+        const { accent, hot } = SPECIAL_ENEMY_ART[kind];
+        const ctx = this.ctx;
+        const stroke = 1.9 / this.camera.zoom;
+        ctx.save();
+        ctx.translate(point.x, point.y);
+        ctx.scale(1, PITCH_SIN);
+        ctx.fillStyle = accent;
+        ctx.globalAlpha = this.denseCombat
+            ? 0.05 + progress * 0.04
+            : airborne
+              ? 0.17
+              : 0.14 + progress * 0.13;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, TAU);
+        ctx.fill();
+        ctx.globalAlpha = 0.86;
+        ctx.lineWidth = stroke + 1.7;
+        ctx.strokeStyle = '#724354';
+        ctx.stroke();
+        ctx.lineWidth = stroke;
+        ctx.strokeStyle = accent;
+        if (!airborne) ctx.setLineDash(kind === 'fuse' ? [3, 6] : [10, 5]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = hot;
+        ctx.lineWidth = stroke * 1.26;
+        ctx.beginPath();
+        if (kind === 'fuse') ctx.arc(0, 0, radius * (0.28 + 0.72 * progress), 0, TAU);
+        else ctx.arc(0, 0, radius, -Math.PI / 2, -Math.PI / 2 + TAU * progress);
+        ctx.stroke();
+        ctx.restore();
+        if (kind === 'lobber') {
+            this.line(point.x - 8, point.y, point.x + 8, point.y, hot, stroke);
+            this.line(point.x, point.y - 5.5, point.x, point.y + 5.5, hot, stroke);
+        }
+    }
+
+    drawOrder(state, selectedCommand, hoverWorld, now) {
+        const order = state.order;
+        if (order?.type === 'attack') {
+            const target = order.targetId
+                ? state.units.find((item) => item.id === order.targetId && item.hp > 0)
+                : order;
+            if (target) this.marker(target.x, target.y, sunlight, now, true);
+        } else if (state.base.target && state.base.moving) {
+            this.marker(state.base.target.x, state.base.target.y, cyan, now, true);
+        }
+        if (hoverWorld && Number.isFinite(hoverWorld.x) && Number.isFinite(hoverWorld.y)) {
+            const h = hoverWorld;
+            this.marker(h.x, h.y, selectedCommand === 'attack' ? '#ffb08e' : '#bdffe9', now, false);
+        }
+    }
+
+    marker(x, y, color, now, active) {
+        const pt = project(x, y);
+        if (!this.visible(pt.x, pt.y)) return;
+        const px = active ? 22 + Math.sin(now / 180) * 3 : 13;
+        this.ctx.globalAlpha = active ? 0.89 : 0.57;
+        this.ring(x, y, px, color, active ? 1.6 : 1.3, true);
+        this.line(pt.x - 6, pt.y, pt.x + 6, pt.y, color, 1.3);
+        this.line(pt.x, pt.y - 5, pt.x, pt.y + 5, color, 1.3);
+        if (active) {
+            this.line(pt.x, pt.y - 18, pt.x, pt.y - 6, color, 1.7);
+            this.painter.tri(pt.x, pt.y - 19, pt.x + 9, pt.y - 17, pt.x, pt.y - 13, color);
+        }
+        this.ctx.globalAlpha = 1;
+    }
+
+    drawBuilding(building, wx, wy, height, now, opacity = 1) {
+        const pt = project(wx, wy, height);
+        const done = building.progress >= 1;
+        this.ctx.globalAlpha = opacity * (done ? 1 : 0.32 + building.progress * 0.53);
+        // SVG footprints use the same world-space cell size as the deck, at scale 1.
+        this.sprite(building.type, pt.x, pt.y);
+        this.ctx.globalAlpha = 1;
+        if (!done) {
+            this.ctx.globalAlpha = 1;
+            const w = 38;
+            const top = this.art.sprites[building.type].top;
+            this.bar(pt.x, pt.y + top - 6, w, building.progress, '#ffe38f', 4);
+            const blinking = Math.floor(now / 160) % 2 === 0;
+            if (blinking) this.sprite('glow', pt.x + 13, pt.y - 15, 0.52);
+        }
+    }
+
+    drawPinRing(shape, side, height, time, moving) {
+        const { x, y, halfWidth, halfHeight } = shape;
+        const count = Math.max(8, Math.round((halfWidth * 2) / 21));
+        const spacing = (halfWidth * 2 - 24) / (count - 1);
+        const edge = y + side * halfHeight;
+        // +X recedes from this camera, so submit that end of the pin row first.
+        for (let i = count - 1; i >= 0; i -= 1) {
+            const xx = x - halfWidth + 12 + i * spacing;
+            const phase = time / 109 + (i % 2) * Math.PI + (side < 0 ? Math.PI : 0);
+            const bend = moving ? Math.sin(phase) * 6.4 : 0;
+            const swing = moving ? Math.max(0, Math.cos(phase)) * 7 : 0;
+            const sections = [
+                { x: xx, y: edge - side * 6, z: height - 4, w: 7.1 },
+                { x: xx, y: edge + side * 18, z: height - 4, w: 7.1 },
+                { x: xx + bend * 0.26, y: edge + side * (24 + bend * 0.2), z: height - 14, w: 5.9 },
+                { x: xx + bend, y: edge + side * (30 + bend * 0.22), z: 3 + swing, w: 3.8 },
+                { x: xx + bend, y: edge + side * (36 + bend * 0.22), z: 1 + swing, w: 3.45 },
+            ];
+            const colors =
+                side > 0
+                    ? ['#f5f0ed', '#dfe8e8', '#a4b4bf', '#edeee7']
+                    : ['#d8e5ed', '#aec4d0', '#899ca6', '#d7ecec'];
+            const sole = project(sections[4].x, sections[4].y);
+            this.sprite('shadow', sole.x + 1, sole.y + 1, 0.24, 0.23);
+            for (let s = 0; s < sections.length - 1; s += 1) {
+                const a = sections[s];
+                const b = sections[s + 1];
+                this.polyWorld(
+                    [
+                        [a.x - a.w / 2, a.y, a.z],
+                        [a.x + a.w / 2, a.y, a.z],
+                        [b.x + b.w / 2, b.y, b.z],
+                        [b.x - b.w / 2, b.y, b.z],
+                    ],
+                    colors[s],
+                );
+                this.lineWorld(
+                    [
+                        [a.x - a.w / 2, a.y, a.z],
+                        [b.x - b.w / 2, b.y, b.z],
+                    ],
+                    s === 2 ? '#d5dddd' : '#fff8ef',
+                    0.85,
+                );
+            }
+            if (moving && side > 0 && swing < 1.1) {
+                this.ctx.globalAlpha = 0.45;
+                this.sprite('glow', sole.x, sole.y, 0.42, 0.3);
+                this.ctx.globalAlpha = 1;
+            }
+        }
+    }
+
+    drawBase(state, options, now) {
+        const base = state.base;
+        const hostile = (state.factionId ?? 0) !== 0;
+        const trim = factionColor(state.factionId);
+        const shape = villageShape(base);
+        const { x, y, halfWidth, halfHeight } = shape;
+        const left = x - halfWidth;
+        const right = x + halfWidth;
+        const back = y - halfHeight;
+        const front = y + halfHeight;
+        const deck = this.getDeckHeight(state);
+        const top = [
+            [left + 8, back, deck],
+            [right - 8, back, deck],
+            [right, back + 7, deck],
+            [right, front - 7, deck],
+            [right - 8, front, deck],
+            [left + 8, front, deck],
+            [left, front - 7, deck],
+            [left, back + 7, deck],
+        ];
+        const p = project(x, y);
+        if (hostile) this.ring(x, y, Math.max(halfWidth, halfHeight) + 24, trim, 2.3, true);
+        this.ctx.save();
+        const shade = project(x + 8, y + 12);
+        this.ctx.transform(
+            YAW_COS,
+            -YAW_SIN * PITCH_SIN,
+            YAW_SIN,
+            YAW_COS * PITCH_SIN,
+            shade.x,
+            shade.y,
+        );
+        this.sprite('shadow', 0, 0, halfWidth / 25, halfHeight / 9);
+        this.sprite('shadow', -8, -8, halfWidth / 30, halfHeight / 12);
+        this.ctx.restore();
+        this.drawPinRing(shape, -1, deck, now, base.moving);
+        for (let edge = 0; edge < top.length; edge += 1) {
+            const a = top[edge];
+            const b = top[(edge + 1) % top.length];
+            const normalX = b[1] - a[1];
+            const normalY = a[0] - b[0];
+            if (-normalX * YAW_SIN + normalY * YAW_COS <= 0) continue;
+            const color = normalX < 0 ? '#353e49' : '#272e3b';
+            this.polyWorld([a, b, [b[0], b[1], deck - 20], [a[0], a[1], deck - 20]], '#131d27');
+            this.polyWorld([a, b, [b[0], b[1], deck - 12], [a[0], a[1], deck - 12]], color);
+            this.lineWorld(
+                [
+                    [a[0], a[1], deck - 10],
+                    [b[0], b[1], deck - 10],
+                ],
+                '#495463',
+                1.4,
+            );
+        }
+        this.polyWorld(top, '#596070');
+        this.lineWorld([...top, top[0]], hostile ? trim : '#7b8490', hostile ? 3 : 1.35);
+        this.worldRect(left + 7, back + 7, right - 7, front - 7, deck + 0.1, '#828582');
+        this.worldRect(left + 12, back + 10, right - 12, front - 10, deck + 0.2, '#5b6a71');
+        const gridLeft = x - (base.cols * CELL.width) / 2;
+        const gridTop = y - (base.rows * CELL.height) / 2;
+        const planning = Boolean(options.planning || options.buildType);
+        for (let row = 0; row < base.rows; row += 1) {
+            for (let col = 0; col < base.cols; col += 1) {
+                const left = gridLeft + col * CELL.width;
+                const top = gridTop + row * CELL.height;
+                const occupied =
+                    planning &&
+                    state.buildings.some(
+                        (b) =>
+                            col >= b.col && col < b.col + b.w && row >= b.row && row < b.row + b.h,
+                    );
+                const color = planning
+                    ? occupied
+                        ? '#48677b'
+                        : (row + col) % 2
+                          ? '#719d91'
+                          : '#7fa99a'
+                    : (row + col) % 2
+                      ? '#647984'
+                      : '#6a7c84';
+                this.worldRect(
+                    left + 0.9,
+                    top + 0.9,
+                    left + CELL.width - 0.9,
+                    top + CELL.height - 0.9,
+                    deck + 0.2,
+                    color,
+                );
+                this.lineWorld(
+                    [
+                        [left + 4, top + 6, deck + 0.3],
+                        [left + 4, top + 3, deck + 0.3],
+                        [left + 9, top + 3, deck + 0.3],
+                    ],
+                    '#90a2a4',
+                    0.8,
+                );
+                if (planning) {
+                    this.lineWorld(
+                        [
+                            [left, top, deck + 0.35],
+                            [left + CELL.width, top, deck + 0.35],
+                            [left + CELL.width, top + CELL.height, deck + 0.35],
+                            [left, top + CELL.height, deck + 0.35],
+                            [left, top, deck + 0.35],
+                        ],
+                        occupied ? '#a7b9c0' : '#d7f9da',
+                        1.1,
+                    );
+                    if (!occupied) {
+                        const center = project(
+                            left + CELL.width / 2,
+                            top + CELL.height / 2,
+                            deck + 0.4,
+                        );
+                        this.line(center.x - 3, center.y, center.x + 3, center.y, '#d9f8df', 1);
+                        this.line(center.x, center.y - 3, center.x, center.y + 3, '#d9f8df', 1);
+                    }
+                }
+                if ((row + col) % 3 === 1) {
+                    const dot = project(left + CELL.width - 4, top + CELL.height - 3, deck + 0.4);
+                    this.painter.circle(dot.x, dot.y, 0.9, '#c9c7aa');
+                }
+            }
+        }
+        if (options.buildType && options.hoverWorld) {
+            const h = options.hoverWorld;
+            const col = h.col ?? Math.floor((h.x - gridLeft) / CELL.width);
+            const row = h.row ?? Math.floor((h.y - gridTop) / CELL.height);
+            if (col >= 0 && row >= 0 && col < base.cols && row < base.rows) {
+                const preview = getBuildPreview(state, options.buildType, col, row);
+                this.worldRect(
+                    gridLeft + col * CELL.width,
+                    gridTop + row * CELL.height,
+                    gridLeft + (col + preview.w) * CELL.width,
+                    gridTop + (row + preview.h) * CELL.height,
+                    deck + 0.5,
+                    preview.ok ? 'rgba(124,255,211,.56)' : 'rgba(255,111,128,.58)',
+                );
+            }
+        }
+        this.drawPinRing(shape, 1, deck, now, base.moving);
+        for (let px = left + 22; px < right - 14; px += 21) {
+            this.polyWorld(
+                [
+                    [px, front + 0.2, deck - 12],
+                    [px + 6.6, front + 0.2, deck - 12],
+                    [px + 6.6, front + 0.2, deck - 16],
+                    [px, front + 0.2, deck - 16],
+                ],
+                '#db9d55',
+            );
+            this.lineWorld(
+                [
+                    [px + 1, front + 0.2, deck - 13],
+                    [px + 5, front + 0.2, deck - 13],
+                ],
+                '#ffe3a7',
+                1.2,
+            );
+        }
+        this.rail(left + 12, right - 12, back + 16, deck);
+        const facilities = [];
+        for (const building of state.buildings) {
+            const { x: wx, y: wy } = getBuildingPosition(base, building, this.buildingPoint);
+            facilities.push({ building, wx, wy, depth: project(wx, wy).depth });
+        }
+        facilities.sort((a, b) => a.depth - b.depth);
+        for (const { building, wx, wy } of facilities) {
+            const inspected = planning && building.id === options.inspectedBuildingId;
+            this.drawBuilding(building, wx, wy, deck + 1, now, planning && !inspected ? 0.48 : 1);
+            const turret = inspected && TURRET_ART[building.type];
+            if (turret) {
+                const left = gridLeft + building.col * CELL.width;
+                const top = gridTop + building.row * CELL.height;
+                const right = left + building.w * CELL.width;
+                const bottom = top + building.h * CELL.height;
+                this.lineWorld(
+                    [
+                        [left, top, deck + 1],
+                        [right, top, deck + 1],
+                        [right, bottom, deck + 1],
+                        [left, bottom, deck + 1],
+                        [left, top, deck + 1],
+                    ],
+                    turret.hot,
+                    2.4,
+                );
+            }
+            if (
+                !planning &&
+                building.progress >= 1 &&
+                ['core', 'generator'].includes(building.type)
+            ) {
+                const pt = project(wx, wy, deck + FACILITY_HEIGHTS[building.type] + 14);
+                this.sprite('energyMark', pt.x, pt.y, 0.53);
+                const pulse = state.effects.find(
+                    (fx) =>
+                        fx.type === 'energy' &&
+                        fx.value > 0 &&
+                        (fx.villageId ?? 0) === (state.id ?? 0),
+                );
+                if (pulse) {
+                    this.ctx.globalAlpha = (1 - pulse.ageMs / pulse.durationMs) * 0.65;
+                    this.sprite('mintGlow', pt.x, pt.y, 0.8);
+                    this.ctx.globalAlpha = 1;
+                }
+            }
+        }
+        if (planning && options.buildType && options.hoverWorld) {
+            const h = options.hoverWorld;
+            const col = h.col ?? Math.floor((h.x - gridLeft) / CELL.width);
+            const row = h.row ?? Math.floor((h.y - gridTop) / CELL.height);
+            if (col >= 0 && row >= 0 && col < base.cols && row < base.rows) {
+                const preview = getBuildPreview(state, options.buildType, col, row);
+                const left = gridLeft + col * CELL.width,
+                    top = gridTop + row * CELL.height;
+                this.lineWorld(
+                    [
+                        [left, top, deck + 1],
+                        [left + preview.w * CELL.width, top, deck + 1],
+                        [left + preview.w * CELL.width, top + preview.h * CELL.height, deck + 1],
+                        [left, top + preview.h * CELL.height, deck + 1],
+                        [left, top, deck + 1],
+                    ],
+                    preview.ok ? '#d8ffda' : '#ff96a7',
+                    2.6,
+                );
+                const anchor = project(
+                    left + (preview.w * CELL.width) / 2,
+                    top + (preview.h * CELL.height) / 2,
+                    deck + 1,
+                );
+                this.ctx.globalAlpha = preview.ok ? 0.6 : 0.24;
+                this.sprite(options.buildType, anchor.x, anchor.y);
+                this.ctx.globalAlpha = 1;
+            }
+        }
+        for (const [ox, oy] of [
+            [-halfWidth + 21, halfHeight - 17],
+            [halfWidth - 22, -halfHeight + 18],
+        ]) {
+            const pt = project(x + ox, y + oy, deck + 1);
+            if (!facilities.some((item) => Math.hypot(item.wx - x - ox, item.wy - y - oy) < 32)) {
+                this.sprite('tree', pt.x, pt.y, 0.66);
+            }
+        }
+        const stairs = x + 3;
+        for (let i = 0; i < 4; i += 1) {
+            const offset = i * 2.9;
+            this.worldRect(
+                stairs - 13,
+                front - 10 + offset,
+                stairs + 13,
+                front - 7.2 + offset,
+                deck - i * 1.8,
+                i % 2 ? '#b9ac97' : '#e4cfab',
+            );
+        }
+        this.rail(left + 12, x - 19, front - 6, deck);
+        this.rail(x + 22, right - 12, front - 6, deck);
+        if (hostile) {
+            const flag = project(right - 18, back + 18, deck + 70);
+            this.line(flag.x, flag.y, flag.x, flag.y + 36, '#eaded0', 2.4);
+            this.painter.tri(flag.x, flag.y, flag.x + 22, flag.y + 6, flag.x, flag.y + 14, trim);
+        }
+        if (hostile || base.hp < base.maxHp)
+            this.bar(p.x, p.y - 100, 89, base.hp / base.maxHp, hostile ? trim : '#83e6a9', 6);
+    }
+
+    rail(left, right, y, z) {
+        this.lineWorld(
+            [
+                [left, y, z + 9],
+                [right, y, z + 9],
+            ],
+            '#ebdbc0',
+            1.72,
+        );
+        this.lineWorld(
+            [
+                [left, y, z + 4],
+                [right, y, z + 4],
+            ],
+            '#ad9f84',
+            1.02,
+        );
+        const count = Math.max(2, Math.round((right - left) / 17));
+        for (let i = 0; i <= count; i += 1) {
+            const x = left + ((right - left) * i) / count;
+            this.lineWorld(
+                [
+                    [x, y, z + 0.1],
+                    [x, y, z + 9],
+                ],
+                '#e1d8bb',
+                1.35,
+            );
+        }
+    }
+
+    bar(x, y, width, fraction, color, height = 5) {
+        const ctx = this.ctx;
+        const bp = x - width / 2;
+        ctx.fillStyle = '#23323c';
+        ctx.fillRect(bp - 1, y - 1, width + 2, height + 2);
+        ctx.fillStyle = '#6a5857';
+        ctx.fillRect(bp, y, width, height);
+        ctx.fillStyle = color;
+        ctx.fillRect(bp, y, width * clamp(fraction, 0, 1), height);
+    }
+
+    drawUnit(unit, point, now) {
+        const phase = idPhase(unit.id);
+        const pace = now / 75 + phase;
+        const walking =
+            unit.action === 'walk' || unit.action === 'haul' || unit.action === 'return';
+        const boss = unit.type === 'boss';
+        const specialArt = SPECIAL_ENEMY_ART[unit.type];
+        const magnitude =
+            specialArt?.scale ?? (boss ? (unit.radius || 53) / 61 : unit.side ? 0.8 : 0.76);
+        const charging = unit.special?.phase === 'charge';
+        const windup = unit.special?.phase === 'warning';
+        const windupFraction = windup ? phaseProgress(unit.special) : 0;
+        const knocked = Boolean(unit.impact);
+        let lift = 0;
+        let tilt = 0;
+        if (!this.reducedMotion && knocked) {
+            const { vxFP, vyFP } = unit.impact;
+            const impactCurve = Math.sin(Math.PI * phaseProgress(unit.impact));
+            const travel = project(vxFP, vyFP);
+            lift = impactCurve * (unit.type === 'shield' ? 5 : 13);
+            tilt =
+                (travel.x / (Math.hypot(vxFP, vyFP) || 1)) *
+                impactCurve *
+                (unit.type === 'shield' ? 0.16 : 0.32);
+        }
+        const bob = this.reducedMotion
+            ? 0
+            : walking && !charging
+              ? Math.sin(pace) * (boss ? 1.2 : 1.25)
+              : Math.sin(now / 380 + phase) * 0.35;
+        const attack = (unit.attackMs || 0) > 0;
+        const hit = (unit.hitMs || 0) > 0;
+        const attackSquash =
+            unit.type === 'rammer' && windup
+                ? 1 + windupFraction * 0.1
+                : attack
+                  ? 1 + Math.sin((clamp(unit.attackMs, 0, 140) / 140) * Math.PI) * 0.14
+                  : 1;
+        const recoil =
+            this.denseCombat && hit && !knocked && !this.reducedMotion
+                ? clamp(unit.hitMs / 120, 0, 1)
+                : 0;
+        const squash = attackSquash * (1 + 0.085 * recoil);
+        const dir = charging ? unit.special.angle : Number.isFinite(unit.dir) ? unit.dir : 0;
+        const heading = project(Math.cos(dir), Math.sin(dir));
+        if (charging && !this.reducedMotion) {
+            tilt += heading.x * 0.16;
+            this.drawChargeTracks(unit, dir, specialArt?.accent ?? factionColor(unit.factionId));
+        }
+        const lunge = attack ? Math.min(6, unit.attackMs / 26) : 0;
+        const stride = lunge - recoil * 2.5;
+        const sx = point.x + heading.x * stride;
+        const sy = point.y + heading.y * stride - bob - lift;
+        this.ctx.globalAlpha = 1 - lift * 0.025;
+        this.sprite(
+            'shadow',
+            point.x + 2,
+            point.y + 2,
+            (specialArt?.shadow[0] ?? (boss ? 2.4 : 0.46)) * magnitude * (1 + lift * 0.012),
+            (specialArt?.shadow[1] ?? (boss ? 1.75 : 0.5)) * magnitude,
+        );
+        this.ctx.globalAlpha = 1;
+        if (!boss) {
+            const color =
+                unit.side === 0
+                    ? unit.type === 'worker'
+                        ? '#e9b85d'
+                        : unit.type === 'shield'
+                          ? '#9ae5bd'
+                          : '#87d2f0'
+                    : factionColor(unit.factionId ?? 1);
+            this.ctx.globalAlpha = unit.side === 0 ? 0.43 : 0.7;
+            this.painter.ellipse(point.x, point.y + 1, 9.8, 9.8 * PITCH_SIN, color, 16);
+            this.ctx.globalAlpha = 1;
+        }
+        const flash = hit && !knocked && unit.hp > 0 && (!this.denseCombat || boss);
+        if (flash) this.ctx.filter = 'brightness(0) invert(1)';
+        const board = clamp(unit.board ?? Math.floor(unit.x / 2100), 0, 2);
+        const asset = boss ? `boss${board}` : unit.type === 'repair' ? 'unit-repair' : unit.type;
+        const flip = !boss && heading.x < -0.24;
+        if (unit.hp <= 0) this.ctx.globalAlpha = 0.58;
+        if (tilt) {
+            this.ctx.save();
+            this.ctx.translate(sx, sy);
+            this.ctx.rotate(tilt);
+            this.sprite(asset, 0, 0, magnitude * squash, magnitude / squash, flip);
+            this.ctx.restore();
+        } else this.sprite(asset, sx, sy, magnitude * squash, magnitude / squash, flip);
+        this.ctx.globalAlpha = 1;
+        if (flash) this.ctx.filter = 'none';
+        if (specialArt && windup)
+            this.drawSpecialUnitCue(unit.type, sx, sy, magnitude, windupFraction, flip);
+        if (unit.carry > 0) {
+            this.sprite('crate', sx + (heading.x < 0 ? 10 : -10), sy - 22, 0.5);
+            this.sprite('partsMark', sx, sy - 41, 0.56);
+        }
+        if (boss) {
+            const top = sy - 110 * magnitude - 9;
+            this.fill(
+                [
+                    { x: sx, y: top - 10 },
+                    { x: sx + 5, y: top - 5 },
+                    { x: sx, y: top },
+                    { x: sx - 5, y: top - 5 },
+                ],
+                '#ffb19f',
+            );
+            this.bar(sx, top + 4, 104 * magnitude, unit.hp / unit.maxHp, danger, 5);
+        } else if (
+            unit.hp > 0 &&
+            unit.hp < unit.maxHp &&
+            (this.denseCombat
+                ? (windup || charging || (unit.type === 'worker' && hit)) &&
+                  unit.hp < unit.maxHp * 0.35
+                : hit || attack || unit.hp < unit.maxHp * 0.65)
+        ) {
+            this.bar(
+                sx,
+                sy - (specialArt?.top ?? (unit.type === 'brute' ? 41 : 33)) * magnitude,
+                18,
+                unit.hp / unit.maxHp,
+                unit.side ? factionColor(unit.factionId ?? 1) : '#93e9b9',
+                2,
+            );
+        }
+    }
+
+    drawChargeTracks(unit, dir, color) {
+        const ux = Math.cos(dir);
+        const uy = Math.sin(dir);
+        this.ctx.globalAlpha = 0.62;
+        for (const offset of [-1, 1]) {
+            const x = unit.x - uy * unit.radius * 0.48 * offset;
+            const y = unit.y + ux * unit.radius * 0.48 * offset;
+            this.lineWorld(
+                [
+                    [x - ux * 37, y - uy * 37, 0],
+                    [x - ux * 8, y - uy * 8, 1],
+                ],
+                color,
+                2.2,
+            );
+        }
+        this.ctx.globalAlpha = 1;
+    }
+
+    drawSpecialUnitCue(type, x, y, scale, progress, flip) {
+        const { top, glow, hot } = SPECIAL_ENEMY_ART[type];
+        const bright =
+            !this.reducedMotion && type === 'fuse' ? 0.16 * Math.sin(progress * TAU * 2) : 0;
+        const px = x + (type === 'lobber' ? (flip ? -5 : 5) * scale : 0);
+        const py = y - (type === 'rammer' ? 19 : top - 10) * scale;
+        this.ctx.globalAlpha = 0.38 + progress * 0.47 + bright;
+        this.sprite(glow, px, py, 0.56 + progress * 0.19, 0.34);
+        this.painter.circle(px, py, 1.6 + progress * 1.5, hot);
+        this.ctx.globalAlpha = 1;
+    }
+
+    groupLooseLoot(node) {
+        return (
+            this.denseCombat &&
+            this.resourceFocus !== 'parts' &&
+            node.force === 1 &&
+            !node.carriers?.length
+        );
+    }
+
+    collectLooseLoot(node) {
+        const col = Math.min(LOOT_COLS - 1, Math.floor(node.x / LOOT_CELL));
+        const row = Math.min(
+            Math.ceil(CONFIG.boards[0].h / LOOT_CELL) - 1,
+            Math.floor(node.y / LOOT_CELL),
+        );
+        const cell = row * LOOT_COLS + col;
+        if (this.lootCounts[cell] === 0) {
+            this.occupiedLootCells[this.lootCellCount++] = cell;
+            this.lootAnchors[cell] = node;
+        } else if (node.id < this.lootAnchors[cell].id) this.lootAnchors[cell] = node;
+        this.lootCounts[cell]++;
+    }
+
+    drawLooseLoot() {
+        for (let i = 0; i < this.lootCellCount; i++) {
+            const cell = this.occupiedLootCells[i],
+                node = this.lootAnchors[cell];
+            const p = project(node.x, node.y, 0, this.projectedPoint);
+            const count = this.lootCounts[cell];
+            const scale = count > 3 ? 0.48 : 0.36;
+            if (count > 1) this.sprite('crate', p.x - 6, p.y - 2, scale * 0.78);
+            this.sprite('crate', p.x, p.y, scale);
+            this.lootCounts[cell] = 0;
+            this.lootAnchors[cell] = null;
+        }
+        this.lootCellCount = 0;
+    }
+
+    drawLoot(node, point, now) {
+        const heavy = node.force > 1;
+        const scale = heavy ? clamp(0.78 + node.force * 0.042, 0.9, 1.4) : 0.82;
+        const lifted = node.carriers?.length ? 2 : 0;
+        this.ring(node.x, node.y, heavy ? 25 : 18, '#203c37', 4);
+        this.ring(node.x, node.y, heavy ? 25 : 18, '#ffe9a8', 1.7);
+        if (this.resourceFocus === 'parts') {
+            this.ring(
+                node.x,
+                node.y,
+                (heavy ? 30 : 23) + Math.sin(now / 250) * 2,
+                '#fff8ce',
+                1.2,
+                true,
+            );
+        }
+        this.ctx.globalAlpha = 0.5 + Math.sin(now / 440 + idPhase(node.id)) * 0.16;
+        this.sprite('glow', point.x, point.y, scale * 1.4, scale * 0.75);
+        this.ctx.globalAlpha = 1;
+        if (heavy) this.sprite('crate', point.x + 9, point.y + 2 - lifted, scale * 0.67);
+        this.sprite(heavy ? 'heavyCrate' : 'crate', point.x, point.y - lifted, scale);
+        this.sprite('partsMark', point.x, point.y - (heavy ? 36 : 30) - lifted, 0.65);
+        if (!lifted) {
+            const dot = Math.sin(now / 395 + idPhase(node.id));
+            this.ctx.globalAlpha = Math.max(0, dot) * 0.78;
+            this.painter.circle(point.x + 3, point.y - scale * 20 - dot * 5, 1.75, '#fff3b6');
+            this.ctx.globalAlpha = 1;
+        }
+    }
+
+    drawProjectile(projectile) {
+        if (projectile.special === 'lobber') {
+            this.drawLobbedShell(projectile);
+            return;
+        }
+        const turret = TURRET_ART[projectile.turret];
+        if (turret) {
+            this.drawTurretProjectile(projectile, turret);
+            return;
+        }
+        const p = project(projectile.x, projectile.y, 11);
+        if (!this.visible(p.x, p.y)) return;
+        const target = project(
+            projectile.tx ?? projectile.x + 1,
+            projectile.ty ?? projectile.y,
+            11,
+        );
+        const angle = Math.atan2(target.y - p.y, target.x - p.x);
+        const hot = projectile.side ? '#ffc09b' : '#d5fff8';
+        const trail = projectile.side ? '#f46e91' : '#6cdbe8';
+        const length = this.denseCombat ? 8 : 11;
+        this.line(
+            p.x - Math.cos(angle) * length,
+            p.y - Math.sin(angle) * length,
+            p.x,
+            p.y,
+            trail,
+            this.denseCombat ? 2 : 3.5,
+        );
+        this.painter.circle(p.x, p.y, this.denseCombat ? 1.8 : 2.65, hot);
+        if (!this.denseCombat)
+            this.sprite(projectile.side ? 'dangerGlow' : 'mintGlow', p.x, p.y, 0.42);
+    }
+
+    drawLobbedShell(shot) {
+        const { accent, hot, muzzleHeight, scale } = SPECIAL_ENEMY_ART.lobber;
+        const t = clamp(shot.ageMs / shot.durationMs, 0, 1);
+        const height = (fraction) =>
+            muzzleHeight * (1 - fraction) + Math.sin(Math.PI * fraction) * 73;
+        const dx = shot.tx - shot.originX;
+        const dy = shot.ty - shot.originY;
+        const flip = project(dx, dy).x / (Math.hypot(dx, dy) || 1) < -0.24;
+        const p = project(shot.x, shot.y, height(t));
+        if (!this.visible(p.x, p.y, 100)) return;
+        const offset = (flip ? -5 : 5) * scale * (1 - t);
+        p.x += offset;
+        this.ctx.globalAlpha = 0.57;
+        if (!this.reducedMotion) {
+            const tailFraction = Math.max(0, t - 0.08);
+            const tail = project(
+                shot.originX + dx * tailFraction,
+                shot.originY + dy * tailFraction,
+                height(tailFraction),
+            );
+            this.line(tail.x + offset, tail.y, p.x, p.y, accent, 4.5);
+        }
+        this.ctx.globalAlpha = 1;
+        this.sprite('dangerGlow', p.x, p.y, 0.54);
+        this.painter.circle(p.x, p.y, 7, '#79475d');
+        this.painter.circle(p.x, p.y, 5.5, accent);
+        this.painter.circle(p.x - 1.5, p.y - 1.8, 2.3, hot);
+    }
+
+    drawLobbedShellGround(shot) {
+        this.drawRadialThreat(shot.tx, shot.ty, shot.blastRadius, shot.special, 1, true);
+        const ground = project(shot.x, shot.y);
+        if (!this.visible(ground.x, ground.y, 12)) return;
+        this.ctx.globalAlpha = 0.57;
+        this.painter.ellipse(ground.x, ground.y, 6, 6 * PITCH_SIN, '#2d2a36', 12);
+        this.ctx.globalAlpha = 1;
+    }
+
+    drawTurretProjectile(shot, art) {
+        const fraction = clamp((shot.ageMs * shot.speed) / (1000 * shot.startDistance || 1), 0, 1);
+        const startZ = this.getDeckHeight(this.villageFrame(shot.villageId)) + art.muzzleHeight + 1;
+        const capacitor = shot.turret === 'capacitorTurret';
+        const arc = capacitor ? Math.sin(fraction * Math.PI) * 34 : 0;
+        const z = startZ + (13 - startZ) * fraction + arc;
+        const p = project(shot.x, shot.y, z);
+        if (!this.visible(p.x, p.y)) return;
+        const goal = project(shot.tx, shot.ty, 13);
+        const angle = Math.atan2(goal.y - p.y, goal.x - p.x);
+        const trail = capacitor ? 15 : 20;
+        const u = Math.cos(angle),
+            v = Math.sin(angle);
+        this.line(p.x - u * trail, p.y - v * trail, p.x, p.y, art.accent, capacitor ? 5 : 2.8);
+        this.line(p.x - u * trail * 0.48, p.y - v * trail * 0.48, p.x, p.y, art.hot, 1.5);
+        this.painter.circle(p.x, p.y, capacitor ? 4.5 : 2.4, art.hot);
+        if (capacitor) this.sprite('glow', p.x, p.y, 0.52);
+    }
+
+    drawTurretEffect(effect, art, t) {
+        const state = this.villageFrame(effect.villageId);
+        const building =
+            effect.type === 'turret-impact' || effect.hop > 0 || effect.buildingId == null
+                ? null
+                : state.buildings.find((item) => item.id === effect.buildingId);
+        const targetZ = 13;
+        const { x, y } = building
+            ? getBuildingPosition(state.base, building, this.buildingPoint)
+            : effect;
+        const z = building ? this.getDeckHeight(state) + art.muzzleHeight + 1 : targetZ;
+        const from = project(x, y, z);
+        if (effect.type === 'turret-fire') {
+            this.painter.circle(from.x, from.y, 2.4 + t * 5, art.hot);
+            for (let i = 0; i < 4; i += 1) {
+                const a = idPhase(effect.id) + (i * TAU) / 4;
+                const u = Math.cos(a),
+                    v = Math.sin(a);
+                this.line(
+                    from.x + u * 4,
+                    from.y + v * 4,
+                    from.x + u * (8 + 7 * t),
+                    from.y + v * (8 + 7 * t),
+                    art.accent,
+                    1.45,
+                );
+            }
+            return;
+        }
+        if (effect.type === 'turret-impact') {
+            const splash = effect.turret === 'capacitorTurret';
+            if (splash) {
+                this.ring(x, y, effect.radius * Math.min(1, 0.46 + t * 1.45), art.accent, 2.7);
+                this.sprite('glow', from.x, from.y, 0.65 + t * 0.75, 0.5);
+            }
+            this.painter.circle(from.x, from.y, 2.7 + t * (splash ? 10 : 4), art.hot);
+            return;
+        }
+        const to = project(effect.tx, effect.ty, targetZ);
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        const length = Math.hypot(dx, dy) || 1;
+        const phase = idPhase(effect.id);
+        let px = from.x;
+        let py = from.y;
+        for (let i = 1; i <= 5; i += 1) {
+            const progress = i / 5;
+            const skew = i === 5 ? 0 : Math.sin(phase + i * 4.3) * Math.min(7, length * 0.15);
+            const qx = from.x + dx * progress - (dy * skew) / length;
+            const qy = from.y + dy * progress + (dx * skew) / length;
+            this.line(px, py, qx, qy, art.accent, 4.3);
+            this.line(px, py, qx, qy, art.hot, 1.4);
+            px = qx;
+            py = qy;
+        }
+        this.painter.circle(to.x, to.y, 3.2, art.hot);
+        this.ring(effect.tx, effect.ty, 9 + 5 * t, art.accent, 1.5);
+    }
+
+    drawEffect(effect) {
+        const p = project(effect.x, effect.y);
+        const turret =
+            TURRET_ART[effect.turret] ??
+            (effect.type === 'turret-arc' ? TURRET_ART.coilTurret : null);
+        if (
+            this.denseCombat &&
+            ((effect.type === 'hit' && effect.id % 3 !== 0) || effect.type === 'pierce-tell')
+        )
+            return;
+        if (!this.visible(p.x, p.y, turret ? 320 : 190)) return;
+        const t = clamp(effect.ageMs / effect.durationMs, 0, 1);
+        const fades = 1 - t;
+        const sideColor = effect.side ? '#ff918e' : '#ffe298';
+        this.ctx.globalAlpha = fades;
+        if (
+            ['pierce-tell', 'pierce', 'repair-beam', 'shield-block', 'merge'].includes(effect.type)
+        ) {
+            this.drawUnitEffect(effect, t);
+        } else if (effect.attackKind) {
+            this.drawSpecialEffect(effect, t);
+        } else if (turret) {
+            this.drawTurretEffect(effect, turret, t);
+        } else if (effect.type === 'pulse' || effect.type === 'ring') {
+            const max = effect.radius || 38;
+            this.ring(
+                effect.x,
+                effect.y,
+                max * Math.max(0.09, t),
+                effect.type === 'pulse' ? danger : cyan,
+                Math.max(1, 5 * fades),
+            );
+            if (effect.type === 'pulse')
+                this.sprite('dangerGlow', p.x, p.y, (max / 24) * 0.58, (max / 24) * 0.35);
+        } else if (effect.type === 'hit' || effect.type === 'kill') {
+            const big = effect.type === 'kill';
+            const size = big ? (this.denseCombat ? 18 : 24) : this.denseCombat ? 8 : 14;
+            const phase = idPhase(effect.id);
+            if (!this.denseCombat)
+                this.sprite(big ? 'dangerGlow' : 'glow', p.x, p.y - 12, big ? 1.05 : 0.55);
+            const count = this.denseCombat ? (big ? 3 : 1) : big ? 6 : 3;
+            for (let i = 0; i < count; i += 1) {
+                const angle = phase + i * 2.39;
+                const dx = Math.cos(angle);
+                const dy = Math.sin(angle);
+                const distance = 4 + t * size;
+                this.line(
+                    p.x + dx * distance,
+                    p.y - 11 + dy * distance,
+                    p.x + dx * (distance + 6 * fades),
+                    p.y - 11 + dy * (distance + 6 * fades),
+                    this.denseCombat && big
+                        ? i % 2
+                            ? sideColor
+                            : '#756653'
+                        : i % 2
+                          ? sideColor
+                          : '#fff5c4',
+                    this.denseCombat ? (big ? 2.2 + fades : 1.4) : 1.7 + fades,
+                );
+            }
+        } else if (effect.type === 'command') {
+            this.ring(
+                effect.x,
+                effect.y,
+                8 + 31 * t,
+                effect.command === 'attack' ? sunlight : cyan,
+                2.2,
+            );
+        } else if (effect.type === 'energy') {
+            const state = this.villageFrame(effect.villageId);
+            const core = state?.buildings.find((b) => b.type === 'core');
+            if (core) {
+                const wx =
+                    state.base.x + (core.col + core.w / 2 - state.base.cols / 2) * CELL.width;
+                const wy =
+                    state.base.y + (core.row + core.h / 2 - state.base.rows / 2) * CELL.height;
+                const roof = project(
+                    wx,
+                    wy,
+                    this.getDeckHeight(state) + FACILITY_HEIGHTS.core + 20 + t * 12,
+                );
+                this.sprite('energyMark', roof.x, roof.y, 0.65 + t * 0.15);
+            }
+        } else if (effect.type === 'deposit' || effect.type === 'produce') {
+            this.ring(
+                effect.x,
+                effect.y,
+                10 + 28 * t,
+                effect.type === 'deposit' ? sunlight : cyan,
+                2.1,
+            );
+            for (let i = 0; i < 3; i += 1) {
+                const angle = idPhase(effect.id) + (i * TAU) / 3 + t * 2;
+                this.painter.circle(
+                    p.x + Math.cos(angle) * 14,
+                    p.y - t * 38 + Math.sin(angle) * 7,
+                    2.6 - t,
+                    i % 2 ? sunlight : cyan,
+                );
+            }
+        }
+        this.ctx.globalAlpha = 1;
+    }
+
+    villageFrame(id = 0) {
+        return this.displayVillages.find((village) => village.id === id) ?? this.displayState;
+    }
+
+    drawUnitEffect(effect, t) {
+        const from = project(effect.x, effect.y, 15);
+        const glow = effect.side ? factionColor(effect.factionId ?? 1) : '#d9c2ff';
+        if (effect.type === 'pierce-tell' || effect.type === 'pierce') {
+            const to = project(effect.tx, effect.ty, 15);
+            const firing = effect.type === 'pierce';
+            this.ctx.globalAlpha = firing ? 1 - t : 0.24 + t * 0.52;
+            this.line(from.x, from.y, to.x, to.y, glow, firing ? 7 * (1 - t) + 1 : 1.5);
+            if (firing) {
+                this.line(from.x, from.y, to.x, to.y, '#fbf7ff', 2.2 * (1 - t));
+                this.sprite('mintGlow', to.x, to.y, 0.8 * (1 - t));
+            } else this.ring(effect.tx, effect.ty, 8, glow, 1.3, true);
+        } else if (effect.type === 'repair-beam') {
+            const to = project(effect.tx, effect.ty, 17);
+            this.line(from.x, from.y, to.x, to.y, '#7bdfba', 3.1);
+            this.line(from.x, from.y, to.x, to.y, '#efffce', 1.1);
+            const px = from.x + (to.x - from.x) * t;
+            const py = from.y + (to.y - from.y) * t;
+            this.line(px - 3, py, px + 3, py, '#f4ffd3', 1.8);
+            this.line(px, py - 3, px, py + 3, '#f4ffd3', 1.8);
+        } else if (effect.type === 'shield-block') {
+            const angle = effect.dir ?? 0;
+            const r = (effect.radius ?? 10) + 10 + t * 8;
+            const points = Array.from({ length: 7 }, (_, i) => {
+                const a = angle - 0.85 + (i * 1.7) / 6;
+                return [effect.x + Math.cos(a) * r, effect.y + Math.sin(a) * r, 12];
+            });
+            this.lineWorld(points, '#d9ffe1', 4 * (1 - t) + 1);
+        } else {
+            this.ring(effect.x, effect.y, 9 + t * 38, '#d3f6c6', 3 * (1 - t) + 1);
+            for (let i = 0; i < 4; i++) {
+                const a = (i * TAU) / 4 + t;
+                this.painter.circle(
+                    from.x + Math.cos(a) * 18 * (1 - t),
+                    from.y - t * 24 + Math.sin(a) * 9,
+                    2.7 * (1 - t),
+                    '#efffe1',
+                );
+            }
+        }
+    }
+
+    drawWorldSite(site, point, challenge, now) {
+        const color = challenge ? '#ffd2a2' : site.owner === 0 ? cyan : '#b7cfff';
+        this.ring(site.x, site.y, challenge ? 55 : 46, color, 1.8, true);
+        this.sprite(challenge ? 'challengeBeacon' : 'blueprintBeacon', point.x, point.y, 0.88);
+        const bob = this.reducedMotion ? 0 : Math.sin(now / 500) * 2.5;
+        this.ctx.globalAlpha = 0.5;
+        this.sprite(challenge ? 'glow' : 'mintGlow', point.x, point.y - 56 + bob, 0.55);
+        this.ctx.globalAlpha = 1;
+    }
+
+    drawSpecialEffect(effect, progress) {
+        const { type, attackKind, x, y, dir, radius } = effect;
+        const { accent, hot, glow, muzzleHeight } = SPECIAL_ENEMY_ART[attackKind];
+        const launch = type === 'special-launch';
+        const ram = attackKind === 'rammer';
+        const point = project(x, y, launch && !ram ? muzzleHeight : 0);
+        if (ram) {
+            const aim = project(Math.cos(dir), Math.sin(dir));
+            const spread = launch ? 23 : 34;
+            const thickness = 2.6 * (1 - progress) + 1;
+            for (const offset of [-1, 0, 1]) {
+                const px = point.x - aim.y * offset * 14;
+                const py = point.y + aim.x * offset * 8 - 6;
+                const travel = spread * (0.25 + progress * 0.75);
+                this.line(
+                    px,
+                    py,
+                    px + aim.x * travel,
+                    py + aim.y * travel,
+                    offset ? accent : hot,
+                    thickness,
+                );
+            }
+            this.sprite(glow, point.x, point.y - 7, launch ? 0.62 : 0.84, 0.42);
+            return;
+        }
+        if (launch) {
+            this.sprite(glow, point.x, point.y, 0.58 + progress * 0.6, 0.48);
+            this.painter.circle(point.x, point.y, 2.7 + progress * 4, hot);
+            return;
+        }
+        const fuse = attackKind === 'fuse';
+        const front = Math.min(1, 0.27 + progress * 1.8);
+        this.ring(x, y, radius * front, accent, 2.1 + (1 - progress) * 1.6);
+        if (fuse) this.ring(x, y, radius * front * 0.78, hot, 1.7);
+        this.sprite(glow, point.x, point.y - 5, (fuse ? 1.32 : 1) + progress * 1.1, 0.64);
+        if (this.reducedMotion) return;
+        const count = fuse ? 8 : 6;
+        const direction = idPhase(effect.id);
+        for (let i = 0; i < count; i++) {
+            const angle = direction + (i * TAU) / count;
+            const distance = radius * (0.28 + progress * (0.56 + (i % 2) * 0.13));
+            const height = 8 + Math.sin(progress * Math.PI) * (21 + (i % 3) * 6);
+            const q = project(
+                x + Math.cos(angle) * distance,
+                y + Math.sin(angle) * distance,
+                height,
+            );
+            const size = (i % 2 ? 3.3 : 4.2) * (1 - progress * 0.45);
+            this.painter.tri(
+                q.x - size,
+                q.y + size * 0.46,
+                q.x,
+                q.y - size,
+                q.x + size,
+                q.y + size * 0.74,
+                i % 2 ? hot : accent,
+            );
+        }
+    }
+
+    drawTurretRange(state, buildingId) {
+        if (buildingId == null) return;
+        const building = state.buildings.find((item) => item.id === buildingId);
+        const art = TURRET_ART[building?.type];
+        if (!art) return;
+        const { x, y } = getBuildingPosition(state.base, building, this.buildingPoint);
+        const { range, minRange } = CONFIG.buildings[building.type].weapon;
+        this.ctx.globalAlpha = 0.8;
+        this.ring(x, y, range, art.accent, 2.3 / this.camera.zoom);
+        if (minRange) this.ring(x, y, minRange, art.accent, 1.9 / this.camera.zoom, true);
+        this.ctx.globalAlpha = 1;
+    }
+
+    drawThreats(state) {
+        for (const unit of state.units) {
+            if (unit.hp > 0 && unit.telegraph) this.drawWarning(unit);
+            if (unit.special?.phase === 'warning') this.drawSpecialWarning(unit.special);
+        }
+        for (const shot of state.projectiles) {
+            if (shot.special === 'lobber') this.drawLobbedShellGround(shot);
+        }
+    }
+
+    draw(state, options = {}) {
+        if (!this.art || !state) return;
+        this.planning = Boolean(options.planning || options.buildType);
+        this.resourceFocus = options.resourceFocus || null;
+        this.reducedMotion = Boolean(options.reducedMotion);
+        state = this.displayFrame(state, options);
+        if (!state.base) return;
+        const now = state.elapsedMs || 0;
+        this.updateCamera(state, options);
+        if (
+            !this.ctx.beginFrame({
+                width: this.canvas.width,
+                height: this.canvas.height,
+                clearColor: [0.054, 0.149, 0.157, 1],
+            })
+        )
+            return;
+        this.viewport.applyToContext(this.ctx);
+        this.layFloor();
+        CONFIG.bridges.forEach((bridge, i) => this.drawBridge(bridge, state.unlockedBoard > i));
+        this.drawTurretRange(state, options.inspectedBuildingId);
+        this.drawOrder(
+            state,
+            options.selectedCommand,
+            options.buildType ? null : options.hoverWorld,
+            now,
+        );
+        const list = this.renderList;
+        list.length = 0;
+        let visibleUnits = 0;
+        for (const unit of state.units) {
+            if (!presentUnit(unit)) continue;
+            const p = project(unit.x, unit.y);
+            if (!this.visible(p.x, p.y, unit.type === 'boss' ? 150 : 44)) continue;
+            visibleUnits += 1;
+            list.push({ kind: 'unit', p, item: unit });
+        }
+        const viewArea = this.viewport.width * this.viewport.height;
+        const zoom = this.camera.zoom;
+        const threshold = Math.max(36, viewArea / (7200 * zoom * zoom));
+        this.denseCombat = visibleUnits >= threshold;
+        if (!this.denseCombat) this.drawThreats(state);
+
+        const base = state.base;
+        const p = project(base.x, base.y + 34);
+        if (this.visible(p.x, p.y, 300)) list.push({ kind: 'base', p });
+        for (const village of state.villages ?? []) {
+            if (village.id === 0 || village.base.hp <= 0) continue;
+            const p = project(village.base.x, village.base.y + 34);
+            if (this.visible(p.x, p.y, 330)) list.push({ kind: 'village', p, item: village });
+        }
+        for (const site of state.outposts ?? []) {
+            if (site.board > state.unlockedBoard) continue;
+            const p = project(site.x, site.y);
+            if (this.visible(p.x, p.y, 100)) list.push({ kind: 'outpost', p, item: site });
+        }
+        if (state.unlockedBoard >= 5)
+            for (const site of state.challenge?.sites ?? []) {
+                const p = project(site.x, site.y);
+                if (this.visible(p.x, p.y, 110)) list.push({ kind: 'challenge', p, item: site });
+            }
+        for (const entry of sceneryItems) {
+            if (this.visible(entry.p.x, entry.p.y, 95)) list.push(entry);
+        }
+        for (const node of state.nodes) {
+            if (node.parts <= 0) continue;
+            const p = project(node.x, node.y);
+            if (!this.visible(p.x, p.y, 52)) continue;
+            if (this.groupLooseLoot(node)) this.collectLooseLoot(node);
+            else list.push({ kind: 'loot', p, item: node });
+        }
+        this.drawLooseLoot();
+        list.sort((a, b) => a.p.depth - b.p.depth);
+        for (const { kind, p, item } of list) {
+            if (kind === 'scenery') this.sprite(item.asset, p.x, p.y, item.scale);
+            if (kind === 'loot') this.drawLoot(item, p, now);
+            if (kind === 'base') this.drawBase(state, options, now);
+            if (kind === 'village') this.drawBase(item, {}, now);
+            if (kind === 'outpost' || kind === 'challenge')
+                this.drawWorldSite(item, p, kind === 'challenge', now);
+            if (kind === 'unit') this.drawUnit(item, p, now);
+        }
+        // Keep actual impact footprints visible above an opaque formation without covering its colors.
+        if (this.denseCombat) this.drawThreats(state);
+        for (const projectile of state.projectiles) this.drawProjectile(projectile);
+        for (const effect of state.effects) this.drawEffect(effect);
+        const deviceStats = this.ctx.endFrame();
+        // Input can arrive after a pan or a fixed tick, before that change is painted.
+        this.deckPickView.setViewport(this.viewport).setCamera(this.viewport.camera);
+        Object.assign(this.deckPickFrame, {
+            source: this.displaySource,
+            x: base.x,
+            y: base.y,
+            cols: base.cols,
+            rows: base.rows,
+            deckZ: this.getDeckHeight(state) + 0.2,
+        });
+        this.stats = { ...deviceStats, visibleUnits, visibleActors: list.length };
+    }
+}
