@@ -93,7 +93,7 @@ function rankedPatrol(board, x, y, [melee, shields, ranged], loot) {
 export const CONFIG = {
     tickRate: 30,
     seed: 271828,
-    version: '0.4.1',
+    version: '0.5.0',
     units: {
         worker: {
             name: '일꾼',

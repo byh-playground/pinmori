@@ -416,161 +416,31 @@ a {
 #hud .minimap-wrap {
     pointer-events: auto;
 }
-.resourcebar {
-    position: absolute;
-    top: 22px;
-    left: 50%;
-    transform: translateX(-50%);
-    display: flex;
-    align-items: center;
-    background: #fffcf0f2;
-    border: 1px solid #fff9e8;
-    border-radius: 17px;
-    padding: 9px 8px;
-    box-shadow: var(--shadow);
-    backdrop-filter: blur(15px);
-}
-.resource {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 0 20px;
-    border-right: 1px solid var(--line);
-    min-width: 123px;
-}
-.resource:last-child {
-    border: 0;
-}
-.resource > i {
-    color: #53866c;
-}
-.resource:nth-child(2) > i {
-    color: #b68735;
-}
-.resource:nth-child(3) > i {
-    color: #d19b30;
-}
-.resource-label {
-    display: block;
-    font-size: 10px;
-    color: #819180;
-    line-height: 1.5;
-}
-.resource strong {
-    font-family: 'Outfit', 'Noto Sans KR';
-    font-size: 22px;
-    line-height: 1.15;
-    white-space: nowrap;
-}
-.resource strong small {
-    font-size: 13px;
-    font-weight: 400;
-    color: #92a08f;
-}
-.mission-card {
-    position: absolute;
-    left: 28px;
-    top: 102px;
-    width: 273px;
-    background: #163e33d9;
-    border: 1px solid #c6dfb224;
-    backdrop-filter: blur(16px);
-    border-radius: 16px;
-    color: #f0f4df;
-    padding: 16px 19px;
-}
-.mission-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-}
-.mission-top .eyebrow {
-    font-size: 10px;
-    letter-spacing: 1px;
-    color: #bcd8a6;
-}
-.mission-card h2 {
-    font-size: 18px;
-    letter-spacing: -0.5px;
-    line-height: 1.6;
-    margin-top: 6px;
-}
-.mission-card > p {
-    font-size: 12px;
-    line-height: 1.8;
-    margin-top: 8px;
-    color: #d5e0ca9e;
-}
-.route-dots {
-    display: flex;
-    align-items: center;
-    margin-top: 17px;
-    gap: 7px;
-}
-.route-dots span {
-    font-family: 'Outfit';
-    font-size: 10px;
-    width: 22px;
-    height: 22px;
-    display: grid;
-    place-items: center;
-    border-radius: 50%;
-    border: 1px solid #91b0944a;
-    color: #b8ccae70;
-}
-.route-dots span.active {
-    background: #d0e5a6;
-    border-color: #d0e5a6;
-    color: #325843;
-}
-.route-dots span.complete {
-    border-color: #d0e5a6;
-    color: #d0e5a6;
-}
-.route-dots i {
-    height: 1px;
-    width: 24px;
-    background: #91b0944a;
-}
-.mission-card.collapsed h2,
-.mission-card.collapsed > p,
-.mission-card.collapsed .route-dots {
-    display: none;
-}
-.village-status {
-    position: absolute;
-    left: 28px;
-    bottom: 77px;
-    width: 255px;
-    display: flex;
-    gap: 11px;
-    align-items: center;
-    background: #fffcf0ed;
-    border: 1px solid #fff9e8;
-    padding: 13px;
-    border-radius: 15px;
-    box-shadow: var(--shadow);
-}
-.village-status > .base-icon {
-    width: 29px;
-    height: 37px;
-    color: #527b64;
-}
-.village-status > div {
-    flex: 1;
-}
-.base-status-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 12px;
-    gap: 20px;
-}
-.base-status-head span {
-    color: #6b826d;
-    font-family: 'Outfit';
-    font-size: 11px;
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 .meter {
     height: 5px;
     background: #dbe5d5;
@@ -585,43 +455,13 @@ a {
     border-radius: 4px;
     transition: width 0.25s;
 }
-.village-status .meter {
-    margin: 7px 0 5px;
-}
-.village-status p {
-    font-size: 10px;
-    color: #8c9787;
-    line-height: 1.5;
-}
-.village-status .icon-button {
-    width: 29px;
-    height: 35px;
-    background: none;
-    box-shadow: none;
-    border-left: 1px solid #cbd6c660;
-    border-radius: 0;
-    padding-left: 9px;
-}
-.village-status .icon-button svg {
-    width: 19px;
-}
-.camera-actions {
-    position: absolute;
-    right: 29px;
-    top: 100px;
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-}
-.camera-actions .icon-button {
-    width: 37px;
-    height: 37px;
-    border-radius: 11px;
-    background: #fffdf1e0;
-}
-.camera-actions .icon {
-    width: 19px;
-}
+
+
+
+
+
+
+
 .minimap-wrap {
     position: absolute;
     right: 28px;
@@ -662,109 +502,21 @@ a {
     color: #b5d0a470;
     margin-top: 2px;
 }
-.commandbar {
-    position: absolute;
-    bottom: 24px;
-    left: 50%;
-    transform: translateX(-50%);
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    background: #fffcf1f5;
-    border: 1px solid #fff9e8;
-    backdrop-filter: blur(16px);
-    padding: 9px 12px;
-    border-radius: 20px;
-    box-shadow: 0 10px 40px #0e302640;
-}
-.command-group {
-    display: flex;
-    gap: 4px;
-}
-.command {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    padding: 13px 14px;
-    background: transparent;
-    border-radius: 12px;
-    white-space: nowrap;
-    font-size: 14px;
-    color: #82927f;
-    min-height: 49px;
-}
-.command svg {
-    width: 21px;
-    height: 21px;
-}
-.command kbd {
-    font-family: 'Outfit';
-    font-size: 9px;
-    padding: 1px 4px;
-    border: 1px solid #bdcbb451;
-    border-radius: 4px;
-    color: #98a68e;
-}
-.command.selected {
-    background: #e0eccf;
-    color: #2d5d3c;
-    font-weight: 700;
-}
-.command:hover {
-    background: #edf1e4;
-}
-.command-divider {
-    height: 27px;
-    width: 1px;
-    background: #dce4d4;
-}
-.growth-button {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-weight: 700;
-    font-size: 14px;
-    background: #2b634a;
-    color: #eef5dd;
-    padding: 14px 20px;
-    border-radius: 12px;
-    white-space: nowrap;
-    position: relative;
-}
-.growth-button:hover {
-    background: #347455;
-}
-.growth-button svg {
-    width: 21px;
-    height: 21px;
-}
-.available-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: #efd77d;
-    position: absolute;
-    top: 9px;
-    right: 10px;
-}
-.speed-button {
-    font-family: 'Outfit';
-    background: none;
-    font-weight: 600;
-    font-size: 17px;
-    width: 31px;
-    padding: 0;
-    color: #72866d;
-}
-.commandbar > .icon-button {
-    background: none;
-    box-shadow: none;
-    width: 32px;
-}
-.commandbar > .icon-button svg {
-    width: 19px;
-    height: 19px;
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 .tutorial {
     position: absolute;
     bottom: 111px;
@@ -794,18 +546,6 @@ a {
 }
 .tutorial .bare-button svg {
     width: 17px;
-}
-.bottom-meta {
-    position: absolute;
-    bottom: 23px;
-    left: 29px;
-    right: 29px;
-    display: flex;
-    justify-content: space-between;
-    color: #e1eed580;
-    font-size: 9px;
-    letter-spacing: 0.5px;
-    pointer-events: none;
 }
 .full-overlay {
     position: fixed;
@@ -1233,16 +973,9 @@ a {
     .home-copy {
         width: 620px;
     }
-    .resourcebar {
-        top: 26px;
-    }
-    .commandbar {
-        bottom: 30px;
-    }
-    .mission-card {
-        top: 115px;
-    }
-    .village-status,
+    
+    
+    
     .minimap-wrap {
         bottom: 84px;
     }
@@ -1251,21 +984,10 @@ a {
     }
 }
 @media (max-width: 1150px) {
-    .resourcebar {
-        left: auto;
-        right: 146px;
-        transform: none;
-    }
-    .resource {
-        min-width: 95px;
-        padding: 0 13px;
-    }
-    .resourcebar .resource > i svg {
-        width: 20px;
-    }
-    .resource strong {
-        font-size: 20px;
-    }
+    
+    
+    
+    
     .brand {
         font-size: 12px;
     }
@@ -1276,37 +998,18 @@ a {
         width: 34px;
         height: 34px;
     }
-    .commandbar {
-        gap: 8px;
-        padding: 8px;
-    }
-    .command {
-        padding: 12px 11px;
-        gap: 7px;
-    }
-    .command kbd {
-        display: none;
-    }
-    .growth-button {
-        padding: 14px 16px;
-    }
-    .village-status {
-        width: 215px;
-        left: 20px;
-        bottom: 105px;
-    }
+    
+    
+    
+    
+    
     .minimap-wrap {
         width: 185px;
         right: 20px;
         bottom: 105px;
     }
-    .camera-actions {
-        right: 20px;
-    }
-    .mission-card {
-        left: 20px;
-        width: 240px;
-    }
+    
+    
     .home-copy {
         left: 5vw;
     }
@@ -1424,46 +1127,15 @@ a {
     outline: 2px solid #e9b747;
     outline-offset: 2px;
 }
-.resourcebar {
-    align-items: stretch;
-    min-height: 82px;
-    pointer-events: auto;
-}
-.resource {
-    background: transparent;
-    text-align: left;
-    border-radius: 0;
-    min-width: 135px;
-}
-.resource-label {
-    font-size: 12px;
-    font-weight: 600;
-}
-.resource-source {
-    display: block;
-    margin-top: 5px;
-    color: #66786c;
-    font-size: 12px;
-    line-height: 1.3;
-    white-space: nowrap;
-}
-.resource-parts .resource-source {
-    color: #88601b;
-}
-.resource-energy .resource-source {
-    color: #23746a;
-}
-.resource-energy > i {
-    color: #268d81 !important;
-}
-.resource-parts:hover,
-.resource-energy:hover {
-    background: #ecf0df;
-}
-.resource-parts[aria-expanded='true'],
-.resource-energy[aria-expanded='true'] {
-    background: #e9efdd;
-}
+
+
+
+
+
+
+
+
+
 .resource-details {
     position: absolute;
     top: 116px;
@@ -1596,18 +1268,10 @@ a {
     padding: 8px 0;
     color: #61745e;
 }
-.mission-card {
-    top: 128px;
-}
+
 @media (max-width: 1150px) {
-    .resource {
-        min-width: 125px;
-        padding-left: 12px;
-        padding-right: 12px;
-    }
-    .resourcebar {
-        right: 138px;
-    }
+    
+    
     .resource-details {
         left: auto;
         right: 138px;
@@ -1643,11 +1307,7 @@ a {
     width: 19px;
     height: 19px;
 }
-.mission-card,
-.village-status,
 .minimap-wrap,
-.camera-actions,
-.commandbar,
 .resource-details,
 .panel,
 .tutorial {
@@ -1727,191 +1387,44 @@ input[type='range']::-moz-range-thumb {
         padding: 8px;
         min-height: 44px;
     }
-    .resourcebar {
-        top: calc(max(8px, env(safe-area-inset-top)) + 50px);
-        left: 12px;
-        right: 12px;
-        transform: none;
-        padding: 6px 0;
-        min-height: 72px;
-        border-radius: 13px;
-    }
-    .resource {
-        flex: 1;
-        min-width: 0;
-        padding: 0 5px;
-        gap: 5px;
-        justify-content: center;
-    }
-    .resourcebar > .resource:first-child {
-        flex: 0.9;
-    }
-    .resource-label {
-        font-size: 12px;
-    }
-    .resource-source {
-        font-size: 12px;
-        margin-top: 3px;
-    }
-    .resource > i svg {
-        width: 18px;
-        height: 18px;
-    }
-    .resource strong {
-        font-size: 19px;
-    }
-    .resource strong small {
-        font-size: 12px;
-    }
-    .mission-card {
-        top: calc(max(8px, env(safe-area-inset-top)) + 130px);
-        left: 12px;
-        width: min(235px, calc(100% - 80px));
-        padding: 4px 10px 8px;
-        border-radius: 12px;
-    }
-    .mission-top .eyebrow {
-        font-size: 12px;
-        letter-spacing: 0.2px;
-    }
-    .mission-top .bare-button {
-        width: 44px;
-        height: 44px;
-        flex: none;
-    }
-    .mission-card h2 {
-        font-size: 14px;
-        line-height: 1.4;
-        margin: 0;
-    }
-    .mission-card > p {
-        font-size: 12px;
-        line-height: 1.5;
-        margin-top: 4px;
-    }
-    .route-dots {
-        margin-top: 7px;
-    }
-    .route-dots span {
-        font-size: 10px;
-        width: 20px;
-        height: 20px;
-    }
-    .route-dots i {
-        width: 14px;
-    }
-    .mission-card.collapsed {
-        padding-bottom: 4px;
-    }
-    .camera-actions {
-        top: calc(max(8px, env(safe-area-inset-top)) + 130px);
-        right: 12px;
-        gap: 4px;
-    }
-    .camera-actions .icon-button {
-        width: 44px;
-        height: 44px;
-        border-radius: 10px;
-    }
-    .camera-actions .icon {
-        width: 19px;
-    }
-    .commandbar {
-        bottom: calc(max(8px, env(safe-area-inset-bottom)));
-        gap: 2px;
-        width: calc(100% - 20px);
-        max-width: 450px;
-        justify-content: center;
-        padding: 5px;
-        border-radius: 15px;
-    }
-    .command-group {
-        gap: 1px;
-        flex: 3;
-        min-width: 0;
-    }
-    .command {
-        flex: 1;
-        min-width: 0;
-        min-height: 52px;
-        padding: 5px 2px;
-        flex-direction: column;
-        gap: 2px;
-        font-size: 12px;
-        border-radius: 9px;
-    }
-    .command svg {
-        width: 20px;
-        height: 20px;
-    }
-    .command kbd {
-        display: none;
-    }
-    .command-divider {
-        height: 25px;
-        flex: none;
-    }
-    .growth-button {
-        flex: 1;
-        min-width: 50px;
-        min-height: 52px;
-        padding: 5px 3px;
-        flex-direction: column;
-        gap: 2px;
-        font-size: 12px;
-        border-radius: 9px;
-    }
-    .growth-button svg {
-        width: 20px;
-        height: 20px;
-    }
-    .speed-button,
-    .commandbar > .icon-button {
-        width: 44px;
-        min-width: 44px;
-        height: 48px;
-        font-size: 14px;
-    }
-    .commandbar > .icon-button svg {
-        width: 20px;
-        height: 20px;
-    }
-    .village-status {
-        left: 12px;
-        bottom: calc(max(8px, env(safe-area-inset-bottom)) + 68px);
-        width: 190px;
-        padding: 6px 7px;
-        gap: 6px;
-        border-radius: 12px;
-    }
-    .village-status > .base-icon {
-        width: 22px;
-        flex: none;
-    }
-    .village-status > .base-icon svg {
-        width: 22px;
-    }
-    .village-status > div {
-        min-width: 0;
-    }
-    .base-status-head,
-    .base-status-head span {
-        font-size: 12px;
-        gap: 4px;
-    }
-    .village-status .meter {
-        margin: 4px 0;
-    }
-    .village-status p {
-        font-size: 12px;
-        line-height: 1.3;
-    }
-    .village-status .icon-button {
-        width: 44px;
-        height: 44px;
-        flex: none;
-        padding: 0;
-    }
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
     .minimap-wrap {
         right: 12px;
         bottom: calc(max(8px, env(safe-area-inset-bottom)) + 68px);
@@ -1975,24 +1488,17 @@ input[type='range']::-moz-range-thumb {
         flex: none;
         margin-left: auto;
     }
-    .bottom-meta {
-        display: none;
-    }
     .growth-open .commandbar,
     .growth-open .village-status,
     .growth-open .tutorial,
-    .growth-open .minimap-wrap,
-    .growth-open .bottom-meta {
+    .growth-open .minimap-wrap {
         display: none;
     }
     .map-open .tutorial,
     .map-open .village-status {
         display: none;
     }
-    .command,
-    .growth-button {
-        font-size: 14px;
-    }
+    
     .growth-open .resource-details {
         bottom: calc(max(8px, env(safe-area-inset-bottom)));
     }
@@ -2174,38 +1680,14 @@ input[type='range']::-moz-range-thumb {
     .header-actions {
         margin-left: auto;
     }
-    .resourcebar {
-        top: max(8px, env(safe-area-inset-top));
-        left: 58px;
-        right: 112px;
-        min-height: 46px;
-        padding: 2px 0;
-    }
-    .resource {
-        padding: 0 3px;
-    }
-    .resource > i,
-    .resource-source {
-        display: none;
-    }
-    .resource-label {
-        font-size: 12px;
-        line-height: 1.1;
-    }
-    .resource strong {
-        font-size: 16px;
-    }
-    .resource strong small {
-        font-size: 12px;
-    }
-    .mission-card {
-        top: 60px;
-        left: 8px;
-    }
-    .camera-actions {
-        top: 60px;
-        right: 8px;
-    }
+    
+    
+    
+    
+    
+    
+    
+    
     .growth-open .mission-card {
         max-width: 200px;
     }
@@ -2254,16 +1736,12 @@ input[type='range']::-moz-range-thumb {
     color: #a53e35;
     font-weight: 800;
 }
-.mission-card.collapsed h2 {
-    display: block;
-}
+
 #world-progress {
     min-height: 44px;
     margin-top: 6px;
 }
-.mission-card.collapsed #world-progress {
-    display: none;
-}
+
 #world-progress > i {
     display: inline-flex;
     margin-right: 5px;
@@ -2279,7 +1757,7 @@ input[type='range']::-moz-range-thumb {
     --panel-width: min(508px, 58vw);
     position: absolute;
     z-index: 20;
-    top: 114px;
+    top: 62px;
     right: var(--panel-side);
     bottom: var(--panel-bottom);
     width: var(--panel-width);
@@ -2975,8 +2453,7 @@ input[type='range']::-moz-range-thumb {
 .placement-mode .minimap-wrap,
 .placement-mode .village-status,
 .placement-mode .commandbar,
-.placement-mode .tutorial,
-.placement-mode .bottom-meta {
+.placement-mode .tutorial {
     display: none;
 }
 .placement-mode #growth-panel {
@@ -3192,7 +2669,7 @@ input[type='range']::-moz-range-thumb {
         height: min(78dvh, 680px);
     }
     #growth-panel[data-screen='tech'] {
-        top: calc(max(8px, env(safe-area-inset-top)) + 127px);
+        top: calc(max(8px, env(safe-area-inset-top)) + 52px);
         height: auto;
     }
     #growth-panel .panel-header {
@@ -3219,7 +2696,7 @@ input[type='range']::-moz-range-thumb {
         height: auto;
     }
     .placement-mode .camera-actions {
-        top: calc(max(8px, env(safe-area-inset-top)) + 130px);
+        top: calc(max(8px, env(safe-area-inset-top)) + 52px);
         right: 8px;
         bottom: auto;
     }
@@ -3234,7 +2711,7 @@ input[type='range']::-moz-range-thumb {
 }
 @media (orientation: portrait) and (max-width: 760px) {
     body:not(.sheet-collapsed) #growth-panel[data-screen='army'] {
-        top: calc(max(8px, env(safe-area-inset-top)) + 127px);
+        top: calc(max(8px, env(safe-area-inset-top)) + 52px);
         height: auto;
     }
     #tech-root .tt-detail {
@@ -3428,4 +2905,458 @@ input[type='range']::-moz-range-thumb {
         bottom: var(--panel-bottom);
         grid-template-rows: 46px;
     }
+}
+
+/* 전투 HUD: 지형을 가리지 않게 상자 대신 작은 알약과 버튼만 둔다. 누르는 영역은 44px 이상. */
+:root {
+    --hud-pill: #10302acc;
+    --hud-ink: #f2fbf5;
+    --hud-edge: max(8px, env(safe-area-inset-top));
+    --hud-floor: max(10px, env(safe-area-inset-bottom));
+}
+body:has(#hud:not([hidden])) #brandbar {
+    top: var(--hud-edge);
+    left: auto;
+    right: 8px;
+    height: 44px;
+}
+body:has(#hud:not([hidden])) #brandbar .brand,
+body:has(#hud:not([hidden])) #help-button {
+    display: none;
+}
+body:has(#hud:not([hidden])) #settings-button {
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 22px;
+    background: var(--hud-pill);
+    color: var(--hud-ink);
+    box-shadow: none;
+}
+
+.resourcebar {
+    position: absolute;
+    top: var(--hud-edge);
+    left: 8px;
+    display: flex;
+    height: 44px;
+    padding: 0 8px;
+    border-radius: 22px;
+    background: var(--hud-pill);
+    color: var(--hud-ink);
+    pointer-events: auto;
+}
+.resource {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 44px;
+    padding: 0 7px;
+    border: 0;
+    background: none;
+    color: inherit;
+    white-space: nowrap;
+}
+.resource {
+    align-self: center;
+    height: 36px;
+    border-radius: 18px;
+}
+.resource > i svg {
+    width: 17px;
+    height: 17px;
+}
+.resource[aria-expanded='true'] {
+    background: #ffffff2b;
+}
+.resource-parts > i {
+    color: #ffd46a;
+}
+.resource-energy > i {
+    color: #8fe9d2;
+}
+.resource-label,
+.resource-source {
+    display: none;
+}
+.resource strong {
+    font: 600 16px/1 'Outfit', 'Noto Sans KR';
+}
+.resource strong small {
+    font-size: 12px;
+    font-weight: 400;
+    color: #b9d6c9;
+}
+
+.mission-card {
+    position: absolute;
+    top: calc(var(--hud-edge) + 50px);
+    left: 8px;
+    max-width: min(300px, calc(100% - 68px));
+    padding: 0 4px 0 12px;
+    border-radius: 16px;
+    background: #10302ab3;
+    color: var(--hud-ink);
+}
+.mission-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+.mission-top .eyebrow {
+    font-size: 11px;
+    color: #bcd8a6;
+}
+.mission-top .bare-button {
+    width: 44px;
+    height: 44px;
+    flex: none;
+}
+.mission-card h2 {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.4;
+}
+.mission-card > p {
+    margin: 4px 8px 0 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #d5e0ca;
+}
+.route-dots {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 8px;
+}
+.route-dots span {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border: 1px solid #91b0944a;
+    border-radius: 50%;
+    font: 10px 'Outfit';
+    color: #b8ccae70;
+}
+.route-dots span.active {
+    border-color: #d0e5a6;
+    background: #d0e5a6;
+    color: #325843;
+}
+.route-dots span.complete {
+    border-color: #d0e5a6;
+    color: #d0e5a6;
+}
+.route-dots i {
+    width: 14px;
+    height: 1px;
+    background: #91b0944a;
+}
+#world-progress {
+    margin-bottom: 8px;
+}
+/* 접힌 목표는 한 줄 알약이다. */
+.mission-card.collapsed {
+    display: flex;
+    align-items: center;
+}
+.mission-card.collapsed .mission-top {
+    order: 2;
+}
+.mission-card.collapsed .eyebrow,
+.mission-card.collapsed > p,
+.mission-card.collapsed .route-dots,
+.mission-card.collapsed #world-progress {
+    display: none;
+}
+.mission-card.collapsed .mission-top .bare-button {
+    width: 32px;
+    height: 32px;
+}
+.mission-card:not(.collapsed) {
+    padding-bottom: 4px;
+}
+
+.camera-actions {
+    position: absolute;
+    top: calc(var(--hud-edge) + 50px);
+    right: 8px;
+}
+.camera-actions .icon-button,
+.time-controls button {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 22px;
+    background: var(--hud-pill);
+    color: var(--hud-ink);
+    box-shadow: none;
+}
+.camera-actions svg,
+.time-controls svg {
+    width: 20px;
+    height: 20px;
+}
+.time-controls {
+    position: absolute;
+    right: 8px;
+    bottom: calc(var(--hud-floor) + 118px);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    pointer-events: auto;
+}
+.speed-button {
+    font: 600 15px 'Outfit';
+}
+
+.village-status {
+    position: absolute;
+    left: 8px;
+    bottom: calc(var(--hud-floor) + 66px);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 0 4px 0 12px;
+    border-radius: 14px;
+    background: var(--hud-pill);
+    color: var(--hud-ink);
+}
+.village-status > div {
+    width: 128px;
+    padding: 6px 8px 6px 0;
+}
+.base-status-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+}
+.village-status .meter {
+    margin-top: 5px;
+    background: #ffffff2e;
+}
+.village-status .icon-button {
+    width: 44px;
+    height: 44px;
+    flex: none;
+    padding: 0;
+    border: 0;
+    border-radius: 22px;
+    background: #f6e8c8;
+    color: #6e452e;
+    box-shadow: none;
+}
+.village-status .icon-button svg {
+    width: 20px;
+}
+
+.commandbar {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: var(--hud-floor);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+}
+.command-group {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 30px;
+    background: var(--hud-pill);
+    pointer-events: auto;
+}
+.command {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    width: 56px;
+    height: 52px;
+    padding: 0;
+    border-radius: 26px;
+    background: none;
+    color: var(--hud-ink);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 13px;
+    white-space: nowrap;
+}
+.command svg {
+    width: 20px;
+    height: 20px;
+}
+.command kbd {
+    display: none;
+}
+.command.selected {
+    background: #fff6d8;
+    color: #14493a;
+    font-weight: 700;
+}
+.growth-button {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 56px;
+    padding: 0 20px;
+    border-radius: 28px;
+    background: #14493af2;
+    color: #fff;
+    font-size: 14px;
+    font-weight: 700;
+    white-space: nowrap;
+    pointer-events: auto;
+}
+.growth-button svg {
+    width: 20px;
+    height: 20px;
+}
+.available-dot {
+    position: absolute;
+    top: 9px;
+    right: 10px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #efd77d;
+}
+
+#hud .minimap-wrap {
+    right: 8px;
+    bottom: calc(var(--hud-floor) + 66px);
+}
+#hud .tutorial {
+    bottom: calc(var(--hud-floor) + 218px);
+}
+body:not(.map-open) #hud .minimap-wrap {
+    width: 44px;
+    height: 44px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 22px;
+    background: var(--hud-pill);
+    color: var(--hud-ink);
+    box-shadow: none;
+    backdrop-filter: none;
+}
+body:not(.map-open) #hud #minimap-toggle {
+    display: flex;
+    width: 44px;
+    height: 44px;
+}
+body:not(.map-open) #hud #minimap-toggle span,
+body:not(.map-open) #hud .minimap-heading,
+body:not(.map-open) #hud #minimap,
+body:not(.map-open) #hud .minimap-wrap > p {
+    display: none;
+}
+/* 화면이 넓어도 지도는 아이콘으로 접고, 열면 같은 창을 보인다. */
+.map-open #hud .minimap-wrap {
+    width: min(300px, calc(100vw - 16px));
+    padding: 5px 10px 10px;
+    border-radius: 14px;
+    background: #183b31f7;
+}
+.map-open #hud .map-tools {
+    justify-content: flex-end;
+}
+.map-open #hud #map-close {
+    display: flex;
+}
+.map-open #hud #minimap {
+    display: block;
+    height: 90px;
+}
+.map-open #hud .minimap-heading {
+    display: flex;
+    margin: 2px 3px;
+}
+#hud #dismiss-tutorial {
+    width: 44px;
+    height: 44px;
+}
+/* 체험의 전투 규모 버튼은 자원 줄과 겹치지 않게 목표 아래 줄에 둔다. */
+body:has(#hud:not([hidden])) #demo-size {
+    position: fixed;
+    top: calc(var(--hud-edge) + 102px);
+    left: 8px;
+    min-height: 44px;
+    pointer-events: auto;
+}
+body:has(#hud:not([hidden])) #demo-badge {
+    display: none;
+}
+/* 밝은 배선이나 건물 위에서도 HUD 글자가 묻히지 않게 위아래 가장자리만 옅게 어둡힌다. */
+#hud:not([hidden])::before,
+#hud:not([hidden])::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 120px;
+    z-index: -1;
+    pointer-events: none;
+}
+#hud:not([hidden])::before {
+    top: 0;
+    background: linear-gradient(#06201a73, transparent);
+}
+#hud:not([hidden])::after {
+    bottom: 0;
+    background: linear-gradient(transparent, #06201a73);
+}
+.growth-open .time-controls,
+.placement-mode .time-controls,
+.map-open .time-controls {
+    display: none;
+}
+.growth-open .commandbar,
+.growth-open .village-status,
+.growth-open #hud .minimap-wrap {
+    display: none;
+}
+
+/* 부품 수치는 상자 없이 외곽선 글자로 띄운다. */
+.world-label,
+.world-label.energy,
+.world-label.carry,
+.world-label.deposit {
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    color: #fff;
+    text-shadow:
+        0 0 3px #08231d,
+        0 0 3px #08231d,
+        0 1px 2px #08231d;
+}
+.world-label.carry {
+    font-size: 13px;
+    font-weight: 700;
+}
+.world-label svg {
+    color: #ffe39a;
+    filter: drop-shadow(0 0 2px #08231d);
+}
+.world-label.energy svg {
+    color: #a9ffe8;
+}
+.world-label.deposit {
+    font-size: 16px;
+    color: #fff3b8;
 }
