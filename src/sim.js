@@ -7,6 +7,7 @@ import {
     FORMATIONS,
     SETTLEMENTS,
     GATES,
+    DEPOSITS,
     FACTIONS,
     extendContent,
 } from '@game/content';
@@ -92,7 +93,7 @@ function rankedPatrol(board, x, y, [melee, shields, ranged], loot) {
 export const CONFIG = {
     tickRate: 30,
     seed: 271828,
-    version: '0.3.1',
+    version: '0.4.0',
     units: {
         worker: {
             name: '일꾼',
@@ -1236,6 +1237,7 @@ function addNode(state, x, y, parts, force = 1) {
             (best, n) =>
                 n.force === 1 &&
                 n.parts > 0 &&
+                n.deposit === undefined &&
                 (!best || DISTANCE(n, { x, y }) < DISTANCE(best, { x, y }))
                     ? n
                     : best,
@@ -1326,6 +1328,20 @@ function defensiveCamp(state, campId, camp) {
         addUnit(state, type, 1, x + dx, y + dy, { board, campId, loot });
     });
 }
+// 광맥은 비어도 남는다. 이전 저장에 없는 광맥은 가득 찬 상태로 놓는다.
+function placeDeposits(state) {
+    const placed = new Set(state.nodes.map((node) => node.deposit));
+    DEPOSITS.forEach(({ x, y, max }, deposit) => {
+        if (!placed.has(deposit)) addNode(state, x, y, max).deposit = deposit;
+    });
+}
+function refillDeposits(state) {
+    for (const node of state.nodes) {
+        if (node.deposit === undefined) continue;
+        const { perSecond, max } = DEPOSITS[node.deposit];
+        node.parts = Math.min(max, node.parts + perSecond);
+    }
+}
 function campaignWorld(state, rng) {
     camp(state, rng, 760, 850, 1, 45);
     for (const [id, patrol] of CAMPS) defensiveCamp(state, id, patrol);
@@ -1349,6 +1365,7 @@ function campaignWorld(state, rng) {
     addNode(state, 1480, 350, 350, 10);
     addNode(state, 3100, 250, 650, 10);
     addNode(state, 5420, 350, 1200, 10);
+    placeDeposits(state);
 }
 
 export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 100 } = {}) {
@@ -4003,7 +4020,9 @@ function cleanDeaths(state) {
             event(state, 'kill', '', { x: unit.x, y: unit.y, side: unit.side });
     }
     state.units = state.units.filter((unit) => unit.hp > 0 || awaitingFuseBurst(unit));
-    state.nodes = state.nodes.filter((node) => node.parts > 0 && !node.delivered);
+    state.nodes = state.nodes.filter(
+        (node) => (node.parts > 0 || node.deposit !== undefined) && !node.delivered,
+    );
     if (state.base.hp <= 0) {
         state.base.hp = 0;
         HELD.delete(state.villages[0]);
@@ -4087,11 +4106,7 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
     state.effects = state.effects.filter((fx) => fx.ageMs < fx.durationMs);
     if (state.mode === 'campaign') {
         openRegions(state);
-        if (
-            state.tick % (CONFIG.tickRate * 60) === 0 &&
-            !state.nodes.some((n) => DISTANCE(n, { x: 400, y: 850 }) < 300)
-        )
-            addNode(state, 480, 1050, 50);
+        if (state.tick % CONFIG.tickRate === 0) refillDeposits(state);
     }
     for (const v of state.villages) {
         updateEconomy(v);
@@ -4554,6 +4569,11 @@ function validateSnapshot(snapshot, depth = 0) {
             !Array.isArray(node.carriers)
         )
             throw new Error('저장된 운반 정보가 잘못되었습니다.');
+        if (node.deposit !== undefined) {
+            const spot = DEPOSITS[node.deposit];
+            if (!spot || node.x !== spot.x || node.y !== spot.y || node.parts > spot.max)
+                throw new Error('저장된 광맥 정보가 잘못되었습니다.');
+        }
     }
     for (const building of snapshot.buildings) {
         const def = CONFIG.buildings[building.type];
@@ -4962,6 +4982,7 @@ export function restoreGame(snapshot) {
     for (const village of state.villages) attachVillage(state, village);
     attachPlayerFields(state);
     roundParts(state);
+    if (state.mode === 'campaign') placeDeposits(state);
     state.effects = [];
     state.events = [];
     restoreWorkerAssignments(state);
