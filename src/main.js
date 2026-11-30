@@ -141,7 +141,6 @@ const EN = {
     ratioHint: 'New orders use these ratios.',
     productionQueue: 'Production',
     exploration: 'Explore',
-    emergencyWorker: 'Train emergency worker',
     mergeHeading: 'Special unit fusion',
     mergeHint: 'Fuse idle units near the village. Tap once for one unit, or hold to repeat.',
     blueprintOutposts: 'Blueprint outposts',
@@ -486,7 +485,6 @@ const managementCommands = new Set([
     'repair',
     'production',
     'merge',
-    'emergency-worker',
     'challenge',
 ]);
 const worldLabels = { elements: new Map(), frame: 0 };
@@ -1260,8 +1258,10 @@ function eventEnglish(event) {
         return state.challenge.active
             ? `Frontier rank ${state.challenge.active.rank} underway.`
             : 'Frontier challenge cleared. Collect the loot at the site.';
-    if (event.type === 'warning' && event.text?.includes('충격파'))
-        return 'Shockwave incoming. Pull your units back!';
+    if (event.type === 'warning' && event.text?.startsWith('충격 압착기'))
+        return 'Stamp tower is about to strike. Pull your units back!';
+    if (event.type === 'warning' && event.text?.startsWith('일꾼이 없어'))
+        return 'No workers left. A new worker is on the way.';
     return event.text;
 }
 function selectCommand(command) {
@@ -2415,7 +2415,6 @@ function updateArmy(view) {
             `Worker target ${view.workforceTarget} · minimum ${view.workforceFloor} (${view.workforceMinRatio}%)`,
         ),
     );
-    $('emergency-worker').hidden = !view.emergencyAvailable;
     updateMergeCards(view.merges);
     const productionAction = state.productionPaused
         ? tr('생산 재개', 'Resume production')
@@ -3211,7 +3210,6 @@ function bindButtons() {
         if (button.dataset.unlocked !== 'true') navigate('tech', TECH_FOR[unitType]);
         else if (event.detail === 0) issue({ type: 'merge', unitType });
     };
-    $('emergency-worker').onclick = () => issue({ type: 'emergency-worker' });
     $('world-progress').onclick = () => navigate('expedition');
     $('outpost-list').onclick = ({ target }) => {
         const id = target.closest('[data-outpost]')?.dataset.outpost;
