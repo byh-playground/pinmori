@@ -1,7 +1,8 @@
-# 핀모리 (Pinmori) 0.4.0 실행 계약
+# 핀모리 (Pinmori) 0.4.1 실행 계약
 
 - 문서 기준일: 2026-11-30.
 - 정식 명칭: **핀모리 / Pinmori**. 한국어를 기본으로 사용한다.
+- 제품 0.4.1은 일꾼이 없으면 자동으로 일꾼 한 명을 예약한다(생산 중지·정원·소켓 수 무관, 비용이 없으면 무료). `emergency-worker` 명령과 버튼은 삭제한다. 아래의 긴급 일꾼 명령 설명은 0.4.0까지의 기록이다.
 - 제품 0.4.0은 되살아나는 부품 광맥(`DEPOSITS`, 1초마다 `perSecond`씩 `max`까지)을 추가한다. 60초마다 50을 놓던 보충은 없앤다. `schema = 3`을 유지하며 광맥이 없는 저장에는 불러올 때 놓는다.
 - 제품 0.3.1은 부품이 항상 정수가 되게 고친 호환 패치다. 저장 형식은 바꾸지 않는다.
 - 제품 0.3.0은 적 구성과 기판 해금 방식을 바꾼 비호환 변경이다. 적은 아군과 같은 병종·수치를 쓰고, 수호자는 관문 마을(`GATES`)과 충격 압착기(`pulseTurret`: 6초 주기, 2초 예고, 반경 125, 병사 50·코어 150)로 대체한다. 시뮬레이션 `schema = 3`만 읽으며 이전 원정 기록은 이어 하지 않고 새 원정을 안내한다. 아래의 schema 1 이관 설명은 0.2.x까지의 기록이다.
@@ -83,7 +84,7 @@ SDK를 수정한 vendor 복사본이나 QA용 대체 렌더러를 제품에 넣�
 | `getTurretStatus(state,buildingId)` | 지원 포탑의 현재 상태 조회 |
 | `snapshotGame(state)` / `restoreGame(snapshot)` | JSON으로 직렬화 가능한 시뮬레이션 상태와 검사·이관·복원 |
 
-기본 명령은 `move {x,y}`, `attack {x,y,targetId?}`, `recall`, `ratios {values:{worker,melee,ranged}}`, `production {paused}`, `build {buildingType,col,row}`, `upgrade-generator {buildingId}`, `research {id}`, 긴급 코어 수리 `repair`다. `repair`는 부품 25·전류 10을 사용해 코어를 최대 500 HP 회복한다. 코어 최대 HP를 넘지 않으며, 자원이 부족하거나 이미 완전히 회복된 상태에서는 결제하지 않는다. 콘텐츠 확장은 `merge {unitType}`, `merge-hold {unitType}`, `merge-release`, `emergency-worker`, `challenge {rank}`, `rebuild`를 같은 경계에서 처리한다. 잘못된 명령은 일부만 적용하거나 자원·유효한 기존 명령을 훼손하지 않는다.
+기본 명령은 `move {x,y}`, `attack {x,y,targetId?}`, `recall`, `ratios {values:{worker,melee,ranged}}`, `production {paused}`, `build {buildingType,col,row}`, `upgrade-generator {buildingId}`, `research {id}`, 긴급 코어 수리 `repair`다. `repair`는 부품 25·전류 10을 사용해 코어를 최대 500 HP 회복한다. 코어 최대 HP를 넘지 않으며, 자원이 부족하거나 이미 완전히 회복된 상태에서는 결제하지 않는다. 콘텐츠 확장은 `merge {unitType}`, `merge-hold {unitType}`, `merge-release`, `challenge {rank}`, `rebuild`를 같은 경계에서 처리한다. 잘못된 명령은 일부만 적용하거나 자원·유효한 기존 명령을 훼손하지 않는다.
 
 논리는 **30Hz**, 시간 단위는 **ms**, 기본 시드는 **271828**이며 루프의 catch-up 상한은 5단계다. 유닛 AI와 생산 예약 판단은 **200ms**, 적 마을의 정책 판단은 **2000ms**다. 정책 주기를 생산 소요 시간이나 렌더 프레임과 혼용하지 않는다. 렌더는 RAF와 실제 GameKit `PresentationRuntime`을 사용하고 기본 지연은 1논리 틱이다. 제한된 보간 이력·안정적인 개체 ID를 유지하며 표시를 위해 시뮬레이션이 계산한 좌표를 변경하지 않는다.
 

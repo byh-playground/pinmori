@@ -93,7 +93,7 @@ function rankedPatrol(board, x, y, [melee, shields, ranged], loot) {
 export const CONFIG = {
     tickRate: 30,
     seed: 271828,
-    version: '0.4.0',
+    version: '0.4.1',
     units: {
         worker: {
             name: '일꾼',
@@ -974,16 +974,6 @@ function updateHeld(state) {
         held.remaining = TIME.start(250);
     }
 }
-function emergencyAvailable(state) {
-    return (
-        state.base.hp > 0 &&
-        !state.queue.some((q) => q.type === 'worker') &&
-        state.resources.parts < CONFIG.units.worker.cost.parts &&
-        !state.units.some((u) => owned(state, u) && u.type === 'worker' && u.hp > 0) &&
-        Object.values(unitCounts(state)).reduce((a, b) => a + b, 0) + state.queue.length <
-            capacity(state)
-    );
-}
 function queueBasic(state, type, emergency = false) {
     const def = CONFIG.units[type],
         durationMs = productionDuration(state, type);
@@ -1071,8 +1061,6 @@ function rebuild(state) {
 }
 function settlementPolicy(v) {
     const world = worldOf(v);
-    if (v.gate === undefined && emergencyAvailable(v))
-        applyCommand(v, { type: 'emergency-worker' });
     const units = formationOf(v).units;
     for (let i = 0; i < units.length; i++) {
         const type = units[(v.policyPhase + i) % units.length];
@@ -2035,13 +2023,6 @@ export function applyCommand(state, command) {
         if (!state.world) startChallenge(state, command.rank);
         return;
     }
-    if (command.type === 'emergency-worker') {
-        if (emergencyAvailable(v)) {
-            queueBasic(v, 'worker', true);
-            event(v, 'produce', '긴급 일꾼 1기 생산 예약');
-        } else event(v, 'warning', '일꾼·예약·부품·빈 정원을 확인하세요.');
-        return;
-    }
     if (command.type === 'move' || command.type === 'attack') {
         const { x, y, warning } = commandDestination(state, command);
         if (warning) {
@@ -2322,7 +2303,22 @@ function productionDuration(state, type) {
     return state.research.industry ? productionMs / 2 : productionMs;
 }
 
+// 일꾼이 한 명도 없으면 부품이 들어오지 않아 교착된다. 생산 중지·정원·소켓 수와 무관하게 한 명을 예약하고,
+// 부품이나 전류가 모자라면 값을 받지 않는다. 관문 마을은 원래 일꾼을 두지 않는다.
+function ensureWorker(state) {
+    if (state.mode !== 'campaign' || state.gate !== undefined || state.base.hp <= 0) return;
+    if (state.queue.some((q) => q.type === 'worker')) return;
+    if (state.units.some((u) => u.type === 'worker' && u.hp > 0 && owned(state, u))) return;
+    const free = !costAvailable(state, CONFIG.units.worker.cost);
+    queueBasic(state, 'worker', free);
+    event(
+        state,
+        'warning',
+        free ? '일꾼이 없어 긴급 일꾼을 보냅니다.' : '일꾼이 없어 일꾼부터 생산합니다.',
+    );
+}
 function reserveProduction(state) {
+    ensureWorker(state);
     if (state.productionPaused || state.queue.length >= countBuilt(state, 'factory')) return;
     const { offers } = productionPlan(
         state,
@@ -4270,10 +4266,6 @@ export function getView(state) {
     else if (!state.clearedRegions.includes(1))
         objective = '연결 버스를 건너 메모리 정원의 관문 마을을 공략하세요.';
     else objective = '유닛 500기를 모아 황금 프로세서의 관문 마을을 공략하세요.';
-    const softlocked =
-        counts.worker === 0 &&
-        queued.worker === 0 &&
-        state.resources.parts < CONFIG.units.worker.cost.parts;
     const workers = state.units.filter(
         (unit) => owned(state, unit) && unit.type === 'worker' && unit.hp > 0,
     );
@@ -4328,7 +4320,6 @@ export function getView(state) {
         energyPerSecond: economy.powerPerSecond,
         economy,
         enemyCount: state.units.filter((unit) => unit.side === 1 && unit.hp > 0).length,
-        softlocked,
         merges: Object.keys(RECIPES).map((type) => {
             const { chosen, ...p } = mergePlan(state, type);
             return p;
@@ -4336,7 +4327,6 @@ export function getView(state) {
         workforceFloor: workforceFloor(state),
         workforceTarget: workforceTarget(state),
         workforceMinRatio: Math.ceil((workforceFloor(state) * 100) / capacity(state)),
-        emergencyAvailable: emergencyAvailable(state),
         challenge: { ...state.challenge, nextRank: state.challenge.highestCleared + 1 },
         canCheckpoint: false,
         completed: false,

@@ -2484,12 +2484,6 @@ input[type='range']::-moz-range-thumb {
 #workforce-target {
     margin-top: 8px;
 }
-#emergency-worker {
-    min-height: 44px;
-    margin-top: 3px;
-    color: #6e452e;
-    background: #f6e8c8;
-}
 #ratio-rows,
 #merge-cards,
 #outpost-list {
