@@ -92,7 +92,7 @@ function rankedPatrol(board, x, y, [melee, shields, ranged], loot) {
 export const CONFIG = {
     tickRate: 30,
     seed: 271828,
-    version: '0.3.0',
+    version: '0.3.1',
     units: {
         worker: {
             name: '일꾼',
@@ -1316,10 +1316,15 @@ const CAMP_POST_REACH = new Map(
 
 function defensiveCamp(state, campId, camp) {
     const { x, y, board, ranks } = camp;
-    const loot = camp.loot / ranks.reduce((sum, rank) => sum + rank.count, 0);
-    visitCampPosts(camp, (type, dx, dy) =>
-        addUnit(state, type, 1, x + dx, y + dy, { board, campId, loot }),
-    );
+    const count = ranks.reduce((sum, rank) => sum + rank.count, 0);
+    // 방어대 전리품을 정수로 나눈다. 나머지가 있어도 합계는 그대로다.
+    const share = (index) => Math.floor((camp.loot * index) / count);
+    let index = 0;
+    visitCampPosts(camp, (type, dx, dy) => {
+        const loot = share(index + 1) - share(index);
+        index++;
+        addUnit(state, type, 1, x + dx, y + dy, { board, campId, loot });
+    });
 }
 function campaignWorld(state, rng) {
     camp(state, rng, 760, 850, 1, 45);
@@ -4935,12 +4940,28 @@ function validateWorld(world) {
             fail();
     }
 }
+// 0.3.0은 방어대 전리품을 소수로 나눠, 그때 저장한 원정에는 부품에 소수점이 남아 있다.
+function roundParts(state) {
+    for (const village of state.villages) {
+        village.resources.parts = Math.round(village.resources.parts);
+        village.stats.partsCollected = Math.round(village.stats.partsCollected);
+    }
+    for (const unit of state.units) {
+        unit.carry = Math.round(unit.carry);
+        if (unit.loot !== undefined) unit.loot = Math.round(unit.loot);
+    }
+    for (const node of state.nodes) {
+        node.parts = Math.round(node.parts);
+        node.originalParts = Math.round(node.originalParts);
+    }
+}
 export function restoreGame(snapshot) {
     if (snapshot?.schema !== SAVE_FORMAT) throw new Error(OUTDATED_SAVE);
     validateWorld(snapshot);
     const state = JSON.parse(JSON.stringify(snapshot));
     for (const village of state.villages) attachVillage(state, village);
     attachPlayerFields(state);
+    roundParts(state);
     state.effects = [];
     state.events = [];
     restoreWorkerAssignments(state);
