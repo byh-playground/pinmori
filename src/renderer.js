@@ -1,5 +1,4 @@
 import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
-import { UNIT_RIGS } from '@game/unit-rig';
 import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering';
 import { PresentationRuntime, RenderObject } from '@gamekit/interpolation';
 import { CONFIG, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond } from '@game/sim';
@@ -8,7 +7,7 @@ import {
     ART_ATLAS,
     CELL,
     FACILITY_HEIGHTS,
-    SPECIAL_ENEMY_ART,
+    SPECIAL_ART,
     TURRET_ART,
     createArt,
     project,
@@ -71,7 +70,6 @@ class UnitPose extends RenderObject {
         carry: this.STEP,
         attackMs: this.DECAY,
         hitMs: this.DECAY,
-        telegraph: this.STEP,
         'special.kind': this.STEP,
         'special.phase': this.STATE_KEY,
         'special.originX': this.STEP,
@@ -895,37 +893,121 @@ export class GameRenderer {
         }
     }
 
-    drawWarning(unit) {
-        const { x, y, radius, durationMs, remainingMs } = unit.telegraph;
+    // 충격 압착기의 예고: 붉게 차오르는 원. 안쪽 면이 가장자리에 닿으면 내려찍는다.
+    drawWarning(source) {
+        const { x, y, radius, durationMs, remainingMs } = source.telegraph;
         if (!this.visible(project(x, y).x, project(x, y).y, radius)) return;
         const fraction = clamp(1 - remainingMs / durationMs, 0, 1);
         const point = project(x, y);
         const ctx = this.ctx;
+        const beat = this.reducedMotion ? 0 : Math.sin(fraction * fraction * TAU * 6);
+        const dense = this.denseCombat ? 0.55 : 1;
         ctx.save();
         ctx.translate(point.x, point.y);
         ctx.scale(1, PITCH_SIN);
-        ctx.fillStyle = [
-            1,
-            0.24,
-            0.32,
-            this.denseCombat ? 0.055 + fraction * 0.04 : 0.095 + fraction * 0.13,
-        ];
+        ctx.fillStyle = [1, 0.16, 0.2, (0.2 + fraction * 0.14 + beat * 0.04) * dense];
         ctx.beginPath();
         ctx.arc(0, 0, radius, 0, TAU);
         ctx.fill();
-        ctx.lineWidth = 2.4;
-        ctx.strokeStyle = '#ffa097';
-        ctx.setLineDash([10, 6]);
+        ctx.fillStyle = [1, 0.3, 0.16, (0.18 + fraction * 0.16) * dense];
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(1, radius * fraction), 0, TAU);
+        ctx.fill();
+        // 어두운 밑선이 노란 배선 위에서도 테두리를 살린다.
+        ctx.lineWidth = 8;
+        ctx.strokeStyle = '#5a1e2a';
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, TAU);
         ctx.stroke();
-        ctx.setLineDash([]);
         ctx.lineWidth = 4;
-        ctx.strokeStyle = '#ffb396';
+        ctx.strokeStyle = '#ff6b6b';
+        ctx.stroke();
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = '#fff0c7';
         ctx.beginPath();
         ctx.arc(0, 0, radius, -Math.PI / 2, -Math.PI / 2 + TAU * fraction);
         ctx.stroke();
         ctx.restore();
-        this.line(point.x - 6, point.y, point.x + 6, point.y, danger, 2);
-        this.line(point.x, point.y - 4, point.x, point.y + 4, danger, 2);
+        this.line(point.x - 11, point.y, point.x + 11, point.y, '#fff0c7', 3);
+        this.line(point.x, point.y - 7, point.x, point.y + 7, '#fff0c7', 3);
+    }
+
+    // 내려찍은 충격: 번쩍이는 면, 두 겹의 고리, 튀어 오르는 파편.
+    drawShockwave(effect, t) {
+        const { x, y, radius } = effect;
+        const point = project(x, y);
+        const fades = 1 - t;
+        const front = radius * Math.min(1, 0.45 + t * 1.3);
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.translate(point.x, point.y);
+        ctx.scale(1, PITCH_SIN);
+        ctx.fillStyle = [1, 0.72, 0.3, 0.36 * fades * fades];
+        ctx.beginPath();
+        ctx.arc(0, 0, front, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+        // 맞은 자리의 균열. 서서히 사라진다.
+        const phase = idPhase(effect.id);
+        if (effect.type === 'pulse') {
+            this.ctx.globalAlpha = Math.min(0.7, fades);
+            for (let i = 0; i < 7; i++) {
+                const angle = phase + (i * TAU) / 7;
+                const near = radius * 0.34;
+                let from = project(x + Math.cos(angle) * near, y + Math.sin(angle) * near);
+                for (let step = 2; step <= 3; step++) {
+                    const bend = angle + (step % 2 ? 0.22 : -0.22);
+                    const reach = radius * (0.16 + step * 0.13 + (i % 3) * 0.04);
+                    const to = project(x + Math.cos(bend) * reach, y + Math.sin(bend) * reach);
+                    this.line(from.x, from.y, to.x, to.y, '#3d1c14', 4.6 - step * 1.1);
+                    from = to;
+                }
+            }
+        }
+        // 압착기 위의 낙하선.
+        if (effect.type === 'stamp' && t < 0.45) {
+            this.ctx.globalAlpha = 1 - t / 0.45;
+            for (const [dx, high, wide] of [[-17, 92, 3], [0, 108, 5], [17, 84, 3]])
+                this.line(point.x + dx, point.y - high, point.x + dx, point.y - 36, '#fff8e0', wide);
+        }
+        // 때리는 순간의 섬광.
+        if (t < 0.2) {
+            const flash = radius * 0.3;
+            this.painter.ellipse(
+                point.x,
+                point.y,
+                flash,
+                flash * PITCH_SIN,
+                [1, 0.98, 0.9, 0.6 * (1 - t / 0.2)],
+                24,
+            );
+        }
+        this.ctx.globalAlpha = fades;
+        this.ring(x, y, front, '#7a2b24', 3 + 3 * fades);
+        this.ring(x, y, front, '#ff9b4a', 1.6 + 2.4 * fades);
+        this.ring(x, y, front * 0.68, '#fff4c0', 1 + 2 * fades);
+        if (this.reducedMotion) return;
+        const count = effect.type === 'pulse' ? 12 : 8;
+        for (let i = 0; i < count; i++) {
+            const angle = phase + (i * TAU) / count;
+            const distance = radius * (0.25 + t * (0.75 + (i % 3) * 0.1));
+            const height = 6 + Math.sin(t * Math.PI) * (24 + (i % 3) * 10);
+            const q = project(
+                x + Math.cos(angle) * distance,
+                y + Math.sin(angle) * distance,
+                height,
+            );
+            const size = (i % 2 ? 3.5 : 5) * (1 - t * 0.5);
+            this.painter.tri(
+                q.x - size,
+                q.y + size * 0.5,
+                q.x,
+                q.y - size,
+                q.x + size,
+                q.y + size * 0.7,
+                i % 2 ? '#fff4c0' : '#ff9b4a',
+            );
+        }
     }
 
     drawSpecialWarning(special) {
@@ -949,8 +1031,9 @@ export class GameRenderer {
             }
             return;
         }
-        if (kind === 'rammer') this.drawChargeLane(special, progress);
-        else if (kind === 'lobber') this.drawRadialThreat(targetX, targetY, radius, kind, progress);
+        if (kind === 'charger') this.drawChargeLane(special, progress);
+        else if (kind === 'artillery')
+            this.drawRadialThreat(targetX, targetY, radius, kind, progress);
         else this.drawRadialThreat(originX, originY, radius, kind, progress);
     }
 
@@ -965,7 +1048,7 @@ export class GameRenderer {
             )
         )
             return;
-        const { accent, hot } = SPECIAL_ENEMY_ART.rammer;
+        const { accent, hot } = SPECIAL_ART.charger;
         const nx = (-Math.sin(angle) * width) / 2;
         const ny = (Math.cos(angle) * width) / 2;
         const at = (t, side) => [
@@ -1007,7 +1090,7 @@ export class GameRenderer {
     drawRadialThreat(x, y, radius, kind, progress, airborne = false) {
         const point = project(x, y);
         if (!this.visible(point.x, point.y, radius)) return;
-        const { accent, hot } = SPECIAL_ENEMY_ART[kind];
+        const { accent, hot } = SPECIAL_ART[kind === 'fuse' ? 'bomber' : kind];
         const ctx = this.ctx;
         const stroke = 1.9 / this.camera.zoom;
         ctx.save();
@@ -1038,7 +1121,7 @@ export class GameRenderer {
         else ctx.arc(0, 0, radius, -Math.PI / 2, -Math.PI / 2 + TAU * progress);
         ctx.stroke();
         ctx.restore();
-        if (kind === 'lobber') {
+        if (kind === 'artillery') {
             this.line(point.x - 8, point.y, point.x + 8, point.y, hot, stroke);
             this.line(point.x, point.y - 5.5, point.x, point.y + 5.5, hot, stroke);
         }
@@ -1080,7 +1163,8 @@ export class GameRenderer {
         const done = building.progress >= 1;
         this.ctx.globalAlpha = opacity * (done ? 1 : 0.32 + building.progress * 0.53);
         // SVG footprints use the same world-space cell size as the deck, at scale 1.
-        this.sprite(building.type, pt.x, pt.y);
+        const stamp = building.weapon?.telegraph ? ':charge' : building.weapon?.slam ? ':slam' : '';
+        this.sprite(building.type + stamp, pt.x, pt.y);
         this.ctx.globalAlpha = 1;
         if (!done) {
             this.ctx.globalAlpha = 1;
@@ -1460,15 +1544,10 @@ export class GameRenderer {
 
     drawUnit(unit, point, now) {
         const phase = idPhase(unit.id);
-        const pace = now / 75 + phase;
         const walking =
             unit.action === 'walk' || unit.action === 'haul' || unit.action === 'return';
-        const boss = unit.type === 'boss';
-        const specialArt = SPECIAL_ENEMY_ART[unit.type];
-        const magnitude =
-            specialArt?.scale ?? (boss ? (unit.radius || 53) / 61 : unit.side ? 0.8 : 0.76);
-        // 파츠 리그 병종은 걷기·공격·피격 자세를 프레임으로 가진다.
-        const rig = UNIT_RIGS[unit.type];
+        const specialArt = SPECIAL_ART[unit.type];
+        const magnitude = specialArt?.scale ?? 0.76;
         const charging = unit.special?.phase === 'charge';
         const windup = unit.special?.phase === 'warning';
         const windupFraction = windup ? phaseProgress(unit.special) : 0;
@@ -1485,24 +1564,13 @@ export class GameRenderer {
                 impactCurve *
                 (unit.type === 'shield' ? 0.16 : 0.32);
         }
-        const bob = this.reducedMotion || rig
-            ? 0
-            : walking && !charging
-              ? Math.sin(pace) * (boss ? 1.2 : 1.25)
-              : Math.sin(now / 380 + phase) * 0.35;
-        const attack = (unit.attackMs || 0) > 0;
         const hit = (unit.hitMs || 0) > 0;
-        const attackSquash =
-            unit.type === 'rammer' && windup
-                ? 1 + windupFraction * 0.1
-                : attack && !rig
-                  ? 1 + Math.sin((clamp(unit.attackMs, 0, 140) / 140) * Math.PI) * 0.14
-                  : 1;
+        const attack = (unit.attackMs || 0) > 0;
         const recoil =
             this.denseCombat && hit && !knocked && !this.reducedMotion
                 ? clamp(unit.hitMs / 120, 0, 1)
                 : 0;
-        const squash = attackSquash * (1 + 0.085 * recoil);
+        const squash = 1 + 0.085 * recoil;
         const dir = charging ? unit.special.angle : Number.isFinite(unit.dir) ? unit.dir : 0;
         const heading = project(Math.cos(dir), Math.sin(dir));
         if (charging && !this.reducedMotion) {
@@ -1512,38 +1580,29 @@ export class GameRenderer {
         const lunge = attack ? Math.min(6, unit.attackMs / 26) : 0;
         const stride = lunge - recoil * 2.5;
         const sx = point.x + heading.x * stride;
-        const sy = point.y + heading.y * stride - bob - lift;
+        const sy = point.y + heading.y * stride - lift;
         this.ctx.globalAlpha = 1 - lift * 0.025;
         this.sprite(
             'shadow',
             point.x + 2,
             point.y + 2,
-            (specialArt?.shadow[0] ?? (boss ? 2.4 : 0.46)) * magnitude * (1 + lift * 0.012),
-            (specialArt?.shadow[1] ?? (boss ? 1.75 : 0.5)) * magnitude,
+            (specialArt?.shadow[0] ?? 0.46) * magnitude * (1 + lift * 0.012),
+            (specialArt?.shadow[1] ?? 0.5) * magnitude,
         );
         this.ctx.globalAlpha = 1;
-        if (!boss) {
-            const color =
-                unit.side === 0
-                    ? unit.type === 'worker'
-                        ? '#e9b85d'
-                        : unit.type === 'shield'
-                          ? '#9ae5bd'
-                          : '#87d2f0'
-                    : factionColor(unit.factionId ?? 1);
-            this.ctx.globalAlpha = unit.side === 0 ? 0.43 : 0.7;
-            this.painter.ellipse(point.x, point.y + 1, 9.8, 9.8 * PITCH_SIN, color, 16);
-            this.ctx.globalAlpha = 1;
-        }
-        const flash = !rig && hit && !knocked && unit.hp > 0 && (!this.denseCombat || boss);
-        if (flash) this.ctx.filter = 'brightness(0) invert(1)';
-        const board = clamp(unit.board ?? Math.floor(unit.x / 2100), 0, 2);
-        const asset = rig
-            ? this.unitFrame(unit, walking || charging, attack, hit, now + phase * 97)
-            : boss
-              ? `boss${board}`
-              : unit.type;
-        const flip = !boss && heading.x < -0.24;
+        const color =
+            unit.side === 0
+                ? unit.type === 'worker'
+                    ? '#e9b85d'
+                    : unit.type === 'shield'
+                      ? '#9ae5bd'
+                      : '#87d2f0'
+                : factionColor(unit.factionId ?? 1);
+        this.ctx.globalAlpha = unit.side === 0 ? 0.43 : 0.7;
+        this.painter.ellipse(point.x, point.y + 1, 9.8, 9.8 * PITCH_SIN, color, 16);
+        this.ctx.globalAlpha = 1;
+        const asset = this.unitFrame(unit, walking || charging, attack, hit, now + phase * 97);
+        const flip = heading.x < -0.24;
         if (unit.hp <= 0) this.ctx.globalAlpha = 0.58;
         if (tilt) {
             this.ctx.save();
@@ -1553,26 +1612,13 @@ export class GameRenderer {
             this.ctx.restore();
         } else this.sprite(asset, sx, sy, magnitude * squash, magnitude / squash, flip);
         this.ctx.globalAlpha = 1;
-        if (flash) this.ctx.filter = 'none';
         if (specialArt && windup)
             this.drawSpecialUnitCue(unit.type, sx, sy, magnitude, windupFraction, flip);
         if (unit.carry > 0) {
             this.sprite('crate', sx + (heading.x < 0 ? 10 : -10), sy - 22, 0.5);
             this.sprite('partsMark', sx, sy - 41, 0.56);
         }
-        if (boss) {
-            const top = sy - 110 * magnitude - 9;
-            this.fill(
-                [
-                    { x: sx, y: top - 10 },
-                    { x: sx + 5, y: top - 5 },
-                    { x: sx, y: top },
-                    { x: sx - 5, y: top - 5 },
-                ],
-                '#ffb19f',
-            );
-            this.bar(sx, top + 4, 104 * magnitude, unit.hp / unit.maxHp, danger, 5);
-        } else if (
+        if (
             unit.hp > 0 &&
             unit.hp < unit.maxHp &&
             (this.denseCombat
@@ -1582,7 +1628,7 @@ export class GameRenderer {
         ) {
             this.bar(
                 sx,
-                sy - (specialArt?.top ?? (rig ? 46 : unit.type === 'brute' ? 41 : 33)) * magnitude,
+                sy - (specialArt?.top ?? 46) * magnitude,
                 18,
                 unit.hp / unit.maxHp,
                 unit.side ? factionColor(unit.factionId ?? 1) : '#93e9b9',
@@ -1594,8 +1640,13 @@ export class GameRenderer {
     unitFrame(unit, moving, attack, hit, clock) {
         let motion = 'idle';
         let index = 0;
+        // 자폭병은 도화선이 타는 동안 점화 장면을 반복한다.
+        const lit = unit.special?.kind === 'fuse' && unit.special.phase === 'warning';
         if (!this.reducedMotion) {
-            if (attack) {
+            if (lit) {
+                motion = 'attack';
+                index = Math.floor(clock / 110) % 4;
+            } else if (attack) {
                 motion = 'attack';
                 const progress = 1 - clamp(unit.attackMs / ATTACK_SHOWN_MS, 0, 1);
                 index = Math.min(3, Math.floor(progress * 4));
@@ -1605,7 +1656,7 @@ export class GameRenderer {
                 index = Math.floor((clock % 480) / 80);
             } else index = Math.floor((clock % 1200) / 300);
         }
-        return `unit:${unit.type}:${motion}:${index}`;
+        return `unit:${unit.type}:${motion}:${index}${unit.side ? ':enemy' : ''}`;
     }
 
     drawChargeTracks(unit, dir, color) {
@@ -1628,11 +1679,11 @@ export class GameRenderer {
     }
 
     drawSpecialUnitCue(type, x, y, scale, progress, flip) {
-        const { top, glow, hot } = SPECIAL_ENEMY_ART[type];
+        const { top, glow, hot } = SPECIAL_ART[type];
         const bright =
-            !this.reducedMotion && type === 'fuse' ? 0.16 * Math.sin(progress * TAU * 2) : 0;
-        const px = x + (type === 'lobber' ? (flip ? -5 : 5) * scale : 0);
-        const py = y - (type === 'rammer' ? 19 : top - 10) * scale;
+            !this.reducedMotion && type === 'bomber' ? 0.16 * Math.sin(progress * TAU * 2) : 0;
+        const px = x + (type === 'artillery' ? (flip ? -5 : 5) * scale : 0);
+        const py = y - (type === 'charger' ? 19 : top - 10) * scale;
         this.ctx.globalAlpha = 0.38 + progress * 0.47 + bright;
         this.sprite(glow, px, py, 0.56 + progress * 0.19, 0.34);
         this.painter.circle(px, py, 1.6 + progress * 1.5, hot);
@@ -1708,7 +1759,7 @@ export class GameRenderer {
     }
 
     drawProjectile(projectile) {
-        if (projectile.special === 'lobber') {
+        if (projectile.special === 'artillery') {
             this.drawLobbedShell(projectile);
             return;
         }
@@ -1742,7 +1793,7 @@ export class GameRenderer {
     }
 
     drawLobbedShell(shot) {
-        const { accent, hot, muzzleHeight, scale } = SPECIAL_ENEMY_ART.lobber;
+        const { accent, hot, muzzleHeight, scale } = SPECIAL_ART.artillery;
         const t = clamp(shot.ageMs / shot.durationMs, 0, 1);
         const height = (fraction) =>
             muzzleHeight * (1 - fraction) + Math.sin(Math.PI * fraction) * 73;
@@ -1880,17 +1931,24 @@ export class GameRenderer {
             this.drawSpecialEffect(effect, t);
         } else if (turret) {
             this.drawTurretEffect(effect, turret, t);
-        } else if (effect.type === 'pulse' || effect.type === 'ring') {
+        } else if (effect.type === 'pulse') {
+            this.drawShockwave(effect, t);
+        } else if (effect.type === 'stamp') {
+            // 압착기는 마을 판 위에 있다.
+            const village = this.villageFrame(effect.villageId);
+            this.ctx.save();
+            if (village) this.ctx.translate(0, -this.getDeckHeight(village) * PITCH_COS);
+            this.drawShockwave(effect, t);
+            this.ctx.restore();
+        } else if (effect.type === 'ring') {
             const max = effect.radius || 38;
             this.ring(
                 effect.x,
                 effect.y,
                 max * Math.max(0.09, t),
-                effect.type === 'pulse' ? danger : cyan,
+                cyan,
                 Math.max(1, 5 * fades),
             );
-            if (effect.type === 'pulse')
-                this.sprite('dangerGlow', p.x, p.y, (max / 24) * 0.58, (max / 24) * 0.35);
         } else if (effect.type === 'hit' || effect.type === 'kill') {
             const big = effect.type === 'kill';
             const size = big ? (this.denseCombat ? 18 : 24) : this.denseCombat ? 8 : 14;
@@ -2020,9 +2078,10 @@ export class GameRenderer {
 
     drawSpecialEffect(effect, progress) {
         const { type, attackKind, x, y, dir, radius } = effect;
-        const { accent, hot, glow, muzzleHeight } = SPECIAL_ENEMY_ART[attackKind];
+        const { accent, hot, glow, muzzleHeight } =
+            SPECIAL_ART[attackKind === 'fuse' ? 'bomber' : attackKind];
         const launch = type === 'special-launch';
-        const ram = attackKind === 'rammer';
+        const ram = attackKind === 'charger';
         const point = project(x, y, launch && !ram ? muzzleHeight : 0);
         if (ram) {
             const aim = project(Math.cos(dir), Math.sin(dir));
@@ -2093,12 +2152,39 @@ export class GameRenderer {
     }
 
     drawThreats(state) {
-        for (const unit of state.units) {
-            if (unit.hp > 0 && unit.telegraph) this.drawWarning(unit);
+        for (const unit of state.units)
             if (unit.special?.phase === 'warning') this.drawSpecialWarning(unit.special);
-        }
+        for (const village of state.villages ?? [])
+            for (const building of village.buildings ?? [])
+                if (building.weapon?.telegraph) this.drawWarning(building.weapon);
         for (const shot of state.projectiles) {
-            if (shot.special === 'lobber') this.drawLobbedShellGround(shot);
+            if (shot.special === 'artillery') this.drawLobbedShellGround(shot);
+        }
+    }
+
+    // 마을은 넓은 판이라 중심점 하나의 깊이로는 병사의 앞뒤를 가릴 수 없다. 시점이 (-x, +y)에 있으므로
+    // 마을 서쪽이나 남쪽에 선 병사는 앞, 동쪽이나 북쪽에 선 병사는 뒤에 그린다.
+    orderAroundVillages(list, state) {
+        const reach = 90;
+        const villages = list.filter((entry) => entry.kind === 'base' || entry.kind === 'village');
+        if (!villages.length) return;
+        for (const entry of list) {
+            if (entry.kind !== 'unit') continue;
+            const unit = entry.item;
+            for (const village of villages) {
+                const base = village.kind === 'base' ? state.base : village.item.base;
+                const { halfWidth, halfHeight } = villageShape(base);
+                if (
+                    Math.abs(unit.x - base.x) > halfWidth + reach ||
+                    Math.abs(unit.y - base.y) > halfHeight + reach
+                )
+                    continue;
+                const front = unit.x < base.x - halfWidth || unit.y > base.y + halfHeight;
+                const gap = entry.p.depth - village.p.depth;
+                // 옮긴 병사끼리의 앞뒤는 원래 깊이 차를 아주 작게 남겨 유지한다.
+                if (front ? gap <= 0 : gap >= 0)
+                    entry.p.depth = village.p.depth + (front ? 0.001 : -0.001) + gap * 1e-6;
+            }
         }
     }
 
@@ -2135,7 +2221,7 @@ export class GameRenderer {
         for (const unit of state.units) {
             if (!presentUnit(unit)) continue;
             const p = project(unit.x, unit.y);
-            if (!this.visible(p.x, p.y, unit.type === 'boss' ? 150 : 44)) continue;
+            if (!this.visible(p.x, p.y, 44)) continue;
             visibleUnits += 1;
             list.push({ kind: 'unit', p, item: unit });
         }
@@ -2174,6 +2260,7 @@ export class GameRenderer {
             else list.push({ kind: 'loot', p, item: node });
         }
         this.drawLooseLoot();
+        this.orderAroundVillages(list, state);
         list.sort((a, b) => a.p.depth - b.p.depth);
         for (const { kind, p, item } of list) {
             if (kind === 'scenery') this.sprite(item.asset, p.x, p.y, item.scale);

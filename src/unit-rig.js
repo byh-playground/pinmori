@@ -729,6 +729,95 @@ export const UNIT_RIGS = {
                 0
             ]
         }
+    },
+    "bomber": {
+        "kind": "fuse",
+        "ground": [
+            182,
+            446
+        ],
+        "eyes": [
+            200,
+            258,
+            260
+        ],
+        "cell": [-240, -488, 396, 500],
+        "order": [
+            "fuse",
+            "pack",
+            "legA",
+            "legB",
+            "armB",
+            "body",
+            "head",
+            "lamp",
+            "armF"
+        ],
+        "parts": {
+            "fuse": [
+                113,
+                98,
+                168,
+                195,
+                0
+            ],
+            "pack": [
+                62,
+                272,
+                125,
+                159,
+                0
+            ],
+            "legA": [
+                148,
+                413,
+                75,
+                66,
+                0
+            ],
+            "legB": [
+                219,
+                413,
+                72,
+                66,
+                0
+            ],
+            "armB": [
+                226,
+                345,
+                111,
+                58,
+                0
+            ],
+            "body": [
+                184,
+                342,
+                141,
+                111,
+                0
+            ],
+            "head": [
+                183,
+                238,
+                230,
+                140,
+                0
+            ],
+            "lamp": [
+                186,
+                100,
+                173,
+                139,
+                0
+            ],
+            "armF": [
+                142,
+                345,
+                124,
+                64,
+                0
+            ]
+        }
     }
 };
 
@@ -785,6 +874,13 @@ const ATTACK = {
         [60, 0, 0.26, 0, 0, 0],
         [130, 0, 0.46, 0, 0, 0],
         [0, 0, -0.26, 0, 0, 0],
+    ],
+    // 자폭: 도화선이 타는 동안 제자리에서 떨고, 짝수 장면에서 램프가 켜진다.
+    fuse: [
+        [-5, 0, -0.04, 0, 0, 0],
+        [5, -5, 0.04, 0, 0, 0],
+        [-5, 0, -0.04, 0, 0, 0],
+        [5, -5, 0.04, 0, 0, 0],
     ],
     // 박격포: 장비 값 대신 포탄을 올려 넣고 포가 눌린다.
     lob: [
@@ -854,6 +950,25 @@ function eyes(ctx, rig, face) {
     }
 }
 
+// 켜진 램프는 부풀고 둘레에 노란 빛 조각이 튄다.
+function warningLamp(ctx, [x, y, w, h], p, draw) {
+    if (p.frame < 0 || p.frame % 2) return draw();
+    ctx.save();
+    ctx.translate(x, y + h / 2);
+    ctx.scale(1.18, 1.18);
+    ctx.translate(-x, -y - h / 2);
+    draw();
+    ctx.restore();
+    ctx.fillStyle = '#ffe14a';
+    for (const angle of [-2.9, -2.25, -1.57, -0.9, -0.25]) {
+        ctx.save();
+        ctx.translate(x + Math.cos(angle) * w * 0.82, y + Math.sin(angle) * h * 0.82);
+        ctx.rotate(angle);
+        ctx.fillRect(-18, -9, 40, 18);
+        ctx.restore();
+    }
+}
+
 /**
  * 발 기준점이 (0, 0)인 좌표계에 한 병종의 한 장면을 그린다. 그림은 오른쪽을 본다.
  * @param {(key: string) => CanvasImageSource} image `병종/파츠`
@@ -919,6 +1034,8 @@ export function drawUnitPose(ctx, type, motion, ms, image) {
             upper(() => (planted || rig.kind === 'charge' ? sprite(name) : held(() => sprite(name))));
         } else if (name === 'armF' && !planted) {
             upper(() => sprite(name, rig.kind === 'shoot' || rig.kind === 'rifle' ? p.gx * 0.8 : p.armX, 0));
+        } else if (name === 'lamp') {
+            upper(() => warningLamp(ctx, P.lamp, p, () => sprite('lamp', 0, p.head)));
         } else if (name === 'head') {
             upper(() => {
                 sprite('head', 0, p.head);

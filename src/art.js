@@ -54,9 +54,6 @@ const sheetDefs = [
     lg('salmon', ['#ffa38e', '#f36579', '#ab4464', '#693957'], 'x2="100%" y2="0"'),
     lg('brass', ['#fff4b1', '#ffdc64', '#d3903a', '#8a5031']),
     lg('part-top', ['#f1d085', '#c99855']),
-    lg('enemy-face', ['#583747', '#251f2e', '#371d32']),
-    lg('enemy-top', ['#86617a', '#584152', '#403445']),
-    lg('enemy-rim', ['#ffbf9e', '#ff6b78', '#9e395e']),
     lg('window', ['#ffffc5', '#ffed8c', '#ffb25c']),
     rg('shadow', '#022328', 0.66),
     rg('amber-glow', '#ffd673', 0.75),
@@ -71,28 +68,8 @@ function chipIcon(x, y, scale, color) {
         ${line('M-2 2.8q2 1.5 4 0', color, 1.1)}</g>`;
 }
 
-function enemyArt(type) {
-    const brute = type === 'brute';
-    const shooter = type === 'shooter';
-    const size = brute ? 1.24 : shooter ? 1.05 : 1;
-    return `<g transform="scale(${size})">
-        ${box(-11, -6, 8, 6, 1.6, '#371d2f')}${box(3, -6, 8, 6, 1.6, '#361f35')}
-        ${box(-9, -10, 18, 7, 2, '#c75570')}
-        ${path('M-15 -24l-6 5v12l6 1 2-4zm30 0 5 2v11l-5 6-3-2z', '#763d59')}
-        ${line('M-18 -13l-1 3m37-4v3', '#ff8d88', 2.5)}
-        ${path('M-16 -29l14-8 17 4 4 6v14l-6 6-24-2-6-6z', fill('enemy-top'), 'stroke="#201c30" stroke-width="1"')}
-        ${path('M12 -28l7-4v20l-7 5z', '#292436')}
-        ${box(-13, -28, 26, 18, 4, fill('enemy-face'), 'stroke="#f26b81" stroke-width="1.25"')}
-        ${path('M-10 -24l8 3-3 3-4-1zm19 0-8 3 3 3 4-1z', '#ffdfae')}
-        ${line('M-6 -15l3-2 3 2 3-2 3 2', '#ff7887', 1.25)}
-        ${line('M-13 -31l9-5M13 -22v6', '#a15e74', 1.2)}
-        ${range(3, (i) => box(-10 + i * 8, -32 + (i % 2), 3.7, 3.3, 0.9, '#c88a96'))}
-        ${brute ? path('M-16 -31l5-4 5 3-6 4zm26-1 4-3 6 3-5 5z', '#ff907f') : ''}
-        ${shooter ? box(14, -18, 9, 8, 2, '#e26c8b') + oval(21, -14, 2, 2, '#ffdcbd') + line('M-4 -34l-3-6m3 5 7-5', '#ff827c', 1.6) : ''}
-    </g>`;
-}
-
-export const SPECIAL_ENEMY_ART = {
+// 특수 공격의 예고·발사 효과 색과 높이. 병사 크기(scale)가 없으면 기본 크기로 그린다.
+export const SPECIAL_ART = {
     artillery: {
         scale: 0.9,
         top: 47,
@@ -134,104 +111,14 @@ export const SPECIAL_ENEMY_ART = {
         hot: '#f1ffdc',
         glow: 'mintGlow',
     },
-    rammer: {
-        scale: 1,
-        top: 39,
-        shadow: [0.76, 0.6],
-        accent: '#ff9b79',
-        hot: '#fff0c7',
-        glow: 'dangerGlow',
-    },
-    lobber: {
-        scale: 0.92,
-        top: 57,
-        shadow: [0.49, 0.54],
-        accent: '#ffa9d1',
-        hot: '#ffe9f5',
-        glow: 'dangerGlow',
-        muzzleHeight: 61,
-    },
-    fuse: {
-        scale: 0.85,
-        top: 53,
-        shadow: [0.44, 0.49],
+    bomber: {
+        top: 52,
+        shadow: [0.46, 0.5],
         accent: '#ffbd5e',
         hot: '#fff1a8',
         glow: 'glow',
     },
 };
-
-function rammerArt() {
-    return `<g>
-        ${box(-24, -11, 16, 15, 4, '#3e293a')}${box(7, -11, 16, 15, 4, '#3b293a')}
-        ${path('M-28-23l9-12 28-3 17 10 4 17-12 10-40-4-8-7z', fill('enemy-top'), 'stroke="#302437" stroke-width="1.3"')}
-        ${path('M-27-21l12-5 16-1 18 6 1 14-11 5-31-4-7-5z', '#49303e')}
-        ${path('M1-27l23-2 5 7-12 8-20-2z', '#ad655f')}
-        ${path('M-16-14l35 4 11-7v10L18 2-18-3-29-10v-7z', fill('salmon'), 'stroke="#602f45" stroke-width="1.1"')}
-        ${line('M-24-13l9 4 33 4 8-5', '#ffd3a0', 2)}
-        ${line('M-20-30l10-4 15-1m-15 7 15-1', '#cf9b85', 1.2)}
-        ${box(-12, -23, 23, 7, 2, '#352632')}
-        ${path('M-10-22l7 2-1 1-6-1zm19 2-7 1-1-2 9-1z', '#ffbf92')}
-        ${range(4, (i) => line(`M${-11 + i * 6} ${-9 + i * 0.65}v4`, '#833b4c', 1.7))}
-    </g>`;
-}
-
-function lobberArt() {
-    return `<g>
-        ${box(-16, -10, 10, 12, 2.6, '#342537')}${box(7, -10, 10, 12, 2.6, '#332435')}
-        ${path('M-19-22l11-10 20 1 10 10-2 13-12 6-24-6-5-7z', fill('enemy-top'), 'stroke="#35283b" stroke-width="1.4"')}
-        ${path('M-16-20l8-5 17 2 6 5-3 10-24-3z', fill('enemy-face'))}
-        ${line('M-12-18l5 2m5 1 6-1', '#ffb9d4', 2)}
-        ${path('M4-28l6-14 8-3 2 7-7 15z', '#965c83', 'stroke="#432d4b" stroke-width="1.4"')}
-        ${path('M-7-35l-6-12 6-8 25 4 5 7-7 10-15 4z', '#6e4f79', 'stroke="#39283f" stroke-width="1.4"')}
-        ${path('M-13-47l6-8 25 4 5 7-12 4-21-2z', '#b482a8')}
-        ${oval(5, -47, 12, 4.5, '#4b354f', 'stroke="#fac1cc" stroke-width="1.8"')}
-        ${oval(5, -46.5, 6.3, 2.15, '#d5719f')}
-        ${line('M-7-36l11 2 10-3m-7 15 8-4', '#e2b0b8', 1.3)}
-        ${box(-24, -21, 8, 10, 2, '#633e5a')}${oval(-21, -17, 1.7, 1.6, '#fa9ecc')}
-    </g>`;
-}
-
-function fuseArt() {
-    return `<g>
-        ${box(-14, -9, 9, 12, 2, '#3b2a38')}${box(4, -9, 10, 12, 2, '#3b2a38')}
-        ${path('M-18-16l8-9 20-1 10 8v8l-10 7-22-3-7-5z', '#764f57', 'stroke="#402838" stroke-width="1.2"')}
-        ${path('M-14-13l4-6 22 3 4 5-6 5-20-3z', '#3d2c3b')}
-        ${path('M-9-13l5-1 1 3zm14 3 4-3 1 2z', '#ffd88a')}
-        ${line('M-13-18l-3-10 3-7M12-18l5-12-2-7', '#c17958', 2.8)}
-        ${oval(0, -28, 20, 26, fill('amber-glow'))}
-        ${path('M-9-43h18v19q-9 7-18 0z', fill('glass-amber'), 'stroke="#813e33" stroke-width="1.3"')}
-        ${oval(0, -43, 9, 4.5, fill('brass'))}
-        ${line('M-8-28q8 5 16 0m-13-11v8m5-13v-5l5-3', '#ffe6a1', 2.25)}
-        ${oval(5, -51, 2.8, 2.3, '#ffd992')}
-    </g>`;
-}
-
-function guardianArt(variant) {
-    const ember = ['#ffaf88', '#ff7587', '#ef77ae'][variant];
-    const hot = ['#ffd3a0', '#ffe2c5', '#ffe3f3'][variant];
-    return `<g>
-        ${oval(8, -31, 79, 57, fill('red-glow'))}
-        ${path('M-59 -21l16-15 17 5 8 22-7 7-25 1-12-8zm60-14 32-15 28 9 10 17-8 18-35 8-10-3z', '#543248', 'stroke="#2d2135" stroke-width="2"')}
-        ${line('M-55 -14l17-10 8 3m67 12 21-7', ember, 4)}
-        ${range(6, (i) => `<g transform="translate(${-45 + i * 17} ${-i * 2.1})">${path('M0 -40h10l3 12 1 12 5 7h-11l-5-5-2-13z', fill('satin'), 'stroke="#5f3d53" stroke-width="1"')}${line('M12 -11h6', ember, 2)}</g>`)}
-        ${path('M-59 -65l34-24 64-5 25 16v41l-20 16-90 10-14-13z', fill('enemy-top'), 'stroke="#241c31" stroke-width="2"')}
-        ${path('M49 -68l15-10v39l-18 16-2-10z', '#332435')}
-        ${path('M-57 -66l15-6 84-5 9 9-5 43-87 12-16-9z', fill('base-dusk'))}
-        ${line('M-54 -66l13-4 80-6 8 5', '#a28582', 1.8)}
-        ${path('M-43 -60l12-5 61-5 9 7-3 29-70 10-10-7z', fill('enemy-face'), `stroke="${ember}" stroke-width="3.2"`)}
-        ${path('M-34 -55l23 7-6 9-13-2zM28 -59 4 -48l6 8 16-6z', hot)}
-        ${line('M-25 -32l7-6 7 5 7-6 7 4 7-7 7 3', ember, 3.2)}
-        ${range(6, (i) => line(`M${-35 + i * 12} ${-69 - i}v-4`, ember, 2.5))}
-        ${range(4, (i) => line(`M-49 ${-55 + i * 7}h4 M37 ${-60 + i * 7}h6`, ember, 2.6))}
-        ${path('M-46 -73l24-14 57-3 10 5-55 10z', '#7c6475')}
-        ${path('M-30 -84l3-18 5-2 3 19zm66-3 5-18 4 1-1 19z', '#302334')}
-        ${oval(-24, -103, 4.7, 4.7, ember)}${oval(43, -105, 4.5, 4.5, ember)}
-        ${oval(-25.7, -104.4, 1.5, 1.5, hot)}${oval(41.7, -106.5, 1.4, 1.4, hot)}
-        ${line('M-45 -18l84-11', '#9f425d', 2)}
-        ${oval(-49, -68, 2.6, 1.7, hot)}${oval(44, -79, 2.8, 1.7, '#ca98a2')}
-    </g>`;
-}
 
 // Fixed world assets are authored in the same XYZ coordinates as the deck.
 // No hand-drawn sprite slant: roofs, walls, markings, and bases share project().
@@ -366,9 +253,31 @@ export const TURRET_ART = {
     rapidTurret: { muzzleHeight: 27, accent: '#84fff0', hot: '#eafffc' },
     capacitorTurret: { muzzleHeight: 33, accent: '#ffc35e', hot: '#fff4c0' },
     coilTurret: { muzzleHeight: 49, accent: '#c7a0ff', hot: '#f8e5ff' },
+    pulseTurret: { muzzleHeight: 46, accent: '#ff9b4a', hot: '#fff4c0' },
 };
+// 압착기 추의 높이: 대기, 충전(예고), 내려찍음.
+const STAMP_LIFT = { idle: 8, charge: 22, slam: 0 };
 
-function turretArt(type, w, d) {
+// 앞뒤 순서는 시점(-x, +y)을 따른다: 뒤 기둥, 축, 추, 앞 기둥.
+function stampArt(w, state) {
+    const lift = STAMP_LIFT[state];
+    const post = (x) => box3(x, 0, 8, 6, 12, 34, '#fff0c8', '#d8b675', '#ae8558');
+    return (
+        box3(0, 0, 8, 26, 26, 3, '#667b87', '#435663', '#374855') +
+        post(w / 2 - 8) +
+        (lift ? box3(0, 0, 11, 8, 8, lift, '#dfe7ea', '#9aa9b2', '#7b8a94') : '') +
+        box3(0, 0, 11 + lift, 24, 24, 12, '#fff0c8', '#e8a438', '#b87a24') +
+        topSurface(
+            0,
+            0,
+            23.1 + lift,
+            `<circle r="7" fill="${state === 'idle' ? '#c9884a' : '#fff4c0'}" stroke="#b87a24" stroke-width="2"/>`,
+        ) +
+        post(-w / 2 + 8)
+    );
+}
+
+function turretArt(type, w, d, state = 'idle') {
     const { muzzleHeight, accent, hot } = TURRET_ART[type];
     let result =
         shadow3(w, d, 0.3) +
@@ -389,7 +298,9 @@ function turretArt(type, w, d) {
             ),
         );
 
-    if (type === 'rapidTurret') {
+    if (type === 'pulseTurret') {
+        result += stampArt(w, state);
+    } else if (type === 'rapidTurret') {
         result += box3(0, 0, 8, 17, 19, 6, '#afced0', '#597985', '#426270');
         for (const offset of [6, -6]) {
             result += box3(
@@ -458,13 +369,13 @@ function turretArt(type, w, d) {
     return result;
 }
 
-function facilityArt(type) {
+function facilityArt(type, state) {
     const spec = CONFIG.buildings[type];
     const w = spec.w * CELL.width - 6;
     const d = spec.h * CELL.height - 6;
     const footprint = `${spec.w * CELL.width} ${spec.h * CELL.height}`;
     if (spec.weapon)
-        return `<g data-asset="${type}" data-footprint="${footprint}">${turretArt(type, w, d)}</g>`;
+        return `<g data-asset="${type}" data-footprint="${footprint}">${turretArt(type, w, d, state)}</g>`;
     const [roof, wall, side, trim] = {
         core: ['#fff2dc', '#c8bdb0', '#91a4b0', '#397ac6'],
         factory: ['#f3eadf', '#b8c2c7', '#829bb3', '#4784b6'],
@@ -812,7 +723,7 @@ function spool() {
     );
 }
 
-function facilitySprite(type) {
+function facilitySprite(type, state) {
     const spec = CONFIG.buildings[type];
     const width = (spec.w * CELL.width + spec.h * CELL.height) * YAW_COS;
     const floorHalfHeight =
@@ -827,7 +738,7 @@ function facilitySprite(type) {
         above,
         Math.ceil(width / 2 + 8) - left,
         Math.ceil(bottom) - above,
-        facilityArt(type),
+        facilityArt(type, state),
     ];
 }
 
@@ -865,15 +776,6 @@ const SPRITES = {
             ) +
             line('M-9 -64l18 20m0-20-18 20', '#ffe0aa', 4),
     ],
-    error: [-25, -42, 50, 47, enemyArt('error')],
-    brute: [-29, -49, 58, 55, enemyArt('brute')],
-    shooter: [-29, -47, 58, 53, enemyArt('shooter')],
-    rammer: [-33, -42, 66, 48, rammerArt()],
-    lobber: [-28, -61, 56, 67, lobberArt()],
-    fuse: [-25, -56, 50, 62, fuseArt()],
-    boss0: [-80, -114, 160, 136, guardianArt(0)],
-    boss1: [-80, -114, 160, 136, guardianArt(1)],
-    boss2: [-80, -114, 160, 136, guardianArt(2)],
     core: facilitySprite('core'),
     factory: facilitySprite('factory'),
     generator: facilitySprite('generator'),
@@ -883,6 +785,9 @@ const SPRITES = {
     rapidTurret: facilitySprite('rapidTurret'),
     capacitorTurret: facilitySprite('capacitorTurret'),
     coilTurret: facilitySprite('coilTurret'),
+    pulseTurret: facilitySprite('pulseTurret'),
+    'pulseTurret:charge': facilitySprite('pulseTurret', 'charge'),
+    'pulseTurret:slam': facilitySprite('pulseTurret', 'slam'),
     capBlue: [-29, -59, 58, 80, capacitor('cobalt')],
     capTeal: [-29, -59, 58, 80, capacitor('turquoise')],
     capPink: [-29, -59, 58, 80, capacitor('salmon')],
@@ -953,6 +858,55 @@ async function createSpriteSheet(device) {
 // 휴대폰에서 병사가 화면에 그려지는 크기에 가깝게 굽는다. 크게 구워 줄이면 mipmap이 없어 지글거린다.
 const UNIT_DENSITY = 1.25;
 
+// 색상환의 한 구간을 다른 색상으로 옮긴다. 밝기와 채도는 유지하고, 구간 가장자리는 섞어 테두리가 남지 않게 한다.
+function shiftHue(canvas, top, height, weigh, target) {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const image = ctx.getImageData(0, top, canvas.width, height);
+    const px = image.data;
+    for (let i = 0; i < px.length; i += 4) {
+        if (!px[i + 3]) continue;
+        const r = px[i],
+            g = px[i + 1],
+            b = px[i + 2];
+        const max = Math.max(r, g, b),
+            min = Math.min(r, g, b),
+            chroma = max - min;
+        if (chroma < 18) continue;
+        const hue =
+            max === r
+                ? 60 * (((g - b) / chroma + 6) % 6)
+                : max === g
+                  ? 60 * ((b - r) / chroma + 2)
+                  : 60 * ((r - g) / chroma + 4);
+        const weight = weigh(hue);
+        if (!weight) continue;
+        const x = chroma * (1 - Math.abs(((target / 60) % 2) - 1));
+        const sector = Math.floor(target / 60) % 6;
+        const rgb = [
+            [chroma, x, 0],
+            [x, chroma, 0],
+            [0, chroma, x],
+            [0, x, chroma],
+            [x, 0, chroma],
+            [chroma, 0, x],
+        ][sector];
+        for (let k = 0; k < 3; k++) px[i + k] += (rgb[k] + min - px[i + k]) * weight;
+    }
+    ctx.putImageData(image, 0, top);
+}
+const teamBlue = (hue) => Math.max(0, Math.min(1, (hue - 196) / 10, (262 - hue) / 8));
+const ENEMY_RED = 356;
+
+// 적 자폭병은 몸이 빨강이라 경고 램프를 노랑으로 바꿔 구분한다.
+function yellowLamp(lamp) {
+    const canvas = document.createElement('canvas');
+    canvas.width = lamp.width;
+    canvas.height = lamp.height;
+    canvas.getContext('2d').drawImage(lamp, 0, 0);
+    shiftHue(canvas, 0, canvas.height, (hue) => (hue < 30 || hue > 330 ? 1 : 0), 46);
+    return canvas;
+}
+
 async function createUnitFrames(device) {
     const images = new Map(
         await Promise.all(
@@ -964,11 +918,13 @@ async function createUnitFrames(device) {
             }),
         ),
     );
-    const image = (key) => {
+    const part = (key) => {
         const found = images.get(key);
         if (!found) throw new Error(`유닛 파츠가 없습니다: ${key}`);
         return found;
     };
+    const enemyLamp = yellowLamp(part('bomber/lamp'));
+    const enemyPart = (key) => (key === 'bomber/lamp' ? enemyLamp : part(key));
     const scale = RIG_WORLD * UNIT_DENSITY;
     const width = 1600;
     const placed = [];
@@ -991,29 +947,37 @@ async function createUnitFrames(device) {
             }
         }
     }
+    const half = y + rowHeight + 4;
     const canvas = document.createElement('canvas');
     canvas.width = width;
-    canvas.height = y + rowHeight + 2;
-    const ctx = canvas.getContext('2d');
+    canvas.height = half * 2;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const sprites = {};
-    for (const frame of placed) {
-        const { type, motion, index, ms, cell } = frame;
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(frame.x, frame.y, frame.w, frame.h);
-        ctx.clip();
-        ctx.translate(frame.x - cell[0] * scale, frame.y - cell[1] * scale);
-        ctx.scale(scale, scale);
-        drawUnitPose(ctx, type, motion, ms, image);
-        ctx.restore();
-        sprites[`unit:${type}:${motion}:${index}`] = {
-            left: cell[0] * RIG_WORLD,
-            top: cell[1] * RIG_WORLD,
-            w: frame.w / UNIT_DENSITY,
-            h: frame.h / UNIT_DENSITY,
-            source: [frame.x, frame.y, frame.w, frame.h],
-        };
-    }
+    // 위 절반은 아군, 아래 절반은 적군.
+    for (const [suffix, offset, image] of [
+        ['', 0, part],
+        [':enemy', half, enemyPart],
+    ])
+        for (const frame of placed) {
+            const { type, motion, index, ms, cell } = frame;
+            const top = frame.y + offset;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(frame.x, top, frame.w, frame.h);
+            ctx.clip();
+            ctx.translate(frame.x - cell[0] * scale, top - cell[1] * scale);
+            ctx.scale(scale, scale);
+            drawUnitPose(ctx, type, motion, ms, image);
+            ctx.restore();
+            sprites[`unit:${type}:${motion}:${index}${suffix}`] = {
+                left: cell[0] * RIG_WORLD,
+                top: cell[1] * RIG_WORLD,
+                w: frame.w / UNIT_DENSITY,
+                h: frame.h / UNIT_DENSITY,
+                source: [frame.x, top, frame.w, frame.h],
+            };
+        }
+    shiftHue(canvas, half, half, teamBlue, ENEMY_RED);
     const region = device.textureAtlas.allocate(canvas.width, canvas.height);
     device.textureAtlas.upload(region, canvas);
     for (const sprite of Object.values(sprites)) sprite.region = region;
@@ -1222,13 +1186,13 @@ function floorDesign(index, width, height) {
             .map(([x, y, label]) => `<text x="${x}" y="${y}">${label}</text>`)
             .join('')}</g>`,
     );
-    const bossX = [1480, 3530 - 2100, 5630 - 4200][index];
-    const bossY = 750;
-    art.push(oval(bossX, bossY, 213, 175, fill('territory')));
+    const gateX = [1480, 3530 - 2100, 5630 - 4200][index];
+    const gateY = 750;
+    art.push(oval(gateX, gateY, 213, 175, fill('territory')));
     art.push(
         oval(
-            bossX,
-            bossY,
+            gateX,
+            gateY,
             135,
             122,
             'none',
@@ -1237,8 +1201,8 @@ function floorDesign(index, width, height) {
     );
     art.push(
         oval(
-            bossX,
-            bossY,
+            gateX,
+            gateY,
             117,
             103,
             'none',

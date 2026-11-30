@@ -6,6 +6,7 @@ import {
     SITES,
     FORMATIONS,
     SETTLEMENTS,
+    GATES,
     FACTIONS,
     extendContent,
 } from '@game/content';
@@ -44,7 +45,8 @@ import {
 } from '@game/village-footprint';
 export { VILLAGE_CELL };
 
-function rankedPatrol(board, x, y, [errors, brutes, shooters]) {
+// 적은 아군과 같은 병종·같은 수치를 쓴다. 난이도는 편성 수로만 정한다. loot는 방어대 전체의 전리품이다.
+function rankedPatrol(board, x, y, [melee, shields, ranged], loot) {
     return {
         x,
         y,
@@ -52,37 +54,36 @@ function rankedPatrol(board, x, y, [errors, brutes, shooters]) {
         aggroRadius: 180 + board * 20,
         leashRadius: 325 + board * 40,
         guardScanRadius: 200 + board * 15,
-        hpScale: 1.1 + board * 1.65,
-        damageScale: 1.1 + board * 0.8,
+        loot,
         ranks: [
             {
-                type: 'error',
-                count: errors,
-                offsetX: -130,
+                type: 'melee',
+                count: melee,
+                offsetX: -210,
                 spacing: 24,
                 rows: 12,
                 specialists:
-                    board === 2 ? { 2: 'fuse', 3: 'fuse', 14: 'fuse' } : { 3: 'fuse', 4: 'fuse' },
-            },
-            {
-                type: 'brute',
-                count: brutes,
-                offsetX: -5,
-                spacing: 42,
-                rows: 8,
-                specialists:
-                    board === 2 ? { 0: 'rammer', 4: 'rammer', 9: 'rammer' } : { 1: 'rammer' },
-            },
-            {
-                type: 'shooter',
-                count: shooters,
-                offsetX: 100,
-                spacing: 24,
-                rows: 10,
-                specialists:
                     board === 2
-                        ? { 2: 'lobber', 6: 'lobber', 11: 'lobber' }
-                        : { 2: 'lobber', 5: 'lobber' },
+                        ? { 2: 'bomber', 3: 'bomber', 14: 'bomber' }
+                        : { 3: 'bomber', 4: 'bomber' },
+            },
+            {
+                type: 'shield',
+                count: shields,
+                offsetX: -90,
+                spacing: 30,
+                rows: 12,
+                specialists:
+                    board === 2 ? { 0: 'charger', 4: 'charger', 9: 'charger' } : { 1: 'charger' },
+            },
+            {
+                type: 'ranged',
+                count: ranged,
+                offsetX: 60,
+                spacing: 24,
+                rows: 14,
+                specialists:
+                    board === 2 ? { 2: 'artillery', 6: 'artillery' } : { 2: 'artillery' },
             },
         ],
     };
@@ -91,7 +92,7 @@ function rankedPatrol(board, x, y, [errors, brutes, shooters]) {
 export const CONFIG = {
     tickRate: 30,
     seed: 271828,
-    version: '0.2.5',
+    version: '0.3.0',
     units: {
         worker: {
             name: '일꾼',
@@ -152,120 +153,6 @@ export const CONFIG = {
             building: 'lab',
             frontOffset: 55,
             assaultSpeed: 105,
-        },
-        error: {
-            name: '오류봇',
-            hp: 55,
-            damage: 8,
-            speed: 65,
-            range: 5,
-            radius: 9,
-            attackIntervalMs: 1200,
-            loot: 15,
-            color: '#d26777',
-        },
-        brute: {
-            name: '중장갑 봇',
-            hp: 350,
-            damage: 30,
-            speed: 45,
-            range: 6,
-            radius: 17,
-            mass: 10,
-            attackIntervalMs: 1500,
-            loot: 45,
-            color: '#b86989',
-        },
-        shooter: {
-            name: '누설봇',
-            hp: 100,
-            damage: 16,
-            speed: 50,
-            range: 170,
-            radius: 10,
-            attackIntervalMs: 1600,
-            loot: 25,
-            color: '#b275bf',
-        },
-        rammer: {
-            name: '돌진 압축체',
-            hp: 350,
-            damage: 30,
-            speed: 45,
-            range: 6,
-            radius: 17,
-            mass: 10,
-            attackIntervalMs: 1500,
-            loot: 45,
-            color: '#dd8b68',
-            special: {
-                kind: 'rammer',
-                tellMs: 1000,
-                range: 185,
-                distance: 180,
-                width: 58,
-                chargeMs: 500,
-                recoverMs: 550,
-                cooldownMs: 4200,
-                damage: 25,
-                impulse: 255,
-            },
-        },
-        lobber: {
-            name: '펄스 포격체',
-            hp: 100,
-            damage: 16,
-            speed: 50,
-            range: 170,
-            radius: 10,
-            attackIntervalMs: 1600,
-            loot: 25,
-            color: '#df9ebb',
-            special: {
-                kind: 'lobber',
-                tellMs: 1000,
-                range: 300,
-                minRange: 100,
-                blastRadius: 75,
-                flightMs: 800,
-                shellRadius: 7,
-                recoverMs: 350,
-                cooldownMs: 4000,
-                damage: 25,
-                impulse: 255,
-            },
-        },
-        fuse: {
-            name: '퓨즈 폭주체',
-            hp: 55,
-            damage: 0,
-            speed: 65,
-            range: 5,
-            radius: 9,
-            attackIntervalMs: 1200,
-            loot: 15,
-            color: '#f4c274',
-            special: {
-                kind: 'fuse',
-                tellMs: 1000,
-                chainTellMs: 450,
-                range: 60,
-                blastRadius: 75,
-                damage: 25,
-                impulse: 255,
-            },
-        },
-        boss: {
-            name: '회로 수호자',
-            hp: 1400,
-            damage: 25,
-            speed: 25,
-            range: 8,
-            radius: 52,
-            mass: 100,
-            attackIntervalMs: 1600,
-            loot: 250,
-            color: '#a24d75',
         },
     },
     buildings: {
@@ -382,6 +269,28 @@ export const CONFIG = {
                 slowMs: 1200,
             },
         },
+        // 관문 마을 전용. 예고한 지점에 충격파를 일으킨다.
+        pulseTurret: {
+            name: '충격 압착기',
+            description: '예고한 지점에 충격파를 일으키는 관문 방어 시설',
+            w: 2,
+            h: 1,
+            cost: { parts: 0, energy: 0 },
+            buildMs: 5000,
+            enemyOnly: true,
+            color: '#e8a438',
+            weapon: {
+                kind: 'pulse',
+                range: 230,
+                intervalMs: 6000,
+                tellMs: 2000,
+                slamMs: 300,
+                blastRadius: 125,
+                damage: 50,
+                baseDamage: 150,
+                energy: 0,
+            },
+        },
     },
     techs: {
         ranged: {
@@ -482,18 +391,11 @@ export const CONFIG = {
             aggroRadius: 150,
             leashRadius: 290,
             guardScanRadius: 150,
-            hpScale: 1.1,
-            damageScale: 1.1,
+            loot: 240,
             ranks: [
-                { type: 'error', count: 8, offsetX: -30, spacing: 21, specialists: { 3: 'fuse' } },
-                { type: 'brute', count: 1, offsetX: 0, spacing: 42, specialists: { 0: 'rammer' } },
-                {
-                    type: 'shooter',
-                    count: 3,
-                    offsetX: 30,
-                    spacing: 24,
-                    specialists: { 1: 'lobber' },
-                },
+                { type: 'melee', count: 4, offsetX: -30, spacing: 21, specialists: { 1: 'bomber' } },
+                { type: 'shield', count: 1, offsetX: 0, spacing: 42 },
+                { type: 'ranged', count: 3, offsetX: 30, spacing: 24 },
             ],
         },
         lowerSpur: {
@@ -503,24 +405,17 @@ export const CONFIG = {
             aggroRadius: 150,
             leashRadius: 290,
             guardScanRadius: 150,
-            hpScale: 1.1,
-            damageScale: 1.1,
+            loot: 270,
             ranks: [
                 {
-                    type: 'error',
-                    count: 7,
+                    type: 'melee',
+                    count: 5,
                     offsetX: -30,
                     spacing: 21,
-                    specialists: { 3: 'fuse', 4: 'fuse' },
+                    specialists: { 1: 'bomber', 3: 'bomber' },
                 },
-                { type: 'brute', count: 2, offsetX: 0, spacing: 42, specialists: { 0: 'rammer' } },
-                {
-                    type: 'shooter',
-                    count: 3,
-                    offsetX: 30,
-                    spacing: 24,
-                    specialists: { 1: 'lobber' },
-                },
+                { type: 'shield', count: 1, offsetX: 0, spacing: 42, specialists: { 0: 'charger' } },
+                { type: 'ranged', count: 2, offsetX: 30, spacing: 24 },
             ],
         },
         central: {
@@ -530,80 +425,26 @@ export const CONFIG = {
             aggroRadius: 175,
             leashRadius: 300,
             guardScanRadius: 225,
-            hpScale: 1.2,
-            damageScale: 1.2,
+            loot: 840,
             ranks: [
-                { type: 'error', count: 12, offsetX: -60, spacing: 24, specialists: { 5: 'fuse' } },
+                { type: 'melee', count: 5, offsetX: -60, spacing: 24, specialists: { 2: 'bomber' } },
+                { type: 'shield', count: 8, offsetX: -15, spacing: 42, specialists: { 3: 'charger' } },
                 {
-                    type: 'brute',
-                    count: 8,
-                    offsetX: -15,
-                    spacing: 42,
-                    specialists: { 3: 'rammer' },
-                },
-                {
-                    type: 'shooter',
-                    count: 12,
+                    type: 'ranged',
+                    count: 10,
                     offsetX: 45,
                     spacing: 24,
-                    specialists: { 4: 'lobber', 7: 'lobber' },
+                    specialists: { 4: 'artillery' },
                 },
             ],
         },
-        memoryEntrance: rankedPatrol(1, 2560, 500, [19, 4, 7]),
-        memoryLower: rankedPatrol(1, 2800, 1100, [22, 6, 9]),
-        memoryGuard: rankedPatrol(1, 3200, 550, [30, 9, 15]),
-        goldenEntrance: rankedPatrol(2, 4600, 450, [43, 11, 20]),
-        goldenLower: rankedPatrol(2, 4750, 1100, [46, 13, 23]),
-        goldenGuard: rankedPatrol(2, 5250, 600, [62, 19, 33]),
+        memoryEntrance: rankedPatrol(1, 2560, 500, [12, 7, 9], 640),
+        memoryLower: rankedPatrol(1, 2800, 1100, [14, 11, 13], 825),
+        memoryGuard: rankedPatrol(1, 3200, 550, [20, 17, 22], 1230),
+        goldenEntrance: rankedPatrol(2, 4600, 450, [34, 30, 42], 1640),
+        goldenLower: rankedPatrol(2, 4750, 1100, [38, 36, 48], 1850),
+        goldenGuard: rankedPatrol(2, 5250, 600, [50, 50, 70], 2610),
     },
-    guardianProfiles: [
-        {
-            x: 1480,
-            y: 750,
-            name: '노이즈 수호자',
-            hp: 3000,
-            radius: 52,
-            damage: 35,
-            aggroRadius: 270,
-            leashRadius: 360,
-            pulse: { intervalMs: 6000, tellMs: 2000, radius: 125, unitDamage: 50, baseDamage: 150 },
-        },
-        {
-            x: 3530,
-            y: 750,
-            name: '메모리 파수꾼',
-            hp: 15000,
-            radius: 65,
-            damage: 50,
-            aggroRadius: 295,
-            leashRadius: 410,
-            pulse: {
-                intervalMs: 5500,
-                tellMs: 1900,
-                radius: 145,
-                unitDamage: 100,
-                baseDamage: 220,
-            },
-        },
-        {
-            x: 5630,
-            y: 750,
-            name: '오버로드 코어',
-            hp: 50000,
-            radius: 80,
-            damage: 75,
-            aggroRadius: 320,
-            leashRadius: 460,
-            pulse: {
-                intervalMs: 5000,
-                tellMs: 1800,
-                radius: 165,
-                unitDamage: 150,
-                baseDamage: 300,
-            },
-        },
-    ],
     repair: { intervalMs: 1000, radius: 250, hpPerHub: 25, energyPerHub: 1 },
     enemyWarnings: { max: 3, gapMs: 200 },
     impact: { durationMs: 350, halfLifeMs: 175, contactMs: 200, maxSpeed: 320, settleSpeed: 5 },
@@ -651,10 +492,10 @@ const PLAYER_TYPES = BASIC_TYPES;
 const RESIDENT_TYPES = [...BASIC_TYPES, ...Object.keys(RECIPES)];
 const COMBAT_TECHS = Object.entries(CONFIG.techs).filter(([, tech]) => tech.combatBonus);
 const CAMPS = Object.entries(CONFIG.camps);
-const MAX_ACTOR_RADIUS = Math.max(
-    ...Object.values(CONFIG.units).map((unit) => unit.radius),
-    ...CONFIG.guardianProfiles.map((guardian) => guardian.radius),
-);
+const MAX_ACTOR_RADIUS = Math.max(...Object.values(CONFIG.units).map((unit) => unit.radius));
+// 저장 형식. 올리면 이전 원정 기록은 이어 할 수 없다.
+const SAVE_FORMAT = 3;
+export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 const TIME = tickTime({ tickRate: CONFIG.tickRate });
 const MAX_TURRET_RANGE = Math.max(
     ...Object.values(CONFIG.buildings).map((building) => building.weapon?.range ?? 0),
@@ -662,13 +503,6 @@ const MAX_TURRET_RANGE = Math.max(
 const COIL = CONFIG.buildings.coilTurret.weapon;
 const PROJECTILE = { speed: 450, radius: 4, durationMs: 1400 };
 const TURRET_PROJECTILE = { rapidSpeed: 750, capacitorSpeed: 480, radius: 4, durationMs: 1200 };
-const LEGACY_GUARDIAN_PULSE = [0, 1, 2].map((board) => ({
-    intervalMs: 7000,
-    tellMs: 2200,
-    radius: 110 + board * 15,
-    unitDamage: 30 + board * 45,
-    baseDamage: 100 + board * 50,
-}));
 const FP = 100;
 const IMPACT_REMAINDER_SCALE = 10000;
 const FOLLOW = { arrivalMs: 200, settleDistance: 1, spacing: 12, goldenAngle: 2.399963229728653 };
@@ -839,18 +673,21 @@ function initializeWorld(state) {
     state.openedRegions = [];
     state.clearedRegions = [];
 }
+const formationOf = (v) => (v.gate === undefined ? FORMATIONS[v.formation] : GATES[v.gate]);
 function makeSettlement(state, site) {
-    const { formation, name, factionId, board, x, y } = site;
-    const formationData = FORMATIONS[formation];
-    const stage = site.giant ? 2 : 1;
-    const rank = site.rank ?? Math.max(1, board - 2);
-    const hp = (site.giant ? 45000 : 2500) * (1 + 0.5 * rank);
+    const { name, factionId, board, x, y, gate } = site;
+    const formation = gate === undefined ? site.formation : -1;
+    const formationData = gate === undefined ? FORMATIONS[formation] : GATES[gate];
+    const stage = site.stage ?? (site.giant ? 2 : 1);
+    const rank = gate === undefined ? (site.rank ?? Math.max(1, board - 2)) : 0;
+    const hp = site.hp ?? (site.giant ? 45000 : 2500) * (1 + 0.5 * rank);
     const v = attachVillage(state, {
         id: nextId(state),
         name,
         factionId,
         board,
         formation,
+        ...(gate !== undefined && { gate }),
         rank,
         giant: !!site.giant,
         key: site.key,
@@ -871,7 +708,7 @@ function makeSettlement(state, site) {
             dir: Math.PI,
             route: null,
         },
-        resources: { parts: site.giant ? 2500 : 800, energy: 200 },
+        resources: { parts: site.parts ?? (site.giant ? 2500 : 800), energy: 200 },
         energyCap: 200,
         buildings: [],
         research: {
@@ -884,11 +721,14 @@ function makeSettlement(state, site) {
         },
         upgrades: { attackTuning: rank, hullTuning: rank },
         blueprints: { shield: true },
-        ratios: {
-            worker: site.giant ? 2 : 10,
-            melee: formationData.melee,
-            ranged: (site.giant ? 98 : 90) - formationData.melee,
-        },
+        ratios:
+            gate === undefined
+                ? {
+                      worker: site.giant ? 2 : 10,
+                      melee: formationData.melee,
+                      ranged: (site.giant ? 98 : 90) - formationData.melee,
+                  }
+                : { worker: 0, melee: formationData.melee, ranged: 100 - formationData.melee },
         queue: [],
         productionPaused: false,
         order: { type: 'follow', x, y, targetId: null },
@@ -902,7 +742,7 @@ function makeSettlement(state, site) {
         v.research[TECH_FOR[type]] = true;
         v.blueprints[type] = true;
     }
-    const mounts = [
+    const mounts = site.mounts ?? [
         ['core', 2, 1],
         ['lab', 0, 2],
         ['factory', 0, 0],
@@ -910,14 +750,15 @@ function makeSettlement(state, site) {
         ['generator', 4, 0],
         [formationData.turret, 5, 2],
         ['repair', 0, 3],
+        ...(site.giant
+            ? [
+                  ['factory', 6, 0],
+                  ['generator', 8, 0],
+                  [formationData.turret, 6, 4],
+                  ['housing', 9, 1],
+              ]
+            : []),
     ];
-    if (site.giant)
-        mounts.push(
-            ['factory', 6, 0],
-            ['generator', 8, 0],
-            [formationData.turret, 6, 4],
-            ['housing', 9, 1],
-        );
     for (const [type, col, row] of mounts) v.buildings.push(makeBuilding(v, type, col, row));
     state.villages.push(v);
     recoverVillagePosition(v, runtime(state));
@@ -929,23 +770,27 @@ function makeSettlement(state, site) {
 const PREPARING = new WeakSet();
 function prepareSettlement(v) {
     PREPARING.add(v);
-    const formation = FORMATIONS[v.formation];
+    const formation = formationOf(v);
     const normal = { ...v.ratios };
     if (formation.units.includes('repair')) normalizeRatios(v, { worker: 100 });
-    const duration = v.giant ? 24000 : 14000;
+    const duration = formation.prepareMs ?? (v.giant ? 24000 : 14000);
     let elapsed = TIME.start(duration),
         commandAcc = 0,
         mergeIndex = 0;
     while (!TIME.done(elapsed)) {
+        if (formation.army) {
+            const roster = Object.values(unitCounts(v)).reduce((sum, n) => sum + n, 0);
+            v.productionPaused = roster + v.queue.length >= formation.army;
+        }
         updateEconomy(v);
         commandAcc = TIME.every(commandAcc, 500, () => {
             if (v.ratios.worker === 100 && unitCounts(v).worker >= 12) normalizeRatios(v, normal);
             const type = formation.units[mergeIndex % formation.units.length];
-            if (mergePlan(v, type).ok && mergeOnce(v, type, true)) mergeIndex++;
+            if (type && mergePlan(v, type).ok && mergeOnce(v, type, true)) mergeIndex++;
         });
         elapsed = TIME.advance(elapsed);
     }
-    normalizeRatios(v, normal);
+    if (v.gate === undefined) normalizeRatios(v, normal);
     PREPARING.delete(v);
 }
 function openRegions(state) {
@@ -961,6 +806,7 @@ function openRegions(state) {
     }
 }
 function workforceFloor(state) {
+    if (state.gate !== undefined) return 0;
     return state.base.stage > 0 || state.unlockedBoard > 0 ? 10 : 3;
 }
 function workforceTarget(state) {
@@ -1224,8 +1070,9 @@ function rebuild(state) {
 }
 function settlementPolicy(v) {
     const world = worldOf(v);
-    if (emergencyAvailable(v)) applyCommand(v, { type: 'emergency-worker' });
-    const units = FORMATIONS[v.formation].units;
+    if (v.gate === undefined && emergencyAvailable(v))
+        applyCommand(v, { type: 'emergency-worker' });
+    const units = formationOf(v).units;
     for (let i = 0; i < units.length; i++) {
         const type = units[(v.policyPhase + i) % units.length];
         if (mergePlan(v, type).ok) {
@@ -1234,7 +1081,7 @@ function settlementPolicy(v) {
         }
     }
     const pop = unitCounts(v);
-    const desired = v.giant ? 85 : 35;
+    const desired = formationOf(v).army ?? (v.giant ? 85 : 35);
     const population = Object.values(pop).reduce((sum, n) => sum + n, 0);
     if (v.productionPaused !== population + v.queue.length >= desired)
         applyCommand(v, { type: 'production', paused: population + v.queue.length >= desired });
@@ -1252,7 +1099,8 @@ function settlementPolicy(v) {
         }
     }
     v.policyPhase++;
-    if (v.policyPhase % 4 !== 1) return;
+    // 관문 마을은 자리를 지킨다.
+    if (v.gate !== undefined || v.policyPhase % 4 !== 1) return;
     const danger = world.villages
         .filter((r) => r.base.hp > 0 && hostile(v, r) && DISTANCE(r.base, v.home) < 950)
         .sort((a, b) => DISTANCE(v.base, a.base) - DISTANCE(v.base, b.base) || a.id - b.id)[0];
@@ -1427,25 +1275,18 @@ function makeBuilding(state, type, col, row, complete = true) {
         ...(def.weapon && { weapon: { fireAcc: 0, dir: 0 } }),
     };
 }
-function camp(state, rng, x, y, count, level = 0) {
+function camp(state, rng, x, y, count, loot) {
     for (let i = 0; i < count; i++) {
         const angle = i * 2.399963229728653 + (rng.nextUint32() / 4294967296) * 0.4;
         const radius = 15 + Math.sqrt(i + 1) * 17;
-        const type =
-            level > 0 && i % 8 === 0 ? 'brute' : level > 0 && i % 5 === 0 ? 'shooter' : 'error';
-        const hpScale = 1 + level * 1.5;
+        const type = i % 8 === 7 ? 'shield' : i % 5 === 4 ? 'ranged' : 'melee';
         const unit = addUnit(
             state,
             type,
             1,
             x + Math.cos(angle) * radius,
             y + Math.sin(angle) * radius,
-            {
-                board: Math.floor(x / 2100),
-                hp: CONFIG.units[type].hp * hpScale,
-                maxHp: CONFIG.units[type].hp * hpScale,
-                damage: CONFIG.units[type].damage * (1 + level * 0.75),
-            },
+            { board: Math.floor(x / 2100), ...(loot !== undefined && { loot }) },
         );
         unit.homeX = unit.x;
         unit.homeY = unit.y;
@@ -1474,35 +1315,15 @@ const CAMP_POST_REACH = new Map(
 );
 
 function defensiveCamp(state, campId, camp) {
-    const { x, y, board, hpScale, damageScale } = camp;
-    visitCampPosts(camp, (type, dx, dy) => {
-        const def = CONFIG.units[type];
-        const hp = def.hp * hpScale;
-        addUnit(state, type, 1, x + dx, y + dy, {
-            board,
-            campId,
-            hp,
-            maxHp: hp,
-            damage: def.damage * damageScale,
-        });
-    });
+    const { x, y, board, ranks } = camp;
+    const loot = camp.loot / ranks.reduce((sum, rank) => sum + rank.count, 0);
+    visitCampPosts(camp, (type, dx, dy) =>
+        addUnit(state, type, 1, x + dx, y + dy, { board, campId, loot }),
+    );
 }
 function campaignWorld(state, rng) {
-    camp(state, rng, 760, 850, 3, 0);
+    camp(state, rng, 760, 850, 1, 45);
     for (const [id, patrol] of CAMPS) defensiveCamp(state, id, patrol);
-    CONFIG.guardianProfiles.forEach((g, board) =>
-        addUnit(state, 'boss', 1, g.x, g.y, {
-            hp: g.hp,
-            maxHp: g.hp,
-            damage: g.damage,
-            radius: g.radius,
-            name: g.name,
-            board,
-            guardian: true,
-            telegraph: null,
-            pulseAcc: 0,
-        }),
-    );
     [
         [480, 1050, 250],
         [590, 610, 250],
@@ -1527,7 +1348,7 @@ function campaignWorld(state, rng) {
 
 export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 100 } = {}) {
     const state = {
-        schema: 2,
+        schema: SAVE_FORMAT,
         mode,
         seed: seed >>> 0,
         tick: 0,
@@ -1571,7 +1392,6 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
         powerAcc: 0,
         repairAcc: 0,
         specialWarningRemaining: 0,
-        defeatedBosses: [],
     };
     initializeWorld(state);
     state.buildings.push(makeBuilding(state, 'core', 2, 1), makeBuilding(state, 'factory', 0, 0));
@@ -1622,16 +1442,7 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
             const y = 570 + Math.floor(i / columns) * 22;
             addUnit(state, type, 0, x, y);
         }
-        camp(state, rng, 1170, 840, count, 1);
-        addUnit(state, 'boss', 1, 1380, 850, {
-            hp: 5000,
-            maxHp: 5000,
-            radius: 65,
-            name: '전투 체험 수호자',
-            board: -1,
-            telegraph: null,
-            pulseAcc: 0,
-        });
+        camp(state, rng, 1170, 840, count);
         state.order = { type: 'attack', x: 1200, y: 850, targetId: null };
     } else {
         addUnit(state, 'worker', 0, 360, 980);
@@ -1643,6 +1454,7 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
     }
     state.rngState = rng.state;
     state.base.radius = villageShape(state.base).halfWidth;
+    if (mode !== 'showcase') GATES.forEach((site, gate) => makeSettlement(state, { ...site, gate }));
 
     return state;
 }
@@ -1978,7 +1790,7 @@ function desiredStep(rt, unit, goal, speed, dtMs) {
 
 export function getBuildPreview(state, type, col, row) {
     const def = CONFIG.buildings[type];
-    if (!Object.hasOwn(CONFIG.buildings, type) || type === 'core')
+    if (!Object.hasOwn(CONFIG.buildings, type) || type === 'core' || CONFIG.buildings[type].enemyOnly)
         return {
             ok: false,
             code: 'missing',
@@ -2072,7 +1884,7 @@ function researchGate(state, id, cost) {
             code: 'building',
             reason: `${CONFIG.buildings[def.building].name}를 먼저 건설하세요.`,
         };
-    if (def.board != null && !state.defeatedBosses.includes(def.board))
+    if (def.board != null && !state.clearedRegions.includes(def.board))
         return { ok: false, code: 'board', reason: '메모리 정원의 수호자를 처치하세요.' };
     if (!costAvailable(state, cost))
         return {
@@ -2670,21 +2482,6 @@ function campAlert(state, rt, campId, camp) {
     return target ?? (baseDistance <= radius ? state.base : null);
 }
 
-function guardianTarget(state, rt, unit, post) {
-    const baseDistance = DISTANCE(state.base, post);
-    const counterLeash = counterBatteryLeash(state.base, post);
-    if (baseDistance > counterLeash) delete unit.turretProvoked;
-    const leash = unit.turretProvoked ? counterLeash : post.leashRadius;
-    if (DISTANCE(unit, post) > leash) return null;
-    return (
-        nearestEnemy(state, rt, unit, post.aggroRadius, post, leash) ??
-        (unit.turretProvoked ||
-        (baseDistance <= leash && DISTANCE(unit, state.base) <= post.aggroRadius)
-            ? state.base
-            : null)
-    );
-}
-
 function repairTarget(state, rt, unit, village) {
     const core = village.base;
     let target = core.hp > 0 && core.hp < core.maxHp && DISTANCE(core, unit) < 350 ? core : null;
@@ -2717,12 +2514,6 @@ function think(state, rt) {
         }
         const scan = Math.max(270, CONFIG.units[unit.type].special?.range ?? 0);
         const camp = CONFIG.camps[unit.campId];
-        const guardian = unit.guardian && CONFIG.guardianProfiles[unit.board];
-        if (guardian) {
-            const target = guardianTarget(state, rt, unit, guardian);
-            unit.targetId = target === state.base ? 0 : (target?.id ?? null);
-            continue;
-        }
         if (camp) {
             const alert = rt.campAlerts.get(unit.campId);
             const leash = rt.campRetaliations.has(unit.campId)
@@ -3096,8 +2887,7 @@ function formationStep(state, rt, unit, goal, baseDesired, speed, dtMs) {
 function combatTarget(state, rt, unit) {
     const target = rt.idMap.get(unit.targetId);
     if (!target || target.hp <= 0) return null;
-    const post =
-        CONFIG.camps[unit.campId] ?? (unit.guardian && CONFIG.guardianProfiles[unit.board]);
+    const post = CONFIG.camps[unit.campId];
     if (post) {
         const provoked = unit.turretProvoked || rt.campRetaliations.has(unit.campId);
         const leash = provoked ? counterBatteryLeash(state.base, post) : post.leashRadius;
@@ -3294,7 +3084,6 @@ function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
     const goal = unit.type === 'worker' ? workerGoal(state, rt, unit) : combatGoal(state, rt, unit);
     let speed = state.order.type === 'attack' ? (def.assaultSpeed ?? def.speed) : def.speed;
     if (unit.type === 'worker' && state.research.logistics) speed *= 1.5;
-    if (unit.type === 'boss' && unit.telegraph) speed = 0;
     if (unit.slowRemaining) speed *= COIL.slowMultiplier;
     if (!goal) return unit;
     const navigationGoal = approachAroundVillages(state, rt, unit, goal);
@@ -3529,9 +3318,8 @@ function launchProjectile(state, source, target, amount, profile, details = {}) 
 function fire(state, unit, target) {
     const def = CONFIG.units[unit.type];
     const attackDamage =
-        (unit.damage ?? def.damage) *
-        (unit.villageId != null ? combatMultiplier(villageOf(state, unit), 'damage') : 1) *
-        (unit.type === 'boss' && !unit.guardian ? 1 + Math.max(0, unit.board) * 0.5 : 1);
+        def.damage *
+        (unit.villageId != null ? combatMultiplier(villageOf(state, unit), 'damage') : 1);
     unit.attackMs = 180;
     if (unit.type === 'electric') {
         const v = villageOf(state, unit);
@@ -3584,12 +3372,6 @@ function turretEnemy(state, rt, origin, range, minRange = 0, visited = null) {
 }
 
 function provokeGuard(state, rt, enemy) {
-    if (enemy.guardian) {
-        const post = CONFIG.guardianProfiles[enemy.board];
-        if (DISTANCE(state.base, post) <= counterBatteryLeash(state.base, post))
-            enemy.turretProvoked = true;
-        return;
-    }
     if (!enemy.campId || rt.campRetaliations.has(enemy.campId)) return;
     const camp = CONFIG.camps[enemy.campId];
     if (DISTANCE(state.base, camp) > counterBatteryLeash(state.base, camp)) return;
@@ -3655,6 +3437,63 @@ function fireTurret(state, rt, building, origin, target, weapon) {
     }
 }
 
+function slamPulse(state, rt, source, weapon, spot) {
+    rt.spatial.queryCircle(spot.x, spot.y, weapon.blastRadius + MAX_ACTOR_RADIUS, rt.nearby, -1);
+    for (const index of rt.nearby) {
+        const target = state.units[index];
+        if (
+            target.hp > 0 &&
+            hostile(source, target) &&
+            DISTANCE(target, spot) <= weapon.blastRadius + target.radius
+        )
+            damage(state, target, weapon.damage, source);
+    }
+    for (const v of state.villages)
+        if (
+            v.base.hp > 0 &&
+            hostile(source, v) &&
+            hullDistance(v.base, spot) <= weapon.blastRadius
+        )
+            damage(worldOf(state), v.base, weapon.baseDamage, source);
+    const world = worldOf(state);
+    effect(world, 'pulse', spot.x, spot.y, {
+        radius: weapon.blastRadius,
+        side: 1,
+        durationMs: 650,
+    });
+    // 추가 판을 때린 자리에도 작은 충격파를 남긴다.
+    effect(state, 'stamp', source.x, source.y, { radius: 70, side: 1, durationMs: 450 });
+    event(world, 'pulse', '', { x: spot.x, y: spot.y });
+}
+function updatePulseTurret(state, rt, building, mount, weapon) {
+    const gun = building.weapon;
+    if (gun.slam) gun.slam = TIME.advance(gun.slam);
+    const tell = gun.telegraph;
+    if (tell) {
+        tell.remaining = TIME.advance(tell.remaining);
+        tell.remainingMs = TIME.remainingMs(tell.remaining);
+        if (!TIME.done(tell.remaining)) return;
+        slamPulse(state, rt, mount, weapon, tell);
+        delete gun.telegraph;
+        gun.slam = TIME.start(weapon.slamMs);
+        return;
+    }
+    gun.fireAcc = TIME.charge(gun.fireAcc, weapon.intervalMs);
+    if (!TIME.charged(gun.fireAcc, weapon.intervalMs)) return;
+    const target = turretEnemy(state, rt, mount, weapon.range);
+    if (!target) return;
+    gun.fireAcc = TIME.spend(gun.fireAcc, weapon.intervalMs);
+    gun.telegraph = {
+        x: target.x,
+        y: target.y,
+        radius: weapon.blastRadius,
+        remaining: TIME.start(weapon.tellMs),
+        remainingMs: weapon.tellMs,
+        durationMs: weapon.tellMs,
+    };
+    if (target === worldOf(state).villages[0].base || target.villageId === 0)
+        event(worldOf(state), 'warning', '충격 압착기가 내려찍으려 합니다. 유닛을 물리세요!');
+}
 function updateTurrets(state, rt) {
     for (const building of state.buildings) {
         const weapon = CONFIG.buildings[building.type].weapon;
@@ -3662,6 +3501,10 @@ function updateTurrets(state, rt) {
         const mount = getBuildingPosition(state.base, building, rt.turretMount);
         mount.side = state.factionId === 0 ? 0 : 1;
         mount.factionId = state.factionId ?? 0;
+        if (weapon.kind === 'pulse') {
+            updatePulseTurret(state, rt, building, mount, weapon);
+            continue;
+        }
         const gun = building.weapon;
         gun.fireAcc = TIME.charge(gun.fireAcc, weapon.intervalMs);
         const target = turretEnemy(state, rt, mount, weapon.range, weapon.minRange);
@@ -3796,7 +3639,7 @@ function beginSpecial(state, rt, unit, profile, target) {
     const angle = target ? Math.atan2(target.y - unit.y, target.x - unit.x) : unit.dir;
     let targetX = target?.x ?? unit.x;
     let targetY = target?.y ?? unit.y;
-    if (profile.kind === 'rammer') {
+    if (profile.kind === 'charger') {
         rt.surface.advance(
             unit.x,
             unit.y,
@@ -3909,7 +3752,7 @@ function releaseSpecial(state, rt, unit, profile) {
         specialPhase(unit, 'recover', profile.recoverMs);
         return;
     }
-    if (profile.kind === 'rammer') {
+    if (profile.kind === 'charger') {
         attack.lastX = unit.x;
         attack.lastY = unit.y;
         attack.hitIds = [];
@@ -3925,8 +3768,7 @@ function releaseSpecial(state, rt, unit, profile) {
             (unit.villageId != null ? combatMultiplier(villageOf(state, unit), 'damage') : 1),
         { speed: 0, radius: profile.shellRadius, durationMs: profile.flightMs },
         {
-            special: 'lobber',
-            sourceType: unit.type,
+            special: 'artillery',
             tier: attack.tier ?? 0,
             sourceId: unit.id,
             originX: unit.x,
@@ -3980,7 +3822,7 @@ function ramHits(state, rt, unit, profile) {
     unit.special.lastX = unit.x;
     unit.special.lastY = unit.y;
     if (hit)
-        attackEffect(state, 'special-impact', 'rammer', unit.id, hit.x, hit.y, {
+        attackEffect(state, 'special-impact', 'charger', unit.id, hit.x, hit.y, {
             dir: angle,
             side: unit.side,
             radius: width / 2,
@@ -4039,7 +3881,7 @@ function updateSpecialAttacks(state, rt) {
 }
 
 function advanceLob(state, rt, shell) {
-    const profile = shapedAttack(shell.sourceType ?? 'lobber', shell.tier ?? 0);
+    const profile = shapedAttack('artillery', shell.tier ?? 0);
     shell.flightRemaining = TIME.advance(shell.flightRemaining);
     shell.ageMs = TIME.elapsedMs(shell.flightRemaining, shell.durationMs);
     const progress = shell.ageMs / shell.durationMs;
@@ -4103,13 +3945,12 @@ function updateCombat(state, rt, dtMs) {
                 }
             }
         }
-        if (unit.type === 'boss') updateBoss(state, rt, unit);
     }
     rt.turretTargets.clear();
     rt.firedTurrets.clear();
     for (const v of state.villages) if (v.base.hp > 0) updateTurrets(v, rt);
     for (const projectile of state.projectiles) {
-        if (projectile.special === 'lobber') {
+        if (projectile.special === 'artillery') {
             advanceLob(state, rt, projectile);
             continue;
         }
@@ -4135,55 +3976,6 @@ function updateCombat(state, rt, dtMs) {
     );
     updateSpecialAttacks(state, rt);
 }
-function updateBoss(state, rt, boss) {
-    const post = boss.guardian ? CONFIG.guardianProfiles[boss.board] : null;
-    const pulse =
-        post?.pulse ?? LEGACY_GUARDIAN_PULSE[Math.max(0, boss.board)] ?? LEGACY_GUARDIAN_PULSE[0];
-    if (boss.telegraph) {
-        boss.pulseRemaining = TIME.advance(boss.pulseRemaining);
-        boss.telegraph.remainingMs = TIME.remainingMs(boss.pulseRemaining);
-        if (TIME.done(boss.pulseRemaining)) {
-            const tell = boss.telegraph;
-            for (const unit of rt.live)
-                if (
-                    unit.side === 0 &&
-                    unit.hp > 0 &&
-                    DISTANCE(unit, tell) <= tell.radius + unit.radius
-                )
-                    damage(state, unit, pulse.unitDamage, boss);
-            if (hullDistance(state.base, tell) <= tell.radius)
-                damage(state, state.base, pulse.baseDamage, boss);
-            effect(state, 'pulse', tell.x, tell.y, {
-                radius: tell.radius,
-                side: 1,
-                durationMs: 650,
-            });
-            event(state, 'pulse', '', { x: tell.x, y: tell.y });
-            boss.telegraph = null;
-        }
-        return;
-    }
-    boss.pulseAcc = TIME.charge(boss.pulseAcc || 0, pulse.intervalMs);
-    if (!TIME.charged(boss.pulseAcc, pulse.intervalMs)) return;
-    const pulseReach = 230;
-    const target =
-        nearestEnemy(state, rt, boss, pulseReach, post) ??
-        (post && boss.targetId === 0 && DISTANCE(boss, state.base) <= pulseReach
-            ? state.base
-            : null);
-    if (target) {
-        boss.pulseAcc = TIME.spend(boss.pulseAcc, pulse.intervalMs);
-        boss.pulseRemaining = TIME.start(pulse.tellMs);
-        boss.telegraph = {
-            x: target.x,
-            y: target.y,
-            radius: pulse.radius,
-            remainingMs: pulse.tellMs,
-            durationMs: pulse.tellMs,
-        };
-        event(state, 'warning', '수호자가 충격파를 준비합니다. 유닛을 물리세요!');
-    }
-}
 function awaitingFuseBurst(unit) {
     return unit.fuseQueued || unit.special?.kind === 'fuse';
 }
@@ -4195,30 +3987,14 @@ function cleanDeaths(state) {
         if (unit.type === 'worker') dropWorkerCargo(state, unit);
         if (unit.side === 1) {
             if (unit.lastHitFaction === 0) state.stats.kills++;
-            addNode(
-                state,
-                unit.x,
-                unit.y,
-                (CONFIG.units[unit.type].loot ?? 10) *
-                    (unit.type === 'boss' ? 1 + Math.max(0, unit.board) : 1),
-            );
-            if (
-                unit.type === 'boss' &&
-                unit.board >= 0 &&
-                !state.defeatedBosses.includes(unit.board)
-            ) {
-                state.defeatedBosses.push(unit.board);
-                state.unlockedBoard = Math.max(state.unlockedBoard, unit.board + 1);
-                state.base.route = null;
-                event(state, 'boss', CONFIG.boards[unit.board + 1].name + ' 연결 버스 개방');
-            }
+            addNode(state, unit.x, unit.y, unit.loot ?? CONFIG.units[unit.type].loot ?? 10);
         } else state.stats.losses++;
         effect(state, 'kill', unit.x, unit.y, {
             side: unit.side,
             radius: unit.radius,
             durationMs: 600,
         });
-        if (unit.type === 'boss' || state.tick % 5 === 0)
+        if (state.tick % 5 === 0)
             event(state, 'kill', '', { x: unit.x, y: unit.y, side: unit.side });
     }
     state.units = state.units.filter((unit) => unit.hp > 0 || awaitingFuseBurst(unit));
@@ -4252,14 +4028,16 @@ function cleanDeaths(state) {
             state.challenge.active = null;
             event(state, 'challenge', active.rank + '등급 격파 · 외곽에 전리품이 남았습니다.');
         } else {
-            addNode(state, v.base.x, v.base.y, v.giant ? 500 : 150);
-            if (v.giant && !state.clearedRegions.includes(v.board)) {
+            const gate = GATES[v.gate];
+            addNode(state, v.base.x, v.base.y, gate?.loot ?? (v.giant ? 500 : 150));
+            if ((gate || v.giant) && !state.clearedRegions.includes(v.board)) {
                 state.clearedRegions.push(v.board);
                 if (v.board === 5) state.challenge.unlocked = true;
                 else state.unlockedBoard = Math.max(state.unlockedBoard, v.board + 1);
+                state.base.route = null;
                 event(
                     state,
-                    'boss',
+                    'unlock',
                     v.name +
                         ' 격파 · ' +
                         (v.board === 5 ? '외곽 도전 개방' : '다음 연결 버스 개방'),
@@ -4285,7 +4063,7 @@ function cleanDeaths(state) {
 }
 
 export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
-    if (!state || state.schema !== 2) throw new Error('올바른 게임 상태가 아닙니다.');
+    if (!state || state.schema !== SAVE_FORMAT) throw new Error('올바른 게임 상태가 아닙니다.');
     if (Math.abs(dtMs - TIME.stepMs) > 0.0001)
         throw new Error('시뮬레이션은 CONFIG.tickRate의 고정 시간 간격으로 실행해야 합니다.');
     for (const command of commands) applyCommand(state, command);
@@ -4462,16 +4240,16 @@ export function getView(state) {
     else if (state.mode === 'showcase')
         objective = '대규모 전투 체험 · 공격 위치를 바꾸며 전선을 지휘하세요';
     else if (state.stats.kills === 0)
-        objective = '앞쪽 오류봇을 공격하세요. 일꾼이 전리품을 회수합니다.';
+        objective = '앞쪽 적 병사를 공격하세요. 일꾼이 전리품을 회수합니다.';
     else if (!state.research.expansion && population < 18)
         objective = '부품을 모아 유닛을 늘리고 마을을 증축하세요.';
-    else if (centralCamp && !state.defeatedBosses.includes(0))
+    else if (centralCamp && !state.clearedRegions.includes(0))
         objective = '중앙 방어대를 정찰하세요. 부품으로 병력과 연구를 키운 뒤 다시 공격하세요.';
-    else if (!state.defeatedBosses.includes(0))
-        objective = '동쪽의 노이즈 수호자를 처치해 다음 기판을 여세요.';
-    else if (!state.defeatedBosses.includes(1))
-        objective = '연결 버스를 건너 메모리 정원의 수호자를 공략하세요.';
-    else objective = '유닛 500기를 모아 황금 프로세서의 코어를 공략하세요.';
+    else if (!state.clearedRegions.includes(0))
+        objective = '동쪽 관문 마을의 코어를 부숴 다음 기판을 여세요.';
+    else if (!state.clearedRegions.includes(1))
+        objective = '연결 버스를 건너 메모리 정원의 관문 마을을 공략하세요.';
+    else objective = '유닛 500기를 모아 황금 프로세서의 관문 마을을 공략하세요.';
     const softlocked =
         counts.worker === 0 &&
         queued.worker === 0 &&
@@ -4636,7 +4414,7 @@ function validateSnapshot(snapshot, depth = 0) {
     if (
         !snapshot ||
         typeof snapshot !== 'object' ||
-        ![1, 2].includes(snapshot.schema) ||
+        snapshot.schema !== SAVE_FORMAT ||
         !['campaign', 'showcase'].includes(snapshot.mode)
     )
         throw new Error('지원하지 않는 저장 형식입니다.');
@@ -4662,7 +4440,7 @@ function validateSnapshot(snapshot, depth = 0) {
     if (
         !Number.isInteger(snapshot.unlockedBoard) ||
         snapshot.unlockedBoard < 0 ||
-        snapshot.unlockedBoard > (snapshot.schema === 1 ? 2 : 5)
+        snapshot.unlockedBoard > 5
     )
         throw new Error('저장된 기판 진행이 잘못되었습니다.');
     for (const [key, max] of [
@@ -4696,10 +4474,7 @@ function validateSnapshot(snapshot, depth = 0) {
         if (
             !Object.hasOwn(CONFIG.units, unit.type) ||
             ![0, 1].includes(unit.side) ||
-            (unit.side === 0 &&
-                !(snapshot.schema === 1 ? [...BASIC_TYPES, 'shield'] : RESIDENT_TYPES).includes(
-                    unit.type,
-                ))
+            (unit.side === 0 && !RESIDENT_TYPES.includes(unit.type))
         )
             throw new Error('저장된 병종이 잘못되었습니다.');
         for (const key of ['x', 'y', 'hp', 'maxHp', 'radius', 'fireAcc'])
@@ -4730,19 +4505,9 @@ function validateSnapshot(snapshot, depth = 0) {
             )
                 throw new Error('저장된 방어대 정보가 잘못되었습니다.');
         }
-        if (
-            unit.guardian !== undefined &&
-            (unit.guardian !== true ||
-                unit.type !== 'boss' ||
-                unit.side !== 1 ||
-                !CONFIG.guardianProfiles[unit.board])
-        )
-            throw new Error('저장된 수호자 정보가 잘못되었습니다.');
-        if (
-            unit.turretProvoked !== undefined &&
-            (unit.turretProvoked !== true || !(unit.campId || unit.guardian))
-        )
+        if (unit.turretProvoked !== undefined && (unit.turretProvoked !== true || !unit.campId))
             throw new Error('저장된 방어 반격 정보가 잘못되었습니다.');
+        if (unit.loot !== undefined) assertFinite(unit.loot, 'unit.loot', 0, 100000);
         if (unit.slowRemaining !== undefined) {
             assertFinite(unit.slowRemaining, 'unit.slowRemaining', 0, TIME.start(COIL.slowMs));
             if (!Number.isInteger(unit.slowRemaining))
@@ -4772,14 +4537,6 @@ function validateSnapshot(snapshot, depth = 0) {
         if (!Number.isInteger(unit.fireAcc)) throw new Error('저장된 공격 주기가 잘못되었습니다.');
         for (const key of ['dir', 'homeX', 'homeY', 'hitMs', 'attackMs', 'carry'])
             assertFinite(unit[key], `unit.${key}`, key === 'dir' ? -100 : 0, 1000000);
-        if (unit.type === 'boss') {
-            assertFinite(unit.pulseAcc, 'boss.pulseAcc', 0, 100000000);
-            if (unit.telegraph) {
-                for (const key of ['x', 'y', 'radius', 'remainingMs', 'durationMs'])
-                    assertFinite(unit.telegraph[key], `telegraph.${key}`, 0, 1000000);
-                assertFinite(unit.pulseRemaining, 'boss.pulseRemaining', 0, 100000000);
-            }
-        }
     }
     for (const node of snapshot.nodes) {
         assertFinite(node.x, 'node.x', 0, CONFIG.worldWidth);
@@ -4828,6 +4585,21 @@ function validateSnapshot(snapshot, depth = 0) {
                 TIME.start(def.weapon.intervalMs) + TIME.start(1000) / CONFIG.tickRate - 1,
             );
             assertFinite(building.weapon.dir, 'building.weapon.dir', -Math.PI, Math.PI);
+            const { telegraph, slam } = building.weapon;
+            if ((telegraph || slam !== undefined) && def.weapon.kind !== 'pulse')
+                throw new Error('저장된 포탑 정보가 잘못되었습니다.');
+            if (slam !== undefined) assertRemaining(slam, 'weapon.slam', def.weapon.slamMs);
+            if (telegraph) {
+                assertFinite(telegraph.x, 'telegraph.x', 0, CONFIG.worldWidth);
+                assertFinite(telegraph.y, 'telegraph.y', 0, 1500);
+                assertRemaining(telegraph.remaining, 'telegraph.remaining', def.weapon.tellMs, 1);
+                if (
+                    telegraph.radius !== def.weapon.blastRadius ||
+                    telegraph.durationMs !== def.weapon.tellMs ||
+                    telegraph.remainingMs !== TIME.remainingMs(telegraph.remaining)
+                )
+                    throw new Error('저장된 충격 예고가 잘못되었습니다.');
+            }
         }
     }
     for (let a = 0; a < snapshot.buildings.length; a++)
@@ -4843,7 +4615,7 @@ function validateSnapshot(snapshot, depth = 0) {
                 throw new Error('저장된 시설끼리 겹칩니다.');
         }
     for (const item of snapshot.queue) {
-        if (!(snapshot.schema === 1 ? [...BASIC_TYPES, 'shield'] : BASIC_TYPES).includes(item.type))
+        if (!BASIC_TYPES.includes(item.type))
             throw new Error('저장된 생산 병종이 잘못되었습니다.');
         assertFinite(item.time, 'queue.time', 0, 100000000);
         assertFinite(item.durationMs, 'queue.durationMs', 1, 100000);
@@ -4856,8 +4628,7 @@ function validateSnapshot(snapshot, depth = 0) {
         !snapshot.ratios ||
         !snapshot.research ||
         !snapshot.order ||
-        !snapshot.stats ||
-        !Array.isArray(snapshot.defeatedBosses)
+        !snapshot.stats
     )
         throw new Error('저장 데이터의 필수 항목이 없습니다.');
     if (!['follow', 'attack'].includes(snapshot.order.type))
@@ -4870,7 +4641,7 @@ function validateSnapshot(snapshot, depth = 0) {
     for (const key of ['kills', 'losses', 'partsCollected', 'produced'])
         assertFinite(snapshot.stats[key], `stats.${key}`, 0, 1000000000);
     let lobShells = 0;
-    const lob = CONFIG.units.lobber.special;
+    const lob = CONFIG.units.artillery.special;
     for (const projectile of snapshot.projectiles) {
         for (const key of [
             'x',
@@ -4898,22 +4669,20 @@ function validateSnapshot(snapshot, depth = 0) {
         if (projectile.special !== undefined) {
             lobShells++;
             if (
-                projectile.special !== 'lobber' ||
+                projectile.special !== 'artillery' ||
                 projectile.targetId !== null ||
                 projectile.turret !== undefined ||
                 projectile.durationMs !== lob.flightMs ||
-                !['lobber', 'artillery'].includes(projectile.sourceType ?? 'lobber') ||
                 !Number.isInteger(projectile.tier ?? 0) ||
                 (projectile.tier ?? 0) < 0 ||
                 (projectile.tier ?? 0) > 3 ||
                 projectile.blastRadius !==
-                    shapedAttack(projectile.sourceType ?? 'lobber', projectile.tier ?? 0)
-                        .blastRadius ||
+                    shapedAttack('artillery', projectile.tier ?? 0).blastRadius ||
                 !Number.isSafeInteger(projectile.sourceId) ||
                 projectile.sourceId <= 0 ||
                 projectile.sourceId > snapshot.nextId
             )
-                throw new Error('저장된 펄스 포격탄이 잘못되었습니다.');
+                throw new Error('저장된 곡사탄이 잘못되었습니다.');
             assertFinite(projectile.originX, 'projectile.originX', 0, CONFIG.worldWidth);
             assertFinite(projectile.originY, 'projectile.originY', 0, 1500);
             assertRemaining(
@@ -4923,12 +4692,12 @@ function validateSnapshot(snapshot, depth = 0) {
                 1,
             );
             if (projectile.ageMs !== TIME.elapsedMs(projectile.flightRemaining, lob.flightMs))
-                throw new Error('저장된 펄스 포격탄 시간이 잘못되었습니다.');
+                throw new Error('저장된 곡사탄 시간이 잘못되었습니다.');
         }
     }
     if (lobShells > Math.ceil(lob.flightMs / CONFIG.enemyWarnings.gapMs))
-        throw new Error('저장된 펄스 포격탄이 너무 많습니다.');
-    for (const type of snapshot.schema === 1 ? [...BASIC_TYPES, 'shield'] : BASIC_TYPES)
+        throw new Error('저장된 곡사탄이 너무 많습니다.');
+    for (const type of BASIC_TYPES)
         assertFinite(snapshot.ratios[type], `ratios.${type}`, 0, 100);
     if (Math.abs(Object.values(snapshot.ratios).reduce((a, b) => a + b, 0) - 100) > 0.001)
         throw new Error('저장된 생산 비율이 잘못되었습니다.');
@@ -4988,56 +4757,16 @@ function recoverSavedPositions(state) {
         unit.y = rt.motion.y;
     }
 }
-function migrateLegacy(state) {
-    const refunded = state.queue.filter((q) => q.type === 'shield').length;
-    state.queue = state.queue.filter((q) => q.type !== 'shield');
-    state.resources.parts += refunded * 20;
-    state.resources.energy = Math.min(state.energyCap, state.resources.energy + refunded * 10);
-    state.ratios.melee += state.ratios.shield;
-    delete state.ratios.shield;
-    state.schema = 2;
-    state.upgrades = {};
-    state.blueprints = { shield: true };
-    if (state.defeatedBosses.includes(2)) state.unlockedBoard = Math.max(3, state.unlockedBoard);
-    if (state.status === 'victory') state.status = 'playing';
-    delete state.checkpoint;
-    delete state.campaignComplete;
-    state.specialWarningRemaining ??= 0;
-    state.productionPaused = Boolean(state.productionPaused);
-    for (const building of state.buildings) {
-        if (building.type === 'generator') building.level ??= 1;
-        if (CONFIG.buildings[building.type].weapon) building.weapon ??= { fireAcc: 0, dir: 0 };
-    }
-    const occupied = new Set(
-        state.units
-            .filter((u) => u.side === 0 && u.formationSlot != null)
-            .map((u) => u.formationSlot),
-    );
-    for (const u of state.units) {
-        u.villageId = u.side === 0 ? 0 : null;
-        u.factionId = u.side;
-        if (u.side === 0 && u.formationSlot == null) {
-            let slot = 0;
-            while (occupied.has(slot)) slot++;
-            occupied.add(slot);
-            u.formationSlot = slot;
-        }
-    }
-    for (const shot of state.projectiles) shot.factionId = shot.side;
-    initializeWorld(state);
-    normalizeRatios(state, state.ratios);
-    if (state.mode === 'campaign') openRegions(state);
-}
 function validateWorld(world) {
     const fail = () => {
         throw new Error('저장된 마을·세력·도전 정보가 잘못되었습니다.');
     };
     if (
-        world.schema !== 2 ||
+        world.schema !== SAVE_FORMAT ||
         !['playing', 'defeat'].includes(world.status) ||
         !Array.isArray(world.villages) ||
         world.villages.length < 1 ||
-        world.villages.length > SETTLEMENTS.length + 2 ||
+        world.villages.length > SETTLEMENTS.length + GATES.length + 2 ||
         !Array.isArray(world.units) ||
         !Array.isArray(world.projectiles) ||
         !Array.isArray(world.nodes) ||
@@ -5057,17 +4786,14 @@ function validateWorld(world) {
         world.rngState > 0xffffffff
     )
         fail();
-    if (
-        !Array.isArray(world.defeatedBosses) ||
-        new Set(world.defeatedBosses).size !== world.defeatedBosses.length ||
-        world.defeatedBosses.some((b) => ![0, 1, 2].includes(b))
-    )
-        fail();
-    for (const list of [world.openedRegions, world.clearedRegions])
+    for (const [list, boards] of [
+        [world.openedRegions, [3, 4, 5]],
+        [world.clearedRegions, [0, 1, 2, 3, 4, 5]],
+    ])
         if (
             !Array.isArray(list) ||
             new Set(list).size !== list.length ||
-            list.some((b) => ![3, 4, 5].includes(b) || b > world.unlockedBoard)
+            list.some((b) => !boards.includes(b) || b > world.unlockedBoard)
         )
             fail();
     const ids = new Set(),
@@ -5081,7 +4807,10 @@ function validateWorld(world) {
             fail();
         register(v.id);
         owners.set(v.id, v);
-        if (v.id === 0 ? v.factionId !== 0 : ![2, 3, 4].includes(v.factionId)) fail();
+        const gate = v.gate === undefined ? null : GATES[v.gate];
+        if (v.gate !== undefined && (!v.id || !gate || v.board !== gate.board)) fail();
+        if (v.id === 0 ? v.factionId !== 0 : gate ? v.factionId !== 1 : ![2, 3, 4].includes(v.factionId))
+            fail();
         if (
             v.base.id !== v.id ||
             v.base.factionId !== v.factionId ||
@@ -5092,14 +4821,14 @@ function validateWorld(world) {
         if (
             v.id &&
             (!Number.isSafeInteger(v.formation) ||
-                !FORMATIONS[v.formation] ||
+                (!gate && !FORMATIONS[v.formation]) ||
                 !Number.isSafeInteger(v.rank) ||
-                v.rank < 1 ||
+                v.rank < (gate ? 0 : 1) ||
                 !Number.isSafeInteger(v.policyPhase) ||
                 v.policyPhase < 0 ||
                 !Number.isSafeInteger(v.policyAcc) ||
                 v.policyAcc < 0 ||
-                ![3, 4, 5].includes(v.board) ||
+                !(gate ? [0, 1, 2] : [3, 4, 5]).includes(v.board) ||
                 !v.home ||
                 !Number.isFinite(v.home.x) ||
                 !Number.isFinite(v.home.y))
@@ -5207,18 +4936,11 @@ function validateWorld(world) {
     }
 }
 export function restoreGame(snapshot) {
-    let state;
-    if (snapshot?.schema === 1) {
-        validateSnapshot(snapshot);
-        state = JSON.parse(JSON.stringify(snapshot));
-        migrateLegacy(state);
-        validateWorld(snapshotGame(state));
-    } else {
-        validateWorld(snapshot);
-        state = JSON.parse(JSON.stringify(snapshot));
-        for (const village of state.villages) attachVillage(state, village);
-        attachPlayerFields(state);
-    }
+    if (snapshot?.schema !== SAVE_FORMAT) throw new Error(OUTDATED_SAVE);
+    validateWorld(snapshot);
+    const state = JSON.parse(JSON.stringify(snapshot));
+    for (const village of state.villages) attachVillage(state, village);
+    attachPlayerFields(state);
     state.effects = [];
     state.events = [];
     restoreWorkerAssignments(state);
