@@ -1,4 +1,5 @@
 import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
+import { UNIT_RIGS } from '@game/unit-rig';
 import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering';
 import { PresentationRuntime, RenderObject } from '@gamekit/interpolation';
 import { CONFIG, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond } from '@game/sim';
@@ -18,6 +19,8 @@ import {
 } from '@game/art';
 
 const TAU = Math.PI * 2;
+// sim이 공격 순간에 주는 attackMs. 이 동안 타격 전후 장면을 보인다.
+const ATTACK_SHOWN_MS = 180;
 // Anchor salvage groups in fixed board cells. Camera movement does not regroup a battle.
 const LOOT_CELL = 96;
 const LOOT_COLS = Math.ceil(CONFIG.worldWidth / LOOT_CELL);
@@ -686,10 +689,9 @@ export class GameRenderer {
     }
 
     sprite(name, x, y, scaleX = 1, scaleY = scaleX, flip = false) {
-        const { region, sprites } = this.art;
-        const sprite = sprites[name];
+        const sprite = this.art.sprites[name];
         if (!sprite) return;
-        const { left, top, w, h, source } = sprite;
+        const { left, top, w, h, source, region = this.art.region } = sprite;
         if (flip) {
             this.ctx.save();
             this.ctx.translate(x, y);
@@ -1465,6 +1467,8 @@ export class GameRenderer {
         const specialArt = SPECIAL_ENEMY_ART[unit.type];
         const magnitude =
             specialArt?.scale ?? (boss ? (unit.radius || 53) / 61 : unit.side ? 0.8 : 0.76);
+        // 파츠 리그 병종은 걷기·공격·피격 자세를 프레임으로 가진다.
+        const rig = UNIT_RIGS[unit.type];
         const charging = unit.special?.phase === 'charge';
         const windup = unit.special?.phase === 'warning';
         const windupFraction = windup ? phaseProgress(unit.special) : 0;
@@ -1481,7 +1485,7 @@ export class GameRenderer {
                 impactCurve *
                 (unit.type === 'shield' ? 0.16 : 0.32);
         }
-        const bob = this.reducedMotion
+        const bob = this.reducedMotion || rig
             ? 0
             : walking && !charging
               ? Math.sin(pace) * (boss ? 1.2 : 1.25)
@@ -1491,7 +1495,7 @@ export class GameRenderer {
         const attackSquash =
             unit.type === 'rammer' && windup
                 ? 1 + windupFraction * 0.1
-                : attack
+                : attack && !rig
                   ? 1 + Math.sin((clamp(unit.attackMs, 0, 140) / 140) * Math.PI) * 0.14
                   : 1;
         const recoil =
@@ -1531,10 +1535,14 @@ export class GameRenderer {
             this.painter.ellipse(point.x, point.y + 1, 9.8, 9.8 * PITCH_SIN, color, 16);
             this.ctx.globalAlpha = 1;
         }
-        const flash = hit && !knocked && unit.hp > 0 && (!this.denseCombat || boss);
+        const flash = !rig && hit && !knocked && unit.hp > 0 && (!this.denseCombat || boss);
         if (flash) this.ctx.filter = 'brightness(0) invert(1)';
         const board = clamp(unit.board ?? Math.floor(unit.x / 2100), 0, 2);
-        const asset = boss ? `boss${board}` : unit.type === 'repair' ? 'unit-repair' : unit.type;
+        const asset = rig
+            ? this.unitFrame(unit, walking || charging, attack, hit, now + phase * 97)
+            : boss
+              ? `boss${board}`
+              : unit.type;
         const flip = !boss && heading.x < -0.24;
         if (unit.hp <= 0) this.ctx.globalAlpha = 0.58;
         if (tilt) {
@@ -1574,13 +1582,30 @@ export class GameRenderer {
         ) {
             this.bar(
                 sx,
-                sy - (specialArt?.top ?? (unit.type === 'brute' ? 41 : 33)) * magnitude,
+                sy - (specialArt?.top ?? (rig ? 46 : unit.type === 'brute' ? 41 : 33)) * magnitude,
                 18,
                 unit.hp / unit.maxHp,
                 unit.side ? factionColor(unit.factionId ?? 1) : '#93e9b9',
                 2,
             );
         }
+    }
+
+    unitFrame(unit, moving, attack, hit, clock) {
+        let motion = 'idle';
+        let index = 0;
+        if (!this.reducedMotion) {
+            if (attack) {
+                motion = 'attack';
+                const progress = 1 - clamp(unit.attackMs / ATTACK_SHOWN_MS, 0, 1);
+                index = Math.min(3, Math.floor(progress * 4));
+            } else if (hit && unit.hp > 0) motion = 'hurt';
+            else if (moving) {
+                motion = 'walk';
+                index = Math.floor((clock % 480) / 80);
+            } else index = Math.floor((clock % 1200) / 300);
+        }
+        return `unit:${unit.type}:${motion}:${index}`;
     }
 
     drawChargeTracks(unit, dir, color) {
