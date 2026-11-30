@@ -36,6 +36,29 @@ export const OUTPOSTS = [
         recipes: ['electric', 'repair'],
     },
 ];
+// 되살아나는 부품 광맥. 1초마다 perSecond만큼 max까지 다시 찬다. 일꾼이 다른 부품처럼 실어 나른다.
+// 안전한 곳은 느리고, 먼 곳은 적을 밀어내야 하는 대신 빠르다.
+export const DEPOSITS = [
+    // 새싹 회로: 합계 초당 6
+    { x: 560, y: 1130, perSecond: 2, max: 200 },
+    { x: 700, y: 340, perSecond: 2, max: 200 },
+    { x: 1200, y: 970, perSecond: 2, max: 200 },
+    // 메모리 정원: 합계 초당 10
+    { x: 2350, y: 1100, perSecond: 3, max: 300 },
+    { x: 2950, y: 380, perSecond: 3, max: 300 },
+    { x: 3150, y: 990, perSecond: 4, max: 300 },
+    // 황금 프로세서: 합계 초당 13
+    { x: 4450, y: 1150, perSecond: 4, max: 400 },
+    { x: 4950, y: 350, perSecond: 4, max: 400 },
+    { x: 5200, y: 1020, perSecond: 5, max: 400 },
+    // 바깥 기판
+    { x: 6450, y: 1150, perSecond: 6, max: 500 },
+    { x: 7550, y: 1250, perSecond: 6, max: 500 },
+    { x: 8550, y: 750, perSecond: 6, max: 500 },
+    { x: 9650, y: 1250, perSecond: 6, max: 500 },
+    { x: 10650, y: 1000, perSecond: 6, max: 500 },
+    { x: 11150, y: 1200, perSecond: 6, max: 500 },
+];
 export const SITES = [
     { x: 12050, y: 450 },
     { x: 11900, y: 1100 },

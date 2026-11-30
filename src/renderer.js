@@ -2,6 +2,7 @@ import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
 import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering';
 import { PresentationRuntime, RenderObject } from '@gamekit/interpolation';
 import { CONFIG, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond } from '@game/sim';
+import { DEPOSITS } from '@game/content';
 import { villageShape } from '@game/village-footprint';
 import {
     ART_ATLAS,
@@ -96,6 +97,7 @@ class LootPose extends RenderObject {
         parts: this.STEP,
         force: this.STEP,
         carriers: this.STEP,
+        deposit: this.STEP,
     };
 }
 class ShotPose extends RenderObject {
@@ -1695,6 +1697,7 @@ export class GameRenderer {
             this.denseCombat &&
             this.resourceFocus !== 'parts' &&
             node.force === 1 &&
+            node.deposit === undefined &&
             !node.carriers?.length
         );
     }
@@ -1728,7 +1731,38 @@ export class GameRenderer {
         this.lootCellCount = 0;
     }
 
+    // 광맥 자리: 청록 고리와, 찬 만큼 도는 밝은 호.
+    drawDeposit(node) {
+        const full = clamp(node.parts / DEPOSITS[node.deposit].max, 0, 1);
+        const point = project(node.x, node.y);
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.translate(point.x, point.y);
+        ctx.scale(1, PITCH_SIN);
+        ctx.fillStyle = [0.2, 0.85, 0.75, 0.2];
+        ctx.beginPath();
+        ctx.arc(0, 0, 34, 0, TAU);
+        ctx.fill();
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = '#17483f';
+        ctx.stroke();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#4fb8a4';
+        ctx.stroke();
+        if (full > 0) {
+            ctx.strokeStyle = '#c9fff1';
+            ctx.beginPath();
+            ctx.arc(0, 0, 34, -Math.PI / 2, -Math.PI / 2 + TAU * full);
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
     drawLoot(node, point, now) {
+        if (node.deposit !== undefined) {
+            this.drawDeposit(node);
+            if (node.parts <= 0) return;
+        }
         const heavy = node.force > 1;
         const scale = heavy ? clamp(0.78 + node.force * 0.042, 0.9, 1.4) : 0.82;
         const lifted = node.carriers?.length ? 2 : 0;
@@ -2253,7 +2287,7 @@ export class GameRenderer {
             if (this.visible(entry.p.x, entry.p.y, 95)) list.push(entry);
         }
         for (const node of state.nodes) {
-            if (node.parts <= 0) continue;
+            if (node.parts <= 0 && node.deposit === undefined) continue;
             const p = project(node.x, node.y);
             if (!this.visible(p.x, p.y, 52)) continue;
             if (this.groupLooseLoot(node)) this.collectLooseLoot(node);

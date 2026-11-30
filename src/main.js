@@ -1974,7 +1974,7 @@ function buildResourceDetails(kind) {
     $('resource-body').innerHTML = parts
         ? `
         <div class="resource-flow"><span>${icon('parts')}<b>${tr('필드 부품', 'Salvage')}</b></span><i>›</i><span>${icon('swarm')}<b>${tr('일꾼 운반', 'Hauling')}</b></span><i>›</i><span>${icon('chip')}<b>${tr('마을 입고', 'Delivery')}</b></span></div>
-        <p>${tr('바닥의 금빛 부품과 적이 떨어뜨린 전리품을 일꾼이 회수해요. 마을에 도착해야 보유 부품으로 더해집니다.', 'Workers collect golden salvage and defeated enemies’ loot. Parts enter storage only when delivered to the village.')}</p>
+        <p>${tr('바닥의 금빛 부품과 적이 떨어뜨린 전리품을 일꾼이 회수해요. 청록 고리의 광맥은 다시 차오릅니다. 마을에 도착해야 보유 부품으로 더해집니다.', 'Workers collect golden salvage and defeated enemies’ loot. Deposits ringed in teal refill. Parts enter storage only when delivered to the village.')}</p>
         <div class="resource-facts"><span>${tr('운반 중', 'In transit')}<b id="detail-parts-in-transit"></b></span><span>${tr('회수 중인 일꾼', 'Working workers')}<b id="detail-working-workers"></b></span></div>
         <p class="resource-note">${tr('큰 부품은 일꾼 10기가 함께 운반해요. 병력 생산과 건설에 부품을 사용합니다.', 'Heavy salvage needs 10 workers together. Production and construction consume parts.')}</p>`
         : `
@@ -2126,7 +2126,8 @@ function discoverMapResources() {
     const board = CONFIG.boards[state.unlockedBoard];
     const right = board.x + board.w;
     for (const node of state.nodes) {
-        if (node.parts <= 0 || node.delivered || node.x > right) continue;
+        if ((node.parts <= 0 && node.deposit === undefined) || node.delivered || node.x > right)
+            continue;
         if (
             previous?.has(node.id) ||
             (state.base.x - node.x) ** 2 + (state.base.y - node.y) ** 2 <=
@@ -2142,18 +2143,19 @@ function drawMinimapResources() {
     let index = 0;
     for (const node of state.nodes) {
         if (index === MAX_RESOURCE_MARKS) break;
-        if (!known?.has(node.id) || node.parts <= 0 || node.delivered) continue;
+        const deposit = node.deposit !== undefined;
+        if (!known?.has(node.id) || (node.parts <= 0 && !deposit) || node.delivered) continue;
         let mark = group.children[index++];
         if (!mark) {
             mark = document.createElementNS(SVG_NS, 'rect');
             group.append(mark);
         }
-        const size = node.force > 1 ? 4 : 2.5;
+        const size = node.force > 1 || deposit ? 4 : 2.5;
         setAttribute(mark, 'x', node.x / 20 - size / 2);
         setAttribute(mark, 'y', node.y / 20 + 12 - size / 2);
         setAttribute(mark, 'width', size);
         setAttribute(mark, 'height', size);
-        setAttribute(mark, 'fill', '#ebdba5');
+        setAttribute(mark, 'fill', deposit ? '#7ff0d6' : '#ebdba5');
     }
     while (group.children.length > index) group.lastElementChild.remove();
 }
