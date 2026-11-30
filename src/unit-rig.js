@@ -3,479 +3,940 @@
 // 발사체·충격 효과는 렌더러가 그리므로 여기에는 몸과 장비의 자세만 있다.
 
 /** 조립 그림 1px이 차지하는 월드 길이. */
-export const RIG_WORLD = 0.09;
+export const RIG_WORLD = 0.103;
 
 /**
- * 병종: kind는 공격 자세, grip은 장비를 쥔 손, behind는 장비 뒤에 그리는 손.
- * cell은 모든 동작 프레임이 들어가는 [left, top, width, height] (발 기준점에서).
- * parts는 [중심 x, 중심 y, 너비, 높이], face는 [눈 사이 x, y, 배율, 기울기].
+ * 병종: kind는 공격 자세. parts는 [중심 x, 중심 y, 너비, 높이, 반시계 각도], order는 뒤에서 앞 순서.
+ * eyes는 두 눈의 x와 공통 y, cell은 모든 동작이 들어가는 [left, top, width, height] (발 기준점에서).
  */
 export const UNIT_RIGS = {
-    worker: {
-        kind: 'swing',
-        grip: 'handB',
-        cell: [-312, -512, 608, 532],
-        ground: [268, 492],
-        face: [314.9, 209.5, 0.282, -0.009],
-        parts: {
-            handA: [205, 374, 116, 118],
-            handB: [416, 361, 121, 120],
-            gear: [429, 304, 162, 227],
-            head: [279, 157, 310, 261],
-            footA: [202, 450, 122, 108],
-            footB: [333, 454, 122, 103],
-            body: [298, 349, 192, 150],
-            pack: [112, 290, 224, 235],
-        },
+    "worker": {
+        "kind": "swing",
+        "ground": [
+            232,
+            404
+        ],
+        "eyes": [
+            223,
+            294,
+            167
+        ],
+        "cell": [-292, -420, 572, 432],
+        "order": [
+            "pack",
+            "legA",
+            "legB",
+            "body",
+            "armB",
+            "head",
+            "gear",
+            "armF"
+        ],
+        "parts": {
+            "head": [
+                236,
+                111,
+                261,
+                222,
+                0
+            ],
+            "pack": [
+                76,
+                234,
+                151,
+                250,
+                0
+            ],
+            "gear": [
+                366,
+                248,
+                62,
+                178,
+                -34
+            ],
+            "body": [
+                228,
+                267,
+                153,
+                94,
+                0
+            ],
+            "armF": [
+                219,
+                278,
+                132,
+                71,
+                0
+            ],
+            "armB": [
+                308,
+                290,
+                86,
+                48,
+                -16
+            ],
+            "legA": [
+                191,
+                354,
+                78,
+                100,
+                0
+            ],
+            "legB": [
+                272,
+                354,
+                79,
+                100,
+                0
+            ]
+        }
     },
-    melee: {
-        kind: 'slam',
-        grip: 'handA',
-        mirror: true,
-        cell: [-232, -528, 568, 580],
-        ground: [325, 506],
-        face: [333.0, 217.9, 0.311, 0.004],
-        parts: {
-            handA: [225, 353, 115, 110],
-            handB: [436, 374, 126, 126],
-            gear: [153, 290, 268, 292],
-            head: [333, 167, 350, 289],
-            footA: [262, 469, 114, 97],
-            footB: [388, 472, 114, 96],
-            body: [325, 367, 214, 153],
-        },
+    "melee": {
+        "kind": "slam",
+        "ground": [
+            131,
+            382
+        ],
+        "eyes": [
+            105,
+            174,
+            152
+        ],
+        "cell": [-228, -476, 556, 500],
+        "order": [
+            "legA",
+            "legB",
+            "body",
+            "armB",
+            "head",
+            "gear",
+            "armF"
+        ],
+        "parts": {
+            "head": [
+                122,
+                102,
+                243,
+                205,
+                0
+            ],
+            "gear": [
+                276,
+                200,
+                121,
+                216,
+                -34
+            ],
+            "body": [
+                125,
+                248,
+                144,
+                87,
+                0
+            ],
+            "armF": [
+                104,
+                256,
+                136,
+                68,
+                0
+            ],
+            "armB": [
+                196,
+                262,
+                100,
+                52,
+                0
+            ],
+            "legA": [
+                90,
+                332,
+                83,
+                100,
+                0
+            ],
+            "legB": [
+                172,
+                332,
+                81,
+                100,
+                0
+            ]
+        }
     },
-    ranged: {
-        kind: 'shoot',
-        grip: null,
-        cell: [-220, -524, 500, 544],
-        ground: [200, 496],
-        face: [207.4, 209.9, 0.307, -0.002],
-        parts: {
-            handA: [149, 364, 118, 113],
-            handB: [306, 376, 118, 116],
-            gear: [284, 326, 297, 123],
-            head: [214, 161, 367, 278],
-            footA: [134, 455, 118, 107],
-            footB: [267, 456, 113, 97],
-            body: [211, 354, 164, 144],
-            pack: [127, 350, 149, 137],
-        },
+    "ranged": {
+        "kind": "rifle",
+        "ground": [
+            206,
+            444
+        ],
+        "eyes": [
+            181,
+            258,
+            211
+        ],
+        "cell": [-324, -460, 644, 472],
+        "order": [
+            "pack",
+            "legA",
+            "legB",
+            "body",
+            "armB",
+            "head",
+            "gear",
+            "armF"
+        ],
+        "parts": {
+            "head": [
+                209,
+                134,
+                326,
+                268,
+                0
+            ],
+            "body": [
+                204,
+                322,
+                183,
+                120,
+                0
+            ],
+            "pack": [
+                64,
+                320,
+                128,
+                157,
+                0
+            ],
+            "gear": [
+                340,
+                312,
+                295,
+                83,
+                0
+            ],
+            "armF": [
+                190,
+                324,
+                125,
+                74,
+                0
+            ],
+            "armB": [
+                245,
+                318,
+                110,
+                53,
+                0
+            ],
+            "legA": [
+                165,
+                408,
+                82,
+                73,
+                0
+            ],
+            "legB": [
+                246,
+                408,
+                79,
+                73,
+                0
+            ]
+        }
     },
-    shield: {
-        kind: 'bash',
-        grip: null,
-        behind: ['handB'],
-        cell: [-188, -528, 524, 560],
-        ground: [181, 507],
-        face: [209.7, 228.8, 0.263, 0.006],
-        parts: {
-            handA: [130, 378, 116, 114],
-            handB: [292, 385, 88, 78],
-            gear: [321, 372, 235, 232],
-            head: [187, 163, 294, 278],
-            footA: [116, 468, 104, 85],
-            footB: [246, 464, 110, 96],
-            body: [182, 349, 166, 150],
-            pack: [104, 365, 165, 155],
-        },
+    "shield": {
+        "kind": "bash",
+        "ground": [
+            141,
+            404
+        ],
+        "eyes": [
+            142,
+            209,
+            195
+        ],
+        "cell": [-212, -420, 604, 436],
+        "order": [
+            "pack",
+            "legA",
+            "legB",
+            "body",
+            "armB",
+            "head",
+            "gear",
+            "armF"
+        ],
+        "parts": {
+            "head": [
+                142,
+                122,
+                247,
+                244,
+                0
+            ],
+            "gear": [
+                290,
+                297,
+                160,
+                214,
+                0
+            ],
+            "body": [
+                137,
+                284,
+                130,
+                87,
+                0
+            ],
+            "pack": [
+                38,
+                298,
+                75,
+                127,
+                0
+            ],
+            "armF": [
+                132,
+                290,
+                126,
+                68,
+                0
+            ],
+            "armB": [
+                202,
+                295,
+                105,
+                54,
+                0
+            ],
+            "legA": [
+                106,
+                361,
+                70,
+                87,
+                0
+            ],
+            "legB": [
+                176,
+                361,
+                65,
+                87,
+                0
+            ]
+        }
     },
-    artillery: {
-        kind: 'lob',
-        grip: null,
-        cell: [-216, -516, 548, 536],
-        ground: [195, 493],
-        face: [250.4, 235.6, 0.246, -0.006],
-        parts: {
-            handA: [154, 343, 112, 104],
-            handB: [188, 371, 87, 79],
-            shell: [224, 349, 99, 110],
-            gear: [393, 366, 230, 260],
-            head: [229, 168, 278, 284],
-            footA: [138, 447, 106, 100],
-            footB: [252, 456, 99, 93],
-            body: [237, 353, 190, 144],
-            pack: [97, 325, 158, 174],
-        },
+    "artillery": {
+        "kind": "lob",
+        "ground": [
+            163,
+            419
+        ],
+        "eyes": [
+            167,
+            230,
+            200
+        ],
+        "cell": [-208, -436, 496, 444],
+        "order": [
+            "pack",
+            "legA",
+            "legB",
+            "body",
+            "armB",
+            "head",
+            "gear",
+            "armF"
+        ],
+        "parts": {
+            "head": [
+                164,
+                126,
+                237,
+                251,
+                0
+            ],
+            "gear": [
+                327,
+                301,
+                200,
+                236,
+                0
+            ],
+            "body": [
+                163,
+                291,
+                126,
+                91,
+                0
+            ],
+            "pack": [
+                54,
+                278,
+                107,
+                157,
+                0
+            ],
+            "shell": [
+                235,
+                293,
+                34,
+                62,
+                0
+            ],
+            "armF": [
+                162,
+                302,
+                111,
+                65,
+                0
+            ],
+            "armB": [
+                230,
+                302,
+                100,
+                57,
+                0
+            ],
+            "legA": [
+                130,
+                373,
+                70,
+                92,
+                0
+            ],
+            "legB": [
+                196,
+                373,
+                65,
+                92,
+                0
+            ]
+        }
     },
-    piercer: {
-        kind: 'shoot',
-        grip: null,
-        behind: ['handB'],
-        cell: [-248, -512, 640, 552],
-        ground: [199, 493],
-        face: [256.5, 227.3, 0.261, -0.025],
-        parts: {
-            handA: [171, 352, 112, 111],
-            handB: [262, 345, 84, 87],
-            gear: [351, 389, 367, 210],
-            head: [230, 163, 300, 271],
-            footA: [140, 444, 103, 93],
-            footB: [258, 447, 124, 115],
-            body: [210, 358, 174, 142],
-            pack: [95, 326, 157, 158],
-        },
+    "piercer": {
+        "kind": "shoot",
+        "ground": [
+            172,
+            421
+        ],
+        "eyes": [
+            193,
+            260,
+            201
+        ],
+        "cell": [-220, -436, 600, 452],
+        "order": [
+            "pack",
+            "legA",
+            "legB",
+            "body",
+            "armB",
+            "head",
+            "gear",
+            "armF"
+        ],
+        "parts": {
+            "head": [
+                176,
+                128,
+                283,
+                255,
+                0
+            ],
+            "pack": [
+                56,
+                300,
+                112,
+                129,
+                0
+            ],
+            "body": [
+                167,
+                307,
+                166,
+                114,
+                0
+            ],
+            "gear": [
+                370,
+                333,
+                331,
+                176,
+                0
+            ],
+            "armF": [
+                180,
+                302,
+                121,
+                67,
+                0
+            ],
+            "armB": [
+                242,
+                302,
+                105,
+                55,
+                0
+            ],
+            "legA": [
+                138,
+                387,
+                67,
+                68,
+                0
+            ],
+            "legB": [
+                206,
+                387,
+                68,
+                68,
+                0
+            ]
+        }
     },
-    charger: {
-        kind: 'charge',
-        grip: null,
-        cell: [-280, -528, 1076, 588],
-        ground: [158, 494],
-        face: [363.6, 214.2, 0.252, 0.12],
-        parts: {
-            handA: [274, 276, 114, 109],
-            handB: [467, 295, 112, 109],
-            gear: [431, 362, 465, 272],
-            head: [309, 155, 329, 276],
-            footA: [89, 400, 136, 131],
-            footB: [228, 425, 102, 99],
-            body: [230, 313, 295, 283],
-            pack: [138, 244, 200, 223],
-        },
+    "charger": {
+        "kind": "charge",
+        "ground": [
+            132,
+            356
+        ],
+        "eyes": [
+            164,
+            227,
+            138
+        ],
+        "cell": [-232, -368, 684, 380],
+        "order": [
+            "pack",
+            "legA",
+            "legB",
+            "body",
+            "armB",
+            "head",
+            "gear",
+            "armF"
+        ],
+        "parts": {
+            "head": [
+                151,
+                96,
+                268,
+                181,
+                0
+            ],
+            "pack": [
+                45,
+                204,
+                90,
+                93,
+                0
+            ],
+            "gear": [
+                290,
+                294,
+                283,
+                124,
+                0
+            ],
+            "body": [
+                135,
+                215,
+                160,
+                70,
+                0
+            ],
+            "armF": [
+                147,
+                232,
+                116,
+                61,
+                0
+            ],
+            "armB": [
+                248,
+                225,
+                104,
+                50,
+                0
+            ],
+            "legA": [
+                98,
+                298,
+                73,
+                116,
+                0
+            ],
+            "legB": [
+                167,
+                298,
+                66,
+                116,
+                0
+            ]
+        }
     },
-    electric: {
-        kind: 'swing',
-        grip: 'handB',
-        cell: [-224, -524, 552, 548],
-        ground: [196, 503],
-        face: [197.1, 244.4, 0.282, -0.004],
-        parts: {
-            handA: [95, 383, 96, 91],
-            handB: [336, 368, 114, 113],
-            head: [197, 172, 335, 297],
-            gear: [359, 287, 178, 288],
-            footA: [134, 464, 108, 92],
-            footB: [258, 464, 114, 100],
-            body: [198, 367, 202, 156],
-        },
+    "electric": {
+        "kind": "thrust",
+        "ground": [
+            176,
+            491
+        ],
+        "eyes": [
+            164,
+            243,
+            223
+        ],
+        "cell": [-268, -508, 720, 568],
+        "order": [
+            "legA",
+            "legB",
+            "body",
+            "armB",
+            "head",
+            "gear",
+            "armF"
+        ],
+        "parts": {
+            "head": [
+                168,
+                142,
+                337,
+                285,
+                0
+            ],
+            "gear": [
+                361,
+                308,
+                125,
+                370,
+                -12
+            ],
+            "armF": [
+                126,
+                358,
+                121,
+                86,
+                0
+            ],
+            "body": [
+                174,
+                344,
+                171,
+                125,
+                0
+            ],
+            "armB": [
+                318,
+                362,
+                135,
+                62,
+                -14
+            ],
+            "legA": [
+                131,
+                444,
+                90,
+                94,
+                0
+            ],
+            "legB": [
+                222,
+                444,
+                93,
+                94,
+                0
+            ]
+        }
     },
-    repair: {
-        kind: 'swing',
-        grip: 'handB',
-        cell: [-268, -536, 644, 560],
-        ground: [246, 517],
-        face: [273.6, 229.9, 0.287, -0.008],
-        parts: {
-            handA: [245, 374, 117, 116],
-            handB: [385, 373, 118, 118],
-            gear: [402, 297, 205, 252],
-            head: [244, 171, 353, 290],
-            footA: [183, 471, 111, 103],
-            footB: [310, 469, 108, 103],
-            body: [280, 366, 198, 143],
-            pack: [106, 351, 172, 187],
-        },
-    },
+    "repair": {
+        "kind": "thrust",
+        "ground": [
+            199,
+            401
+        ],
+        "eyes": [
+            183,
+            245,
+            168
+        ],
+        "cell": [-252, -416, 608, 432],
+        "order": [
+            "legA",
+            "legB",
+            "body",
+            "pack",
+            "armB",
+            "head",
+            "gear",
+            "armF"
+        ],
+        "parts": {
+            "head": [
+                163,
+                111,
+                280,
+                222,
+                0
+            ],
+            "body": [
+                176,
+                279,
+                172,
+                121,
+                0
+            ],
+            "pack": [
+                68,
+                280,
+                133,
+                141,
+                0
+            ],
+            "gear": [
+                335,
+                258,
+                99,
+                245,
+                -19
+            ],
+            "armF": [
+                198,
+                282,
+                115,
+                73,
+                0
+            ],
+            "armB": [
+                296,
+                292,
+                104,
+                50,
+                -18
+            ],
+            "legA": [
+                162,
+                365,
+                91,
+                72,
+                0
+            ],
+            "legB": [
+                236,
+                365,
+                57,
+                72,
+                0
+            ]
+        }
+    }
 };
 
 export const MOTIONS = {
-    idle: { clip: 'idle', times: [0, 300, 600, 900] },
-    walk: { clip: 'walk', times: [0, 80, 160, 240, 320, 400] },
-    attack: { clip: 'fire' },
-    hurt: { clip: 'hit', times: [100] },
+    idle: { times: [0, 300, 600, 900] },
+    walk: { times: [0, 80, 160, 240, 320, 400] },
+    attack: {},
+    hurt: { times: [100] },
 };
 
-// 게임의 공격은 시작 순간에 판정되므로 각 병종의 타격 전후만 짧게 보여 준다.
-const ATTACK_TIMES = {
-    swing: [380, 480, 600, 760],
-    slam: [270, 430, 520, 700],
-    bash: [300, 440, 520, 700],
-    charge: [270, 400, 520, 700],
-    shoot: [620, 660, 760, 900],
-    lob: [300, 480, 580, 700],
+// 게임의 공격은 시작 순간에 판정되므로 타격 전후 네 장면만 짧게 보여 준다. 숫자는 장면 번호다.
+export const frameTimes = (type, motion) => (motion === 'attack' ? [0, 1, 2, 3] : MOTIONS[motion].times);
+
+// 공격 네 장면: [몸 전진, 몸 높이, 숙임, 장비 각도, 장비 x, 장비 y]. 각도는 라디안(양수는 앞으로), 숙임은 밀어 눕히기.
+const ATTACK = {
+    swing: [
+        [-12, 0, -0.08, -0.6, -8, -14],
+        [30, 0, 0.12, 0.55, 22, 6],
+        [34, 0, 0.14, 0.9, 24, 18],
+        [14, 0, 0.05, 0.35, 10, 6],
+    ],
+    slam: [
+        [-24, -6, -0.08, -1.15, -104, -62],
+        [34, 0, 0.18, 0.7, 20, -6],
+        [48, 0, 0.22, 1.0, 26, 8],
+        [18, 0, 0.07, 0.5, 8, 14],
+    ],
+    thrust: [
+        [-16, 0, -0.1, -0.35, -18, -8],
+        [34, 0, 0.12, 0.55, 40, -10],
+        [44, 0, 0.14, 0.6, 56, -12],
+        [16, 0, 0.05, 0.3, 20, 0],
+    ],
+    bash: [
+        [-40, 0, -0.14, 0, -22, -8],
+        [30, 0, 0.14, 0.05, 40, -18],
+        [58, 0, 0.2, 0.1, 62, -14],
+        [20, 0, 0.06, 0, 18, 0],
+    ],
+    rifle: [
+        [8, 0, 0.08, 0.05, 10, 4],
+        [-46, -10, -0.26, -0.12, -64, 10],
+        [-58, -4, -0.3, -0.08, -74, 14],
+        [-18, 0, -0.1, -0.08, -24, 0],
+    ],
+    shoot: [
+        [0, 0, 0.04, 0, 0, 0],
+        [-14, 0, -0.1, -0.08, -26, 0],
+        [-20, 0, -0.14, -0.12, -34, 0],
+        [-6, 0, -0.04, -0.03, -10, 0],
+    ],
+    charge: [
+        [-70, 0, -0.14, 0, 0, 0],
+        [60, 0, 0.26, 0, 0, 0],
+        [130, 0, 0.46, 0, 0, 0],
+        [0, 0, -0.26, 0, 0, 0],
+    ],
+    // 박격포: 장비 값 대신 포탄을 올려 넣고 포가 눌린다.
+    lob: [
+        [10, 0, 0.05, 0, 0, 0],
+        [22, 0, 0.1, 0, 0, 0],
+        [-18, 0, -0.14, 0, 0, 0],
+        [-8, 0, -0.06, 0, 0, 0],
+    ],
 };
+// 포탄이 손에서 옮겨 간 정도(0 손, 1 포구 위). 셋째 장면부터는 날아가 보이지 않는다.
+const SHELL = [0.55, 1, null, null];
 
-export const frameTimes = (type, motion) =>
-    motion === 'attack' ? ATTACK_TIMES[UNIT_RIGS[type].kind] : MOTIONS[motion].times;
+const TAU = Math.PI * 2;
+const INK = '#3a2418';
 
-// 쌀콩팡 낟알 리그의 키프레임(timeMs, [body x, y, rotation, scaleX, scaleY], hand, legL, legR, armL).
-const CLIPS = {
-    idle: { durationMs: 1200, loop: true, keys: [
-        [0, 'inOutSine', [0, 1.764, 0, 1.012, 0.97], 0.02, 0, 0, 0],
-        [600, 'inOutSine', [0.708, -1.764, 0.012, 0.985, 1.03], -0.025, 0, 0, 0],
-        [1200, 'inOutSine', [0, 1.764, 0, 1.012, 0.97], 0.02, 0, 0, 0],
-    ] },
-    walk: { durationMs: 480, loop: true, keys: [
-        [0, 'inOutSine', [-2.94, 3.528, -0.05, 1.06, 0.94], -0.11, 0, 0, 0],
-        [120, 'inOutSine', [-1.176, -9.516, -0.02, 0.95, 1.07], 0, 0.2, -0.2, -0.12],
-        [240, 'inOutSine', [2.94, 3.528, 0.05, 1.06, 0.94], 0.11, 0, 0, 0],
-        [360, 'inOutSine', [1.176, -9.516, 0.02, 0.95, 1.07], 0, -0.2, 0.2, 0.12],
-        [480, 'inOutSine', [-2.94, 3.528, -0.05, 1.06, 0.94], -0.11, 0, 0, 0],
-    ] },
-    fire: { durationMs: 1030, loop: false, keys: [
-        [0, 'inOutSine', [0, 0, 0, 1, 1], 0, 0, 0, 0],
-        [280, 'inOutSine', [-2.4, 1.8, -0.07, 1, 1], -0.65, 0, 0, 0],
-        [605, 'inOutSine', [4.8, 1.8, 0.09, 1, 1], 0.85, 0, 0, 0],
-        [780, 'inOutSine', [4.8, 1.8, 0.09, 1, 1], 0.85, 0, 0, 0],
-        [1030, 'inOutSine', [0, 0, 0, 1, 1], 0, 0, 0, 0],
-    ] },
-    hit: { durationMs: 295, loop: false, keys: [
-        [0, 'outQuad', [0, 0, 0, 1, 1], 0, 0, 0, 0],
-        [35, 'outQuad', [9.366, -10.632, 0.16, 0.88, 1.14], -0.18, 0, 0, 0],
-        [113, 'outQuad', [-5.286, 5.88, -0.09, 1.1, 0.9], 0.018, 0, 0, 0],
-        [204, 'outQuad', [1.764, -1.176, 0.03, 0.98, 1.02], 0.105, 0, 0, 0],
-        [295, 'outQuad', [0, 0, 0, 1, 1], 0, 0, 0, 0],
-    ] },
-};
-
-// 돌파병의 공격: 움츠림, 숙이며 돌진, 깊게 들이박기, 반동으로 밀림. [ms, 전진, 숙임, 가로, 세로]
-// 숙임은 회전이 아니라 밀어 눕히기라서 발과 범퍼 바닥은 땅에 붙어 있다.
-const CHARGE = [
-    [0, 0, 0, 1, 1],
-    [270, -140, -0.14, 0.92, 0.84],
-    [400, 80, 0.3, 1.1, 0.9],
-    [520, 200, 0.52, 1.14, 0.78],
-    [700, -40, -0.34, 0.94, 1.06],
-    [1030, 0, 0, 1, 1],
-];
-
-function chargePose(ms) {
-    let i = 1;
-    while (i < CHARGE.length - 1 && CHARGE[i][0] < ms) i++;
-    const from = CHARGE[i - 1];
-    const to = CHARGE[i];
-    const k = clamp((ms - from[0]) / (to[0] - from[0]));
-    return from.slice(1).map((value, n) => value + (to[n + 1] - value) * k);
+function pose(rig, motion, ms) {
+    const rest = { x: 0, y: 0, bend: 0, turn: 0, gx: 0, gy: 0, head: 0, armX: 0, armTurn: 0, legs: [[0, 0], [0, 0]], face: 'neutral', frame: -1 };
+    if (motion === 'idle') {
+        const breath = Math.sin((ms / 1200) * TAU);
+        return { ...rest, y: breath * 3, head: breath * 2 };
+    }
+    if (motion === 'walk') {
+        const step = Math.sin((ms / 480) * TAU);
+        // 한 발씩 들고 앞뒤로 옮긴다. 몸은 발이 지날 때 조금만 올라간다.
+        const leg = (s) => [s * 18, -Math.max(0, s) * 16];
+        return {
+            ...rest,
+            y: -Math.abs(step) * 7,
+            head: -Math.abs(Math.sin((ms / 480) * TAU - 0.5)) * 2,
+            bend: rig.kind === 'charge' ? 0.08 : 0.03,
+            armX: step * 7,
+            legs: [leg(step), leg(-step)],
+        };
+    }
+    if (motion === 'hurt') return { ...rest, x: -14, y: -4, bend: -0.16, head: -6, face: 'hurt' };
+    const [x, y, bend, turn, gx, gy] = ATTACK[rig.kind][ms];
+    return { ...rest, x, y, bend, turn, gx, gy, face: 'attack', frame: ms, legs: [[-10, 0], [x > 0 ? 16 : -4, 0]] };
 }
 
-const ease = {
-    inOutSine: (t) => -(Math.cos(Math.PI * t) - 1) / 2,
-    outQuad: (t) => 1 - (1 - t) * (1 - t),
-};
-const clamp = (v) => Math.max(0, Math.min(1, v));
-const span = (t, from, to) => clamp((t - from) / (to - from));
-
-function sample(name, ms) {
-    const { durationMs, loop, keys } = CLIPS[name];
-    const t = loop ? ((ms % durationMs) + durationMs) % durationMs : Math.min(Math.max(ms, 0), durationMs);
-    let i = 1;
-    while (i < keys.length - 1 && keys[i][0] < t) i++;
-    const [fromMs, , ...from] = keys[i - 1];
-    const [toMs, easing, ...to] = keys[i];
-    const k = ease[easing]((t - fromMs) / (toMs - fromMs));
-    const [body, hand, legL, legR, armL] = from.map((value, n) =>
-        Array.isArray(value) ? value.map((v, m) => v + (to[n][m] - v) * k) : value + (to[n] - value) * k,
-    );
-    const [x, y, rotation, scaleX, scaleY] = body;
-    return { body: { x, y, rotation, scaleX, scaleY }, hand, legL, legR, armL };
-}
-
-function turnAround(x, y, angle, px, py) {
-    const c = Math.cos(angle);
-    const s = Math.sin(angle);
-    return [px + (x - px) * c - (y - py) * s, py + (x - px) * s + (y - py) * c];
-}
-
-function arm(ctx, from, to) {
+function eyes(ctx, rig, face) {
+    const [left, right, y] = rig.eyes;
+    ctx.fillStyle = INK;
+    ctx.strokeStyle = INK;
     ctx.lineCap = 'round';
-    const line = (width, color, x0, y0, x1, y1) => {
-        ctx.lineWidth = width;
-        ctx.strokeStyle = color;
+    ctx.lineJoin = 'round';
+    for (const [x, side] of [[left, 1], [right, -1]]) {
+        if (face === 'hurt') {
+            // > <
+            ctx.lineWidth = 9;
+            ctx.beginPath();
+            ctx.moveTo(x - 10 * side, y - 13);
+            ctx.lineTo(x + 8 * side, y);
+            ctx.lineTo(x - 10 * side, y + 13);
+            ctx.stroke();
+            continue;
+        }
         ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        ctx.lineTo(x1, y1);
-        ctx.stroke();
-    };
-    const mid = [from[0] + (to[0] - from[0]) * 0.42, from[1] + (to[1] - from[1]) * 0.42];
-    // 파란 소매 아래 흰 팔뚝.
-    line(40, '#d3c0bd', ...from, ...to);
-    line(33, '#f1e7e3', from[0], from[1] - 2, to[0], to[1] - 2);
-    line(44, '#22479c', ...from, ...mid);
-    line(37, '#3566cf', from[0], from[1] - 2, mid[0], mid[1] - 2);
-    line(14, '#5b8be6', from[0], from[1] - 9, mid[0], mid[1] - 9);
+        ctx.roundRect(x - 8, y - 15, 16, 31, 8);
+        ctx.fill();
+        if (face === 'attack') {
+            ctx.lineWidth = 8;
+            ctx.beginPath();
+            ctx.moveTo(x - 13 * side, y - 29);
+            ctx.lineTo(x + 11 * side, y - 22);
+            ctx.stroke();
+        }
+    }
 }
 
 /**
  * 발 기준점이 (0, 0)인 좌표계에 한 병종의 한 장면을 그린다. 그림은 오른쪽을 본다.
- * @param {(key: string) => CanvasImageSource} image `병종/파츠` 또는 `face/표정`
+ * @param {(key: string) => CanvasImageSource} image `병종/파츠`
  */
 export function drawUnitPose(ctx, type, motion, ms, image) {
     const rig = UNIT_RIGS[type];
-    const { parts: P, kind, grip } = rig;
+    const P = rig.parts;
     const [gx, gy] = rig.ground;
-    const clip = MOTIONS[motion].clip;
-    const pose = sample(clip, ms);
-    const late = sample(clip, ms - 55);
-    const attacking = motion === 'attack';
-    const gain = motion === 'walk' ? 0.8 : attacking && kind !== 'swing' && kind !== 'slam' ? 0.45 : 1;
-    const boost = (b) => ({
-        ...b,
-        rotation: b.rotation * gain,
-        scaleX: 1 + (b.scaleX - 1) * gain * 0.7,
-        scaleY: 1 + (b.scaleY - 1) * gain * 0.7,
-    });
-    const body = boost(pose.body);
-    const trail = boost(late.body);
-    // 머리는 몸통보다 늦게 따라오되, 위가 열린 몸통에서 떨어지지 않는다.
-    const head = { ...trail, y: Math.max(trail.y, body.y), scaleY: body.scaleY };
-
-    const back = span(ms, 0, 280) * (1 - span(ms, 280, 400));
-    const forth = ease.outQuad(span(ms, 300, 470)) * (1 - span(ms, 760, 1000));
-    const recoil = attacking && kind === 'shoot'
-        ? span(ms, 600, 640) * (1 - span(ms, 680, 900)) * (type === 'piercer' ? 1.8 : 1)
-        : 0;
-    let lean = 0;
-    if (motion === 'walk' && kind === 'charge') lean = 0.04;
-    if (attacking) {
-        if (kind === 'slam') lean = -0.13 * back + 0.2 * forth;
-        if (kind === 'bash') lean = -0.11 * back + 0.17 * forth;
-        if (type === 'electric') lean = -0.07 * back + 0.07 * forth;
-        if (type === 'repair') lean = 0.1 * forth;
-        if (type === 'piercer') lean = -0.17 * ease.outQuad(span(ms, 590, 630)) * (1 - span(ms, 740, 960));
-    }
-
-    const [lunge, bend, wide, tall] = attacking && kind === 'charge' ? chargePose(ms) : [0, 0, 1, 1];
-
-    ctx.save();
-    ctx.translate(lunge, 0);
-    ctx.transform(1, 0, -bend, 1, 0, 0);
-    ctx.scale(wide, tall);
-    if (rig.mirror) ctx.scale(-1, 1);
-    const dir = rig.mirror ? -1 : 1;
-    // 돌파병은 앞쪽 범퍼를 축으로 기울어야 바닥에 박히지 않는다.
-    const nose = kind === 'charge' ? 500 : 0;
-    ctx.translate(nose, 0);
-    ctx.rotate(lean * dir);
-    ctx.translate(-gx - nose, -gy);
-
-    const centre = [P.body[0], P.body[1]];
-    const hop = Math.min(0, body.y) * 2.6;
-    // 박격포 병사는 팔이 늘어나지 않게 포 쪽으로 몸을 기울여 장전한다.
-    const reach = attacking && kind === 'lob' ? ease.outQuad(span(ms, 60, 420)) * (1 - span(ms, 700, 960)) : 0;
-    const leanIn = reach * (P.gear ? (P.gear[0] - P.body[0]) * 0.42 : 0);
-    const upper = (source, run) => {
-        ctx.save();
-        ctx.translate(centre[0] + source.x * 2.6 - recoil * 22 + leanIn, centre[1] + source.y * 2.6);
-        ctx.rotate(source.rotation - recoil * 0.05);
-        ctx.scale(source.scaleX, source.scaleY);
-        ctx.translate(-centre[0], -centre[1]);
-        run();
-        ctx.restore();
-    };
-    const sprite = (name, dx = 0, dy = 0, turn = 0) => {
-        const [x, y, w, h] = P[name];
+    const p = pose(rig, motion, ms);
+    const sprite = (name, dx = 0, dy = 0) => {
+        const [x, y, w, h, angle] = P[name];
         ctx.save();
         ctx.translate(x + dx, y + dy);
-        ctx.rotate(turn);
+        ctx.rotate((-angle * Math.PI) / 180);
         ctx.drawImage(image(`${type}/${name}`), -w / 2, -h / 2, w, h);
         ctx.restore();
     };
-
-    // 쥔 장비와 손은 어깨를 축으로 함께 돈다.
-    let swing = 0;
-    let pivot = null;
-    if (grip) {
-        const inner = Math.sign(centre[0] - P[grip][0]);
-        const wind = pose.hand * (pose.hand < 0 ? 0.55 : 1.05);
-        pivot = [centre[0] - inner * P.body[2] * 0.28, centre[1] - P.body[3] * 0.22];
-        swing = dir * wind * (attacking ? 1 : 0.6);
-        if (attacking && type === 'melee') swing = -(-0.75 * back + 1.15 * forth);
-        if (attacking && type === 'electric') swing = -0.5 * back + 0.5 * forth;
-        if (attacking && type === 'repair') swing = -0.35 * back + 0.8 * forth;
-    }
-
-    const shift = { handA: [0, 0], handB: [0, 0], gear: [0, 0], shell: [0, 0] };
-    if (kind === 'shoot') {
-        const push = -recoil * (type === 'piercer' ? 46 : 18);
-        shift.handA = shift.handB = [push, 0];
-        shift.gear = [type === 'piercer' ? push * 0.8 : push, 0];
-    }
-    let shellGone = false;
-    if (attacking && type === 'repair') shift.gear = [55 * forth, 0];
-    if (attacking && kind === 'lob') {
-        // 포탄을 포구 위로 올려 떨어뜨린다.
-        const lift = ease.outQuad(span(ms, 60, 420));
-        const drop = span(ms, 430, 540);
-        const settle = span(ms, 700, 960);
-        const tx = P.gear[0] - P.shell[0] - (P.gear[0] - P.body[0]) * 0.42;
-        const ty = P.gear[1] - P.gear[3] * 0.62 - P.shell[1];
-        shift.shell = [tx * lift * (1 - settle), (ty * lift + drop * P.gear[3] * 0.3) * (1 - settle)];
-        const loader = Math.abs(P.handB[0] - P.shell[0]) < Math.abs(P.handA[0] - P.shell[0]) ? 'handB' : 'handA';
-        shift[loader] = shift.shell;
-        shellGone = ms > 540 && ms < 760;
-    }
-    if (kind === 'bash' && attacking)
-        shift.gear = shift.handB = [26 * forth, -20 * span(ms, 360, 440) * (1 - span(ms, 600, 900))];
-    if (kind === 'charge') shift.gear = shift.handA = shift.handB = [0, motion === 'walk' ? Math.sin((ms / 480) * Math.PI * 4) * 4 : 0];
-
-    const handAt = (name) => {
-        const [x, y] = P[name];
-        let at = [x + shift[name][0], y + shift[name][1]];
-        if (name === grip) {
-            at = turnAround(at[0], at[1], swing, ...pivot);
-            at[0] += shift.gear[0];
-        } else if (motion === 'walk' && grip && !rig.behind?.includes(name)) at[0] += pose.armL * 40;
-        return at;
-    };
-    const drawArm = (name) => {
-        const side = Math.sign(P[name][0] - centre[0]) || 1;
-        arm(ctx, [centre[0] + side * P.body[2] * 0.24, centre[1] - P.body[3] * 0.2], handAt(name));
-    };
-    const drawHand = (name) => {
-        const at = handAt(name);
-        sprite(name, at[0] - P[name][0], at[1] - P[name][1], name === grip ? swing : 0);
-    };
-    const drawGear = () => {
-        const [dx, dy] = shift.gear;
-        const kick = attacking && kind === 'lob' ? span(ms, 560, 600) * (1 - span(ms, 620, 820)) : 0;
-        if (kick) {
-            // 발사 순간 포가 눌린다.
-            const [x, y, , h] = P.gear;
-            ctx.save();
-            ctx.translate(x, y + h / 2);
-            ctx.scale(1 + 0.12 * kick, 1 - 0.2 * kick);
-            ctx.translate(-x, -y - h / 2);
-            sprite('gear');
-            ctx.restore();
-        } else if (grip) {
-            ctx.save();
-            ctx.translate(pivot[0] + dx, pivot[1] + dy);
-            ctx.rotate(swing);
-            ctx.translate(-pivot[0], -pivot[1]);
-            sprite('gear');
-            ctx.restore();
-        } else sprite('gear', dx, dy);
-    };
-
-    if (P.pack) upper(body, () => sprite('pack'));
-    for (const [name, side, leg] of [['footA', -1, pose.legL], ['footB', 1, pose.legR]]) {
-        const walking = motion === 'walk';
-        sprite(
-            name,
-            (walking ? leg * 190 : 0) + (attacking ? side * 8 * span(ms, 280, 400) : 0),
-            hop * 0.55 - (walking ? Math.abs(leg) * 110 : 0),
-            walking ? leg : 0,
-        );
-    }
-    upper(body, () => ['handA', 'handB'].forEach(drawArm));
-    upper(body, () => sprite('body'));
-    // 돌파병의 손잡이는 얼굴 뒤에 있어야 한다.
-    if (kind === 'charge') upper(body, drawGear);
-    const face = attacking && ms > 140 && ms < 860 ? 'attack' : motion === 'hurt' ? 'hurt' : 'neutral';
-    upper(head, () => {
-        sprite('head');
-        const [fx, fy, size, tilt] = rig.face;
+    // 윗몸: 전진·높이 뒤에 발 높이를 축으로 밀어 눕힌다.
+    const upper = (run) => {
         ctx.save();
-        ctx.translate(fx, fy);
-        ctx.rotate(tilt);
-        // 표정 그림은 720x460 기준으로 눈 중심이 (362, 202), 눈 사이가 344이다.
-        ctx.drawImage(image(`face/${face}`), -362 * size, -202 * size, 720 * size, 460 * size);
+        ctx.translate(p.x, p.y);
+        ctx.translate(0, gy);
+        ctx.transform(1, 0, -p.bend, 1, 0, 0);
+        ctx.translate(0, -gy);
+        run();
         ctx.restore();
-    });
+    };
+    // 장비와 그것을 쥔 뒤팔은 어깨를 축으로 함께 움직인다.
+    const [bx, by, bw] = [P.body[0], P.body[1], P.body[2]];
+    const pivot = [bx + bw * 0.15, by - 20];
+    const held = (run) => {
+        ctx.save();
+        ctx.translate(pivot[0] + p.gx, pivot[1] + p.gy);
+        ctx.rotate(p.turn);
+        ctx.translate(-pivot[0], -pivot[1]);
+        run();
+        ctx.restore();
+    };
 
-    if (kind === 'lob') {
-        drawGear();
-        upper(body, () => {
-            if (!shellGone) sprite('shell', ...shift.shell);
-            if (reach > 0) ['handA', 'handB'].forEach(drawArm);
-            drawHand('handA');
-            drawHand('handB');
-        });
-    } else
-        upper(body, () => {
-            (rig.behind ?? []).forEach(drawHand);
-            if (kind !== 'charge') drawGear();
-            ['handA', 'handB'].filter((name) => !rig.behind?.includes(name)).forEach(drawHand);
-        });
+    ctx.save();
+    ctx.translate(-gx, -gy);
+    const planted = rig.kind === 'lob';
+    const cocked = rig.kind === 'slam' && p.frame === 0;
+    const order = cocked ? ['armB', 'gear', ...rig.order.filter((n) => n !== 'armB' && n !== 'gear')] : rig.order;
+    for (const name of order) {
+        if (name === 'legA' || name === 'legB') {
+            const [dx, dy] = p.legs[name === 'legA' ? 0 : 1];
+            sprite(name, dx + (rig.kind === 'charge' && p.frame >= 0 ? p.x * 0.5 : 0), dy);
+        } else if (name === 'gear') {
+            if (planted) {
+                // 땅에 놓은 포는 발사 때 눌린다.
+                const kick = p.frame === 2 ? 1 : p.frame === 3 ? 0.4 : 0;
+                const [x, y, , h] = P.gear;
+                ctx.save();
+                ctx.translate(x, y + h / 2);
+                ctx.scale(1 + 0.14 * kick, 1 - 0.2 * kick);
+                ctx.translate(-x, -y - h / 2);
+                sprite('gear');
+                ctx.restore();
+            } else if (rig.kind === 'charge') upper(() => sprite('gear'));
+            else upper(() => held(() => sprite('gear')));
+        } else if (name === 'armB') {
+            upper(() => (planted || rig.kind === 'charge' ? sprite(name) : held(() => sprite(name))));
+        } else if (name === 'armF' && !planted) {
+            upper(() => sprite(name, rig.kind === 'shoot' || rig.kind === 'rifle' ? p.gx * 0.8 : p.armX, 0));
+        } else if (name === 'head') {
+            upper(() => {
+                sprite('head', 0, p.head);
+                ctx.save();
+                ctx.translate(0, p.head);
+                eyes(ctx, rig, p.face);
+                ctx.restore();
+            });
+        } else if (name !== 'armF') upper(() => sprite(name));
+    }
+    if (planted) {
+        // 앞팔은 포탄 뒤에 한 번만 그린다. 셋째 장면부터 포탄은 날아가 보이지 않는다.
+        const lift = p.frame >= 0 ? SHELL[p.frame] : 0;
+        const [sx, sy] = P.shell;
+        const [tx, ty, , th] = P.gear;
+        if (lift !== null) upper(() => sprite('shell', (tx + 20 - sx) * lift, (ty - th / 2 - 20 - sy) * lift));
+        const reach = lift ?? 0;
+        upper(() => sprite('armF', (tx - 60 - P.armF[0]) * reach * 0.5, -40 * reach));
+    }
     ctx.restore();
 }
