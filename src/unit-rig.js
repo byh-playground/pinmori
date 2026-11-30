@@ -297,7 +297,7 @@ export function drawUnitPose(ctx, type, motion, ms, image) {
     const pose = sample(clip, ms);
     const late = sample(clip, ms - 55);
     const attacking = motion === 'attack';
-    const gain = motion === 'walk' ? 2.4 : attacking && kind !== 'swing' && kind !== 'slam' ? 0.45 : 1;
+    const gain = motion === 'walk' ? 0.8 : attacking && kind !== 'swing' && kind !== 'slam' ? 0.45 : 1;
     const boost = (b) => ({
         ...b,
         rotation: b.rotation * gain,

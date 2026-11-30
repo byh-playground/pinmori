@@ -91,7 +91,7 @@ function rankedPatrol(board, x, y, [errors, brutes, shooters]) {
 export const CONFIG = {
     tickRate: 30,
     seed: 271828,
-    version: '0.2.3',
+    version: '0.2.4',
     units: {
         worker: {
             name: '일꾼',
