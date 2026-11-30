@@ -1,0 +1,3598 @@
+import {
+    CONFIG,
+    createGame,
+    stepGame,
+    applyCommand,
+    getView,
+    getBuildPreview,
+    getGeneratorUpgrade,
+    getTurretStatus,
+    getChallengePreview,
+    canResearch,
+    snapshotGame,
+    restoreGame,
+} from '@game/sim';
+import { BASIC_TYPES, FORMATIONS, RECIPES, TECH_FOR } from '@game/content';
+import { GameRenderer } from '@game/renderer';
+import { createLoop } from '@gamekit/simloop';
+import { ActionState, createDOMInput } from '@gamekit/input';
+import { createSave, indexedDbAdapter, memoryAdapter, SaveError } from '@gamekit/save';
+import { AudioPlayer } from '@gamekit/audio';
+import { createNavigation } from '@gamekit/navigation';
+import { createTechTree } from '@gamekit/tech-tree';
+import { createScenario } from '@gamekit/scenario';
+import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
+
+// Pinmori. Game-specific rules and art are in this document.
+// External SDK is pinned to BLOOM GameKit 0.67.3 / dist 3538dc46a909c4d785464423041b72c9b797246c.
+const SDK_VERSION = '0.67.3';
+const $ = (id) => document.getElementById(id);
+function setText(element, value) {
+    const text = String(value);
+    if (element.textContent !== text) element.textContent = text;
+}
+function setAttribute(element, name, value) {
+    const text = String(value);
+    if (element.getAttribute(name) !== text) element.setAttribute(name, text);
+}
+const ICONS = {
+    map: '<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15"/>',
+    chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4"/><path d="M10 10h4v4h-4z"/>',
+    swarm: '<rect x="8" y="3" width="8" height="8" rx="2"/><path d="M10.5 6h.01M13.5 6h.01"/><rect x="2" y="13" width="8" height="8" rx="2"/><rect x="14" y="13" width="8" height="8" rx="2"/><path d="M4.5 16h.01M7.5 16h.01m9 0h.01m3 0h.01"/>',
+    parts: '<path d="m12 2 3 2v3l3 2 3-1 1 4-3 2v3l-3 3-3-1-3 2-3-3v-3l-4-1 1-4 3-1 1-4 4-3Z"/><circle cx="12" cy="12" r="3"/>',
+    energy: '<path d="m14 2-9 12h6l-1 8 9-13h-6l1-7Z"/>',
+    sprout: '<path d="M12 21v-9M12 15C4 15 3 9 3 5c7 0 10 4 9 10ZM12 12c0-7 4-9 9-9 0 6-3 9-9 9Z"/>',
+    sword: '<path d="m5 19 3-3M4 15l5 5M8 16l10-10 3-3-1 7L10 18M6 18l-3 3"/>',
+    move: '<path d="m12 3 7 17-7-4-7 4L12 3Z"/><path d="M12 9v7"/>',
+    return: '<path d="M5 10h10a6 6 0 0 1 0 12M5 10l5-5M5 10l5 5" transform="translate(0 -3)"/>',
+    arrow: '<path d="M4 12h15m-5-5 5 5-5 5"/>',
+    focus: '<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><circle cx="12" cy="12" r="4"/>',
+    threat: '<path d="M10.4 4.3 2.9 18a1.8 1.8 0 0 0 1.6 2.7h15a1.8 1.8 0 0 0 1.6-2.7L13.6 4.3a1.8 1.8 0 0 0-3.2 0Z"/><path d="M12 9v4m0 3h.01"/>',
+    research:
+        '<path d="M9 3h6m-5 0v6l-6 10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2L14 9V3M7 15h10"/><path d="M10 18h.01m4-1h.01"/>',
+    build: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 17.5h7m-3.5-3.5v7"/>',
+    factory: '<path d="M3 21V9l6 4V9l6 4V5h4l2 16H3Z"/><path d="M7 17h1m4 0h1m4 0h1"/>',
+    housing: '<path d="m3 10 9-7 9 7v11H3V10Z"/><path d="M9 21v-7h6v7M7 10h.01m10 0h.01"/>',
+    repair: '<path d="M14 3a6 6 0 0 0-7 7l-4 4a3 3 0 1 0 4 4l4-4a6 6 0 0 0 7-7l-4 4-3-3 3-5Z"/>',
+    rapid: '<path d="M3 20h18M7 16V8h3v8m4 0V8h3v8M8.5 5V3m7 2V3M5 16h14v4H5z"/>',
+    capacitor: '<path d="M3 19h18M5 16h14v3H5zM7 16V8c0-4 10-4 10 0v8M7 8a5 2 0 0 0 10 0m-6 4h2"/>',
+    coil: '<path d="M5 21h14M12 18V7m-4 9h8M7 12h10M8 8h8"/><circle cx="12" cy="4" r="2"/>',
+    shield: '<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/>',
+    pause: '<path d="M8 5v14M16 5v14" stroke-width="3"/>',
+    play: '<path d="m8 4 13 8-13 8V4Z"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    minus: '<path d="M5 12h14"/>',
+    close: '<path d="m6 6 12 12M18 6 6 18"/>',
+    chevron: '<path d="m8 10 4 4 4-4"/>',
+    settings:
+        '<path d="m9 3-1 3-3 1v4l3 1 1 3h4l1-3 3-1V7l-3-1-1-3H9Z" transform="translate(1 3)"/><circle cx="12" cy="12" r="3"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9 8a3 3 0 1 1 5 3c-2 1-2 2-2 3m0 3h.01"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/>',
+    pointer: '<path d="m5 3 3 18 4-7 7-3L5 3Z"/><path d="m13 15 4 5"/>',
+    volume: '<path d="M3 9h4l5-5v16l-5-5H3V9Zm13-2a7 7 0 0 1 0 10m3-13a11 11 0 0 1 0 16"/>',
+    mute: '<path d="M3 9h4l5-5v16l-5-5H3V9Zm13-1 6 8m0-8-6 8"/>',
+    home: '<path d="m3 11 9-8 9 8M5 9v12h14V9M9 21v-7h6v7"/>',
+    flag: '<path d="M5 22V3c5-4 9 4 14 0v12c-5 4-9-4-14 0"/>',
+    lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4m-4 5v2"/>',
+};
+function icon(name) {
+    return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.chip}</svg>`;
+}
+function hydrateIcons(root = document) {
+    root.querySelectorAll('[data-icon]').forEach((el) => {
+        el.innerHTML = icon(el.dataset.icon);
+    });
+}
+function setIcon(id, name) {
+    $(id).innerHTML = icon(name);
+}
+const EN = {
+    battlefield: 'Circuit board battlefield',
+    gameMenu: 'Game menu',
+    battleSize: 'Change battle size',
+    controlsHelp: 'How to play',
+    populationSummary: 'Living units / maximum capacity',
+    coreRepair: 'Repair core',
+    zoomIn: 'Zoom in',
+    zoomOut: 'Zoom out',
+    focusVillage: 'Find village',
+    focusVillageShortcut: 'Find village (F)',
+    closeMap: 'Close map',
+    worldMinimap: 'World minimap',
+    dismissGuide: 'Dismiss guide',
+    gameSpeed: 'Game speed',
+    closeResources: 'Close resource details',
+    villageGrowth: 'Village growth',
+    closeGrowth: 'Close growth panel',
+    backToBattlefield: 'Return to battlefield',
+    closeSettings: 'Close settings',
+    closeHelp: 'Close help',
+    hero1: 'From little pins,',
+    hero2: 'to a mighty unit force.',
+    heroDescription:
+        'A village that never stands still.<br>Explore the circuit. Grow stronger, together.',
+    continue: 'Continue expedition',
+    newGame: 'New expedition',
+    showcase: 'Try a large battle',
+    walkingVillage: 'A walking village',
+    swarmCombat: 'Unit combat',
+    growTogether: 'Grow together',
+    sceneCaption: 'Emerald circuits. A new beginning.',
+    homeHint: 'Desktop · mouse & keyboard / Mobile · touch',
+    population: 'Units',
+    parts: 'Parts',
+    energy: 'Power',
+    villageCore: 'Village core',
+    worldMap: 'Circuit map',
+    mapHint: 'Tap to look around',
+    move: 'Move',
+    attack: 'Advance',
+    recall: 'Rally',
+    growth: 'Grow',
+    paused: 'A little breather',
+    resume: 'Keep exploring',
+    growthTitle: 'A stronger village',
+    mapToggle: 'Map',
+    army: 'Units',
+    build: 'Build',
+    research: 'Research',
+    productionRatio: 'Basic unit mix',
+    ratioHint: 'New orders use these ratios.',
+    productionQueue: 'Production',
+    exploration: 'Explore',
+    emergencyWorker: 'Train emergency worker',
+    mergeHeading: 'Special unit fusion',
+    mergeHint: 'Fuse idle units near the village. Tap once for one unit, or hold to repeat.',
+    blueprintOutposts: 'Blueprint outposts',
+    challengeHeading: 'Frontier challenges',
+    challengeRank: 'Rank',
+    challengeLocation: 'Find challenge site',
+    challengeStart: 'Start challenge',
+    enterPlacement: 'Place facility',
+    facilityMap: 'Facility map',
+    showVillage: 'Find village',
+    returnToPlacement: 'Keep placing',
+    fitResearch: 'Fit all',
+    combatResearch: 'Combat',
+    villageResearch: 'Village',
+    industryResearch: 'Industry',
+    fusionResearch: 'Fusion',
+    upgradeResearch: 'Upgrades',
+    settings: 'Settings',
+    music: 'Music',
+    sound: 'Sound effects',
+    allSound: 'All sound',
+    language: 'Language',
+    reducedMotion: 'Reduce screen motion',
+    saveProgress: 'Expedition',
+    saveNow: 'Save now',
+    export: 'Export progress',
+    import: 'Import progress',
+    backMenu: 'Back to main menu',
+    performanceTitle: 'Stutter diagnostics',
+    performanceHint:
+        'Keeps a small, fixed record of recent frames and slow moments. Copy it after a stutter.',
+    performanceCopy: 'Copy diagnostic report',
+    guideTitle: 'Small steps. Big adventures.',
+    gotIt: 'Got it. Let’s go!',
+    cancel: 'Cancel',
+    confirm: 'Confirm',
+};
+const originalText = new Map();
+const translatedAttributes = [
+    { selector: '[data-aria-key]', key: 'ariaKey', name: 'aria-label', original: new WeakMap() },
+    { selector: '[data-title-key]', key: 'titleKey', name: 'title', original: new WeakMap() },
+];
+let settings = {
+    volume: 45,
+    musicVolume: 30,
+    muted: false,
+    language: 'ko',
+    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+};
+const englishNames = {
+    worker: 'Worker',
+    melee: 'Melee',
+    ranged: 'Ranged',
+    shield: 'Shield unit',
+    artillery: 'Artillery',
+    piercer: 'Piercer',
+    charger: 'Charger',
+    electric: 'Shock unit',
+    repairUnit: 'Repair unit',
+    core: 'Village core',
+    generator: 'Capacitor station',
+    factory: 'Production socket',
+    housing: 'Memory homes',
+    lab: 'Transistor lab',
+    repair: 'Repair hub',
+    rapidTurret: 'Diode gun',
+    capacitorTurret: 'Capacitor cannon',
+    coilTurret: 'Induction tower',
+    rangedTech: 'Pulse fire',
+    shields: 'Frontline shields',
+    overclock: 'Combat overclock',
+    durability: 'Light alloy',
+    reinforcedArmor: 'Composite armor',
+    focusedFire: 'Focused fire',
+    expansion: 'IC expansion',
+    industry: 'Parallel production',
+    logistics: 'High-speed bus',
+    supportWeapons: 'Support weapons',
+    megacity: 'High-density IC',
+    attackTuning: 'Attack tuning',
+    hullTuning: 'Hull tuning',
+    gridTuning: 'Grid tuning',
+    serviceTuning: 'Service tuning',
+};
+const englishDescriptions = {
+    worker: 'Brings parts back to your village.',
+    melee: 'Closes in to hold the frontline.',
+    ranged: 'Supports the frontline with ranged pulses.',
+    shield: 'Absorbs heavy hits on the frontline.',
+    artillery: 'Lobs a shell that pushes units away from the marked impact.',
+    piercer: 'Takes aim and fires through a line of enemies.',
+    charger: 'Charges into contact and pushes back the enemy frontline.',
+    electric: 'Chains a shock between nearby enemies.',
+    repairUnit: 'Uses power to repair damaged allies and the core.',
+    factory: '+1 simultaneous production slot',
+    housing: '+25 population capacity (max 500)',
+    lab: 'Unlock new units and combat technology.',
+    repair: 'Uses power to repair the core and a limited number of nearby units.',
+    rapidTurret: 'Rapid single-target fire',
+    capacitorTurret: 'Long-range splash damage',
+    coilTurret: 'Chain lightning slows enemies',
+    supportWeapons: 'Unlock the capacitor cannon and induction tower.',
+    expansion: '8×5 building grid · 100 base population · +1,000 core HP',
+    industry: 'Production time reduced by 50%.',
+    logistics: '+50% worker speed · double carrying capacity',
+    megacity: '10×6 grid · 500 base population · +2,000 core HP',
+    shields: 'Unlock the shield unit recipe.',
+    rangedTech: 'Improve ranged combat and open combat research.',
+    attackTuning: 'Base damage +10%.',
+    hullTuning: 'Base durability +10%.',
+    gridTuning: 'Power generation +10%.',
+    serviceTuning: 'Carrying and repair capacity +10%.',
+};
+const tr = (ko, en) => (settings.language === 'en' ? en : ko);
+function unitName(type) {
+    const names = { melee: '근거리', ranged: '원거리' };
+    return tr(
+        names[type] ?? CONFIG.units[type].name,
+        englishNames[type === 'repair' ? 'repairUnit' : type],
+    );
+}
+function nameFor(id, def, tech = false) {
+    return settings.language === 'en'
+        ? englishNames[tech && id === 'ranged' ? 'rangedTech' : id] || def.name
+        : def.name;
+}
+function descFor(id, def, tech = false) {
+    if (settings.language !== 'en') return def.description;
+    if (id === 'generator')
+        return `+${def.levels[0].powerPerSecond} power/s · +${def.storageCapacity} storage`;
+    if (tech && def.combatBonus) {
+        const { hp, damage } = def.combatBonus;
+        return hp
+            ? `All fighters: +${Math.round(hp * 100)}% base max HP. Current HP percentage stays the same.`
+            : `All fighters: +${Math.round(damage * 100)}% base damage.`;
+    }
+    return englishDescriptions[tech && id === 'ranged' ? 'rangedTech' : id] || def.description;
+}
+function translate() {
+    document.documentElement.lang = settings.language;
+    document.querySelectorAll('[data-t]').forEach((el) => {
+        if (!originalText.has(el)) originalText.set(el, el.innerHTML);
+        el.innerHTML =
+            settings.language === 'en'
+                ? EN[el.dataset.t] || originalText.get(el)
+                : originalText.get(el);
+    });
+    for (const { selector, key, name, original } of translatedAttributes) {
+        for (const element of document.querySelectorAll(selector)) {
+            if (!original.has(element)) original.set(element, element.getAttribute(name));
+            setAttribute(element, name, tr(original.get(element), EN[element.dataset[key]]));
+        }
+    }
+    $('lang-ko').classList.toggle('active', settings.language === 'ko');
+    $('lang-en').classList.toggle('active', settings.language === 'en');
+    syncSaveNotice();
+    syncSettings();
+    setMapOpen(document.body.classList.contains('map-open'));
+    syncMissionToggle();
+    $('demo-badge').textContent = tr('전투 체험 · 저장 안 함', 'Battle demo · not saved');
+    for (const [id, label] of [
+        ['challenge-lower', tr('이전 등급', 'Previous rank')],
+        ['challenge-higher', tr('다음 등급', 'Next rank')],
+    ]) {
+        setAttribute($(id), 'aria-label', label);
+        setAttribute($(id), 'title', label);
+    }
+    $('parts-info').setAttribute('aria-label', tr('부품 획득 경로 보기', 'Show parts sources'));
+    $('energy-info').setAttribute('aria-label', tr('전류 수급 보기', 'Show power balance'));
+    setAttribute($('cmd-attack'), 'aria-label', tr('진격', 'Advance'));
+    setAttribute(
+        $('cmd-attack'),
+        'title',
+        tr('전투 유닛을 먼저 보냅니다 (1)', 'Send combat units ahead (1)'),
+    );
+    setAttribute($('cmd-move'), 'aria-label', tr('마을 이동', 'Move village'));
+    setAttribute($('cmd-move'), 'title', tr('마을 직접 이동 (2)', 'Move village directly (2)'));
+    setAttribute($('cmd-recall'), 'aria-label', tr('집결', 'Rally'));
+    setAttribute($('sheet-recall'), 'aria-label', tr('집결', 'Rally'));
+    setAttribute($('sheet-recall'), 'title', tr('집결', 'Rally'));
+    setAttribute(
+        $('cmd-recall'),
+        'title',
+        tr('유닛을 마을로 불러옵니다 (3)', 'Recall units to the village (3)'),
+    );
+    $('tutorial-title').textContent = tr(
+        '유닛이 앞장서고 마을이 따라와요',
+        'Your units lead and the village follows',
+    );
+    $('tutorial-body').textContent = tr(
+        '땅을 누르면 진격 · 적을 누르면 집중 공격',
+        'Tap ground to advance · tap an enemy to target it',
+    );
+    buildArmyUI();
+    buildConstructionUI();
+    rebuildTree();
+    updateHelp();
+    updateHUD();
+    updatePause();
+    setSheetCollapsed(sheetCollapsed);
+}
+function toast(text, warning = false) {
+    if (!text) return;
+    const wrap = $('toasts');
+    if ([...wrap.children].some((el) => el.textContent === text)) return;
+    const el = document.createElement('div');
+    el.className = `toast${warning ? ' warning' : ''}`;
+    el.textContent = text;
+    wrap.append(el);
+    while (wrap.children.length > 3) wrap.firstChild.remove();
+    setTimeout(
+        () => {
+            el.classList.add('leaving');
+            setTimeout(() => el.remove(), 300);
+        },
+        warning ? 4800 : 3000,
+    );
+}
+function fail(error) {
+    console.error(error);
+    $('boot').hidden = true;
+    $('fatal').hidden = false;
+    $('fatal-message').textContent = String(error?.message).startsWith('WebGL 2 required')
+        ? tr(
+              '이 브라우저에서는 WebGL 2 화면을 열 수 없어요. 그래픽 가속을 사용할 수 있는 최신 Chrome 또는 Edge에서 이 HTML을 열어주세요.',
+              'WebGL 2 is not available in this browser. Open this HTML in a recent Chrome or Edge with graphics acceleration available.',
+          )
+        : tr(
+              '게임을 불러오는 중 문제가 생겼어요. 인터넷 연결을 확인한 뒤 다시 열어주세요. 기존 저장은 유지됩니다. ',
+              'The game could not load. Check your connection and try again. Existing saves are preserved. ',
+          ) + (error?.message || String(error));
+    loop?.stop();
+    void audio.dispose();
+}
+const query = new URLSearchParams(location.search);
+const debugMode = query.get('debug') === '1';
+const memoryOnly = debugMode || query.get('save') === 'memory';
+const diagnosticsEnabled = debugMode || query.get('diagnostics') === '1';
+// Numeric, fixed-capacity SDK rings. Formatting and copying happen only on request.
+const frameMetrics = new FrameMetrics({
+    capacity: 360,
+    stages: ['input', 'simulation', 'capture', 'draw', 'labels', 'hud', 'minimap'],
+    counters: ['ticks', 'drawCalls', 'visibleUnits', 'sceneStarts', 'manualSave', 'droppedMs'],
+});
+let manualSaveRequests = 0;
+let manualSaveCommits = 0;
+
+function requestGameFrame(callback) {
+    return requestAnimationFrame((timestamp) => {
+        frameMetrics.beginFrame(timestamp);
+        try {
+            callback(timestamp);
+        } finally {
+            frameMetrics.endFrame();
+        }
+    });
+}
+
+function performanceReport() {
+    return {
+        game: 'Pinmori',
+        version: CONFIG.version,
+        sdk: SDK_VERSION,
+        screen: activeScreen,
+        mode: state?.mode,
+        tick: state?.tick,
+        entities: state?.units.length,
+        viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
+        drawCountersAvailable: Number.isFinite(renderer?.stats?.drawCalls),
+        storage: { policy: 'manual-only', manualSaveRequests, manualSaveCommits },
+        timing: frameMetrics.snapshot({ limit: 0 }),
+        meaning:
+            'intervalMs = RAF gap; cpuMs = callback wall time; draw = CPU submission, not GPU time; simulation includes gameplay events and demo restart. DOM event callbacks and ResizeObserver work are outside measured stages. No heap-leak verdict.',
+    };
+}
+
+async function copyPerformanceReport() {
+    const text = JSON.stringify(performanceReport(), null, 2);
+    const textarea = $('performance-report');
+    textarea.value = text;
+    const result = await copyDiagnostic(text, {
+        clipboard: navigator.clipboard,
+        textarea: {
+            set value(value) {
+                textarea.value = value;
+            },
+            focus() {
+                textarea.hidden = false;
+                textarea.focus();
+            },
+            select() {
+                textarea.select();
+            },
+        },
+    });
+    $('performance-status').textContent = result.copied
+        ? tr(
+              '진단 내용을 복사했어요. 채팅에 붙여넣어 주세요.',
+              'Report copied. Paste it into the chat.',
+          )
+        : tr(
+              '아래 진단 내용이 선택됐어요. 길게 눌러 복사해 주세요.',
+              'Report selected below. Copy the selected text.',
+          );
+}
+let state,
+    campaign = null,
+    savedCampaign = null,
+    renderer,
+    loop,
+    tree,
+    preview;
+const DEFAULT_COMMAND = 'attack';
+let activeScreen = 'main',
+    priorRoute = { screen: 'main' },
+    selectedCommand = DEFAULT_COMMAND,
+    selectedBuilding = 'generator',
+    inspectedBuildingId = null,
+    follow = true;
+let previewSize = 100;
+let paused = false,
+    modalOpen = false,
+    speed = 1,
+    hoverWorld = null,
+    hoveredCell = null,
+    resultShown = false;
+let resourceFocus = null,
+    placingFacility = false,
+    selectedBuildCell = null,
+    buildReturnView = null,
+    sheetCollapsed = false,
+    frameLayout = 0;
+const growthRoutes = ['army', 'build', 'tech', 'expedition'];
+const fieldRoutes = ['play', 'showcase', ...growthRoutes];
+const managementCommands = new Set([
+    'build',
+    'upgrade-generator',
+    'research',
+    'ratios',
+    'repair',
+    'production',
+    'merge',
+    'emergency-worker',
+    'challenge',
+]);
+const worldLabels = { elements: new Map(), frame: 0 };
+const minimap = {
+    visible: false,
+    board: null,
+    language: null,
+    resources: null,
+    knownResources: new WeakMap(),
+    enemyGroup: null,
+    outposts: null,
+    village: null,
+    camera: null,
+};
+const research = { item: null, language: null, view: null };
+const expedition = { rank: null, preview: null, outpostsKey: '' };
+const HUD_INTERVAL_MS = 200;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+let saveIssue = null;
+let savedAt = null;
+let lastHUDMs = 0,
+    lastFrame = 0,
+    armyKey = '',
+    resourceDetailsKey = null;
+let mergeGesture = null;
+const pending = [];
+const techIds = Object.keys(CONFIG.techs);
+const placeable = (type) => type !== 'core' && Object.hasOwn(CONFIG.buildings, type);
+const BUILD_ICONS = {
+    core: 'chip',
+    generator: 'energy',
+    factory: 'factory',
+    housing: 'housing',
+    lab: 'research',
+    repair: 'repair',
+    rapidTurret: 'rapid',
+    capacitorTurret: 'capacitor',
+    coilTurret: 'coil',
+};
+const TECH_ICONS = {
+    ranged: 'sword',
+    shields: 'shield',
+    overclock: 'energy',
+    durability: 'shield',
+    reinforcedArmor: 'repair',
+    focusedFire: 'focus',
+    expansion: 'chip',
+    industry: 'factory',
+    logistics: 'move',
+    supportWeapons: 'coil',
+    megacity: 'build',
+    artillery: 'capacitor',
+    piercer: 'rapid',
+    charger: 'move',
+    electric: 'energy',
+    repair: 'repair',
+    attackTuning: 'sword',
+    hullTuning: 'shield',
+    gridTuning: 'energy',
+    serviceTuning: 'repair',
+};
+const TECH_SHORT_NAMES = {
+    ko: {
+        ranged: '원거리',
+        supportWeapons: '화기',
+        shields: '방패',
+        overclock: '출력',
+        durability: '합금',
+        reinforcedArmor: '장갑',
+        focusedFire: '집중',
+        expansion: '증축',
+        industry: '병렬',
+        logistics: '운반',
+        megacity: '고밀도',
+        artillery: '곡사포',
+        piercer: '관통포',
+        charger: '돌파',
+        electric: '전격',
+        repair: '수리',
+        attackTuning: '증폭',
+        hullTuning: '적층',
+        gridTuning: '발전',
+        serviceTuning: '공구',
+    },
+    en: {
+        ranged: 'Ranged',
+        supportWeapons: 'Turrets',
+        shields: 'Shields',
+        overclock: 'Boost',
+        durability: 'Alloy',
+        reinforcedArmor: 'Armor',
+        focusedFire: 'Focus',
+        expansion: 'Expand',
+        industry: 'Parallel',
+        logistics: 'Haul',
+        megacity: 'Density',
+        artillery: 'Mortar',
+        piercer: 'Pierce',
+        charger: 'Charge',
+        electric: 'Shock',
+        repair: 'Repair',
+        attackTuning: 'Attack',
+        hullTuning: 'Hull',
+        gridTuning: 'Power',
+        serviceTuning: 'Tools',
+    },
+};
+function validateRecord(record) {
+    if (!record || typeof record !== 'object') throw new Error('Invalid save record');
+    if (record.savedAt != null && (!Number.isFinite(record.savedAt) || record.savedAt < 0))
+        throw new Error('Invalid save timestamp');
+    if (record.campaign !== null) {
+        const restored = restoreGame(record.campaign);
+        if (restored.mode !== 'campaign') throw new Error('Campaign data only');
+    }
+    if (
+        !record.settings ||
+        !['ko', 'en'].includes(record.settings.language) ||
+        !Number.isFinite(record.settings.volume) ||
+        record.settings.volume < 0 ||
+        record.settings.volume > 100 ||
+        (record.settings.musicVolume !== undefined &&
+            (!Number.isFinite(record.settings.musicVolume) ||
+                record.settings.musicVolume < 0 ||
+                record.settings.musicVolume > 100)) ||
+        typeof record.settings.muted !== 'boolean'
+    )
+        throw new Error('Invalid settings');
+}
+const SAVE_SCHEMA = 1;
+const defaultSave = () => ({ campaign: null, settings: { ...settings } });
+const playerStore = memoryOnly
+    ? memoryAdapter()
+    : indexedDbAdapter({ database: 'pin-village-01', store: 'records' });
+let savedRecordPresent;
+const storage = createSave({
+    adapter: {
+        ...playerStore,
+        async transact(key, operation) {
+            let persisted;
+            const record = await playerStore.transact(key, (stored) => {
+                const present = stored !== undefined;
+                if (savedRecordPresent !== undefined && savedRecordPresent !== present)
+                    throw new SaveError('conflict', 'saved record changed elsewhere');
+                // A fresh read uses a virtual record. The first explicit update writes it atomically.
+                const current = present
+                    ? stored
+                    : { ...defaultSave(), schema: SAVE_SCHEMA, revision: 0 };
+                const transaction = operation(current);
+                persisted = present || transaction.write;
+                return transaction;
+            });
+            savedRecordPresent = persisted;
+            return record;
+        },
+    },
+    key: 'player',
+    version: SAVE_SCHEMA,
+    create: defaultSave,
+    validate: validateRecord,
+});
+function syncSaveNotice() {
+    let message = '';
+    if (saveIssue === 'conflict')
+        message = tr(
+            '다른 탭에서 기록이 바뀌었어요. 새로고침해 최신 기록을 불러오세요.',
+            'Progress changed in another tab. Reload to use the latest save.',
+        );
+    else if (saveIssue === 'unreadable')
+        message = tr(
+            '기존 기록을 읽을 수 없어 보존해 두었어요. 현재 원정은 설정에서 내보낼 수 있습니다.',
+            'Your unreadable save was preserved. You can export your current expedition in Settings.',
+        );
+    else if (saveIssue)
+        message = tr(
+            '저장할 수 없어요. 설정에서 원정 기록을 내보낼 수 있습니다.',
+            'Saving is unavailable. You can export your expedition in Settings.',
+        );
+    $('save-notice').hidden = !message;
+    $('save-notice').textContent = message;
+    $('storage-note').textContent =
+        message ||
+        (savedAt
+            ? tr(
+                  `마지막 저장 ${new Date(savedAt).toLocaleString('ko-KR')}`,
+                  `Last saved ${new Date(savedAt).toLocaleString('en-US')}`,
+              )
+            : tr(
+                  '지금 저장을 누르면 원정 기록과 설정을 이 브라우저에 보관합니다.',
+                  'Select Save now to keep your expedition and settings in this browser.',
+              ));
+    return message;
+}
+function saveError(error) {
+    saveIssue = error?.code || error?.kind || 'storage';
+    const message = syncSaveNotice();
+    $('save-status').textContent = tr('저장 확인 필요', 'Save needs attention');
+    if (window.__pinVillageReady) toast(message, true);
+}
+async function saveGame() {
+    if (saveIssue) {
+        toast(syncSaveNotice(), true);
+        return;
+    }
+    const button = $('save-button');
+    if (button.disabled) return;
+    button.disabled = true;
+    manualSaveRequests++;
+    frameMetrics.count('manualSave');
+    try {
+        const snapshot = campaign ? snapshotGame(campaign) : null;
+        const currentSettings = { ...settings };
+        await storage.update((draft) => {
+            if (snapshot) {
+                draft.campaign = snapshot;
+                draft.savedAt = Date.now();
+            }
+            draft.settings = currentSettings;
+        });
+        savedCampaign = storage.data.campaign;
+        savedAt = storage.data.savedAt;
+        syncSaveNotice();
+        manualSaveCommits++;
+        toast(
+            snapshot
+                ? tr('원정 기록을 저장했어요.', 'Expedition saved.')
+                : tr('설정을 저장했어요.', 'Settings saved.'),
+        );
+    } catch (error) {
+        saveError(error);
+    } finally {
+        button.disabled = false;
+    }
+}
+const soundCategories = {
+    ui: { volume: 0.8, max: 2, gapMs: 70, priority: 3 },
+    combat: { volume: 0.65, max: 5, gapMs: 85, priority: 1 },
+    reward: { volume: 0.8, max: 3, gapMs: 160, priority: 2 },
+    movement: { volume: 0.56, max: 1, gapMs: 200, priority: 1 },
+};
+// Original procedural oscillators, percussion and score. No third-party audio or recorded samples.
+const audio = new AudioPlayer({
+    volume: 1,
+    maxVoices: 10,
+    headroom: 0.18,
+    categories: {
+        ...soundCategories,
+        music: { volume: 0.3, max: 1, gapMs: 0, priority: 0 },
+    },
+    beds: {
+        score: { category: 'music', layers: [{ kind: 'buffer', bufferId: 'score', gain: 0.85 }] },
+    },
+    sounds: {
+        click: {
+            category: 'ui',
+            layers: [{ kind: 'tone', type: 'sine', hz: 620, end: 480, ms: 70, gain: 0.4 }],
+        },
+        command: {
+            category: 'ui',
+            layers: [{ kind: 'tone', type: 'triangle', hz: 440, end: 660, ms: 90, gain: 0.3 }],
+        },
+        hit: {
+            category: 'combat',
+            layers: [
+                { kind: 'noise', hz: 1800, ms: 40, gain: 0.22 },
+                { kind: 'tone', type: 'triangle', hz: 150, end: 60, ms: 70, gain: 0.4 },
+            ],
+        },
+        shoot: {
+            category: 'combat',
+            layers: [{ kind: 'tone', type: 'sine', hz: 780, end: 180, ms: 95, gain: 0.2 }],
+        },
+        kill: {
+            category: 'combat',
+            layers: [
+                { kind: 'noise', hz: 1100, ms: 90, gain: 0.28 },
+                { kind: 'tone', type: 'triangle', hz: 200, end: 45, ms: 130, gain: 0.3 },
+            ],
+        },
+        deposit: {
+            category: 'reward',
+            layers: [
+                { kind: 'tone', type: 'sine', hz: 740, end: 740, ms: 85, gain: 0.2 },
+                { kind: 'tone', type: 'sine', hz: 980, end: 980, ms: 130, gain: 0.18, delay: 65 },
+            ],
+        },
+        produce: {
+            category: 'reward',
+            layers: [
+                { kind: 'tone', type: 'triangle', hz: 440, end: 520, ms: 80, gain: 0.22 },
+                { kind: 'tone', type: 'sine', hz: 660, end: 740, ms: 140, gain: 0.18, delay: 70 },
+            ],
+        },
+        research: {
+            category: 'reward',
+            priority: 4,
+            layers: [
+                { kind: 'tone', type: 'sine', hz: 440, end: 440, ms: 120, gain: 0.3 },
+                { kind: 'tone', type: 'sine', hz: 550, end: 550, ms: 140, gain: 0.3, delay: 100 },
+                { kind: 'tone', type: 'sine', hz: 880, end: 880, ms: 320, gain: 0.25, delay: 210 },
+            ],
+        },
+        merge: {
+            category: 'reward',
+            priority: 4,
+            layers: [
+                { kind: 'tone', type: 'triangle', hz: 220, end: 460, ms: 150, gain: 0.25 },
+                { kind: 'tone', type: 'sine', hz: 920, end: 880, ms: 125, gain: 0.25, delay: 100 },
+            ],
+        },
+        unlock: {
+            category: 'reward',
+            priority: 5,
+            layers: [
+                { kind: 'tone', type: 'triangle', hz: 392, end: 392, ms: 130, gain: 0.28 },
+                {
+                    kind: 'tone',
+                    type: 'triangle',
+                    hz: 523,
+                    end: 523,
+                    ms: 160,
+                    gain: 0.24,
+                    delay: 95,
+                },
+                { kind: 'tone', type: 'sine', hz: 784, end: 784, ms: 240, gain: 0.23, delay: 190 },
+            ],
+        },
+        step: {
+            category: 'movement',
+            layers: [
+                { kind: 'noise', hz: 1650, ms: 32, gain: 0.18 },
+                { kind: 'tone', type: 'triangle', hz: 215, end: 120, ms: 45, gain: 0.24 },
+            ],
+        },
+        arc: {
+            category: 'combat',
+            layers: [
+                { kind: 'noise', hz: 3100, ms: 85, gain: 0.22 },
+                { kind: 'tone', type: 'square', hz: 610, end: 190, ms: 95, gain: 0.08 },
+            ],
+        },
+        warning: {
+            category: 'ui',
+            layers: [{ kind: 'tone', type: 'triangle', hz: 330, end: 280, ms: 170, gain: 0.3 }],
+        },
+    },
+});
+const music = { ready: false, bed: null };
+function makeScore(context) {
+    const sampleRate = 16000;
+    const beat = 0.49;
+    const frequency = (note) => 440 * 2 ** ((note - 69) / 12);
+    const buffer = context.createBuffer(1, Math.round(16 * beat * sampleRate), sampleRate);
+    const samples = buffer.getChannelData(0);
+    const melody = [72, 76, 79, 76, 74, 77, 81, 77, 72, 74, 76, 79, 77, 76, 74, 71];
+    const bass = [48, 50, 45, 43];
+    const add = (startBeat, length, hz, gain, slide = 0) => {
+        const start = Math.round(startBeat * beat * sampleRate);
+        for (let i = 0; i < length * sampleRate && start + i < samples.length; i++) {
+            const t = i / sampleRate;
+            const envelope = Math.min(t / 0.012, 1) * (1 - t / length) ** 2;
+            const phase = 2 * Math.PI * (hz * t + slide * t * t);
+            samples[start + i] += (Math.sin(phase) + 0.18 * Math.sin(phase * 2)) * envelope * gain;
+        }
+    };
+    for (const [i, note] of melody.entries()) {
+        add(i, 0.31, frequency(note), 0.23);
+        add(i + 0.5, 0.16, frequency(note + 12), 0.085);
+        if (i % 2 === 0) {
+            add(i, 0.39, frequency(bass[Math.floor(i / 4)]), 0.18);
+            add(i, 0.13, 136, 0.16, -470);
+        } else add(i, 0.07, 560, 0.09, -920);
+    }
+    return buffer;
+}
+function syncMusic() {
+    if (activeScreen === 'main' || !state || state.status !== 'playing' || paused || modalOpen) {
+        music.bed?.stop(0);
+        music.bed = null;
+        return;
+    }
+    const context = audio.context;
+    if (
+        music.bed ||
+        debugMode ||
+        document.hidden ||
+        settings.muted ||
+        !settings.musicVolume ||
+        context?.state !== 'running'
+    )
+        return;
+    if (!music.ready) {
+        audio.setBuffer('score', makeScore(context));
+        music.ready = true;
+    }
+    music.bed = audio.startBed('score', { fadeMs: 250 });
+}
+const navigation = createNavigation({
+    normalize: ({ screen, item, query }) => {
+        if (!['main', 'play', 'showcase', ...growthRoutes, 'settings', 'help'].includes(screen))
+            return { screen: 'main' };
+        if (screen === 'build' && !placeable(item)) {
+            item = 'generator';
+            query.delete('stage');
+        }
+        if (screen === 'tech' && !Object.hasOwn(CONFIG.techs, item)) item = techIds[0];
+        return { screen, item, query };
+    },
+});
+function scenePaused() {
+    return paused || modalOpen || document.hidden || state?.status !== 'playing';
+}
+function releaseControls() {
+    cancelMergeGesture();
+    hoveredCell = null;
+    hoverWorld = null;
+    device.releaseAll();
+    actions.consume();
+}
+function releaseWorldInput() {
+    for (let i = pending.length - 1; i >= 0; i--)
+        if (!managementCommands.has(pending[i].type)) pending.splice(i, 1);
+    releaseControls();
+}
+function resetInput() {
+    pending.length = 0;
+    releaseControls();
+    loop?.resetTiming();
+}
+function setMapOpen(open) {
+    document.body.classList.toggle('map-open', open);
+    const button = $('minimap-toggle');
+    button.setAttribute('aria-expanded', String(open));
+    button.setAttribute(
+        'aria-label',
+        open ? tr('회로 지도 닫기', 'Close circuit map') : tr('회로 지도 열기', 'Open circuit map'),
+    );
+}
+function setSheetCollapsed(collapsed) {
+    if (collapsed) cancelMergeGesture();
+    sheetCollapsed = collapsed;
+    document.body.classList.toggle('sheet-collapsed', collapsed);
+    const button = $('collapse-growth');
+    button.setAttribute('aria-expanded', String(!collapsed));
+    button.title = tr(
+        collapsed ? '성장 펼치기' : '성장 접기',
+        collapsed ? 'Expand panel' : 'Collapse panel',
+    );
+    button.setAttribute('aria-label', button.title);
+    scheduleVillageFrame();
+}
+function navigate(screen, item) {
+    if (screen === 'build') item ??= selectedBuilding;
+    if (screen === 'tech') item ??= research.item;
+    navigation.navigate({ screen, item });
+}
+function closeToPlay() {
+    navigate(state?.mode === 'showcase' ? 'showcase' : 'play');
+}
+function setRoute(route) {
+    const old = activeScreen;
+    if (old === 'army' && route.screen !== 'army') cancelMergeGesture();
+    const wasPlacing = placingFacility;
+    const sameFacility = selectedBuilding === route.item;
+    activeScreen = route.screen;
+    placingFacility = activeScreen === 'build' && route.query.get('stage') === 'place';
+    const cell = activeScreen === 'build' && /^(\d{1,2}),(\d{1,2})$/.exec(route.query.get('cell'));
+    selectedBuildCell = cell ? { col: Number(cell[1]), row: Number(cell[2]) } : null;
+    if (activeScreen === 'tech') research.item = route.item;
+    if (!['settings', 'help'].includes(activeScreen)) priorRoute = route;
+    if (old === 'tech' && activeScreen === 'tech' && !$('growth-panel').hidden) {
+        updateResearch();
+        return;
+    }
+    if (activeScreen === 'build') selectedBuilding = route.item;
+    if (old === 'build' && activeScreen === 'build' && !wasPlacing && !placingFacility) {
+        updateFacilityBrowser();
+        return;
+    }
+    if (wasPlacing && !placingFacility && buildReturnView && renderer) {
+        renderer.camera.zoom = buildReturnView.zoom;
+        follow = buildReturnView.follow;
+        if (follow)
+            renderer.focus(state.base.x + (renderer.narrow ? 112 : 240), state.base.y - 10, true);
+        else renderer.focus(buildReturnView.x, buildReturnView.y, true);
+        buildReturnView = null;
+    }
+    if (!placingFacility || !wasPlacing || !sameFacility) inspectedBuildingId = null;
+    document.body.classList.toggle('placement-mode', placingFacility);
+    closeResourceDetails();
+    setMapOpen(false);
+    const campaignRoute =
+        activeScreen === 'play' || (old === 'main' && growthRoutes.includes(activeScreen));
+    if (campaignRoute && state?.mode !== 'campaign') {
+        beginCampaign(campaign || (savedCampaign ? restoreGame(savedCampaign) : createGame()));
+    } else if (activeScreen === 'showcase' && !preview?.playable) {
+        beginPreview(true, previewSize);
+    } else if (!state || (activeScreen === 'main' && preview?.playable !== false)) {
+        beginPreview(false);
+    }
+    $('home').hidden = activeScreen !== 'main';
+    $('hud').hidden = activeScreen === 'main';
+    const growth = growthRoutes.includes(activeScreen);
+    document.body.classList.toggle('growth-open', growth);
+    if (!growth || !growthRoutes.includes(old) || (placingFacility && !wasPlacing))
+        setSheetCollapsed(false);
+    $('growth-panel').hidden = !growth;
+    $('growth-panel').dataset.screen = activeScreen;
+    $('settings-overlay').hidden = activeScreen !== 'settings';
+    $('help-overlay').hidden = activeScreen !== 'help';
+    $('demo-badge').hidden = activeScreen === 'main' || state?.mode !== 'showcase';
+    $('demo-size').hidden = activeScreen === 'main' || state?.mode !== 'showcase';
+    document.querySelectorAll('[data-tab]').forEach((el) => {
+        const selected = el.dataset.tab === activeScreen;
+        el.classList.toggle('active', selected);
+        setAttribute(el, 'aria-current', selected ? 'page' : 'false');
+    });
+    growthRoutes.forEach((id) => ($(id + '-tab').hidden = activeScreen !== id));
+    $('facility-browser').hidden = placingFacility;
+    $('build-placement').hidden = !placingFacility;
+    $('collapse-growth').hidden = placingFacility;
+    if (activeScreen === 'army') buildArmyUI();
+    if (activeScreen === 'tech') {
+        rebuildTree();
+        tree.fit();
+    }
+    if (activeScreen === 'settings') syncSettings();
+    releaseControls();
+    updateHUD();
+    updatePause();
+    if (placingFacility && !wasPlacing) {
+        buildReturnView = { ...renderer.camera, follow };
+        follow = true;
+    }
+    if (growth) scheduleVillageFrame();
+}
+function beginPreview(playable = false, size = 100) {
+    cancelMergeGesture();
+    buildReturnView = null;
+    inspectedBuildingId = null;
+    previewSize = size;
+    $('demo-size').textContent = `${size} × ${size}`;
+    preview?.scenario.dispose();
+    resultShown = false;
+    paused = false;
+    speed = 1;
+    session.pace = 1;
+    selectedCommand = DEFAULT_COMMAND;
+    follow = false;
+    const scenario = createScenario({
+        definition: {
+            seed: CONFIG.seed,
+            tickRate: CONFIG.tickRate,
+            endTick: CONFIG.tickRate * 45,
+            loop: true,
+            timeline: [],
+        },
+        createRun: () => {
+            frameMetrics.count('sceneStarts');
+            const isolated = createGame({ mode: 'showcase', seed: CONFIG.seed, armySize: size });
+            state = isolated;
+            return {
+                step: () => {
+                    stepGame(isolated, pending.splice(0));
+                    handleEvents(isolated);
+                },
+                render: () => {},
+                isComplete: () => isolated.status !== 'playing',
+                dispose: () => {},
+            };
+        },
+    });
+    preview = { scenario, playable };
+    scenario.play({ automatic: false });
+    if (renderer) {
+        renderer.focus(playable ? 950 : 650, 820, true);
+        if (innerWidth < 760) renderer.focus(playable ? 940 : 670, 810, true);
+    }
+    resetInput();
+    updateCommandBar();
+    updateHUD();
+}
+function beginCampaign(next) {
+    cancelMergeGesture();
+    preview?.scenario.dispose();
+    preview = null;
+    buildReturnView = null;
+    inspectedBuildingId = null;
+    state = next;
+    campaign = next;
+    expedition.rank = null;
+    expedition.outpostsKey = '';
+    syncContinueButton();
+    resultShown = false;
+    paused = false;
+    speed = 1;
+    session.pace = 1;
+    selectedCommand = DEFAULT_COMMAND;
+    follow = true;
+    renderer?.focus(state.base.x + (innerWidth < 760 ? 110 : 200), state.base.y - 10, true);
+    resetInput();
+    buildArmyUI();
+    buildConstructionUI();
+    rebuildTree();
+    updateCommandBar();
+    updateHUD();
+}
+async function startNew() {
+    await audio.unlock();
+    if (campaign || savedCampaign) {
+        const okay = await confirmAction(
+            tr('새 원정을 시작할까요?', 'Start a new expedition?'),
+            tr(
+                '현재 원정이 새 원정으로 바뀝니다. 브라우저 기록은 설정에서 지금 저장을 누를 때 바뀝니다.',
+                'This replaces your current expedition. Your browser save changes when you select Save now in Settings.',
+            ),
+        );
+        if (!okay) return;
+    }
+    beginCampaign(createGame({ mode: 'campaign' }));
+    navigate('play');
+    $('tutorial').hidden = false;
+}
+async function continueGame() {
+    await audio.unlock();
+    if (campaign) beginCampaign(campaign);
+    else if (savedCampaign) {
+        try {
+            beginCampaign(restoreGame(savedCampaign));
+        } catch (e) {
+            saveError(e);
+            return;
+        }
+    } else return startNew();
+    navigate('play');
+}
+function syncContinueButton() {
+    const exists = Boolean(campaign || savedCampaign);
+    $('continue-button').hidden = !exists;
+    $('start-button').className = exists ? 'secondary' : 'primary';
+}
+function issue(command) {
+    if (
+        !state ||
+        activeScreen === 'main' ||
+        state.status !== 'playing' ||
+        modalOpen ||
+        document.hidden
+    )
+        return;
+    // Start a hold at the input boundary. A slow frame must not make release erase its first attempt.
+    // The simulator advances later attempts on its own ticks until the matching release.
+    if (paused || command.type === 'merge-hold') {
+        if (paused && !managementCommands.has(command.type)) return;
+        applyCommand(state, command);
+        handleEvents(state);
+        updateHUD();
+    } else {
+        if (
+            command.type === 'research' &&
+            pending.some((next) => next.type === 'research' && next.id === command.id)
+        )
+            return;
+        if (command.type === 'repair' && pending.some((next) => next.type === 'repair')) return;
+        if (
+            command.type === 'upgrade-generator' &&
+            pending.some(
+                (next) => next.type === command.type && next.buildingId === command.buildingId,
+            )
+        )
+            return;
+        pending.push(command);
+    }
+}
+function handleEvents(current) {
+    const events = current.events.splice(0);
+    const audible = activeScreen !== 'main' && !debugMode;
+    if (audible) playWorldCues(current);
+    for (const event of events) {
+        if (audible && event.type !== 'energy')
+            audio.play(
+                {
+                    build: 'produce',
+                    repair: 'produce',
+                    boss: 'unlock',
+                    blueprint: 'unlock',
+                    challenge: 'unlock',
+                    rebuild: 'produce',
+                }[event.type] ?? event.type,
+                0.7,
+            );
+        if (activeScreen !== 'main' && event.type === 'deposit') pulseResource('parts');
+        if (activeScreen !== 'main' && event.type === 'energy') pulseResource('energy');
+        if (activeScreen === 'main') continue;
+        if (event.type === 'build' && placingFacility) {
+            hoveredCell = null;
+            hoverWorld = null;
+        }
+        if (
+            [
+                'warning',
+                'research',
+                'build',
+                'boss',
+                'repair',
+                'merge',
+                'blueprint',
+                'challenge',
+                'rebuild',
+            ].includes(event.type)
+        )
+            toast(
+                settings.language === 'en' ? eventEnglish(event) : event.text,
+                event.type === 'warning',
+            );
+    }
+}
+const worldAudio = new WeakMap();
+const EFFECT_SOUND = {
+    'turret-arc': 'arc',
+    'turret-fire': 'shoot',
+    'turret-impact': 'hit',
+    'special-launch': 'shoot',
+    'special-impact': 'hit',
+    'shield-block': 'hit',
+    pierce: 'shoot',
+    pulse: 'hit',
+};
+function playWorldCues(current) {
+    let sampled = worldAudio.get(current);
+    if (!sampled) {
+        sampled = { phase: -1, lastEffect: -1 };
+        worldAudio.set(current, sampled);
+    }
+    // Two pin groups alternate contact. Keep the same stride phase as drawPinRing.
+    const phase = Math.floor(current.elapsedMs / (109 * Math.PI) + 0.5);
+    if (current.base.moving && phase !== sampled.phase) audio.play('step', 0.52);
+    sampled.phase = phase;
+    for (let i = current.effects.length - 1; i >= 0; i--) {
+        const effect = current.effects[i];
+        if (effect.id <= sampled.lastEffect) break;
+        const sound = EFFECT_SOUND[effect.type];
+        if (sound) audio.play(sound, 0.68);
+    }
+    const latest = current.effects.at(-1);
+    if (latest) sampled.lastEffect = latest.id;
+}
+function eventEnglish(event) {
+    if (event.type === 'research') return 'Research complete.';
+    if (event.type === 'build')
+        return event.upgrade ? 'Capacitor station upgraded.' : 'Construction started.';
+    if (event.type === 'repair') return 'Core repaired: +500 HP.';
+    if (event.type === 'boss')
+        return state.challenge.unlocked
+            ? 'Frontier challenges unlocked.'
+            : 'A new circuit is open!';
+    if (event.type === 'merge') return 'Special unit fused.';
+    if (event.type === 'blueprint') return 'Blueprint recovered.';
+    if (event.type === 'rebuild') return 'Village rebuilt.';
+    if (event.type === 'challenge')
+        return state.challenge.active
+            ? `Frontier rank ${state.challenge.active.rank} underway.`
+            : 'Frontier challenge cleared. Collect the loot at the site.';
+    if (event.type === 'warning' && event.text?.includes('충격파'))
+        return 'Shockwave incoming. Pull your units back!';
+    return event.text;
+}
+function selectCommand(command) {
+    if (command === 'recall') {
+        issue({ type: 'recall' });
+        audio.play('command');
+        selectedCommand = DEFAULT_COMMAND;
+    } else selectedCommand = command;
+    updateCommandBar();
+}
+function updateCommandBar() {
+    document.querySelectorAll('[data-command]').forEach((el) => {
+        const selected = el.dataset.command === selectedCommand;
+        el.classList.toggle('selected', selected);
+        if (el.dataset.command !== 'recall') setAttribute(el, 'aria-pressed', selected);
+    });
+    setText($('speed-button'), `${speed}×`);
+}
+function acceptFieldTap(x, y) {
+    if (modalOpen || document.hidden || document.elementFromPoint(x, y) !== $('world'))
+        return false;
+    if (resourceFocus) {
+        closeResourceDetails();
+        return false;
+    }
+    return true;
+}
+function pointCommand(x, y, selectDeck = false) {
+    if (
+        !fieldRoutes.includes(activeScreen) ||
+        activeScreen === 'build' ||
+        !acceptFieldTap(x, y) ||
+        scenePaused()
+    )
+        return;
+    if (selectDeck && selectedCommand === 'attack' && openConstructionCell(x, y)) return;
+    const point = renderer.screenToWorld(x, y);
+    hoverWorld = point;
+    if (selectedCommand === 'attack') {
+        let nearest = null,
+            best = Infinity;
+        const enemies = [
+            ...state.units.filter((unit) => unit.side === 1 && unit.hp > 0),
+            ...state.villages
+                .filter((village) => village.id !== 0 && village.base.hp > 0)
+                .map((village) => village.base),
+        ];
+        for (const unit of enemies) {
+            const height = unit.isCore || unit.type === 'boss' ? 28 : 12;
+            const screen = renderer.worldToScreen(unit.x, unit.y, height);
+            const distance = Math.hypot(screen.x - x, screen.y - y);
+            if (distance < Math.max(22, unit.radius * renderer.camera.zoom) && distance < best) {
+                best = distance;
+                nearest = unit;
+            }
+        }
+        issue(
+            nearest
+                ? { type: 'attack', x: nearest.x, y: nearest.y, targetId: nearest.id }
+                : { type: 'attack', x: point.x, y: point.y },
+        );
+    } else {
+        issue({ type: 'move', x: point.x, y: point.y });
+    }
+    audio.play('command');
+    if (state.mode === 'campaign' && state.tick < CONFIG.tickRate * 180)
+        $('tutorial').hidden = true;
+}
+const actions = new ActionState();
+const points = new Map();
+let pinchDistance = 0,
+    pinchCenter = null;
+const keySample = {};
+const device = createDOMInput({
+    target: $('world'),
+    state: actions,
+    keys: {
+        Digit1: 'attack',
+        Digit2: 'move',
+        Digit3: 'recall',
+        KeyF: 'focus',
+        KeyG: 'growth',
+        KeyB: 'build',
+        KeyT: 'tech',
+        Space: 'pause',
+        Escape: 'escape',
+    },
+    pointerButtons: { 0: 'point', 1: 'pan', 2: 'context' },
+    touchAction: 'none',
+    excludeTarget: (target, event) => {
+        if (event.code === 'Escape') return false;
+        return Boolean(
+            target?.closest?.('input,textarea,select,button,a,[contenteditable],[data-gamekit-ui]'),
+        );
+    },
+    gestures: { tap: 'point', tapMs: 500, dragSlop: 10 },
+    onGesture: (event) => {
+        if (placingFacility) placeOnVillage(event.x, event.y);
+        else pointCommand(event.x, event.y, true);
+    },
+    onPointer: (event) => {
+        const { type, pointerId, x, y } = event;
+        if (type === 'down') {
+            points.set(pointerId, {
+                x,
+                y,
+                startX: x,
+                startY: y,
+                button: event.originalEvent.button,
+                dragged: false,
+            });
+            pinchDistance = 0;
+            pinchCenter = null;
+            audio.unlock();
+        }
+        if (type === 'move') {
+            if (placingFacility && renderer && state) {
+                const cell = renderer.screenToBuildCell(x, y, state);
+                hoverWorld = cell;
+                if (cell.inBounds || cell.inspectId != null)
+                    previewCell(cell.col, cell.row, cell.inspectId);
+                else hoveredCell = null;
+            } else hoverWorld = renderer?.screenToWorld(x, y);
+            const old = points.get(pointerId);
+            if (!old) return;
+            const dx = x - old.x,
+                dy = y - old.y;
+            old.x = x;
+            old.y = y;
+            if (Math.hypot(x - old.startX, y - old.startY) > 10) old.dragged = true;
+            if (!fieldRoutes.includes(activeScreen) || modalOpen) return;
+            if (points.size === 2) {
+                const [a, b] = [...points.values()];
+                const distance = Math.hypot(a.x - b.x, a.y - b.y);
+                const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+                if (pinchDistance > 0)
+                    renderer.zoomBy(distance / pinchDistance, center.x, center.y);
+                if (pinchCenter) renderer.pan(center.x - pinchCenter.x, center.y - pinchCenter.y);
+                pinchDistance = distance;
+                pinchCenter = center;
+                follow = false;
+            } else if (old.dragged) {
+                renderer.pan(dx, dy);
+                follow = false;
+            }
+        }
+        if (type === 'up' || type === 'cancel') {
+            const old = points.get(pointerId);
+            if (type === 'up' && old?.button === 2 && !old.dragged && activeScreen !== 'build')
+                pointCommand(x, y);
+            points.delete(pointerId);
+            pinchDistance = 0;
+            pinchCenter = null;
+        }
+    },
+    onRelease: () => {
+        points.clear();
+        pinchDistance = 0;
+        pinchCenter = null;
+    },
+});
+$('world').addEventListener(
+    'wheel',
+    (event) => {
+        if (fieldRoutes.includes(activeScreen) && !modalOpen) {
+            event.preventDefault();
+            renderer.zoomBy(Math.exp(-event.deltaY * 0.001), event.clientX, event.clientY);
+            follow = false;
+        }
+    },
+    { passive: false },
+);
+function collectInput() {
+    for (const name of [
+        'move',
+        'attack',
+        'recall',
+        'focus',
+        'growth',
+        'build',
+        'tech',
+        'pause',
+        'escape',
+    ]) {
+        actions.sampleInto(name, keySample);
+        if (!keySample.pressed) continue;
+        if (name === 'escape') {
+            if (modalOpen) {
+                if (!$('confirm-overlay').hidden) $('confirm-no').click();
+            } else if (resourceFocus) {
+                closeResourceDetails();
+            } else if (document.body.classList.contains('map-open')) setMapOpen(false);
+            else if (placingFacility) navigate('build');
+            else if ([...growthRoutes, 'settings', 'help'].includes(activeScreen)) closeToPlay();
+            else if (activeScreen !== 'main') togglePause();
+        } else if (activeScreen !== 'main' && !modalOpen) {
+            if (['move', 'attack', 'recall'].includes(name) && !scenePaused()) selectCommand(name);
+            if (name === 'focus') focusVillage();
+            if (name === 'growth') navigate('army');
+            if (name === 'build') navigate('build');
+            if (name === 'tech') navigate('tech');
+            if (name === 'pause') togglePause();
+        }
+    }
+    actions.consume();
+    return {};
+}
+function togglePause() {
+    if (activeScreen === 'main' || modalOpen || document.hidden || state?.status !== 'playing')
+        return;
+    paused = !paused;
+    releaseControls();
+    loop?.resetTiming();
+    if (paused) {
+        // Commit management taps already accepted before the pause without advancing time.
+        for (const command of pending.splice(0))
+            if (managementCommands.has(command.type)) applyCommand(state, command);
+        handleEvents(state);
+    }
+    updatePause();
+    updateHUD();
+}
+function updatePause() {
+    $('pause-indicator').hidden =
+        !paused || !['play', 'showcase'].includes(activeScreen) || modalOpen;
+    const label = paused
+        ? tr('원정 계속', 'Resume expedition')
+        : tr('일시정지', 'Pause expedition');
+    for (const id of ['pause-button', 'sheet-pause']) {
+        setIcon(id, paused ? 'play' : 'pause');
+        $(id).title = label;
+        $(id).setAttribute('aria-label', label);
+    }
+}
+const EN_BOARD_NAMES = [
+    'Emerald circuits',
+    'Memory gardens',
+    'Golden processor',
+    'Copper plains',
+    'Capacitor field',
+    'Power district',
+];
+const EN_OUTPOST_NAMES = {
+    copper: 'Copper foil press',
+    capacitor: 'Capacitor ballistics range',
+    induction: 'Induction repair station',
+};
+const EN_FORMATION_NAMES = [
+    'Armored vanguard',
+    'Mortar battery',
+    'Piercing line',
+    'Coil repair crew',
+    'Armored supply crew',
+    'Capacitor gunline',
+];
+const EN_FACTION_NAMES = [
+    'Pinmori',
+    'Error Guard',
+    'Copper Union',
+    'Capacitor League',
+    'Coil Works',
+];
+function boardName(board) {
+    return tr(board.name, EN_BOARD_NAMES[board.id]);
+}
+function outpostName(site) {
+    return tr(site.name, EN_OUTPOST_NAMES[site.id]);
+}
+function updateMission(view) {
+    const board =
+        CONFIG.boards.find((b) => state.base.x >= b.x && state.base.x <= b.x + b.w) ||
+        CONFIG.boards[state.unlockedBoard];
+    const campRemaining = view.centralCamp?.remaining;
+    const scoutCamp = state.unlockedBoard === 0 && state.stats.kills > 0 && campRemaining > 0;
+    const stage = state.unlockedBoard;
+    const headings = [
+        tr('첫 전리품을 회수하세요', 'Recover your first salvage'),
+        tr('기본 유닛을 생산하고 합성하세요', 'Produce and fuse your first units'),
+        tr('연구와 시설로 전투력을 키우세요', 'Build facilities and research upgrades'),
+        tr('구리 배선 평원을 정찰하세요', 'Scout the Copper plains'),
+        tr('축전기 지대의 설계도를 찾으세요', 'Find blueprints in the Capacitor field'),
+        tr('전원부 공업지대에 진격하세요', 'Advance into the Power district'),
+    ];
+    const { challenge } = view;
+    const heading =
+        state.mode === 'showcase'
+            ? tr('100기와 500기의 대규모 전투', 'Large battles with 100 or 500 units')
+            : challenge.active
+              ? tr(
+                    `외곽 도전 ${challenge.active.rank}등급 진행 중`,
+                    `Frontier challenge rank ${challenge.active.rank} underway`,
+                )
+              : challenge.unlocked
+                ? tr(
+                      `외곽 ${challenge.nextRank}등급에 도전하세요`,
+                      `Try frontier rank ${challenge.nextRank}`,
+                  )
+                : scoutCamp
+                  ? tr('중앙 방어대를 정찰하세요', 'Scout the central guard')
+                  : headings[stage];
+    const detail = scoutCamp
+        ? tr(
+              `방어 병력 ${campRemaining}기 · 벅차면 집결한 뒤 병력과 연구를 갖춰 돌아오세요.`,
+              `${campRemaining} defenders. Rally if outmatched, then train units and research upgrades.`,
+          )
+        : tr(
+              view.objective,
+              challenge.unlocked
+                  ? 'Explore the circuits, recover blueprints, and choose a challenge rank.'
+                  : `Secure ${EN_BOARD_NAMES[stage]} to open the next circuit.`,
+          );
+    setText($('region'), `0${board.id + 1} / ${boardName(board)}`);
+    setText($('objective'), heading);
+    setText($('objective-detail'), detail);
+    const dots = $('route-dots');
+    if (!dots.childElementCount) {
+        dots.innerHTML = CONFIG.boards
+            .map((item) => `<span>${String(item.id + 1).padStart(2, '0')}</span>`)
+            .join('');
+    }
+    document.querySelectorAll('.route-dots span').forEach((el, i) => {
+        el.classList.toggle('active', i === stage);
+        el.classList.toggle(
+            'complete',
+            state.defeatedBosses.includes(i) || state.clearedRegions.includes(i),
+        );
+        if (i === stage) setAttribute(el, 'aria-current', 'step');
+        else el.removeAttribute('aria-current');
+    });
+    setText($('map-region'), `${board.id + 1} / ${CONFIG.boards.length}`);
+    if (activeScreen === 'expedition') updateExpedition(view, heading, detail);
+}
+function focusExpedition(point) {
+    closeToPlay();
+    follow = false;
+    renderer.focus(point.x, point.y, true);
+}
+function updateExpedition(view, heading, detail) {
+    setText($('expedition-goal'), heading);
+    setText($('expedition-goal-detail'), detail);
+    const key = [
+        settings.language,
+        state.unlockedBoard,
+        ...state.outposts.map(
+            (site) =>
+                `${site.owner}:${site.recipes.map((type) => Boolean(state.blueprints[type])).join(',')}`,
+        ),
+    ].join('|');
+    if (key !== expedition.outpostsKey) {
+        expedition.outpostsKey = key;
+        $('outpost-list').replaceChildren(
+            ...state.outposts.map((site) => {
+                const button = document.createElement('button');
+                const name = document.createElement('b');
+                const reward = document.createElement('span');
+                const board = CONFIG.boards[site.board];
+                button.type = 'button';
+                button.className = 'outpost-link';
+                button.dataset.outpost = site.id;
+                const acquired = site.recipes.every((type) => state.blueprints[type]);
+                button.dataset.acquired = String(acquired);
+                const faction = CONFIG.factions.find((item) => item.id === site.owner);
+                const status = acquired
+                    ? tr('획득', 'Recovered')
+                    : site.board > state.unlockedBoard
+                      ? tr('버스 잠김', 'Bridge locked')
+                      : faction
+                        ? tr(`${faction.name} 점령`, `Held by ${EN_FACTION_NAMES[faction.id]}`)
+                        : tr('회수 가능', 'Available');
+                name.textContent = `${outpostName(site)} · ${status}`;
+                reward.textContent = `${boardName(board)} · ${site.recipes.map(unitName).join(' / ')}`;
+                button.append(name, reward);
+                return button;
+            }),
+        );
+    }
+    const { challenge } = view;
+    const available = state.mode === 'campaign' && challenge.unlocked;
+    $('challenge-selector').hidden = !available;
+    setText(
+        $('challenge-progress'),
+        available
+            ? tr(
+                  `최고 격파 ${challenge.highestCleared}등급 · 다음 ${challenge.nextRank}등급`,
+                  `Best clear ${challenge.highestCleared} · next rank ${challenge.nextRank}`,
+              )
+            : tr(
+                  '전원부 공업지대의 거대 IC를 격파하면 열려요.',
+                  'Defeat the giant IC in the Power district.',
+              ),
+    );
+    if (!available) return;
+    const rank = Math.min(challenge.nextRank, Math.max(1, expedition.rank ?? challenge.nextRank));
+    const input = $('challenge-rank');
+    input.max = challenge.nextRank;
+    if (document.activeElement !== input) input.value = rank;
+    $('challenge-lower').disabled = rank <= 1;
+    $('challenge-higher').disabled = rank >= challenge.nextRank;
+    const preview = getChallengePreview(state, rank);
+    expedition.preview = preview;
+    const formation = FORMATIONS.findIndex((item) => item.name === preview.name);
+    setText(
+        $('challenge-enemy'),
+        `${tr(preview.name, EN_FORMATION_NAMES[formation])} · ${preview.unitTypes.map(unitName).join(' / ')}`,
+    );
+    setText(
+        $('challenge-reward'),
+        tr(
+            `전리품 부품 ${preview.reward.toLocaleString()}개`,
+            `Loot ${preview.reward.toLocaleString()} parts`,
+        ),
+    );
+    setText(
+        $('challenge-reason'),
+        challenge.active
+            ? tr(
+                  `${challenge.active.rank}등급 도전 중입니다.`,
+                  `Rank ${challenge.active.rank} is underway.`,
+              )
+            : tr(
+                  preview.reason,
+                  preview.ok ? 'Ready to challenge at the frontier.' : 'Choose an available rank.',
+              ),
+    );
+    $('challenge-start').disabled = !preview.ok;
+    $('challenge-location').disabled = !preview.site;
+}
+function chooseChallengeRank(value) {
+    const max = Number($('challenge-rank').max);
+    if (!Number.isFinite(value)) return;
+    expedition.rank = Math.max(1, Math.min(max, Math.trunc(value)));
+    $('challenge-rank').value = expedition.rank;
+    updateHUD();
+}
+function updateVillageStatus() {
+    const hp = Math.max(0, state.base.hp / state.base.maxHp),
+        health = Math.ceil(hp * 100) + '%';
+    const status = paused ? tr('일시정지', 'Paused') : tr('진행 중', 'Live');
+    setText($('growth-status'), `${status} · ${tr('코어', 'Core')} ${health}`);
+    $('growth-status').classList.toggle('danger', hp < 0.3);
+    setText($('core-hp'), health);
+    const bar = $('core-bar').style;
+    const width = hp * 100 + '%';
+    const background = hp < 0.3 ? 'rgb(213, 140, 114)' : 'rgb(112, 151, 115)';
+    if (bar.width !== width) bar.width = width;
+    if (bar.backgroundColor !== background) bar.backgroundColor = background;
+    setText(
+        $('base-action'),
+        state.order.type === 'attack'
+            ? state.base.moving
+                ? tr('유닛이 앞장 · 마을이 따라가는 중', 'Units lead · village following')
+                : tr('진격 명령 · 마을 후방 지원', 'Advance ordered · village in support')
+            : state.base.moving
+              ? tr('마을 이동 중', 'Village moving')
+              : tr('모두 함께, 출발 준비', 'Together, ready to explore'),
+    );
+    setAttribute(
+        $('repair-button'),
+        'title',
+        tr('부품 25 · 전류 10 → 코어 체력 +500', '25 parts · 10 power → +500 core HP'),
+    );
+}
+function readResearchView() {
+    return new Map(
+        Object.entries(CONFIG.techs).map(([id, tech]) => [
+            id,
+            {
+                level: tech.repeatable
+                    ? (state.upgrades[id] ?? 0)
+                    : Number(Boolean(state.research[id])),
+                check: canResearch(state, id),
+                buildingReady: !tech.building || Boolean(completedFacility(tech.building)),
+                boardReady: tech.board == null || state.defeatedBosses.includes(tech.board),
+                blueprintReady: !tech.blueprint || Boolean(state.blueprints[tech.blueprint]),
+            },
+        ]),
+    );
+}
+function updateResearch() {
+    let anyAvailable;
+    if (activeScreen === 'tech' && tree) {
+        // SDK redraws during selection and layout also read this presentation snapshot.
+        const view = readResearchView();
+        anyAvailable = techIds.some((id) => view.get(id).check.ok);
+        const changed = techIds.some((id) => {
+            const next = view.get(id),
+                prev = research.view.get(id);
+            return (
+                next.level !== prev.level ||
+                next.check.ok !== prev.check.ok ||
+                next.check.reason !== prev.check.reason ||
+                next.buildingReady !== prev.buildingReady ||
+                next.boardReady !== prev.boardReady ||
+                next.blueprintReady !== prev.blueprintReady
+            );
+        });
+        if (changed) {
+            research.view = view;
+            tree.refresh();
+        }
+        updateResearchDetail();
+    } else anyAvailable = techIds.some((id) => canResearch(state, id).ok);
+    const dot = $('growth-button').querySelector('.available-dot');
+    if (dot.hidden === anyAvailable) dot.hidden = !anyAvailable;
+}
+function updateHUD() {
+    if (!state || (activeScreen === 'main' && !diagnosticsEnabled)) return;
+    const view = getView(state);
+    if (diagnosticsEnabled) updateDiagnostics(view);
+    if (activeScreen === 'main') return;
+    discoverMapResources();
+
+    setText($('population'), view.population);
+    setText($('population-cap'), ` / ${view.cap}`);
+    setText($('parts'), Math.floor(state.resources.parts).toLocaleString());
+    if (activeScreen === 'tech')
+        setText($('research-parts'), Math.floor(state.resources.parts).toLocaleString());
+    setText($('energy'), Math.floor(state.resources.energy).toLocaleString());
+    setText($('energy-cap'), ` / ${state.energyCap}`);
+    updateResourceUI(view);
+    updateMission(view);
+    updateVillageStatus();
+    setText(
+        $('save-status'),
+        state.mode === 'showcase'
+            ? tr('체험 모드 · 원정 기록은 그대로', 'Demo mode · expedition preserved')
+            : saveIssue
+              ? tr('저장 확인 필요', 'Save needs attention')
+              : tr('수동 저장 · 설정에서 지금 저장', 'Manual save · Save now in Settings'),
+    );
+    setText(
+        $('battle-count'),
+        tr(
+            `처치 ${state.stats.kills} · 회수 ${state.stats.partsCollected}`,
+            `${state.stats.kills} defeated · ${state.stats.partsCollected} parts collected`,
+        ),
+    );
+    updateResearch();
+    if (activeScreen === 'army') updateArmy(view);
+    if (placingFacility) updatePlacement();
+    else if (activeScreen === 'build') updateFacilityBrowser();
+    if (state.mode === 'campaign' && state.status !== 'playing' && !resultShown) showResult();
+}
+function closeResourceDetails() {
+    resourceFocus = null;
+    document.body.classList.remove('resource-open');
+    $('resource-details').hidden = true;
+    $('parts-info').setAttribute('aria-expanded', 'false');
+    $('energy-info').setAttribute('aria-expanded', 'false');
+}
+function toggleResourceDetails(kind) {
+    cancelMergeGesture();
+    if (resourceFocus === kind) {
+        closeResourceDetails();
+        return;
+    }
+    resourceFocus = kind;
+    document.body.classList.add('resource-open');
+    $('resource-details').hidden = false;
+    $('parts-info').setAttribute('aria-expanded', String(kind === 'parts'));
+    $('energy-info').setAttribute('aria-expanded', String(kind === 'energy'));
+    updateResourceUI(getView(state));
+}
+function powerRate(rate) {
+    return `${Math.round(rate * 10) / 10}/${tr('초', 's')}`;
+}
+function productionMessage(view) {
+    if (paused) return tr('원정 일시정지', 'Expedition paused');
+    const { waitingCode, nextUnit, partsShort, energyShort } = view.economy;
+    const name = nextUnit ? unitName(nextUnit) : '';
+    const shortage = [];
+    if (partsShort > 0)
+        shortage.push(tr(`부품 ${Math.ceil(partsShort)}`, `${Math.ceil(partsShort)} parts`));
+    if (energyShort > 0)
+        shortage.push(tr(`전류 ${Math.ceil(energyShort)}`, `${Math.ceil(energyShort)} power`));
+    switch (waitingCode) {
+        case 'paused':
+            return view.reserved
+                ? tr(
+                      '새 생산 중지 · 예약된 병력은 완성돼요',
+                      'Auto-production paused · orders in progress will finish',
+                  )
+                : tr('자동 생산 일시정지', 'Auto-production paused');
+        case 'no-factory':
+            return tr('완성된 생산 소켓이 필요해요', 'A completed production socket is required');
+        case 'active':
+            return tr('빈 생산 소켓 대기 중', 'Waiting for a free production slot');
+        case 'exit':
+            return tr(
+                '출구가 막혀 완성된 유닛이 대기 중이에요',
+                'Built units are waiting for a clear exit',
+            );
+        case 'full':
+            return tr(
+                '정원 도달 · 생산 예약 포함',
+                'Population at capacity, including queued units',
+            );
+        case 'no-request':
+            return tr(
+                '현재 병력과 생산 예약이 목표를 충족해요',
+                'Living and queued units meet your targets',
+            );
+        case 'parts':
+        case 'energy':
+        case 'parts-and-energy':
+            return tr(
+                `${name} 대기 · ${shortage.join(' · ')} 부족`,
+                `${name} needs ${shortage.join(' and ')} more`,
+            );
+        default:
+            return tr(`${name} 생산 준비 완료`, `${name} ready to queue`);
+    }
+}
+function updateResourceUI(view) {
+    const economy = view.economy;
+    const full = state.resources.energy >= state.energyCap;
+    setText(
+        $('workers-source'),
+        tr(`일꾼 ${economy.workersTotal}기`, `${economy.workersTotal} workers`),
+    );
+    setText(
+        $('parts-source'),
+        tr(`일꾼 운반 ${economy.partsInTransit}`, `${economy.partsInTransit} in transit`),
+    );
+    setText(
+        $('energy-source'),
+        full
+            ? tr('저장 가득 참', 'Storage full')
+            : paused
+              ? tr('일시정지', 'Paused')
+              : tr(
+                    `공급 +${powerRate(economy.powerPerSecond)}`,
+                    `+${powerRate(economy.powerPerSecond)} supply`,
+                ),
+    );
+    $('energy-info').classList.toggle('full', full);
+    if (!resourceFocus) return;
+
+    const key = `${resourceFocus}:${settings.language}`;
+    if (resourceDetailsKey !== key) {
+        resourceDetailsKey = key;
+        buildResourceDetails(resourceFocus);
+    }
+    if (resourceFocus === 'parts') {
+        setText($('detail-parts-in-transit'), economy.partsInTransit);
+        setText($('detail-working-workers'), `${economy.workingWorkers} / ${economy.workersTotal}`);
+    } else {
+        const recent = economy.recentRates;
+        const production = paused ? 0 : economy.productionDemandPerSecond;
+        const repair = paused ? 0 : economy.repairDemandPerSecond;
+        const turrets = paused ? 0 : economy.turretDemandPerSecond;
+        const windowSeconds = economy.recentEnergyWindowMs / 1000;
+        setText($('detail-power-total'), powerRate(economy.powerPerSecond));
+        setText($('detail-power-spent'), powerRate(economy.recentEnergySpentPerSecond));
+        setText($('detail-power-window'), tr(`최근 ${windowSeconds}초`, `Last ${windowSeconds}s`));
+        setText($('detail-power-net'), `${recent.net >= 0 ? '+' : ''}${powerRate(recent.net)}`);
+        setText(
+            $('detail-power-generation'),
+            tr(
+                `실제 충전 ${powerRate(recent.generation)}`,
+                `Added ${powerRate(recent.generation)}`,
+            ),
+        );
+        setText(
+            $('detail-actual-sources'),
+            tr(
+                `생산 ${powerRate(recent.production)} · 수리 ${powerRate(recent.repair)} · 포탑 ${powerRate(recent.turret)}`,
+                `Production ${powerRate(recent.production)} · Repair ${powerRate(recent.repair)} · Turrets ${powerRate(recent.turret)}`,
+            ),
+        );
+        setText($('detail-power-demand'), powerRate(paused ? 0 : economy.demandPerSecond));
+        setText(
+            $('detail-power-sources'),
+            tr(
+                `코어 ${powerRate(economy.corePowerPerSecond)} · 발전소 ${economy.generatorCount}개 ${powerRate(economy.generatorPowerPerSecond)}`,
+                `Core ${powerRate(economy.corePowerPerSecond)} · Stations (${economy.generatorCount}) ${powerRate(economy.generatorPowerPerSecond)}`,
+            ),
+        );
+        setText(
+            $('detail-demand-sources'),
+            tr(
+                `생산 ${powerRate(production)} · 수리 ${powerRate(repair)} · 포탑 ${powerRate(turrets)}`,
+                `Production ${powerRate(production)} · Repair ${powerRate(repair)} · Turrets ${powerRate(turrets)}`,
+            ),
+        );
+        const capacity = $('detail-turret-capacity');
+        setText(
+            capacity,
+            tr(
+                `완공된 포탑 ${economy.turretCount}기 · 최대 ${powerRate(economy.turretCapacityPerSecond)}`,
+                `${economy.turretCount} built turrets · Up to ${powerRate(economy.turretCapacityPerSecond)}`,
+            ),
+        );
+        capacity.hidden = economy.turretCount === 0;
+        setText($('detail-power-status'), productionMessage(view));
+    }
+}
+function buildResourceDetails(kind) {
+    const parts = kind === 'parts';
+    setText(
+        $('resource-title'),
+        parts
+            ? tr('부품은 일꾼이 가져와요', 'Workers bring parts home')
+            : tr('전류 수급', 'Power balance'),
+    );
+    setText(
+        $('locate-resource'),
+        parts
+            ? tr('가까운 부품 보기', 'Show nearby salvage')
+            : tr('마을 공급원 보기', 'Show power sources'),
+    );
+    setText($('resource-production'), tr('자동 생산 보기', 'View production'));
+    $('resource-body').innerHTML = parts
+        ? `
+        <div class="resource-flow"><span>${icon('parts')}<b>${tr('필드 부품', 'Salvage')}</b></span><i>›</i><span>${icon('swarm')}<b>${tr('일꾼 운반', 'Hauling')}</b></span><i>›</i><span>${icon('chip')}<b>${tr('마을 입고', 'Delivery')}</b></span></div>
+        <p>${tr('바닥의 금빛 부품과 적이 떨어뜨린 전리품을 일꾼이 회수해요. 마을에 도착해야 보유 부품으로 더해집니다.', 'Workers collect golden salvage and defeated enemies’ loot. Parts enter storage only when delivered to the village.')}</p>
+        <div class="resource-facts"><span>${tr('운반 중', 'In transit')}<b id="detail-parts-in-transit"></b></span><span>${tr('회수 중인 일꾼', 'Working workers')}<b id="detail-working-workers"></b></span></div>
+        <p class="resource-note">${tr('큰 부품은 일꾼 10기가 함께 운반해요. 병력 생산과 건설에 부품을 사용합니다.', 'Heavy salvage needs 10 workers together. Production and construction consume parts.')}</p>`
+        : `
+        <dl class="power-breakdown">
+            <div><dt>${tr('공급', 'Supply')}<small id="detail-power-sources"></small></dt><dd id="detail-power-total"></dd></div>
+            <div><dt>${tr('실제 소비', 'Actual use')}<small id="detail-power-window"></small><small id="detail-actual-sources"></small></dt><dd id="detail-power-spent"></dd></div>
+            <div><dt>${tr('순증감', 'Net change')}<small id="detail-power-generation"></small></dt><dd id="detail-power-net"></dd></div>
+            <div><dt>${tr('요청량', 'Requested')}<small id="detail-demand-sources"></small><small id="detail-turret-capacity" hidden></small></dt><dd id="detail-power-demand"></dd></div>
+        </dl>
+        <p id="detail-power-status"></p>`;
+}
+function locateResource() {
+    if (resourceFocus === 'parts') {
+        const nodes = state.nodes.filter(
+            (n) =>
+                n.parts > 0 &&
+                n.x <= CONFIG.boards[state.unlockedBoard].x + CONFIG.boards[state.unlockedBoard].w,
+        );
+        const node = nodes.sort(
+            (a, b) =>
+                Math.hypot(a.x - state.base.x, a.y - state.base.y) -
+                Math.hypot(b.x - state.base.x, b.y - state.base.y),
+        )[0];
+        if (node) {
+            renderer.focus(node.x, node.y, true);
+            follow = false;
+        } else
+            toast(
+                tr(
+                    '열린 기판에 남은 부품이 없어요. 적을 처치하면 전리품이 생깁니다.',
+                    'No salvage remains on the open circuits. Defeat enemies for more loot.',
+                ),
+            );
+    } else if (growthRoutes.includes(activeScreen)) focusVillage();
+    else {
+        renderer.focusVillage(state);
+        follow = false;
+    }
+    closeResourceDetails();
+}
+function updateWorldLabels() {
+    const root = $('world-labels');
+    const visible = !modalOpen && fieldRoutes.includes(activeScreen);
+    if (root.hidden === visible) root.hidden = !visible;
+    if (!visible) return;
+
+    const frame = ++worldLabels.frame;
+    const selectedMarker =
+        placingFacility && inspectedBuildingId !== null ? `energy:${inspectedBuildingId}` : null;
+    for (const marker of renderer.resourceMarkers(state)) {
+        if (!Number.isFinite(marker.x) || !Number.isFinite(marker.y)) continue;
+        let label = worldLabels.elements.get(marker.id);
+        if (!label) {
+            const element = document.createElement('span');
+            element.className = `world-label ${marker.kind}`;
+            element.innerHTML = icon(marker.kind === 'energy' ? 'energy' : 'parts') + '<b></b>';
+            label = { element, text: element.lastElementChild };
+            worldLabels.elements.set(marker.id, label);
+            root.append(element);
+        }
+        label.frame = frame;
+        if (label.x !== marker.x || label.y !== marker.y) {
+            label.x = marker.x;
+            label.y = marker.y;
+            label.element.style.transform = `translate(${marker.x}px,${marker.y}px) translate(-50%,-100%)`;
+        }
+        const text =
+            marker.kind === 'energy'
+                ? marker.full
+                    ? tr('완충', 'Full')
+                    : `+${marker.rate}/${tr('초', 's')}`
+                : marker.kind === 'deposit'
+                  ? `+${marker.amount}`
+                  : marker.kind === 'carry'
+                    ? tr(`운반 ${marker.amount}`, `Hauling ${marker.amount}`)
+                    : String(marker.amount);
+        setText(label.text, text);
+        const full = Boolean(marker.full);
+        if (label.full !== full) {
+            label.full = full;
+            label.element.classList.toggle('full', full);
+        }
+        const selected = marker.id === selectedMarker;
+        if (label.selected !== selected) {
+            label.selected = selected;
+            label.element.classList.toggle('selected', selected);
+        }
+    }
+    for (const [id, label] of worldLabels.elements) {
+        if (label.frame === frame) continue;
+        label.element.remove();
+        worldLabels.elements.delete(id);
+    }
+}
+function pulseResource(kind) {
+    if (settings.reducedMotion) return;
+    const el = $(kind === 'parts' ? 'parts-info' : 'energy-info');
+    el.animate?.(
+        [
+            { backgroundColor: kind === 'parts' ? '#ffdf85' : '#a6ecdc' },
+            { backgroundColor: 'transparent' },
+        ],
+        {
+            duration: 650,
+            easing: 'ease-out',
+        },
+    );
+}
+function buildMinimap(map) {
+    let terrain = '';
+    const width = CONFIG.worldWidth / 20 + 6;
+    setAttribute(map, 'viewBox', `0 0 ${width} 100`);
+    for (const board of CONFIG.boards) {
+        const open = board.id <= state.unlockedBoard;
+        terrain += `<rect x="${board.x / 20 + 3}" y="12" width="${board.w / 20 - 2}" height="75" rx="5" fill="${open ? '#416b50' : '#2b4d42'}" stroke="${open ? '#9cbf79' : '#56735a'}" stroke-width=".8"/>`;
+        terrain += `<text x="${(board.x + board.w / 2) / 20}" y="22" fill="#c2d4a8" opacity=".45" font-size="6" text-anchor="middle" font-family="sans-serif">0${board.id + 1}</text>`;
+    }
+    for (const bridge of CONFIG.bridges)
+        terrain += `<path d="M${bridge.x / 20} 50h${bridge.w / 20 + 2}" stroke="${bridge.id < state.unlockedBoard ? '#d6b465' : '#68775a'}" stroke-width="7"/>`;
+    map.innerHTML = `${terrain}<g data-map-resources></g><g data-map-enemies></g><g data-map-outposts></g>
+        <g data-map-village><circle r="5" fill="#d8f8b6" opacity=".22"/><circle r="2.5" fill="#e7f8c9"/></g>
+        <rect data-map-camera width="22" height="16" fill="none" stroke="#ebeedb" stroke-opacity=".65" stroke-width=".7" rx="2"/>`;
+    minimap.board = state.unlockedBoard;
+    minimap.language = settings.language;
+    minimap.enemyGroup = map.querySelector('[data-map-enemies]');
+    minimap.resources = map.querySelector('[data-map-resources]');
+    minimap.outposts = map.querySelector('[data-map-outposts]');
+    for (const site of state.outposts) {
+        const mark = document.createElementNS(SVG_NS, 'rect');
+        mark.setAttribute('width', '5');
+        mark.setAttribute('height', '5');
+        mark.setAttribute(
+            'transform',
+            `translate(${site.x / 20} ${site.y / 20 + 12}) rotate(45) translate(-2.5,-2.5)`,
+        );
+        const title = document.createElementNS(SVG_NS, 'title');
+        title.textContent = `${outpostName(site)} · ${site.recipes.map(unitName).join(' / ')}`;
+        mark.append(title);
+        minimap.outposts.append(mark);
+    }
+    minimap.village = map.querySelector('[data-map-village]');
+    minimap.camera = map.querySelector('[data-map-camera]');
+}
+const RESOURCE_DISCOVERY_RADIUS = 850;
+const MAX_RESOURCE_MARKS = 96;
+function discoverMapResources() {
+    const previous = minimap.knownResources.get(state);
+    const known = new Set();
+    const board = CONFIG.boards[state.unlockedBoard];
+    const right = board.x + board.w;
+    for (const node of state.nodes) {
+        if (node.parts <= 0 || node.delivered || node.x > right) continue;
+        if (
+            previous?.has(node.id) ||
+            (state.base.x - node.x) ** 2 + (state.base.y - node.y) ** 2 <=
+                RESOURCE_DISCOVERY_RADIUS ** 2
+        )
+            known.add(node.id);
+    }
+    minimap.knownResources.set(state, known);
+}
+function drawMinimapResources() {
+    const known = minimap.knownResources.get(state);
+    const group = minimap.resources;
+    let index = 0;
+    for (const node of state.nodes) {
+        if (index === MAX_RESOURCE_MARKS) break;
+        if (!known?.has(node.id) || node.parts <= 0 || node.delivered) continue;
+        let mark = group.children[index++];
+        if (!mark) {
+            mark = document.createElementNS(SVG_NS, 'rect');
+            group.append(mark);
+        }
+        const size = node.force > 1 ? 4 : 2.5;
+        setAttribute(mark, 'x', node.x / 20 - size / 2);
+        setAttribute(mark, 'y', node.y / 20 + 12 - size / 2);
+        setAttribute(mark, 'width', size);
+        setAttribute(mark, 'height', size);
+        setAttribute(mark, 'fill', '#ebdba5');
+    }
+    while (group.children.length > index) group.lastElementChild.remove();
+}
+function updateMinimap() {
+    if (!minimap.visible || !state || activeScreen === 'main') return;
+    if (minimap.board !== state.unlockedBoard || minimap.language !== settings.language)
+        buildMinimap($('minimap'));
+    drawMinimapResources();
+    const group = minimap.enemyGroup;
+    let index = 0;
+    const markEnemy = (x, y, radius, fill, opacity) => {
+        let dot = group.children[index++];
+        if (!dot) {
+            dot = document.createElementNS(SVG_NS, 'circle');
+            group.append(dot);
+        }
+        setAttribute(dot, 'cx', x / 20);
+        setAttribute(dot, 'cy', y / 20 + 12);
+        setAttribute(dot, 'r', radius);
+        setAttribute(dot, 'fill', fill);
+        setAttribute(dot, 'opacity', opacity);
+    };
+    for (const unit of state.units) {
+        if (unit.side !== 1 || unit.hp <= 0 || unit.board > state.unlockedBoard) continue;
+        const boss = unit.type === 'boss';
+        markEnemy(unit.x, unit.y, boss ? 3 : 1, boss ? '#f2bd7d' : '#dd8f85', 0.8);
+    }
+    for (const village of state.villages) {
+        if (!village.id || village.base.hp <= 0 || !village.discovered) continue;
+        markEnemy(village.base.x, village.base.y, 4, '#f0a279', 1);
+    }
+    while (group.children.length > index) group.lastElementChild.remove();
+    for (const [i, site] of state.outposts.entries()) {
+        const acquired = site.recipes.every((type) => state.blueprints[type]);
+        setAttribute(minimap.outposts.children[i], 'fill', acquired ? '#c4dc96' : '#f4c76a');
+        setAttribute(
+            minimap.outposts.children[i],
+            'fill-opacity',
+            site.board > state.unlockedBoard ? 0.5 : 1,
+        );
+    }
+    setAttribute(
+        minimap.village,
+        'transform',
+        `translate(${state.base.x / 20} ${state.base.y / 20 + 12})`,
+    );
+    setAttribute(minimap.camera, 'x', renderer.camera.x / 20 - 11);
+    setAttribute(minimap.camera, 'y', renderer.camera.y / 20 + 4);
+}
+function observeMinimap() {
+    // The stylesheet controls when the map is visible. The HUD never queries layout.
+    const observer = new ResizeObserver(([entry]) => {
+        const { width, height } = entry.contentRect;
+        const visible = width > 0 && height > 0;
+        if (visible === minimap.visible) return;
+        minimap.visible = visible;
+        if (visible) requestAnimationFrame(updateMinimap);
+    });
+    observer.observe($('minimap'));
+}
+function robotFace(type) {
+    return `<span class="unit-face" style="--unit:${CONFIG.units[type].color};background:${CONFIG.units[type].color}22"><span class="mini-robot"></span></span>`;
+}
+const UNIT_TYPES = [...BASIC_TYPES].sort();
+const MERGE_HOLD_MS = 300;
+const MERGE_ICONS = {
+    shield: 'shield',
+    artillery: 'capacitor',
+    piercer: 'rapid',
+    charger: 'move',
+    electric: 'energy',
+    repair: 'repair',
+};
+
+function buildArmyUI() {
+    if (armyKey === settings.language) return;
+    cancelMergeGesture();
+    armyKey = settings.language;
+    $('ratio-rows').innerHTML = UNIT_TYPES.map((type) => {
+        const def = CONFIG.units[type];
+        const name = unitName(type);
+        const cost = tr(
+            `부품 ${def.cost.parts} · 전류 ${def.cost.energy}`,
+            `${def.cost.parts} parts · ${def.cost.energy} power`,
+        );
+        return `<article class="unit-row" id="unit-${type}">
+            <div class="unit-summary">
+                ${robotFace(type)}
+                <label for="share-${type}">${name}</label>
+                <span class="unit-cost">${cost}</span>
+                <output id="ratio-${type}" for="share-${type}">0%</output>
+            </div>
+            <input id="share-${type}" type="range" min="0" max="100" value="0" data-unit="${type}" aria-describedby="count-${type}">
+            <p class="unit-count" id="count-${type}"></p>
+        </article>`;
+    }).join('');
+    $('merge-cards').innerHTML = Object.keys(RECIPES)
+        .map((type) => {
+            const def = CONFIG.units[type];
+            const name = unitName(type);
+            return `<article class="merge-card" id="merge-${type}">
+            <header><span class="merge-emblem" style="--unit-tint:${def.color}66">${icon(MERGE_ICONS[type])}</span><h4>${name}</h4><b id="owned-${type}"></b></header>
+            <p class="merge-effect">${descFor(type === 'repair' ? 'repairUnit' : type, def)}</p>
+            <p class="merge-materials" id="materials-${type}"></p>
+            <p class="merge-status" id="merge-status-${type}"></p>
+            <button class="small-button merge-action" data-merge="${type}" aria-label="${tr(`${name} 합성`, `Fuse ${name}`)}" aria-describedby="materials-${type} merge-status-${type}"></button>
+        </article>`;
+        })
+        .join('');
+}
+function changeUnitShare(type, value) {
+    const { unlockedTypes, workforceMinRatio } = getView(state);
+    if (!unlockedTypes.includes(type)) return;
+    const current =
+        pending.findLast((command) => command.type === 'ratios')?.values ?? state.ratios;
+    const others = unlockedTypes.filter((key) => key !== type);
+    if (!others.length) return;
+    const minimums = { melee: 0, ranged: 0, worker: workforceMinRatio };
+    const otherTotal = others.reduce(
+        (sum, key) => sum + Math.max(0, current[key] - minimums[key]),
+        0,
+    );
+    const otherMinimum = others.reduce((sum, key) => sum + minimums[key], 0);
+    const available = 100 - value - otherMinimum;
+    let remaining = available;
+    const values = Object.fromEntries(
+        others.map((key, index) => {
+            const ratio = otherTotal
+                ? Math.max(0, current[key] - minimums[key]) / otherTotal
+                : 1 / others.length;
+            const share = index === others.length - 1 ? remaining : Math.round(available * ratio);
+            remaining -= share;
+            return [key, minimums[key] + share];
+        }),
+    );
+    values[type] = Math.max(minimums[type], value);
+    const queued = pending.findLast((command) => command.type === 'ratios');
+    if (queued) queued.values = values;
+    else issue({ type: 'ratios', values });
+    for (const key of unlockedTypes) {
+        const ratio = Math.round(values[key]);
+        $('share-' + key).value = ratio;
+        setText($('ratio-' + key), ratio + '%');
+    }
+    lastHUDMs = 0;
+}
+function updateMergeCards(merges) {
+    const total = merges.reduce((sum, merge) => sum + merge.owned, 0);
+    setText($('special-count'), tr(`보유 ${total}기`, `${total} owned`));
+    for (const merge of merges) {
+        const { type, recipe, ready, unlocked, owned, possible, holding, reason, ok } = merge;
+        const row = $('merge-' + type);
+        const button = row.querySelector('[data-merge]');
+        row.classList.toggle('locked', !unlocked);
+        row.classList.toggle('holding', holding);
+        button.dataset.unlocked = String(unlocked);
+        setText($('owned-' + type), tr(`보유 ${owned}`, `${owned} owned`));
+        setText(
+            $('materials-' + type),
+            Object.entries(recipe)
+                .map(
+                    ([material, required]) =>
+                        `${unitName(material)} ${ready[material] ?? 0}/${required}`,
+                )
+                .join(' · '),
+        );
+        const unavailable = !unlocked
+            ? state.blueprints[type]
+                ? 'Research required.'
+                : 'Recover the blueprint.'
+            : 'More eligible materials near the village are needed.';
+        const status = holding
+            ? tr('누르는 중 · 다음 한 세트 대기', 'Holding · gathering one batch')
+            : ok && possible > 0
+              ? tr(`${possible}회 합성 가능`, `${possible} ready to fuse`)
+              : tr(reason, unavailable);
+        setText($('merge-status-' + type), status);
+        setText(button, unlocked ? tr('합성', 'Fuse') : tr('조건 보기', 'View requirements'));
+        setAttribute(
+            button,
+            'aria-label',
+            unlocked
+                ? tr(`${unitName(type)} 합성`, `Fuse ${unitName(type)}`)
+                : tr(`${unitName(type)} 합성 조건 보기`, `View ${unitName(type)} requirements`),
+        );
+    }
+}
+function startMergeGesture(event) {
+    const button = event.target.closest('button[data-merge][data-unlocked="true"]');
+    if (!button || mergeGesture || !event.isPrimary || event.button !== 0) return;
+    const gesture = {
+        pointerId: event.pointerId,
+        button,
+        startX: event.clientX,
+        startY: event.clientY,
+        held: false,
+        timer: null,
+    };
+    gesture.timer = setTimeout(() => {
+        if (activeScreen !== 'army' || sheetCollapsed || resourceFocus || scenePaused()) return;
+        gesture.held = true;
+        issue({ type: 'merge-hold', unitType: button.dataset.merge });
+    }, MERGE_HOLD_MS);
+    mergeGesture = gesture;
+    button.setPointerCapture(event.pointerId);
+}
+function cancelMergeGesture() {
+    if (!mergeGesture) return;
+    const { held, timer } = mergeGesture;
+    mergeGesture = null;
+    clearTimeout(timer);
+    if (!held) return;
+    applyCommand(state, { type: 'merge-release' });
+    lastHUDMs = 0;
+}
+function endMergeGesture(event) {
+    const gesture = mergeGesture;
+    if (gesture?.pointerId !== event.pointerId) return;
+    cancelMergeGesture();
+    if (event.type === 'pointerup' && !gesture.held && !sheetCollapsed && !resourceFocus) {
+        issue({ type: 'merge', unitType: gesture.button.dataset.merge });
+    }
+}
+function updateArmy(view) {
+    buildArmyUI();
+    setText($('ratio-total'), view.ratioTotal + '%');
+    const pendingRatios = pending.findLast((command) => command.type === 'ratios')?.values;
+    for (const type of UNIT_TYPES) {
+        const input = $('share-' + type);
+        const ratio = Math.round(pendingRatios?.[type] ?? state.ratios[type]);
+        input.min = type === 'worker' ? view.workforceMinRatio : 0;
+        input.max = type === 'worker' ? 100 : 100 - view.workforceMinRatio;
+        const open = view.unlockedTypes.includes(type);
+        input.disabled = !open;
+        if (Number(input.value) !== ratio) input.value = ratio;
+        setText($('ratio-' + type), ratio + '%');
+        const target = view.targets.find((item) => item.type === type)?.count ?? 0;
+        const count = view.counts[type];
+        const queued = view.queuedCounts[type];
+        setText(
+            $('count-' + type),
+            open
+                ? tr(
+                      `현재 ${count} · 제작 ${queued} · 목표 ${target}`,
+                      `${count} now · ${queued} queued · ${target} target`,
+                  )
+                : tr(
+                      `현재 ${count} · 연구소 및 펄스 사격 연구 필요`,
+                      `${count} now · requires a lab and Pulse fire`,
+                  ),
+        );
+    }
+    setText(
+        $('workforce-target'),
+        tr(
+            `일꾼 목표 ${view.workforceTarget}기 · 최소 ${view.workforceFloor}기 (${view.workforceMinRatio}%)`,
+            `Worker target ${view.workforceTarget} · minimum ${view.workforceFloor} (${view.workforceMinRatio}%)`,
+        ),
+    );
+    $('emergency-worker').hidden = !view.emergencyAvailable;
+    updateMergeCards(view.merges);
+    const productionAction = state.productionPaused
+        ? tr('생산 재개', 'Resume production')
+        : tr('생산 중지', 'Pause production');
+    setText($('production-action'), productionAction);
+    const productionIcon = $('production-icon');
+    const actionIcon = state.productionPaused ? 'play' : 'pause';
+    if (productionIcon.dataset.icon !== actionIcon) {
+        productionIcon.dataset.icon = actionIcon;
+        setIcon('production-icon', actionIcon);
+    }
+    setText($('queue-count'), tr(`${view.reserved}기 예약`, `${view.reserved} queued`));
+    setText($('production-status'), productionMessage(view));
+    const q = view.queue[0];
+    $('queue-orders').hidden = !q;
+    if (q) {
+        const name = unitName(q.type);
+        setText($('queue-cost'), tr(`${name} 생산 중`, `Producing ${name}`));
+        const width = `${Math.min(100, (1 - q.remainingMs / q.durationMs) * 100)}%`;
+        const progress = $('queue-progress').style;
+        if (progress.width !== width) progress.width = width;
+    }
+}
+const FACILITY_GROUPS = [
+    { name: ['기반 시설', 'Infrastructure'], types: ['generator', 'factory', 'housing'] },
+    { name: ['지원', 'Support'], types: ['lab', 'repair'] },
+    { name: ['기본 방어', 'Basic defense'], types: ['rapidTurret'] },
+];
+let facilityLanguage = null;
+
+function facilityNode(type) {
+    const def = CONFIG.buildings[type];
+    return `<button class="building-option" data-building="${type}" aria-pressed="false">
+        ${icon(BUILD_ICONS[type])}<b>${nameFor(type, def)}</b>
+        ${def.tech ? `<span class="facility-lock" aria-label="${tr('잠김', 'Locked')}" hidden>${icon('lock')}</span>` : ''}
+    </button>`;
+}
+function buildConstructionUI() {
+    if (facilityLanguage === settings.language) return;
+    facilityLanguage = settings.language;
+    const groups = FACILITY_GROUPS.map(
+        ({ name, types }) => `<section class="facility-group">
+            <h3>${tr(...name)}</h3>
+            <div class="facility-nodes" style="--facility-count:${types.length}">${types.map(facilityNode).join('')}</div>
+        </section>`,
+    );
+    const advanced = Object.keys(CONFIG.buildings).filter((type) => CONFIG.buildings[type].tech);
+    const gate = CONFIG.buildings[advanced[0]].tech;
+    const { building, requires } = CONFIG.techs[gate];
+    const chain = [
+        `<button class="facility-step" data-building="${building}">
+            <span>${nameFor(building, CONFIG.buildings[building])}</span> <small>${tr('완공', 'Completed')}</small>
+        </button>`,
+        ...[...requires, gate].map(
+            (id) =>
+                `<button class="facility-step" data-research="${id}">${nameFor(id, CONFIG.techs[id], true)}</button>`,
+        ),
+    ].join(`<span aria-hidden="true">${icon('arrow')}</span>`);
+    $('building-options').innerHTML = `
+        <div class="facility-roles">${groups.join('')}</div>
+        <section class="facility-unlock">
+            <h3>${tr('고급 방어 해금', 'Advanced defense unlocks')}</h3>
+            <div class="facility-chain">${chain}</div>
+            <div class="facility-branches">${advanced.map(facilityNode).join('')}</div>
+        </section>`;
+}
+function completedFacility(type) {
+    return state.buildings.find((item) => item.type === type && item.progress >= 1);
+}
+function inspectableFacility(type) {
+    if (!isInspectable(type)) return null;
+    return completedFacility(type) ?? state.buildings.find((item) => item.type === type);
+}
+function updateFacilityBrowser() {
+    buildConstructionUI();
+    const def = CONFIG.buildings[selectedBuilding];
+    const locked = Boolean(def.tech && !state.research[def.tech]);
+    const required = locked ? nameFor(def.tech, CONFIG.techs[def.tech], true) : '';
+    const partsShort = Math.max(0, Math.ceil(def.cost.parts - state.resources.parts));
+    $('building-options')
+        .querySelectorAll('.building-option')
+        .forEach((el) => {
+            const type = el.dataset.building;
+            const tech = CONFIG.buildings[type].tech;
+            const locked = Boolean(tech && !state.research[tech]);
+            setAttribute(el, 'aria-pressed', type === selectedBuilding);
+            el.classList.toggle('locked', locked);
+            const lock = el.querySelector('.facility-lock');
+            if (lock) lock.hidden = !locked;
+        });
+    $('building-options')
+        .querySelectorAll('.facility-step')
+        .forEach((el) => {
+            const met = el.dataset.research
+                ? Boolean(state.research[el.dataset.research])
+                : Boolean(completedFacility(el.dataset.building));
+            setAttribute(el, 'data-met', met);
+            const label = tr(met ? '충족' : '미충족', met ? 'Complete' : 'Incomplete');
+            setAttribute(
+                el,
+                'aria-label',
+                `${el.textContent.trim().replace(/\s+/g, ' ')} · ${label}`,
+            );
+        });
+    setText($('facility-name'), nameFor(selectedBuilding, def));
+    setText(
+        $('facility-cost'),
+        tr(
+            `부품 ${def.cost.parts} · ${def.w}×${def.h}`,
+            `${def.cost.parts} parts · ${def.w}×${def.h}`,
+        ),
+    );
+    const description = descFor(selectedBuilding, def);
+    setText(
+        $('facility-description'),
+        def.weapon ? `${description} · ${turretStatsText(def.weapon)}` : description,
+    );
+    const status = $('facility-status');
+    const cell = selectedBuildCell;
+    const check = cell && getBuildPreview(state, selectedBuilding, cell.col, cell.row);
+    const reason = check
+        ? check.ok
+            ? tr('배치 가능', 'Ready to build')
+            : buildCheckReason(check)
+        : locked
+          ? tr(`${required} 필요`, `Requires ${required}`)
+          : partsShort
+            ? tr(`부품 ${partsShort} 부족`, `Need ${partsShort} more parts`)
+            : '';
+    setText(
+        status,
+        cell
+            ? `${tr('선택 셀', 'Selected cell')} ${cell.col + 1}, ${cell.row + 1} · ${reason}`
+            : reason,
+    );
+    status.hidden = !reason;
+    const requirement = $('facility-requirement');
+    requirement.hidden = !locked;
+    setText(requirement, tr('필요 연구 보기', 'View required research'));
+    $('facility-place').disabled = cell ? !check.ok : locked;
+    setText(
+        $('facility-place'),
+        cell ? tr('선택한 셀에 건설', 'Build in selected cell') : tr('배치하기', 'Place facility'),
+    );
+    const inspect = $('facility-inspect');
+    inspect.hidden = !inspectableFacility(selectedBuilding);
+    setText(inspect, tr('설치된 시설 보기', 'Inspect built facility'));
+}
+function openConstructionCell(x, y) {
+    const cell = renderer.screenToBuildCell(x, y, state);
+    if (!cell.inBounds) return false;
+    const { col, row } = cell;
+    const occupied = state.buildings.some(
+        (b) => col >= b.col && col < b.col + b.w && row >= b.row && row < b.row + b.h,
+    );
+    if (occupied) {
+        toast(tr('마을 위의 빈 셀을 선택하세요.', 'Choose an empty village cell.'), true);
+        return true;
+    }
+    setSheetCollapsed(false);
+    navigation.navigate({
+        screen: 'build',
+        item: selectedBuilding,
+        query: { cell: `${col},${row}` },
+    });
+    return true;
+}
+function enterPlacement() {
+    navigation.navigate({ screen: 'build', item: selectedBuilding, query: 'stage=place' });
+}
+function isInspectable(type) {
+    return type === 'generator' || Boolean(CONFIG.buildings[type]?.weapon);
+}
+function inspectableBuildingInCell(col, row, buildingId) {
+    return state.buildings.find(
+        (building) =>
+            isInspectable(building.type) &&
+            (buildingId != null
+                ? building.id === buildingId
+                : col >= building.col &&
+                  col < building.col + building.w &&
+                  row >= building.row &&
+                  row < building.row + building.h),
+    );
+}
+function inspectBuilding(building) {
+    inspectedBuildingId = building.id;
+    hoveredCell = null;
+    hoverWorld = null;
+    updatePlacement();
+}
+function updateGeneratorDetails(building, upgrade) {
+    const { code, level, maxLevel, powerPerSecond, nextPowerPerSecond, storageCapacity, cost } =
+        upgrade;
+    const selection = $('build-selection').children;
+    setText(selection[1], tr(`레벨 ${level}/${maxLevel}`, `Level ${level}/${maxLevel}`));
+    const underConstruction = code === 'building';
+    const progress = Math.floor(building.progress * 100);
+    const startingPower = CONFIG.buildings.generator.levels[0].powerPerSecond;
+    const effect = underConstruction
+        ? tr(
+              `완공 후 전류 ${powerRate(startingPower)} · 저장 +${storageCapacity}`,
+              `On completion: ${powerRate(startingPower)} power · +${storageCapacity} storage`,
+          )
+        : nextPowerPerSecond
+          ? tr(
+                `전류 ${powerRate(powerPerSecond)} → ${powerRate(nextPowerPerSecond)} · 같은 격자`,
+                `Power ${powerRate(powerPerSecond)} → ${powerRate(nextPowerPerSecond)} · same footprint`,
+            )
+          : tr(
+                `전류 ${powerRate(powerPerSecond)} · 저장 +${storageCapacity}`,
+                `Power ${powerRate(powerPerSecond)} · +${storageCapacity} storage`,
+            );
+    setText($('build-reason'), effect);
+    $('build-reason').classList.remove('invalid');
+    const partsShort = cost ? Math.max(0, cost.parts - Math.floor(state.resources.parts)) : 0;
+    const note = underConstruction
+        ? tr(`건설 중 ${progress}%`, `Construction ${progress}% complete`)
+        : code === 'parts'
+          ? tr(`부품 ${partsShort} 부족`, `${partsShort} more parts needed`)
+          : '';
+    setText($('build-upgrade-note'), note);
+    $('build-upgrade-note').hidden = !note;
+    const button = $('generator-purchase');
+    setAttribute(button, 'data-level', level);
+    button.disabled = !upgrade.ok;
+    setText(
+        button,
+        underConstruction
+            ? tr('완공 후 강화', 'Upgrade after completion')
+            : cost
+              ? tr(`강화 · 부품 ${cost.parts}`, `Upgrade · ${cost.parts} parts`)
+              : tr('최대 레벨', 'Maximum level'),
+    );
+}
+function turretStatsText(weapon) {
+    const range = weapon.minRange ? `${weapon.minRange}–${weapon.range}` : weapon.range;
+    const seconds = weapon.intervalMs / 1000;
+    return tr(
+        `사거리 ${range} · 피해 ${weapon.damage} · ${seconds}초 간격 · 발당 전류 ${weapon.energy}`,
+        `Range ${range} · ${weapon.damage} dmg · ${seconds}s · ${weapon.energy} power/shot`,
+    );
+}
+function updateTurretDetails(building) {
+    const { code } = getTurretStatus(state, building.id);
+    const status =
+        code === 'building'
+            ? tr('건설 중', 'Under construction')
+            : paused
+              ? tr('일시정지', 'Paused')
+              : {
+                    idle: tr('적 접근 대기', 'Waiting for enemies'),
+                    charging: tr('재충전 중', 'Recharging'),
+                    'no-power': tr('전류 부족', 'Low power'),
+                    active: tr('교전 중', 'Engaged'),
+                }[code];
+    setText($('build-selection').children[1], status);
+    const description = descFor(building.type, CONFIG.buildings[building.type]);
+    setText(
+        $('build-reason'),
+        code === 'building'
+            ? `${Math.floor(building.progress * 100)}% · ${description}`
+            : description,
+    );
+    $('build-reason').classList.remove('invalid');
+    $('build-selection').classList.toggle('power-shortage', code === 'no-power' && !paused);
+}
+function updatePlacement() {
+    const inspected = state.buildings.find((building) => building.id === inspectedBuildingId);
+    const type = inspected?.type ?? selectedBuilding;
+    const def = CONFIG.buildings[type];
+    const selection = $('build-selection');
+    setText(selection.children[0], nameFor(type, def));
+    if (!inspected || !def.weapon) selection.classList.remove('power-shortage');
+    $('build-focus').hidden = Boolean(inspected);
+    $('build-done').hidden = !inspected;
+    $('generator-purchase').hidden = inspected?.type !== 'generator';
+    $('build-upgrade-note').hidden = true;
+    const stats = $('build-turret-stats');
+    stats.hidden = !(inspected && def.weapon);
+    if (inspected) {
+        if (def.weapon) {
+            setText(stats, turretStatsText(def.weapon));
+            updateTurretDetails(inspected);
+        } else updateGeneratorDetails(inspected, getGeneratorUpgrade(state, inspected.id));
+        return;
+    }
+    setText(
+        selection.children[1],
+        tr(
+            `부품 ${def.cost.parts} · ${def.w}×${def.h}`,
+            `${def.cost.parts} parts · ${def.w}×${def.h}`,
+        ),
+    );
+    if (hoveredCell) {
+        previewCell(hoveredCell.col, hoveredCell.row, hoveredCell.inspectId);
+        return;
+    }
+    const required =
+        def.tech && !state.research[def.tech]
+            ? nameFor(def.tech, CONFIG.techs[def.tech], true)
+            : '';
+    const reason = $('build-reason');
+    reason.classList.toggle('invalid', Boolean(required));
+    setText(
+        reason,
+        required
+            ? tr(`${required} 연구가 필요해요.`, `Research ${required} first.`)
+            : tr('마을 격자의 빈 칸을 눌러 건설하세요.', 'Tap an empty village cell to build.'),
+    );
+}
+function buildCheckReason(check) {
+    if (settings.language === 'ko') return check.reason;
+    switch (check.code) {
+        case 'bounds':
+            return 'The entire facility needs to fit on the grid.';
+        case 'occupied':
+            return 'This space overlaps another facility.';
+        case 'parts':
+            return `Construction needs ${check.cost.parts} parts.`;
+        case 'tech': {
+            const id = CONFIG.buildings[selectedBuilding].tech;
+            return `Research ${nameFor(id, CONFIG.techs[id], true)} first.`;
+        }
+        default:
+            return 'This facility cannot be placed.';
+    }
+}
+function previewCell(col, row, buildingId) {
+    if (inspectedBuildingId !== null) return;
+    const building = inspectableBuildingInCell(col, row, buildingId);
+    hoveredCell = { col, row, inspectId: building?.id };
+    if (building) {
+        $('build-reason').classList.remove('invalid');
+        setText(
+            $('build-reason'),
+            CONFIG.buildings[building.type].weapon
+                ? tr('포탑을 누르면 상태를 볼 수 있어요.', 'Tap this turret to see its status.')
+                : tr(
+                      '발전소를 누르면 강화 정보를 볼 수 있어요.',
+                      'Tap this station to see its upgrades.',
+                  ),
+        );
+        return;
+    }
+    const check = getBuildPreview(state, selectedBuilding, col, row);
+    $('build-reason').classList.toggle('invalid', !check.ok);
+    setText(
+        $('build-reason'),
+        check.ok
+            ? paused
+                ? tr('여기에 배치 · 일시정지 중', 'Place here · expedition paused')
+                : tr(
+                      '누르면 여기서 바로 건설을 시작해요.',
+                      'Tap here to start construction immediately.',
+                  )
+            : buildCheckReason(check),
+    );
+    return check;
+}
+function frameVillageInPanel() {
+    if (!renderer || !state || !follow || !growthRoutes.includes(activeScreen)) return;
+    const panel = $('growth-panel').getBoundingClientRect();
+    const bar = document.querySelector('.resourcebar').getBoundingClientRect();
+    const controls = document.querySelector('.commandbar').getBoundingClientRect();
+    const below = panel.left < innerWidth * 0.1 && panel.right > innerWidth * 0.9;
+    const top = bar.bottom + 8;
+    const right = below ? innerWidth : panel.left;
+    const bottom = below ? panel.top : controls.height ? controls.top : innerHeight;
+    const area = {
+        left: 8,
+        top,
+        width: Math.max(1, right - 16),
+        height: Math.max(1, bottom - top - 8),
+    };
+    if (area.width >= 140 && area.height >= 100)
+        renderer.focusVillage(state, { planning: placingFacility, area });
+}
+function scheduleVillageFrame() {
+    if (frameLayout) cancelAnimationFrame(frameLayout);
+    frameLayout = requestAnimationFrame(() => {
+        frameLayout = 0;
+        frameVillageInPanel();
+    });
+}
+function focusVillage() {
+    follow = true;
+    if (growthRoutes.includes(activeScreen)) frameVillageInPanel();
+    else renderer.focus(state.base.x + (renderer.narrow ? 112 : 240), state.base.y - 10, true);
+}
+function placeOnVillage(x, y) {
+    if (!placingFacility || state?.status !== 'playing' || !acceptFieldTap(x, y)) return;
+    const cell = renderer.screenToBuildCell(x, y, state);
+    hoverWorld = cell;
+    const building = inspectableBuildingInCell(cell.col, cell.row, cell.inspectId);
+    if (building) {
+        inspectBuilding(building);
+        return;
+    }
+    if (inspectedBuildingId !== null) return;
+    if (!cell.inBounds) {
+        hoveredCell = null;
+        toast(tr('마을 위의 격자를 눌러주세요.', 'Tap a grid cell on the village.'), true);
+        return;
+    }
+    const check = previewCell(cell.col, cell.row);
+    if (!check.ok) {
+        toast(buildCheckReason(check), true);
+        return;
+    }
+    requestConstruction(cell);
+}
+function requestConstruction({ col, row }) {
+    if (pending.some((c) => c.type === 'build' && c.col === col && c.row === row)) return;
+    issue({ type: 'build', buildingType: selectedBuilding, col, row });
+}
+function researchName(node) {
+    return node.blueprint
+        ? tr(`${unitName(node.blueprint)} 합성`, `Fuse ${unitName(node.blueprint)}`)
+        : nameFor(node.id, node, true);
+}
+function rebuildTree() {
+    if (!state) return;
+    if (tree && research.language === settings.language) return;
+    tree?.dispose();
+    research.language = settings.language;
+    research.view = readResearchView();
+    tree = createTechTree({
+        root: $('tech-root'),
+        navigation,
+        screen: 'tech',
+        initialView: 'fit',
+        nodes: Object.entries(CONFIG.techs).map(([id, def]) => ({
+            ...def,
+            id,
+            max: def.repeatable ? Number.MAX_SAFE_INTEGER : 1,
+            category: def.blueprint || id === 'shields' ? '합성' : def.branch,
+            branch: 'all',
+        })),
+        level: (id) => research.view.get(id).level,
+        canBuy: (node) => research.view.get(node.id).check,
+        onBuy: (id) => {
+            if (canResearch(state, id).ok) issue({ type: 'research', id });
+        },
+        renderNode: (node, el) => {
+            el.dataset.branch = node.category;
+            el.title = researchName(node);
+            const label = TECH_SHORT_NAMES[settings.language][node.id] ?? el.title;
+            el.innerHTML = icon(TECH_ICONS[node.id]) + `<span>${label}</span>`;
+        },
+        renderDetail: (node, el) => {
+            el.innerHTML = '<p id="tech-effect"></p><p id="tech-gates"></p>';
+            renderResearchDetail(node);
+        },
+        text: {
+            branch: () => tr('전체 기술', 'All research'),
+            name: researchName,
+            state: (status, node, level) =>
+                node.repeatable && level > 0
+                    ? `Lv. ${level}`
+                    : {
+                          owned: tr('완료', 'Done'),
+                          locked: tr('잠김', 'Locked'),
+                          available: tr('가능', 'Ready'),
+                          waiting: tr('대기', 'Wait'),
+                      }[status],
+            buy: (status, node) =>
+                ({
+                    available: node.repeatable
+                        ? tr('강화하기', 'Upgrade')
+                        : tr('연구하기', 'Research'),
+                    owned: tr('연구 완료', 'Research complete'),
+                    locked: tr('선행 필요', 'Prerequisites'),
+                    waiting: tr('조건 미충족', 'Requirement missing'),
+                })[status],
+            reason: (status, node, check) => {
+                if (status === 'owned') return '';
+                const requirement =
+                    node.requires.length > 1
+                        ? `${node.requires.filter((id) => research.view.get(id).level > 0).length}/${node.requires.length}`
+                        : '';
+                if (check?.code === 'parts') return tr('부품 부족', 'Not enough parts');
+                return requirement
+                    ? tr(`선행 ${requirement} 충족`, `${requirement} prerequisites met`)
+                    : '';
+            },
+            prerequisite: (node, met) =>
+                `${met ? '✓' : '○'} ${TECH_SHORT_NAMES[settings.language][node.id] ?? nameFor(node.id, node, true)}`,
+            level: (node, level) => (node.repeatable ? `Lv. ${level}` : level ? '✓' : ''),
+            map: () => tr('기술 연구 지도', 'Research map'),
+        },
+    });
+}
+function updateResearchDetail() {
+    const id = $('tech-root').querySelector('.tt-node[aria-pressed="true"]')?.dataset.id;
+    if (id) renderResearchDetail({ ...CONFIG.techs[id], id });
+}
+function renderResearchDetail(node) {
+    const { check, level, blueprintReady, boardReady, buildingReady } = research.view.get(node.id);
+    const format = (amount) => amount.toLocaleString(settings.language);
+    const { cost } = check;
+    const effect = node.repeatable
+        ? tr(`다음 단계 · ${check.nextEffect}`, `Next level · ${descFor(node.id, node, true)}`)
+        : descFor(node.blueprint === 'repair' ? 'repairUnit' : node.id, node, true);
+    const price =
+        node.repeatable || !level
+            ? tr(`부품 ${format(cost.parts)}`, `${format(cost.parts)} parts`)
+            : '';
+    setText($('tech-effect'), [effect, price].filter(Boolean).join(' · '));
+    const gates = [];
+    if (node.repeatable || !level) {
+        if (!buildingReady) gates.push(tr('연구소 완공 필요', 'Completed lab required'));
+        if (!boardReady)
+            gates.push(
+                tr(
+                    `${boardName(CONFIG.boards[node.board])} 공략 필요`,
+                    `Secure ${boardName(CONFIG.boards[node.board])}`,
+                ),
+            );
+    }
+    if (node.blueprint) {
+        const site = state.outposts.find((outpost) => outpost.recipes.includes(node.blueprint));
+        gates.push(
+            blueprintReady
+                ? tr('설계도 확보 ✓', 'Blueprint recovered ✓')
+                : tr(`${site.name} 설계도 필요`, `Blueprint required at ${outpostName(site)}`),
+        );
+    }
+    $('tech-gates').hidden = gates.length === 0;
+    setText($('tech-gates'), gates.join(' · '));
+}
+function updateHelp() {
+    const data = [
+        [
+            'sword',
+            tr('유닛이 앞장서고 마을이 따라와요', 'Your units lead and the village follows.'),
+            tr(
+                '빈 땅을 누르면 전투 유닛이 진격하고, 적을 누르면 그 적을 겨냥해요. 전투 유닛이 충분히 앞서면 마을이 뒤따라요. 마을 이동을 선택하면 누른 곳으로 마을이 직접 이동해요. 집결은 유닛을 마을로 불러와요.',
+                'Tap empty ground to advance, or tap an enemy to target it. The village follows once your combat units are far enough ahead. Select Move to send the village directly to the spot you tap. Rally calls your units back to the village.',
+            ),
+        ],
+        [
+            'parts',
+            tr('전리품은 집에 도착해야 우리 것', 'Loot is yours when it gets home.'),
+            tr(
+                '일꾼은 근처 부품을 자동 회수해요. 큰 전리품은 일꾼 10기가 함께 운반해요. 생산에 쓸 자원이 없다면 마을을 부품 가까이 옮겨보세요.',
+                'Workers automatically collect nearby parts. Heavy loot needs 10 workers together. Move the village close to resources when you run low.',
+            ),
+        ],
+        [
+            'sprout',
+            tr('기본 유닛을 모아 특수 유닛으로', 'Fuse basic units into special units'),
+            tr(
+                '근거리·원거리·일꾼만 비율에 따라 생산해요. 마을 가까이에서 싸우지 않는 재료 유닛을 합성할 수 있어요. 한 번 누르면 1기, 누르고 있는 동안만 반복합니다.',
+                'Only melee, ranged and worker units use production ratios. Fuse idle units near your village. Tap once for one unit, or hold to repeat until you let go.',
+            ),
+        ],
+        [
+            'flag',
+            tr('새 기판과 등급에 도전하세요', 'Explore new circuits and challenge ranks'),
+            tr(
+                '거대 IC를 격파하면 다음 기판에 갈 수 있어요. 고정 거점의 설계도를 회수해 새 합성을 연구하세요. 외곽에서는 이미 도달한 낮은 등급에도 다시 도전할 수 있어요.',
+                'Defeat giant ICs to open the next circuit. Recover blueprints from fixed outposts to research new recipes. The frontier lets you replay lower ranks you have reached.',
+            ),
+        ],
+        [
+            'chip',
+            tr(
+                '코어가 파괴되면 안전한 곳에서 재건해요',
+                'Rebuild somewhere safe if your core falls',
+            ),
+            tr(
+                '패배하면 유닛과 일부 자원을 잃습니다. 시설·연구·설계도·세계 진행은 이어집니다. 브라우저 기록은 설정의 지금 저장으로 남겨요.',
+                'Defeat costs your units and some resources. Rebuild with your facilities, research, blueprints, and world progress. Select Save now in Settings to keep a browser save.',
+            ),
+        ],
+        [
+            'threat',
+            tr('적의 공격 예고를 읽어요', 'Watch for enemy attack warnings.'),
+            tr(
+                '돌진 압축체의 직선과 펄스 포격체의 표적 원을 피하세요. 적 무리 속 퓨즈 폭주체는 멀리서 공격하세요. 폭발은 양쪽 병력을 밀어내고 가까운 퓨즈를 점화해요.',
+                'Step out of a rammer’s lane or pulse lobber’s target circle. Attack fuse runners inside enemy packs from a distance. Their blasts push both sides and light nearby fuses.',
+            ),
+        ],
+    ];
+    $('help-content').innerHTML =
+        data
+            .map(
+                ([ic, title, text]) =>
+                    `<div class="help-item"><i>${icon(ic)}</i><div><b>${title}</b><p>${text}</p></div></div>`,
+            )
+            .join('') +
+        `<div class="help-keys">${tr('드래그로 화면 이동 · 휠 / 두 손가락으로 확대·축소<br>1 진격 · 2 마을 이동 · 3 집결 · F 마을 보기 · G 성장 · Space 일시정지', 'Drag to pan · Scroll or pinch to zoom<br>1 Advance · 2 Move village · 3 Rally · F Focus · G Grow · Space Pause')}</div>`;
+}
+function syncSettings() {
+    $('volume').value = settings.volume;
+    $('music-volume').value = settings.musicVolume;
+    $('motion-toggle').checked = settings.reducedMotion;
+    setIcon('mute-button', settings.muted ? 'mute' : 'volume');
+    $('mute-button').setAttribute(
+        'aria-label',
+        settings.muted
+            ? tr('전체 소리 켜기', 'Unmute all sound')
+            : tr('전체 소리 끄기', 'Mute all sound'),
+    );
+    setAttribute($('mute-button'), 'aria-pressed', settings.muted);
+}
+function syncAudio() {
+    for (const [name, category] of Object.entries(soundCategories))
+        audio.setCategoryVolume(name, (category.volume * settings.volume) / 100);
+    audio.setCategoryVolume('music', settings.musicVolume / 100);
+    audio.setMuted(settings.muted);
+    syncSettings();
+    syncMusic();
+}
+let confirmResolve = null;
+function confirmAction(title, description) {
+    modalOpen = true;
+    resetInput();
+    $('confirm-title').textContent = title;
+    $('confirm-description').textContent = description;
+    $('confirm-overlay').hidden = false;
+    $('confirm-yes').focus();
+    updatePause();
+    return new Promise((resolve) => {
+        confirmResolve = resolve;
+    });
+}
+function finishConfirm(value) {
+    $('confirm-overlay').hidden = true;
+    modalOpen = false;
+    const resolve = confirmResolve;
+    confirmResolve = null;
+    resetInput();
+    updatePause();
+    resolve?.(value);
+}
+function showResult() {
+    resultShown = true;
+    modalOpen = true;
+    resetInput();
+    setIcon('result-symbol', 'chip');
+    $('result-kicker').textContent = tr('재건', 'REBUILD');
+    $('result-title').textContent = tr('마을 코어가 파괴됐어요', 'Your core was destroyed');
+    $('result-description').textContent = tr(
+        '유닛과 일부 자원을 잃었어요. 시설·연구·설계도를 갖고 안전한 지점에서 기본 유닛과 다시 시작합니다. 현재 세계의 진행도 이어집니다.',
+        'You lost your units and some resources. Rebuild in a safe spot with a basic crew, your facilities, research, and blueprints. World progress carries on.',
+    );
+    const cleared = state.defeatedBosses.length + state.clearedRegions.length;
+    $('result-stats').innerHTML =
+        `<div><strong>${state.stats.kills}</strong><small>${tr('적 처치', 'Defeated')}</small></div><div><strong>${state.stats.produced}</strong><small>${tr('생산한 유닛', 'Units built')}</small></div><div><strong>${cleared}</strong><small>${tr('격파한 지역 목표', 'Area goals cleared')}</small></div>`;
+    $('result-primary').textContent = tr('안전한 곳에서 재건', 'Rebuild at a safe site');
+    $('result-primary').onclick = () => {
+        applyCommand(state, { type: 'rebuild' });
+        if (state.status !== 'playing') return;
+        $('result-overlay').hidden = true;
+        modalOpen = false;
+        resultShown = false;
+        resetInput();
+        handleEvents(state);
+        closeToPlay();
+        focusVillage();
+        updateHUD();
+    };
+    $('result-overlay').hidden = false;
+    $('result-primary').focus();
+}
+function syncMissionToggle() {
+    const button = $('collapse-mission');
+    const collapsed = button.closest('.mission-card').classList.contains('collapsed');
+    setAttribute(button, 'aria-expanded', !collapsed);
+    setAttribute(
+        button,
+        'aria-label',
+        collapsed ? tr('목표 펼치기', 'Expand objective') : tr('목표 접기', 'Collapse objective'),
+    );
+}
+function bindButtons() {
+    $('start-button').onclick = startNew;
+    $('continue-button').onclick = continueGame;
+    $('showcase-button').onclick = async () => {
+        await audio.unlock();
+        navigate('showcase');
+        $('tutorial').hidden = true;
+    };
+    $('home-button').onclick = () => {
+        if (activeScreen !== 'main') navigate('settings');
+    };
+    const returnToPriorRoute = () => navigation.navigate(priorRoute);
+    $('settings-button').onclick = () =>
+        activeScreen === 'settings' ? returnToPriorRoute() : navigate('settings');
+    $('help-button').onclick = () => {
+        updateHelp();
+        navigate('help');
+    };
+    $('close-settings').onclick = returnToPriorRoute;
+    $('close-help').onclick = $('help-done').onclick = returnToPriorRoute;
+    $('growth-button').onclick = () => navigate('army');
+    $('close-growth').onclick = closeToPlay;
+    $('build-done').onclick = () => {
+        inspectedBuildingId = null;
+        hoveredCell = null;
+        hoverWorld = null;
+        updatePlacement();
+        $('build-focus').focus();
+    };
+    $('building-options').onclick = ({ target }) => {
+        const button = target.closest('button');
+        if (!button) return;
+        if (button.dataset.research) navigate('tech', button.dataset.research);
+        else navigation.replace({ ...navigation.snapshot(), item: button.dataset.building });
+    };
+    $('facility-place').onclick = () => {
+        if (selectedBuildCell) {
+            requestConstruction(selectedBuildCell);
+            return;
+        }
+        enterPlacement();
+        $('build-tree').focus();
+    };
+    $('facility-inspect').onclick = () => {
+        const building = inspectableFacility(selectedBuilding);
+        if (!building) return;
+        enterPlacement();
+        inspectBuilding(building);
+        $('build-done').focus();
+    };
+    $('facility-requirement').onclick = () =>
+        navigate('tech', CONFIG.buildings[selectedBuilding].tech);
+    $('build-tree').onclick = () => {
+        navigate('build');
+        $('building-options').querySelector('.building-option[aria-pressed="true"]')?.focus();
+    };
+    $('generator-purchase').onclick = () => {
+        if (!placingFacility || inspectedBuildingId === null) return;
+        const upgrade = getGeneratorUpgrade(state, inspectedBuildingId);
+        if (!upgrade.ok || upgrade.level !== Number($('generator-purchase').dataset.level)) {
+            updatePlacement();
+            return;
+        }
+        issue({ type: 'upgrade-generator', buildingId: inspectedBuildingId });
+    };
+    $('build-focus').onclick = focusVillage;
+    $('tech-fit').onclick = () => tree?.fit();
+    $('collapse-growth').onclick = () => setSheetCollapsed(!sheetCollapsed);
+    $('parts-info').onclick = () => toggleResourceDetails('parts');
+    $('energy-info').onclick = () => toggleResourceDetails('energy');
+    $('close-resource').onclick = closeResourceDetails;
+    $('locate-resource').onclick = locateResource;
+    $('resource-production').onclick = () => {
+        closeResourceDetails();
+        setSheetCollapsed(false);
+        navigate('army');
+    };
+    document.querySelectorAll('[data-tab]').forEach(
+        (el) =>
+            (el.onclick = () => {
+                if (sheetCollapsed) setSheetCollapsed(false);
+                navigate(el.dataset.tab);
+            }),
+    );
+    document.querySelectorAll('[data-command]').forEach(
+        (el) =>
+            (el.onclick = () => {
+                if (!scenePaused()) selectCommand(el.dataset.command);
+            }),
+    );
+    $('repair-button').onclick = () => issue({ type: 'repair' });
+    $('sheet-recall').onclick = () => {
+        if (!scenePaused()) selectCommand('recall');
+    };
+    $('ratio-rows').oninput = ({ target }) => {
+        if (target.dataset.unit) changeUnitShare(target.dataset.unit, Number(target.value));
+    };
+    const mergeCards = $('merge-cards');
+    mergeCards.addEventListener('pointerdown', startMergeGesture);
+    mergeCards.addEventListener('pointerup', endMergeGesture);
+    mergeCards.addEventListener('pointercancel', endMergeGesture);
+    mergeCards.addEventListener('lostpointercapture', endMergeGesture);
+    mergeCards.addEventListener('pointermove', (event) => {
+        if (event.pointerId !== mergeGesture?.pointerId) return;
+        if (
+            Math.hypot(event.clientX - mergeGesture.startX, event.clientY - mergeGesture.startY) >
+            10
+        )
+            cancelMergeGesture();
+    });
+    mergeCards.addEventListener('contextmenu', (event) => event.preventDefault());
+    mergeCards.onclick = (event) => {
+        const button = event.target.closest('[data-merge]');
+        if (!button) return;
+        const unitType = button.dataset.merge;
+        if (button.dataset.unlocked !== 'true') navigate('tech', TECH_FOR[unitType]);
+        else if (event.detail === 0) issue({ type: 'merge', unitType });
+    };
+    $('emergency-worker').onclick = () => issue({ type: 'emergency-worker' });
+    $('world-progress').onclick = () => navigate('expedition');
+    $('outpost-list').onclick = ({ target }) => {
+        const id = target.closest('[data-outpost]')?.dataset.outpost;
+        const site = state.outposts.find((item) => item.id === id);
+        if (site) focusExpedition(site);
+    };
+    $('challenge-rank').oninput = ({ target }) => {
+        const rank = target.valueAsNumber;
+        if (Number.isInteger(rank) && rank >= 1 && rank <= Number(target.max))
+            chooseChallengeRank(rank);
+    };
+    $('challenge-rank').onchange = ({ target }) =>
+        chooseChallengeRank(
+            Number.isFinite(target.valueAsNumber) ? target.valueAsNumber : expedition.preview.rank,
+        );
+    $('challenge-lower').onclick = () => chooseChallengeRank(expedition.preview.rank - 1);
+    $('challenge-higher').onclick = () => chooseChallengeRank(expedition.preview.rank + 1);
+    $('challenge-location').onclick = () => focusExpedition(expedition.preview.site);
+    $('challenge-start').onclick = () => {
+        const preview = getChallengePreview(state, expedition.preview.rank);
+        if (!preview.ok) return;
+        issue({ type: 'challenge', rank: preview.rank });
+        expedition.rank = null;
+        focusExpedition(preview.site);
+    };
+    $('production-toggle').onclick = () => {
+        const current = pending.findLast((command) => command.type === 'production');
+        issue({ type: 'production', paused: !(current?.paused ?? state.productionPaused) });
+        lastHUDMs = 0;
+    };
+    $('demo-size').onclick = () => {
+        beginPreview(true, previewSize === 100 ? 500 : 100);
+        navigate('showcase');
+    };
+    $('focus-button').onclick = focusVillage;
+    $('zoom-in').onclick = () => {
+        follow = false;
+        renderer.zoomBy(1.2);
+    };
+    $('zoom-out').onclick = () => {
+        follow = false;
+        renderer.zoomBy(1 / 1.2);
+    };
+    $('sheet-pause').onclick = $('pause-button').onclick = $('resume-button').onclick = togglePause;
+    $('speed-button').onclick = () => {
+        speed = speed === 1 ? 2 : 1;
+        session.pace = 1 / speed;
+        loop.resetTiming();
+        updateCommandBar();
+    };
+    $('collapse-mission').onclick = () => {
+        $('collapse-mission').closest('.mission-card').classList.toggle('collapsed');
+        syncMissionToggle();
+    };
+    $('minimap-toggle').onclick = () => setMapOpen(!document.body.classList.contains('map-open'));
+    $('map-close').onclick = () => {
+        setMapOpen(false);
+        $('minimap-toggle').focus();
+    };
+    $('dismiss-tutorial').onclick = () => ($('tutorial').hidden = true);
+    $('minimap').onclick = (event) => {
+        const matrix = $('minimap').getScreenCTM();
+        if (!matrix) return;
+        const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+        const x = Math.min(CONFIG.worldWidth, Math.max(0, point.x * 20));
+        const y = Math.min(CONFIG.boards[0].h, Math.max(0, (point.y - 12) * 20));
+        renderer.focus(x, y);
+        follow = false;
+    };
+    $('volume').oninput = () => {
+        settings.volume = +$('volume').value;
+        syncAudio();
+    };
+    $('music-volume').oninput = () => {
+        settings.musicVolume = +$('music-volume').value;
+        syncAudio();
+    };
+    $('mute-button').onclick = () => {
+        settings.muted = !settings.muted;
+        audio.unlock();
+        syncAudio();
+    };
+    $('motion-toggle').onchange = () => {
+        settings.reducedMotion = $('motion-toggle').checked;
+    };
+    ['ko', 'en'].forEach(
+        (lang) =>
+            ($('lang-' + lang).onclick = () => {
+                settings.language = lang;
+                armyKey = '';
+                translate();
+            }),
+    );
+    $('save-button').onclick = saveGame;
+    $('performance-copy').onclick = copyPerformanceReport;
+    $('menu-button').onclick = () => {
+        paused = false;
+        modalOpen = false;
+        $('result-overlay').hidden = true;
+        navigate('main');
+    };
+    $('result-menu').onclick = () => {
+        modalOpen = false;
+        $('result-overlay').hidden = true;
+        navigate('main');
+    };
+    $('confirm-no').onclick = () => finishConfirm(false);
+    $('confirm-yes').onclick = () => finishConfirm(true);
+    $('export-button').onclick = () => {
+        const source = campaign || savedCampaign;
+        if (!source) {
+            toast(tr('아직 저장할 원정이 없어요.', 'There is no expedition to export.'), true);
+            return;
+        }
+        const data = {
+            game: 'pin-village',
+            version: 1,
+            campaign: campaign ? snapshotGame(campaign) : savedCampaign,
+        };
+        const link = document.createElement('a');
+        const url = URL.createObjectURL(
+            new Blob([JSON.stringify(data)], { type: 'application/json' }),
+        );
+        link.href = url;
+        link.download = 'pinmori-save.json';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast(tr('원정 기록을 내보냈어요.', 'Expedition exported.'));
+    };
+    $('import-button').onclick = () => $('import-file').click();
+    $('import-file').onchange = async () => {
+        const file = $('import-file').files[0];
+        $('import-file').value = '';
+        if (!file) return;
+        try {
+            if (file.size > 5000000)
+                throw new Error(tr('기록 파일이 너무 큽니다.', 'Save file is too large.'));
+            const data = JSON.parse(await file.text());
+            if (data.game !== 'pin-village' || data.version !== 1)
+                throw new Error(tr('핀모리 기록 파일이 아닙니다.', 'This is not a Pinmori save.'));
+            const restored = restoreGame(data.campaign);
+            if (restored.mode !== 'campaign') throw new Error('Not a campaign');
+            if (
+                !(await confirmAction(
+                    tr('이 기록을 불러올까요?', 'Import this expedition?'),
+                    tr(
+                        '현재 원정이 가져온 기록으로 바뀝니다. 브라우저에 보관하려면 설정에서 지금 저장을 누르세요.',
+                        'This replaces your current expedition. Select Save now in Settings to keep it in this browser.',
+                    ),
+                ))
+            )
+                return;
+            $('result-overlay').hidden = true;
+            beginCampaign(restored);
+            navigate('play');
+            toast(tr('원정 기록을 불러왔어요.', 'Expedition imported.'));
+        } catch (error) {
+            toast(error.message, true);
+        }
+    };
+    document
+        .querySelectorAll('button')
+        .forEach((button) => button.addEventListener('click', () => audio.play('click', 0.5)));
+}
+const session = {
+    profile: { tickRate: CONFIG.tickRate, maxCatchupSteps: 5 },
+    pace: 1,
+    poll() {},
+    releaseInput() {
+        releaseWorldInput();
+    },
+    advance() {
+        const started = performance.now();
+        if (state?.mode === 'showcase' && preview) preview.scenario.step();
+        else if (state) {
+            stepGame(state, pending.splice(0));
+            handleEvents(state);
+        }
+        frameMetrics.stage('simulation', performance.now() - started);
+        frameMetrics.count('ticks');
+        return { status: 'advanced' };
+    },
+};
+function render(frameTimeMs) {
+    if (!state || !renderer) return;
+    syncMusic();
+    const dt = lastFrame ? Math.min(60, Math.max(0, frameTimeMs - lastFrame)) : 16;
+    lastFrame = frameTimeMs;
+    let started = performance.now();
+    const previousStats = renderer.stats;
+    renderer.draw(state, {
+        selectedCommand,
+        buildType: placingFacility || selectedBuildCell ? selectedBuilding : null,
+        inspectedBuildingId: placingFacility ? inspectedBuildingId : null,
+        hoverWorld:
+            placingFacility && (inspectedBuildingId !== null || hoveredCell?.inspectId != null)
+                ? null
+                : selectedBuildCell || hoveredCell || hoverWorld,
+        frameTimeMs: dt,
+        frameNowMs: frameTimeMs,
+        paused: scenePaused(),
+        speed,
+        planning: placingFacility,
+        growthOpen: growthRoutes.includes(activeScreen),
+        resourceFocus,
+        follow: activeScreen === 'main' ? false : follow,
+        showcase: state.mode === 'showcase',
+        title: activeScreen === 'main',
+        reducedMotion: settings.reducedMotion,
+    });
+    frameMetrics.stage('draw', performance.now() - started);
+    if (renderer.stats !== previousStats) {
+        if (Number.isFinite(renderer.stats?.drawCalls))
+            frameMetrics.count('drawCalls', renderer.stats.drawCalls);
+        if (Number.isFinite(renderer.stats?.visibleUnits))
+            frameMetrics.count('visibleUnits', renderer.stats.visibleUnits);
+    }
+    started = performance.now();
+    updateWorldLabels();
+    frameMetrics.stage('labels', performance.now() - started);
+    if (frameTimeMs - lastHUDMs > HUD_INTERVAL_MS) {
+        lastHUDMs = frameTimeMs;
+        started = performance.now();
+        updateHUD();
+        frameMetrics.stage('hud', performance.now() - started);
+        started = performance.now();
+        updateMinimap();
+        frameMetrics.stage('minimap', performance.now() - started);
+    }
+}
+function updateDiagnostics(view) {
+    let el = $('diagnostic-state');
+    if (!el) {
+        el = document.createElement('pre');
+        el.id = 'diagnostic-state';
+        el.style.cssText =
+            'position:fixed;left:8px;bottom:8px;z-index:99;background:#102d27dd;color:#d6efb1;font:10px monospace;padding:8px;pointer-events:none;max-width:320px;white-space:pre-wrap';
+        document.body.append(el);
+    }
+    setText(
+        el,
+        JSON.stringify(
+            {
+                version: CONFIG.version,
+                seed: state.seed,
+                tick: state.tick,
+                mode: state.mode,
+                status: state.status,
+                base: { x: Math.round(state.base.x), y: Math.round(state.base.y) },
+                order: state.order.type,
+                parts: state.resources.parts,
+                population: view.population,
+                cap: view.cap,
+                kills: state.stats.kills,
+                unlockedBoard: state.unlockedBoard,
+                drawCalls: renderer.stats?.drawCalls,
+                visibleUnits: renderer.stats?.visibleUnits,
+            },
+            null,
+            2,
+        ),
+    );
+}
+async function boot() {
+    hydrateIcons();
+    try {
+        await storage.load();
+        savedCampaign = storage.data.campaign;
+        savedAt = storage.data.savedAt;
+        settings = { ...settings, ...storage.data.settings };
+    } catch (error) {
+        saveError(error);
+    }
+    storage.onExternalChange(() => saveError({ code: 'conflict' }));
+    renderer = new GameRenderer($('world'));
+    await renderer.ready;
+    syncAudio();
+    syncContinueButton();
+    setRoute(navigation.snapshot());
+    translate();
+    bindButtons();
+    window.addEventListener('resize', () => {
+        renderer.resize();
+        scheduleVillageFrame();
+    });
+    const panelObserver = new ResizeObserver(scheduleVillageFrame);
+    panelObserver.observe($('growth-panel'));
+    panelObserver.observe(document.querySelector('.resourcebar'));
+    observeMinimap();
+    window.addEventListener('blur', releaseWorldInput);
+    window.addEventListener('pagehide', ({ persisted }) => {
+        if (!persisted) void audio.dispose();
+    });
+    document.addEventListener('visibilitychange', () => {
+        frameMetrics.skipInterval();
+        releaseWorldInput();
+        loop?.resetTiming();
+    });
+    loop = createLoop({
+        session,
+        requestFrame: requestGameFrame,
+        cancelFrame: (id) => cancelAnimationFrame(id),
+        beforeFrame: () => {
+            const started = performance.now();
+            collectInput();
+            frameMetrics.stage('input', performance.now() - started);
+        },
+        getInput: () => ({}),
+        canAdvance: () => Boolean(state) && !scenePaused(),
+        onAdvance: (result, submission, tickTimeMs) => {
+            if (result.status !== 'advanced') return;
+            const started = performance.now();
+            renderer.capture(state, tickTimeMs);
+            frameMetrics.stage('capture', performance.now() - started);
+        },
+        onBacklogDrop: ({ droppedMs }) => frameMetrics.count('droppedMs', droppedMs),
+        onError: fail,
+        render: ({ frameTimeMs }) => render(frameTimeMs ?? 0),
+    });
+    navigation.subscribe(setRoute);
+    $('boot').hidden = true;
+    window.__pinVillageReady = true;
+    if (debugMode) {
+        const paramsSeed = Number(query.get('seed')) || CONFIG.seed;
+        const scenes = {
+            battle: () => makeDebugScene('showcase', paramsSeed, Number(query.get('units')) || 100),
+            campaign: () => makeDebugScene('campaign', paramsSeed, 5),
+        };
+        const debug = installDebugHost({ scenes });
+        await debug.done;
+    } else loop.start();
+    // Read-only diagnostics; gameplay remains controlled through the actual UI/command path.
+    window.__pinVillage = {
+        snapshot: () => snapshotGame(state),
+        diagnostics: () => ({
+            sdk: SDK_VERSION,
+            renderer: renderer.stats,
+            audio: audio.snapshot(),
+            mode: state.mode,
+            tick: state.tick,
+            saveBlocked: Boolean(saveIssue),
+        }),
+        performance: performanceReport,
+        config: CONFIG,
+    };
+}
+function makeDebugScene(mode, seed, size) {
+    preview?.scenario.dispose();
+    preview = null;
+    const scenario = createScenario({
+        definition: {
+            seed,
+            tickRate: CONFIG.tickRate,
+            endTick: 1000000,
+            loop: false,
+            timeline: [],
+        },
+        createRun: () => {
+            state = createGame({ mode, seed, armySize: size });
+            return {
+                step: () => {
+                    stepGame(state, []);
+                    // Debug capture does not present gameplay events.
+                    state.events.length = 0;
+                },
+                render: () => {},
+                dispose: () => {},
+            };
+        },
+    });
+    scenario.play({ automatic: false });
+    activeScreen = mode === 'showcase' ? 'showcase' : 'play';
+    $('home').hidden = true;
+    $('hud').hidden = false;
+    $('demo-badge').hidden = mode !== 'showcase';
+    $('tutorial').hidden = true;
+    follow = false;
+    renderer.focus(mode === 'showcase' ? 950 : 600, 820, true);
+    return {
+        step: () => scenario.step(),
+        render: () => {
+            render(state.elapsedMs);
+            updateHUD();
+        },
+        state: () => ({
+            tick: state.tick,
+            mode: state.mode,
+            status: state.status,
+            stats: state.stats,
+            view: getView(state),
+            renderer: renderer.stats,
+        }),
+        dispose: () => scenario.dispose(),
+    };
+}
+boot().catch(fail);
