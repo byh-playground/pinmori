@@ -1,8 +1,11 @@
 import { CONFIG } from '@game/sim';
+import { drawUnitPose, frameTimes, MOTIONS, RIG_WORLD, UNIT_RIGS } from '@game/unit-rig';
+// build.py가 assets/units의 PNG를 data URL로 묶어 만든다.
+import { UNIT_PARTS } from '@game/unit-parts';
 import { VILLAGE_CELL } from '@game/village-footprint';
 
 export const CELL = VILLAGE_CELL;
-export const ART_ATLAS = Object.freeze({ width: 1664, height: 3072, layers: 2 });
+export const ART_ATLAS = Object.freeze({ width: 1664, height: 3072, layers: 3 });
 const YAW = (45 * Math.PI) / 180;
 const PITCH = (45 * Math.PI) / 180;
 export const YAW_COS = Math.cos(YAW);
@@ -38,8 +41,6 @@ const rg = (id, color, opacity) =>
     `<radialGradient id="${id}"><stop stop-color="${color}" stop-opacity="${opacity}"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient>`;
 
 const sheetDefs = [
-    lg('porcelain', ['#fffef4', '#f9f0df', '#d4e4df']),
-    lg('ceramic-side', ['#c4dbdd', '#91a8b2']),
     lg('base-dusk', ['#53485f', '#202837', '#131f2e']),
     lg('satin', ['#fffcf3', '#dfedee', '#a4b5ca', '#e7e6de'], 'x2="100%" y2="70%"'),
     lg('metal-wall', ['#66828d', '#333b55', '#232537']),
@@ -68,95 +69,6 @@ function chipIcon(x, y, scale, color) {
         ${range(3, (i) => line(`M${-5 + 5 * i} -10v3m0 14v3 M-11 ${-4 + i * 4}h3 M8 ${-4 + i * 4}h3`, color, 1.45))}
         ${oval(-2.7, -0.5, 1, 1, color)}${oval(2.7, -0.5, 1, 1, color)}
         ${line('M-2 2.8q2 1.5 4 0', color, 1.1)}</g>`;
-}
-
-const friendPalettes = {
-    worker: ['#fff3a0', '#ffc454', '#ba7431', '#754d38'],
-    melee: ['#86caff', '#3f87de', '#2952a0', '#253c68'],
-    ranged: ['#a4fcf8', '#52cede', '#297fa5', '#205678'],
-    shield: ['#c3ffc6', '#6fd9a7', '#3f927d', '#234e52'],
-    artillery: ['#ffe8b7', '#e3a55d', '#a76642', '#604937'],
-    piercer: ['#c8e8ff', '#8c9ae7', '#5b65a1', '#373d69'],
-    charger: ['#ffd1a5', '#f29467', '#aa5b4f', '#634044'],
-    electric: ['#f8e6ff', '#b795ef', '#7864a5', '#443a71'],
-    repair: ['#edffcf', '#88d3b2', '#4b9583', '#32545a'],
-};
-
-function friendArt(type) {
-    const [light, middle, shade, dark] = friendPalettes[type];
-    const cap =
-        type === 'worker'
-            ? path(
-                  'M-12 -30q0-5 5-6l13-1q7 0 10 6l-4 4-26 2q-4-1-2-3z',
-                  middle,
-                  'stroke="#a87b41" stroke-width=".7"',
-              ) + line('M-8 -34l9 -1', light, 2)
-            : path('M-13 -33l14-4q8-1 13 4l3 5-10 3-20-1z', middle) +
-              box(-4, -37, 8, 4, 1, light) +
-              line('M-11 -31l11-2', light, 1.6);
-    let gear = box(11, -13, 7, 8, 2, middle) + oval(14.5, -6, 2.1, 1.9, '#ffeecc');
-    if (type === 'melee') {
-        gear = `<g transform="rotate(22 13 -11)">${box(9, -21, 5, 18, 1.5, fill('satin'))}${box(7, -12, 9, 3.4, 1, '#e8b46c')}${box(10, -10, 3, 6, 1, dark)}</g>`;
-    } else if (type === 'ranged') {
-        gear =
-            box(9, -17, 12, 8, 2, '#22466a') +
-            box(13, -17, 6, 3.3, 1, light) +
-            oval(20, -13, 2.4, 3, '#b7fff4');
-    } else if (type === 'shield') {
-        gear =
-            path('M9 -20l11-3 4 3v12l-6 8-8-5z', '#f0ffdb') +
-            path('M11 -18l8-3 3 3v9l-5 6-5-3z', middle) +
-            line('M17 -15v7m-3-3h6', '#f1ffdf', 1.4);
-    } else if (type === 'artillery') {
-        gear =
-            box(-19, -7, 39, 9, 3, dark) +
-            path('M8 -11l-7-23 6-9 14 3 1 8-7 22z', shade) +
-            oval(12, -39, 10, 4, light, `stroke="${dark}" stroke-width="2"`) +
-            oval(12, -39, 5.8, 2, dark) +
-            line('M8 -28l6 15', middle, 4);
-    } else if (type === 'piercer') {
-        gear =
-            box(7, -21, 16, 10, 2, dark) +
-            path('M17 -22l19-3v5l-19 3z', light, `stroke="${shade}" stroke-width="1"`) +
-            line('M14 -15l23-7', '#e7ffff', 2) +
-            box(25, -27, 4, 4, 1, middle);
-    } else if (type === 'charger') {
-        gear =
-            path('M-18 -14l19-3 26 10-5 10-38-6z', shade, `stroke="${dark}" stroke-width="1.6"`) +
-            path('M-17 -13l19-1 21 8-5 4-34-6z', light) +
-            range(4, (i) => line(`M${-9 + i * 8} ${-11 + i * 1.7}l-2 5`, dark, 2));
-    } else if (type === 'electric') {
-        gear =
-            line('M-17 -17v-23m36 25v-24', shade, 5) +
-            line('M-20 -34h6m-6-5h6m29 6h7m-7-5h7', light, 2.5) +
-            oval(-17, -43, 4, 4, '#fdf8cf') +
-            oval(19, -42, 4, 4, '#fdf8cf') +
-            line('M-12 -43l7-6-1 7 7-4', '#e3ceff', 1.8);
-    } else if (type === 'repair') {
-        gear =
-            box(10, -23, 14, 16, 3, '#f6ffec', `stroke="${shade}" stroke-width="1.5"`) +
-            line('M17 -19v8m-4-4h8', middle, 3) +
-            line('M11 -8q-3 4-7 0', light, 2) +
-            box(-5, -36, 10, 7, 2, '#f6ffec') +
-            line('M0 -35v5m-2.5-2.5h5', shade, 1.5);
-    } else {
-        gear += box(10, -12, 7, 5, 1, '#a76236') + line('M11 -10h5', '#ffd98f', 1);
-    }
-    return `<g>
-        ${path('M-10 -11l-3-3-3 3v5l4 2 3-4z', shade)}
-        ${oval(-14, -7, 2.6, 2.6, '#ffe6c4')}
-        ${box(-9, -6, 7, 6, 2, dark)}${box(3, -6, 7, 6, 2, '#243043')}
-        ${line('M-8 -1h4m8 0h4', '#8b9b97', 1.2)}
-        ${path('M-10 -15l13-3 9 3v9l-5 4-14-1-3-3z', middle, `stroke="${dark}" stroke-width=".7"`)}
-        ${path('M7 -15l5-1v9l-5 5z', shade)}
-        ${box(-5, -12, 6, 4, 1, light)}${oval(-2, -10, 1, 1, '#fff6d3')}
-        ${path('M-13 -29l11-6 14 1 6 6v11l-7 5-21-1-4-5z', fill('ceramic-side'), 'stroke="#576872" stroke-width=".65"')}
-        ${path('M-13 -28l5-3 15 1 4 3v10q0 4-5 5l-15-1q-5 0-5-5z', fill('porcelain'))}
-        ${oval(-7.4, -21, 1.9, 2.7, '#243039')}${oval(3.4, -20.5, 1.9, 2.7, '#243039')}
-        ${line('M-3 -16q1.1 1.1 2.4 .15', '#5d6a66', 0.85)}
-        ${oval(-10.4, -17.4, 1.25, 0.9, '#f3b8a6')}${oval(6.2, -17.1, 1.25, 0.9, '#f3b8a6')}
-        ${cap}${oval(14.4, -22.8, 1.7, 2.5, light)}${gear}
-    </g>`;
 }
 
 function enemyArt(type) {
@@ -931,15 +843,6 @@ const SPRITES = {
     glow: [-24, -24, 48, 48, oval(0, 0, 24, 24, fill('amber-glow'))],
     mintGlow: [-24, -24, 48, 48, oval(0, 0, 24, 24, fill('mint-glow'))],
     dangerGlow: [-24, -24, 48, 48, oval(0, 0, 24, 24, fill('red-glow'))],
-    worker: [-24, -42, 48, 48, friendArt('worker')],
-    melee: [-24, -42, 48, 48, friendArt('melee')],
-    ranged: [-24, -42, 48, 48, friendArt('ranged')],
-    shield: [-27, -42, 54, 48, friendArt('shield')],
-    artillery: [-27, -49, 55, 57, friendArt('artillery')],
-    piercer: [-24, -44, 66, 51, friendArt('piercer')],
-    charger: [-29, -44, 61, 53, friendArt('charger')],
-    electric: [-27, -54, 56, 61, friendArt('electric')],
-    'unit-repair': [-25, -44, 56, 52, friendArt('repair')],
     blueprintBeacon: [
         -40,
         -70,
@@ -1043,6 +946,77 @@ async function createSpriteSheet(device) {
         svg(width, height, `0 0 ${width} ${height}`, sheetDefs, content),
     );
     return { region, sprites };
+}
+
+// 아군 병종은 파츠를 매 프레임 조립하지 않는다. 시작할 때 동작 장면을 한 장에 구워
+// 게임에서는 병사 한 명이 아틀라스 조각 하나를 그리게 한다.
+const UNIT_DENSITY = 2.5;
+
+async function createUnitFrames(device) {
+    const images = new Map(
+        await Promise.all(
+            Object.entries(UNIT_PARTS).map(async ([key, url]) => {
+                const image = new Image();
+                image.src = url;
+                await image.decode();
+                return [key, image];
+            }),
+        ),
+    );
+    const image = (key) => {
+        const found = images.get(key);
+        if (!found) throw new Error(`유닛 파츠가 없습니다: ${key}`);
+        return found;
+    };
+    const scale = RIG_WORLD * UNIT_DENSITY;
+    const width = 1600;
+    const placed = [];
+    let x = 2;
+    let y = 2;
+    let rowHeight = 0;
+    for (const [type, { cell }] of Object.entries(UNIT_RIGS)) {
+        const w = Math.ceil(cell[2] * scale);
+        const h = Math.ceil(cell[3] * scale);
+        for (const motion of Object.keys(MOTIONS)) {
+            for (const [index, ms] of frameTimes(type, motion).entries()) {
+                if (x + w + 2 > width) {
+                    y += rowHeight + 4;
+                    x = 2;
+                    rowHeight = 0;
+                }
+                placed.push({ type, motion, index, ms, x, y, w, h, cell });
+                x += w + 4;
+                rowHeight = Math.max(rowHeight, h);
+            }
+        }
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = y + rowHeight + 2;
+    const ctx = canvas.getContext('2d');
+    const sprites = {};
+    for (const frame of placed) {
+        const { type, motion, index, ms, cell } = frame;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(frame.x, frame.y, frame.w, frame.h);
+        ctx.clip();
+        ctx.translate(frame.x - cell[0] * scale, frame.y - cell[1] * scale);
+        ctx.scale(scale, scale);
+        drawUnitPose(ctx, type, motion, ms, image);
+        ctx.restore();
+        sprites[`unit:${type}:${motion}:${index}`] = {
+            left: cell[0] * RIG_WORLD,
+            top: cell[1] * RIG_WORLD,
+            w: frame.w / UNIT_DENSITY,
+            h: frame.h / UNIT_DENSITY,
+            source: [frame.x, frame.y, frame.w, frame.h],
+        };
+    }
+    const region = device.textureAtlas.allocate(canvas.width, canvas.height);
+    device.textureAtlas.upload(region, canvas);
+    for (const sprite of Object.values(sprites)) sprite.region = region;
+    return sprites;
 }
 
 const boardPaints = [
@@ -1335,8 +1309,9 @@ async function createBoard(device, board, index) {
 export async function createArt(device, boards) {
     // Fixed regions reuse the same three authored PCB surfaces. Expanding the
     // world must not allocate a second set of full-board GPU textures.
-    const [sheet, surfaces] = await Promise.all([
+    const [sheet, units, surfaces] = await Promise.all([
         createSpriteSheet(device),
+        createUnitFrames(device),
         Promise.all(boards.slice(0, 3).map((board, index) => createBoard(device, board, index))),
     ]);
     const drawnBoards = boards.map((board, index) => {
@@ -1346,5 +1321,5 @@ export async function createArt(device, boards) {
         const to = project(board.x, board.y);
         return { ...source, x: source.x + to.x - from.x, y: source.y + to.y - from.y };
     });
-    return { ...sheet, boards: drawnBoards };
+    return { ...sheet, sprites: { ...sheet.sprites, ...units }, boards: drawnBoards };
 }
