@@ -1,22 +1,28 @@
-# GitHub Pages 공개 배포
+# GitHub Pages 정적 브랜치 배포
 
-Pinmori는 [BLOOM 공통 관리 규칙](https://github.com/byh-playground/bloom-reference/blob/main/rules/project-management.md)의 **원본 무빌드 배포** 원칙을 따릅니다.
+Pinmori 공개 페이지: https://byh-playground.github.io/pinmori/
 
-- 실행 URL: https://byh-playground.github.io/pinmori/
-- 게시 원본: `main` 커밋에 있는 루트 `index.html` 및 동일 커밋의 정적 자산
-- `.github/workflows/deploy-pages.yml`: `main` 푸시 또는 수동 실행 시 **소스 그대로** 업로드. CI에서 `build.py`를 돌리거나 배포 전용 결과를 만들지 않습니다.
-- `.github/workflows/ci.yml`: JavaScript/Python 문법 검사만 수행합니다. 이 검사만으로 브라우저 플레이, 저장/복원, WebGL 성능이 검증되었다고 간주하지 않습니다.
-- 제품 버전: `0.2.2` 유지(배포 자동화만 추가).
-- 외부 BLOOM GameKit은 `build.py`의 기존 불변 SHA를 변경하지 않습니다.
+배포 방식은 GitHub Pages의 **Deploy from a branch**입니다. GitHub Actions 배포 워크플로를 사용하지 않습니다.
 
-## 최초 공개 조건
+## Pages 저장소 설정
 
-저장소의 **Settings → Pages → Build and deployment → Source**가 **GitHub Actions**여야 합니다. 워크플로는 Pages 자동 활성화를 시도하지만, 조직 정책·토큰 권한에 따라 설정을 직접 활성화해야 할 수도 있습니다. 워크플로 성공 및 위 URL의 실제 브라우저 실행까지 확인하기 전에는 공개 완료라고 보고하지 않습니다.
+GitHub 저장소 [Settings → Pages](https://github.com/byh-playground/pinmori/settings/pages) 에서 다음처럼 설정합니다.
 
-## 소스 수정 시
+- **Build and deployment / Source**: `Deploy from a branch`
+- **Branch**: `main`
+- **Folder**: `/(root)`
+- **Save**를 눌러 적용
 
-`src/` 변경으로 인한 실행 파일 갱신은 개발자가 로컬에서 `python3 build.py`로 생성한 `dist/index.html`과 루트 `index.html`을 일치시켜 같은 PR에 커밋합니다. `dist/`는 커밋하지 않고, CI/Pages가 빌드하지 않습니다. 이미 저장소에 포함된 호환 파일 이름과 저장 스키마는 계약을 검증하지 않고 변경하지 않습니다.
+저장소 루트의 `index.html`을 그대로 공개합니다. 브라우저에 필요한 정적 파일 또한 해당 커밋에서 직접 제공합니다. `main`을 수정하면 GitHub Pages가 자동으로 새 정적 스냅샷을 게시합니다. 게임 빌드 또는 배포 전용 브랜치는 필요하지 않습니다. GitHub가 내부적으로 사용하는 Pages 게시 프로세스는 사용자 게임 소스 빌드와 다릅니다.
 
-## 미검증 범위
+## 소스·버전 정책
 
-이번 배포 연결 작업은 게임의 판정, 저장, 렌더, UI를 수정하지 않습니다. 모바일 GPU·브라우저 실제 플레이·저장 복원은 이번 인프라 변경의 통과 항목이 아닙니다.
+- 현재 제품 버전 `0.2.2` 유지. 게임 로직·저장 스키마·GameKit 불변 SHA 수정 없음.
+- 개발 원본은 `src/` 및 `build.py`. 루트 `index.html`은 개발자가 생성하여 함께 커밋하는 **정적 실행 스냅샷**입니다.
+- 소스 코드를 바꾼 경우 로컬에서 `python3 build.py`로 생성한 `dist/index.html`을 루트 `index.html`에 반영·비교한 후 커밋합니다. `dist/`를 커밋하지 않고, CI 및 Pages에서는 빌드를 실행하지 않습니다.
+- 기존 `.github/workflows/ci.yml`은 JavaScript/Python 정적 문법 검사용으로만 유지합니다.
+- Stable/Nightly 불변 태그 운영은 BLOOM [공통 프로젝트 관리 규칙](https://github.com/byh-playground/bloom-reference/blob/main/rules/project-management.md#tag-preview)에 별도로 따릅니다.
+
+## 검증 범위
+
+현재 페이지의 실제 HTTP 응답과 브라우저 플레이 및 모바일 WebGL 성능 검증은 별도입니다. Pages Source가 브랜치로 지정되어 있는지 GitHub 설정에서 확인하고 공개 URL 접속 결과를 확인하기 전까지 배포 완료로 단정하지 않습니다.
