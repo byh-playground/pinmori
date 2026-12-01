@@ -124,7 +124,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.8.7',
+    version: '0.8.8',
     mergeInput: { holdMs: 500, repeatMs: 100 },
     units: {
         worker: {
