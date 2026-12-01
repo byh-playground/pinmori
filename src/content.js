@@ -18,24 +18,11 @@ export const TECH_FOR = {
             .map((k) => [k, k]),
     ),
 };
-export const OUTPOSTS = [
-    { id: 'copper', name: '동박 압축 프레스', board: 3, x: 6670, y: 490, chips: ['charger', 'bomber'] },
-    {
-        id: 'capacitor',
-        name: '축전기 탄도 시험장',
-        board: 4,
-        x: 8850,
-        y: 1050,
-        chips: ['artillery', 'piercer'],
-    },
-    {
-        id: 'induction',
-        name: '유도 코일 수리소',
-        board: 5,
-        x: 10850,
-        y: 420,
-        chips: ['electric', 'repair'],
-    },
+// 지역 최초 진입 시 생성하는 일반 부품 더미. 병종 해금과 무관하다.
+export const REGION_SUPPLIES = [
+    { board: 3, x: 6595, y: 635, parts: 600 },
+    { board: 4, x: 8775, y: 1195, parts: 600 },
+    { board: 5, x: 10775, y: 565, parts: 600 },
 ];
 // 되살아나는 부품 광맥. 1초마다 perSecond만큼 max까지 다시 찬다. 일꾼이 다른 부품처럼 실어 나른다.
 // 안전한 곳은 느리고, 먼 곳은 적을 밀어내야 하는 대신 빠르다.
@@ -343,7 +330,7 @@ export function extendContent(config) {
         };
     config.techs.serviceTuning.requires = ['megacity', 'logistics'];
     for (const [i, name, palette, subtitle] of [
-        [3, '구리 배선 평원', '#4c9972', '병종 칩 거점과 경쟁하는 원정대'],
+        [3, '구리 배선 평원', '#4c9972', '동박 연합과 릴레이 원정대의 전장'],
         [4, '커패시터 지대', '#527f91', '축전기 사이의 교차 사선'],
         [5, '전원부 공업지대', '#648763', '유도 코일 공단과 외곽 도전'],
     ]) {

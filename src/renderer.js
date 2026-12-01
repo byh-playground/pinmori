@@ -2124,13 +2124,12 @@ export class GameRenderer {
         }
     }
 
-    drawWorldSite(site, point, challenge, now) {
-        const color = challenge ? '#ffd2a2' : site.owner === 0 ? cyan : '#b7cfff';
-        this.ring(site.x, site.y, challenge ? 55 : 46, color, 1.8, true);
-        this.sprite(challenge ? 'challengeBeacon' : 'blueprintBeacon', point.x, point.y, 0.88);
+    drawChallengeSite(site, point, now) {
+        this.ring(site.x, site.y, 55, '#ffd2a2', 1.8, true);
+        this.sprite('challengeBeacon', point.x, point.y, 0.88);
         const bob = this.reducedMotion ? 0 : Math.sin(now / 500) * 2.5;
         this.ctx.globalAlpha = 0.5;
-        this.sprite(challenge ? 'glow' : 'mintGlow', point.x, point.y - 56 + bob, 0.55);
+        this.sprite('glow', point.x, point.y - 56 + bob, 0.55);
         this.ctx.globalAlpha = 1;
     }
 
@@ -2297,11 +2296,6 @@ export class GameRenderer {
             const p = project(village.base.x, village.base.y + 34);
             if (this.visible(p.x, p.y, 330)) list.push({ kind: 'village', p, item: village });
         }
-        for (const site of state.outposts ?? []) {
-            if (site.board > state.unlockedBoard) continue;
-            const p = project(site.x, site.y);
-            if (this.visible(p.x, p.y, 100)) list.push({ kind: 'outpost', p, item: site });
-        }
         if (state.unlockedBoard >= 5)
             for (const site of state.challenge?.sites ?? []) {
                 const p = project(site.x, site.y);
@@ -2325,8 +2319,7 @@ export class GameRenderer {
             if (kind === 'loot') this.drawLoot(item, p, now);
             if (kind === 'base') this.drawBase(state, options, now);
             if (kind === 'village') this.drawBase(item, {}, now);
-            if (kind === 'outpost' || kind === 'challenge')
-                this.drawWorldSite(item, p, kind === 'challenge', now);
+            if (kind === 'challenge') this.drawChallengeSite(item, p, now);
             if (kind === 'unit') this.drawUnit(item, p, now);
         }
         // Keep actual impact footprints visible above an opaque formation without covering its colors.

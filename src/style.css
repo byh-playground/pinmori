@@ -1474,11 +1474,6 @@ input[type='range']::-moz-range-thumb {
     height: 16px;
 }
 
-#outpost-list {
-    display: grid;
-    gap: 6px;
-}
-
 #army-tab input[type='range'] {
     width: 100%;
     min-width: 0;
@@ -1507,26 +1502,6 @@ input[type='range']::-moz-range-thumb {
     color: var(--muted);
     font-size: 13px;
     line-height: 1.45;
-}
-.outpost-link {
-    display: grid;
-    align-content: center;
-    gap: 3px;
-    width: 100%;
-    min-height: 49px;
-    padding: 5px 8px;
-    border-radius: 8px;
-    background: #fff2d1;
-    color: var(--accent-ink);
-    text-align: left;
-}
-.outpost-link[data-acquired='true'] {
-    background: var(--success-soft);
-    color: var(--success-ink);
-}
-.outpost-link span {
-    font-size: 12px;
-    line-height: 1.35;
 }
 .challenge-stepper,
 .challenge-actions {

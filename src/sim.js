@@ -2,7 +2,7 @@ import {
     BASIC_TYPES,
     RECIPES,
     TECH_FOR,
-    OUTPOSTS,
+    REGION_SUPPLIES,
     SITES,
     FORMATIONS,
     SETTLEMENTS,
@@ -102,7 +102,7 @@ function rankedPatrol(board, x, y, [melee, shields, ranged], loot) {
 export const CONFIG = {
     tickRate: 30,
     seed: 271828,
-    version: '0.8.2',
+    version: '0.8.3',
     units: {
         worker: {
             name: '일꾼',
@@ -676,7 +676,6 @@ function initializeWorld(state) {
     }
     state.villages = [attachVillage(state, player)];
     attachPlayerFields(state);
-    state.outposts = OUTPOSTS.map((p) => ({ ...p, owner: null, discovered: false, claimed: false }));
     state.challenge = {
         highestCleared: 0,
         unlocked: false,
@@ -813,8 +812,8 @@ function openRegions(state) {
             makeSettlement(state, site);
             addNode(state, site.x + 120, site.y + 160, 600);
         }
-        const outpost = OUTPOSTS.find((p) => p.board === board);
-        addNode(state, outpost.x - 75, outpost.y + 145, 600);
+        for (const supply of REGION_SUPPLIES)
+            if (supply.board === board) addNode(state, supply.x, supply.y, supply.parts);
     }
 }
 function workforceFloor(state) {
@@ -1120,19 +1119,7 @@ function settlementPolicy(v) {
     const dest = near ? danger.base : patrol;
     applyCommand(v, { type: 'attack', x: dest.x, y: dest.y, targetId: near ? danger.id : null });
 }
-function updateOutposts(state) {
-    for (const p of state.outposts) {
-        if (p.board > state.unlockedBoard) continue;
-        const visitors = state.villages.filter((v) => DISTANCE(v.base, p) < 220 && v.base.hp > 0);
-        if (DISTANCE(state.base, p) < 850) p.discovered = true;
-        if (!visitors.length || visitors.some((v) => hostile(v, visitors[0]))) continue;
-        const v = visitors[0];
-        p.owner = v.factionId;
-        if (v.factionId === 0 && !p.claimed && state.mode === 'campaign') {
-            p.claimed = true;
-            for (const type of p.chips) awardUnitChip(state, type, p.x, p.y);
-        }
-    }
+function discoverVillages(state) {
     for (const v of state.villages)
         if (v.id && DISTANCE(state.base, v.base) < 850) v.discovered = true;
 }
@@ -4227,14 +4214,6 @@ function cleanDeaths(state) {
         const guns = new Set(v.buildings.map((b) => b.id));
         state.projectiles = state.projectiles.filter((p) => !guns.has(p.buildingId));
         state.villages = state.villages.filter((other) => other !== v);
-        for (const p of state.outposts)
-            if (
-                p.owner === v.factionId &&
-                !state.villages.some(
-                    (other) => other.factionId === v.factionId && DISTANCE(other.base, p) < 220,
-                )
-            )
-                p.owner = null;
     }
     if (state.mode === 'campaign') openRegions(state);
 }
@@ -4271,7 +4250,7 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
     state.aiAcc = TIME.every(state.aiAcc, 200, () => {
         think(state, rt);
         for (const v of state.villages) if (v.order.type === 'attack') planAttackAdvance(v, rt);
-        updateOutposts(state);
+        discoverVillages(state);
     });
     heavyCargo(state, rt, dtMs);
     moveBodies(state, rt, dtMs);
@@ -5090,23 +5069,6 @@ function validateWorld(world) {
             projectiles: shared ? world.projectiles : [],
         });
     }
-    if (
-        !Array.isArray(world.outposts) ||
-        world.outposts.length !== OUTPOSTS.length ||
-        world.outposts.some(
-            (p, i) =>
-                !p ||
-                p.id !== OUTPOSTS[i].id ||
-                p.x !== OUTPOSTS[i].x ||
-                p.y !== OUTPOSTS[i].y ||
-                p.board !== OUTPOSTS[i].board ||
-                JSON.stringify(p.chips) !== JSON.stringify(OUTPOSTS[i].chips) ||
-                typeof p.claimed !== 'boolean' ||
-                typeof p.discovered !== 'boolean' ||
-                !(p.owner === null || FACTIONS[p.owner]),
-        )
-    )
-        fail();
     const c = world.challenge;
     if (
         !c ||
@@ -5152,16 +5114,11 @@ function roundParts(state) {
 function migrateChipGrowth(state) {
     if (state.schema !== 3) return;
     const player = state.villages?.[0];
-    if (!player?.blueprints || !Array.isArray(state.outposts))
+    if (!player?.blueprints)
         throw new Error('이전 병종 설계도 기록이 잘못되었습니다.');
     const blueprints = player.blueprints;
     for (const type of Object.keys(RECIPES))
         if (type !== 'shield' && blueprints[type]) player.research[TECH_FOR[type]] = true;
-    for (const site of state.outposts) {
-        site.chips = site.recipes;
-        delete site.recipes;
-        site.claimed = site.chips.every((type) => Boolean(blueprints[type]));
-    }
     for (const village of state.villages) delete village.blueprints;
     state.unitExperience = {};
     state.schema = SAVE_FORMAT;
@@ -5191,6 +5148,8 @@ export function restoreGame(snapshot) {
     if (![3, SAVE_FORMAT].includes(snapshot?.schema)) throw new Error(OUTDATED_SAVE);
     const state = JSON.parse(JSON.stringify(snapshot));
     migrateChipGrowth(state);
+    // 기존에 지급된 칩·연구는 그대로 유지하고 폐지된 거점 상태만 버린다.
+    delete state.outposts;
     validateWorld(state);
     migrateBuildingInvestment(state);
     for (const village of state.villages) attachVillage(state, village);
