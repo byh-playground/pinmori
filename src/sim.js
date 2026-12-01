@@ -4389,6 +4389,7 @@ function cleanDeaths(state) {
         if (a.base.hp <= 0 || b.base.hp <= 0) {
             state.duel.result = a.base.hp <= 0 && b.base.hp <= 0 ? 'draw' : a.base.hp <= 0 ? 1 : 0;
             state.status = 'finished';
+            state.duel.finishedTick = state.tick;
             HELD.delete(a);
             HELD.delete(b);
             return;
@@ -4455,6 +4456,12 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
     if (!state || state.schema !== SAVE_FORMAT) throw new Error('올바른 게임 상태가 아닙니다.');
     if (Math.abs(dtMs - TIME.stepMs) > 0.0001)
         throw new Error('시뮬레이션은 CONFIG.tickRate의 고정 시간 간격으로 실행해야 합니다.');
+    // Keep the SDK boundary aligned while the final predicted result becomes confirmed.
+    if (state.mode === 'duel' && state.status === 'finished') {
+        state.tick++;
+        state.elapsedMs = TIME.tickToMs(state.tick);
+        return state;
+    }
     for (const command of commands) {
         if (state.mode === 'duel') applyDuelCommand(state, command);
         else applyCommand(state, command);
