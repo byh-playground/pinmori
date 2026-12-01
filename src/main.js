@@ -448,7 +448,7 @@ let state,
     preview;
 let duelRoom = null, duelActive = null, duelAbort = null, duelExit = null;
 const duelMode = () => state?.mode === 'duel';
-const sees = (point) => !duelMode() || duelVisible(state, duelActive.index, point);
+const sees = (point) => !duelMode() || (!!duelActive && duelVisible(state, duelActive.index, point));
 const clockText = (ms) => {
     const sec = Math.max(0, Math.ceil(ms / 1000));
     return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
@@ -962,7 +962,7 @@ function setRoute(route) {
         updateFacilityBrowser();
         return;
     }
-    if (wasPlanning && !facilityPlanning() && buildReturnView && renderer) {
+    if (wasPlanning && !facilityPlanning() && buildReturnView && renderer && state) {
         renderer.camera.zoom = buildReturnView.zoom;
         follow = buildReturnView.follow;
         if (follow)
@@ -3407,6 +3407,7 @@ function beginDuelRound(active) {
     selectedCommand = DEFAULT_COMMAND;
     $('duel-lobby').hidden = true;
     $('result-overlay').hidden = true;
+    $('result-primary').hidden = false;
     $('result-primary').disabled = false;
     resetInput();
     buildArmyUI();
@@ -3424,7 +3425,7 @@ function showDuelResult() {
     modalOpen = true;
     releaseControls();
     const result = duelActive.confirmedResult;
-    const title = duelExit ? (duelExit.peerLeft ? '상대가 나갔습니다' : '연결 실패')
+    const title = duelExit ? (duelExit.peerLeft ? '승리 · 상대 이탈' : '연결 실패')
         : result === 'draw' ? '무승부' : result === duelActive.index ? '승리' : '패배';
     setIcon('result-symbol', 'flag');
     setText($('result-kicker'), '1 VS 1');
