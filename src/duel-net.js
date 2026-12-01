@@ -4,13 +4,25 @@ import { createSession, profiles } from '@gamekit/rollback';
 import { createNostrRoom } from '@gamekit/transport';
 
 const time = tickTime({ tickRate: CONFIG.tickRate });
+export const DUEL_NETWORK_VERSION = 'pinmori-duel2';
+export const DUEL_CONNECTION = Object.freeze({
+    hostWaitMs: 3600000,
+    guestFindMs: 30000,
+    peerAttemptMs: 15000,
+    signalRetryMs: 1000,
+    reconnectMs: 30000,
+    syncTimeoutMs: 15000,
+    statusIntervalMs: 250,
+    relays: ['wss://nos.lol', 'wss://relay.damus.io', 'wss://relay.snort.social', 'wss://relay.primal.net'],
+    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:3478' }],
+});
 const timing = Object.freeze({
     inputDelayMs: 100,
     maxInputDelayMs: 400,
     rollbackWindowMs: 600,
     historyMs: 3200,
     checksumMs: 1000,
-    reconnectMs: 30000,
+    reconnectMs: DUEL_CONNECTION.reconnectMs,
     interruptMs: 1000,
 });
 const profile = {
@@ -73,7 +85,7 @@ export function createDuelSession({ seed, sessionId, localPlayerId, transport, c
     };
     const session = createSession({
         players: ['a', 'b'], localPlayerId, authorityPlayerId: 'a',
-        sessionId, simulationVersion: CONFIG.version + '-duel1',
+        sessionId, simulationVersion: DUEL_NETWORK_VERSION,
         seed, inputSize: 1, profile, adapter, clock, onEvent,
     });
     session.attachTransport(localPlayerId === 'a' ? 'b' : 'a', transport);
@@ -94,55 +106,208 @@ export function createDuelSession({ seed, sessionId, localPlayerId, transport, c
     };
 }
 
-// Fixed two-peer room: the shared SDK owns connection, retransmission and rollback.
-// This class owns lobby consent and round identity, not game rules.
-export async function openDuelRoom({ role, code, signal, onStatus, onRound, onExit }) {
-    const room = await createNostrRoom({
-        role, ...(code && { room: code }), namespace: 'bloom-pinmori-duel',
-        version: CONFIG.version + '-duel1', reconnectTimeoutMs: timing.reconnectMs, signal,
-    });
+// Only the application lobby lives here. GameKit owns signaling, ICE, data
+// channels, retransmission and rollback. Status is available before room creation resolves.
+export function duelConnectionError(error) {
+    const code = String(error?.code ?? error?.reason ?? 'connection-error');
+    const detail = String(error?.message ?? error ?? '').slice(0, 400);
+    let message;
+    if (code === 'version-mismatch')
+        message = '게임 버전이 달라 연결할 수 없어요. 두 기기 모두 새로고침해 주세요.';
+    else if (code === 'room-in-use') message = '이미 사용 중인 방 코드예요. 새 방을 만들어 주세요.';
+    else if (code === 'timeout') message = '방을 찾지 못했거나 연결 시간이 초과됐어요. 코드와 방장 접속 상태를 확인해 주세요.';
+    else if (code === 'reconnect-timeout') message = '30초 안에 연결을 복구하지 못했어요.';
+    else if (code === 'sync-timeout') message = '상대와 게임 상태 동기화에 실패했어요. 다시 연결해 주세요.';
+    else if (/WebRTC|RTCPeerConnection|WebSocket|secure context|crypto/i.test(detail))
+        message = '이 브라우저에서 온라인 연결을 사용할 수 없어요. 최신 Chrome 또는 Edge에서 HTTPS로 열어 주세요.';
+    else if (/Nostr relay|Nostr WebSocket|signaling|relay/i.test(detail))
+        message = '방 검색 서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.';
+    else message = '대전 연결 중 오류가 발생했어요. 다시 시도해 주세요.';
+    return { code, detail, message };
+}
+
+export async function openDuelRoom({ role, code, signal, onStatus, onRound, onExit, onDiagnostic }) {
+    const startedAt = performance.now();
+    const diagnostics = [];
+    const relayStates = new Map();
+    let room = null;
     let round = 0;
     let active = null;
     let currentStart = null;
     let ready = false;
     let remoteReady = false;
     let closed = false;
+    let ended = false;
     let interruptedAt = null;
-    const send = (message) => room.app.send(encode(message));
-    const notify = () => onStatus?.({
-        code: room.room, state: room.state, ready, remoteReady,
-        round, reconnectMs: interruptedAt === null ? null : Math.max(0, timing.reconnectMs - (performance.now() - interruptedAt)),
-    });
-    function install(seed, number) {
-        if (number !== round + 1) return;
-        active?.close();
-        round = number;
-        ready = false;
-        remoteReady = false;
-        active = createDuelSession({
-            seed, sessionId: room.sessionId + ':' + round, localPlayerId: room.localPlayerId,
-            transport: room.transport, onEvent: (event) => {
-                if (event.type === 'peer-interrupted' && interruptedAt === null)
-                    interruptedAt = performance.now();
-                if (event.type === 'peer-resumed') interruptedAt = null;
-                notify();
-            },
+    let syncAt = null;
+    let phase = 'signaling';
+    let failure = null;
+    let lastIssue = null;
+    let displayedCode = role === 'join' ? code : null;
+    let lastPoll = -Infinity;
+    let deadline = null;
+    const record = (event) => {
+        const entry = {
+            atMs: Math.round(performance.now() - startedAt),
+            type: String(event.type ?? 'event'),
+        };
+        for (const key of ['state', 'status', 'reason', 'code', 'relay', 'kind', 'local', 'remote', 'message'])
+            if (event[key] != null) entry[key] = String(event[key]).slice(0, 400);
+        if (event.error?.message && !entry.message) entry.message = String(event.error.message).slice(0, 400);
+        diagnostics.push(entry);
+        if (diagnostics.length > 64) diagnostics.shift();
+        onDiagnostic?.(entry);
+    };
+    const notify = () => {
+        if (closed || signal?.aborted) return;
+        const now = performance.now();
+        onStatus?.({
+            code: displayedCode, role, phase,
+            state: room?.state ?? 'connecting', ready, remoteReady, round,
+            relayReady: [...relayStates.values()].filter((v) => v === 'ready').length,
+            relayTotal: DUEL_CONNECTION.relays.length,
+            elapsedMs: Math.round(now - startedAt),
+            remainingMs: deadline == null ? null : Math.max(0, deadline - now),
+            reconnectMs: interruptedAt === null ? null : Math.max(0, timing.reconnectMs - (now - interruptedAt)),
+            rtcState: room?.peerConnection?.connectionState ?? null,
+            iceState: room?.peerConnection?.iceConnectionState ?? null,
+            failure, lastIssue,
         });
-        onRound?.(active);
+    };
+    const exit = (error, peerLeft = false) => {
+        if (closed || ended || signal?.aborted) return;
+        ended = true;
+        failure = peerLeft ? { code: 'peer-left', message: '상대가 방에서 나갔어요.', detail: '' }
+            : duelConnectionError(error);
+        phase = 'failed';
+        record({ type: 'exit', code: failure.code, message: failure.detail });
+        notify();
+        onExit?.(failure.message, peerLeft, failure);
+    };
+    const send = (message) => room?.app.send(encode(message)) !== false && !!room;
+
+    // Capture early relay events via the factory callback, not just room.subscribe().
+    // The latter cannot see events emitted before createNostrRoom resolves.
+    function handleTransportEvent(event) {
+        if (closed || ended || signal?.aborted) return;
+        record(event);
+        if (event.type === 'signaler') {
+            if (event.relay) relayStates.set(event.relay, event.status);
+            if (event.status === 'error') lastIssue = { code: 'relay-error', detail: event.message ?? '' };
+        } else if (event.type === 'room') {
+            // A host code is public only after the SDK's collision check has completed.
+            if (role === 'join') displayedCode = event.room ?? displayedCode;
+        } else if (event.type === 'signaling-ready') {
+            displayedCode = event.room ?? displayedCode;
+            phase = role === 'host' ? 'waiting' : 'finding';
+            deadline = role === 'join' ? performance.now() + DUEL_CONNECTION.guestFindMs : null;
+        } else if (event.type === 'version-mismatch') {
+            lastIssue = { code: 'version-mismatch', detail: 'local ' + event.local + ' / remote ' + event.remote };
+        } else if (event.type === 'attempt-failed' || event.type === 'error') {
+            lastIssue = { code: event.reason ?? event.code ?? 'connection-error', detail: event.message ?? event.error?.message ?? '' };
+            if (event.type === 'attempt-failed' && room?.generation === 0 && role === 'host') {
+                // A failed first guest may reload and receive a new identity. Only
+                // before the first match, release the old pairing so it can rejoin.
+                queueMicrotask(() => {
+                    if (!closed && !ended && !active && room?.state === 'connecting')
+                        room.reconnect({ reason: 'retry-first-peer', newPeer: true });
+                });
+            }
+        } else if (event.type === 'state') {
+            if (event.state === 'interrupted') {
+                if (interruptedAt === null) interruptedAt = performance.now();
+                phase = 'reconnecting';
+            } else if (event.state === 'open') {
+                interruptedAt = null;
+                lastIssue = null;
+                deadline = null;
+                phase = active && active.confirmedResult === null ? 'syncing' : 'lobby';
+                if (active && active.confirmedResult === null) syncAt = performance.now();
+                send({ type: 'ready', round, ready });
+                if (role === 'host' && currentStart) send(currentStart);
+                startIfReady();
+            } else if (event.state === 'failed') {
+                const reason = event.reason ?? room?.failure?.reason ?? 'timeout';
+                exit({ code: reason, message: lastIssue?.detail || room?.failure?.message || reason });
+            }
+        }
         notify();
     }
+
+    function install(seed, number) {
+        if (closed || ended || number !== round + 1) return;
+        try {
+            active?.close();
+            round = number;
+            ready = false;
+            remoteReady = false;
+            phase = 'syncing';
+            syncAt = performance.now();
+            active = createDuelSession({
+                seed, sessionId: room.sessionId + ':' + round, localPlayerId: room.localPlayerId,
+                transport: room.transport, onEvent: (event) => {
+                    if (event.type === 'peer-interrupted' && interruptedAt === null) {
+                        interruptedAt = performance.now();
+                        phase = 'reconnecting';
+                        // GameKit heartbeat may detect loss before RTC does.
+                        room.reconnect({ reason: 'peer-heartbeat' });
+                    }
+                    if (event.type === 'peer-resumed') interruptedAt = null;
+                    if (['peer-ready', 'peer-resumed', 'reconciled', 'recovered', 'peer-interrupted', 'peer-timeout', 'version-mismatch', 'handshake-mismatch'].includes(event.type))
+                        record(event);
+                    notify();
+                },
+            });
+            onRound?.(active);
+            notify();
+        } catch (error) {
+            exit({ code: 'round-init', message: error?.message ?? String(error) });
+        }
+    }
+
     function startIfReady() {
-        if (role !== 'host' || room.state !== 'open' || !ready || !remoteReady) return;
+        if (closed || ended || role !== 'host' || room?.state !== 'open' || !ready || !remoteReady) return;
         if (active && active.confirmedResult === null) return;
         const seed = crypto.getRandomValues(new Uint32Array(1))[0];
         const start = { type: 'start', seed, round: round + 1 };
-        if (send(start) === false) return;
-        // The reliable channel can still lose an accepted message if the connection
-        // is replaced before delivery. Retain the last round identity for reconnection.
+        if (!send(start)) return;
         currentStart = start;
         install(seed, start.round);
     }
+
+    notify();
+    try {
+        room = await createNostrRoom({
+            role, ...(code && { room: code }), namespace: 'bloom-pinmori-duel',
+            version: DUEL_NETWORK_VERSION,
+            relays: DUEL_CONNECTION.relays, rtcConfig: { iceServers: DUEL_CONNECTION.iceServers },
+            timeoutMs: role === 'host' ? DUEL_CONNECTION.hostWaitMs : DUEL_CONNECTION.guestFindMs,
+            peerTimeoutMs: DUEL_CONNECTION.peerAttemptMs, retryMs: DUEL_CONNECTION.signalRetryMs,
+            reconnectTimeoutMs: timing.reconnectMs, signal, onStatus: handleTransportEvent,
+        });
+    } catch (error) {
+        if (!signal?.aborted) {
+            record({ type: 'creation-failed', code: error?.code, message: error?.message });
+            failure = duelConnectionError(error);
+            phase = 'failed';
+            notify();
+        }
+        throw error;
+    }
+    if (signal?.aborted || ended) {
+        room.close();
+        throw new Error('room aborted');
+    }
+    displayedCode = room.room;
+    if (room.state === 'open') {
+        phase = 'lobby';
+        deadline = null;
+    } else if (phase === 'signaling') {
+        phase = role === 'host' ? 'waiting' : 'finding';
+        deadline = role === 'join' ? performance.now() + DUEL_CONNECTION.guestFindMs : null;
+    }
     const unsubscribeApp = room.app.subscribe((bytes) => {
+        if (closed || ended || signal?.aborted) return;
         let message;
         try { message = decode(bytes); } catch { return; }
         if (!message || typeof message !== 'object') return;
@@ -152,54 +317,80 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
             startIfReady();
         } else if (message.type === 'ready' && role === 'host' && currentStart
             && message.round === round - 1 && message.ready === true) {
-            // The guest has not installed the current round yet.
             send(currentStart);
         } else if (message.type === 'start' && role === 'join' && ready
             && Number.isInteger(message.seed) && message.seed >= 0 && message.seed <= 0xffffffff
             && message.round === round + 1 && (!active || active.confirmedResult !== null)) {
             install(message.seed, message.round);
         } else if (message.type === 'leave' && message.round === round) {
-            onExit?.('상대가 대전에서 나갔습니다.', true);
+            exit(null, true);
         }
     });
-    const unsubscribeRoom = room.subscribe((event) => {
-        if (event.type !== 'state') return;
-        if (event.state === 'interrupted' && interruptedAt === null) interruptedAt = performance.now();
-        if (event.state === 'open') {
-            interruptedAt = null;
-            send({ type: 'ready', round, ready });
-            if (role === 'host' && currentStart) send(currentStart);
-            startIfReady();
-        }
-        notify();
-        if (event.state === 'failed') onExit?.('연결을 복구하지 못했습니다.', false);
+    room.opened.then(notify, (error) => {
+        if (!closed && !ended && !signal?.aborted) exit(error);
     });
-    room.opened.then(notify, (error) => { if (!closed) onExit?.(error.message, false); });
     notify();
+
     return {
         room,
         get active() { return active; },
         get interruptedAt() { return interruptedAt; },
+        get phase() { return phase; },
+        diagnostics: () => ({ version: DUEL_NETWORK_VERSION, role, room: displayedCode, phase, events: diagnostics.slice() }),
         setReady(value) {
-            if (room.state !== 'open' || (active && active.confirmedResult === null)) return;
-            ready = Boolean(value);
-            send({ type: 'ready', round, ready });
+            if (closed || ended || room.state !== 'open' || (active && active.confirmedResult === null)) return false;
+            const next = Boolean(value);
+            if (!send({ type: 'ready', round, ready: next })) return false;
+            ready = next;
             notify();
             startIfReady();
+            return true;
+        },
+        resetPeer() {
+            if (closed || ended || active || role !== 'host') return false;
+            ready = remoteReady = false;
+            interruptedAt = null;
+            phase = 'waiting';
+            lastIssue = null;
+            const ok = room.reconnect({ reason: 'retry-lobby-peer', newPeer: true });
+            notify();
+            return ok;
         },
         poll() {
-            if (interruptedAt !== null) {
-                notify();
-                if (performance.now() - interruptedAt >= timing.reconnectMs)
-                    onExit?.('재연결 제한 시간이 지났습니다.', false);
+            if (closed || ended) return;
+            const now = performance.now();
+            if (now - lastPoll < DUEL_CONNECTION.statusIntervalMs) return;
+            lastPoll = now;
+            if (interruptedAt !== null && now - interruptedAt >= timing.reconnectMs) {
+                exit({ code: 'reconnect-timeout' });
+                return;
             }
+            if (room.state === 'connecting') {
+                phase = room.peerConnection ? 'negotiating' : role === 'host' ? 'waiting' : 'finding';
+            } else if (room.state === 'open' && active && active.confirmedResult === null) {
+                if (active.session.failure) {
+                    exit({ code: active.session.failure.type, message: 'GameKit sync failure' });
+                    return;
+                }
+                if (active.session.status === 'running') {
+                    phase = 'playing';
+                    syncAt = null;
+                } else if (phase !== 'reconnecting') {
+                    phase = 'syncing';
+                    syncAt ??= now;
+                    if (now - syncAt >= DUEL_CONNECTION.syncTimeoutMs) {
+                        exit({ code: 'sync-timeout' });
+                        return;
+                    }
+                }
+            } else if (room.state === 'open') phase = 'lobby';
+            notify();
         },
         close() {
             if (closed) return;
             closed = true;
             if (room.state === 'open') send({ type: 'leave', round });
             unsubscribeApp();
-            unsubscribeRoom();
             active?.close();
             room.close();
         },
