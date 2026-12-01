@@ -28,6 +28,17 @@
             tabindex="0"
         ></canvas>
         <div id="world-labels" aria-hidden="true"></div>
+        <div id="guide" role="status" hidden data-gamekit-ui>
+            <div class="guide-pill">
+                <div>
+                    <b id="guide-title"></b>
+                    <p id="guide-detail"></p>
+                </div>
+                <span id="guide-count"></span>
+                <button id="guide-skip">건너뛰기</button>
+            </div>
+            <div id="guide-ring" aria-hidden="true" hidden></div>
+        </div>
         <div id="shade"></div>
         <div id="boot" role="status">
             <div class="boot-chip"><i></i><b>⌁</b><i></i></div>
@@ -262,20 +273,6 @@
                 ></svg>
                 <p data-t="mapHint">지도를 눌러 둘러보기</p>
             </aside>
-            <div id="tutorial" class="tutorial">
-                <span class="tutorial-icon" data-icon="pointer"></span>
-                <div>
-                    <b id="tutorial-title">유닛이 앞장서고 마을이 따라와요</b>
-                    <p id="tutorial-body">땅을 누르면 진격 · 적을 누르면 집중 공격</p>
-                </div>
-                <button
-                    id="dismiss-tutorial"
-                    aria-label="안내 닫기"
-                    data-aria-key="dismissGuide"
-                    class="bare-button"
-                    data-icon="close"
-                ></button>
-            </div>
             <div class="commandbar">
                 <div class="command-group">
                     <button
@@ -566,6 +563,10 @@
                 <div class="setting-row">
                     <label for="motion-toggle" data-t="reducedMotion">화면 흔들림 줄이기</label
                     ><input id="motion-toggle" type="checkbox" />
+                </div>
+                <div class="setting-row">
+                    <label for="guide-toggle" data-t="firstGuide">첫 원정 안내</label
+                    ><input id="guide-toggle" type="checkbox" />
                 </div>
                 <div class="settings-separator"></div>
                 <div class="setting-row">

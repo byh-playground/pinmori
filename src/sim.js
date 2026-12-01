@@ -93,7 +93,7 @@ function rankedPatrol(board, x, y, [melee, shields, ranged], loot) {
 export const CONFIG = {
     tickRate: 30,
     seed: 271828,
-    version: '0.6.0',
+    version: '0.7.0',
     units: {
         worker: {
             name: '일꾼',
@@ -4257,8 +4257,8 @@ export function getView(state) {
         objective = '대규모 전투 체험 · 공격 위치를 바꾸며 전선을 지휘하세요';
     else if (state.stats.kills === 0)
         objective = '앞쪽 적 병사를 공격하세요. 일꾼이 전리품을 회수합니다.';
-    else if (!state.research.expansion && population < 18)
-        objective = '부품을 모아 유닛을 늘리고 마을을 증축하세요.';
+    else if (!state.research.expansion)
+        objective = '부품 100으로 마을을 증축해 병력 상한을 늘리세요.';
     else if (centralCamp && !state.clearedRegions.includes(0))
         objective = '중앙 방어대를 정찰하세요. 부품으로 병력과 연구를 키운 뒤 다시 공격하세요.';
     else if (!state.clearedRegions.includes(0))

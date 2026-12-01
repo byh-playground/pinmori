@@ -517,36 +517,11 @@ a {
 
 
 
-.tutorial {
-    position: absolute;
-    bottom: 111px;
-    left: 50%;
-    transform: translateX(-50%);
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    background: #f9f8e9ee;
-    border: 1px solid #e9eed5;
-    box-shadow: 0 6px 26px #224a2c20;
-    padding: 12px 12px 12px 16px;
-    border-radius: 13px;
-    max-width: 460px;
-}
-.tutorial-icon {
-    color: #78a25a;
-}
-.tutorial b {
-    font-size: 12px;
-}
-.tutorial p {
-    font-size: 10px;
-    margin-top: 4px;
-    white-space: nowrap;
-    color: #8b967e;
-}
-.tutorial .bare-button svg {
-    width: 17px;
-}
+
+
+
+
+
 .full-overlay {
     position: fixed;
     inset: 0;
@@ -979,9 +954,7 @@ a {
     .minimap-wrap {
         bottom: 84px;
     }
-    .tutorial {
-        bottom: 120px;
-    }
+    
 }
 @media (max-width: 1150px) {
     
@@ -1044,9 +1017,7 @@ a {
     .home-features {
         margin-top: 21px;
     }
-    .tutorial {
-        bottom: 103px;
-    }
+    
 }
 @media (prefers-reduced-motion: reduce) {
     * {
@@ -1309,8 +1280,7 @@ a {
 }
 .minimap-wrap,
 .resource-details,
-.panel,
-.tutorial {
+.panel {
     pointer-events: auto;
 }
 input[type='range'] {
@@ -1467,34 +1437,15 @@ input[type='range']::-moz-range-thumb {
         display: block;
         font-size: 12px;
     }
-    .tutorial {
-        bottom: calc(max(8px, env(safe-area-inset-bottom)) + 140px);
-        width: calc(100% - 24px);
-        max-width: 380px;
-        gap: 8px;
-        padding: 8px 8px 8px 12px;
-    }
-    .tutorial b {
-        font-size: 13px;
-    }
-    .tutorial p {
-        font-size: 12px;
-        line-height: 1.4;
-        white-space: normal;
-    }
-    .tutorial .bare-button {
-        width: 44px;
-        height: 44px;
-        flex: none;
-        margin-left: auto;
-    }
+    
+    
+    
+    
     .growth-open .commandbar,
-    .growth-open .village-status,
-    .growth-open .tutorial,
-    .growth-open .minimap-wrap {
+.growth-open .village-status,
+.growth-open .minimap-wrap {
         display: none;
     }
-    .map-open .tutorial,
     .map-open .village-status {
         display: none;
     }
@@ -2042,8 +1993,7 @@ input[type='range']::-moz-range-thumb {
 .placement-mode .mission-card,
 .placement-mode .minimap-wrap,
 .placement-mode .village-status,
-.placement-mode .commandbar,
-.placement-mode .tutorial {
+.placement-mode .commandbar {
     display: none;
 }
 .placement-mode #growth-panel {
@@ -2757,9 +2707,7 @@ body:has(#hud:not([hidden])) #settings-button {
     right: 8px;
     bottom: calc(var(--hud-floor) + 66px);
 }
-#hud .tutorial {
-    bottom: calc(var(--hud-floor) + 218px);
-}
+
 body:not(.map-open) #hud .minimap-wrap {
     width: 44px;
     height: 44px;
@@ -2804,10 +2752,7 @@ body:not(.map-open) #hud .minimap-wrap > p {
     display: flex;
     margin: 2px 3px;
 }
-#hud #dismiss-tutorial {
-    width: 44px;
-    height: 44px;
-}
+
 /* 체험의 전투 규모 버튼은 자원 줄과 겹치지 않게 목표 아래 줄에 둔다. */
 body:has(#hud:not([hidden])) #demo-size {
     position: fixed;
@@ -3283,5 +3228,89 @@ body:has(#hud:not([hidden])) #demo-badge {
         right: 60px;
         top: var(--hud-edge);
         bottom: auto;
+    }
+}
+
+/* 첫 원정 안내: 알약 하나와 눌러야 할 곳의 고리. 고리는 입력을 막지 않는다. */
+body.guiding .mission-card {
+    display: none;
+}
+#guide[hidden],
+#guide-ring[hidden] {
+    display: none;
+}
+.guide-pill {
+    position: fixed;
+    top: calc(max(8px, env(safe-area-inset-top)) + 50px);
+    left: 8px;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: min(340px, calc(100% - 68px));
+    padding: 4px 4px 4px 12px;
+    border-radius: 16px;
+    background: #fff6d8;
+    color: #14493a;
+    box-shadow: 0 4px 16px #0003;
+    /* 알약은 아래를 가려도 입력은 막지 않는다. 눌리는 것은 건너뛰기뿐이다. */
+    pointer-events: none;
+}
+/* 연구 화면은 패널이 위까지 올라오므로 한 줄로 줄여 탭 위에 둔다. */
+body:has(#growth-panel[data-screen='tech']:not([hidden])) .guide-pill {
+    top: max(4px, env(safe-area-inset-top));
+    padding-block: 0;
+}
+body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
+    display: none;
+}
+#guide-title {
+    font-size: 13px;
+    line-height: 1.4;
+}
+#guide-detail {
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.4;
+    color: #5c6b52;
+}
+#guide-count {
+    flex: none;
+    font: 700 11px 'Outfit';
+    color: #8a6a1d;
+}
+#guide-skip {
+    flex: none;
+    min-width: 44px;
+    height: 44px;
+    padding: 0 6px;
+    background: none;
+    font-size: 11px;
+    color: #6c7f72;
+    pointer-events: auto;
+}
+#guide-ring {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 29;
+    border: 3px solid #ffd95a;
+    border-radius: 999px;
+    box-shadow:
+        0 0 0 3px #14493a,
+        0 0 18px 7px #ffd95a88;
+    pointer-events: none;
+    animation: guide-beat 1.1s ease-in-out infinite;
+}
+@keyframes guide-beat {
+    50% {
+        box-shadow:
+            0 0 0 3px #14493a,
+            0 0 26px 12px #ffd95acc;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    #guide-ring {
+        animation: none;
     }
 }
