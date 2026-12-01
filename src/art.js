@@ -1271,6 +1271,68 @@ async function createBoard(device, board, index) {
     return { region, x: origin.x + left, y: origin.y + top, width, height };
 }
 
+// 성장 패널이 쓰는 병사·건물 그림. 게임에 서는 원본에서 만들고 그려진 부분만 잘라 낸다.
+function trimmed(canvas) {
+    const { width, height } = canvas;
+    const px = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, width, height).data;
+    let left = width,
+        top = height,
+        right = 0,
+        bottom = 0;
+    for (let y = 0; y < height; y++)
+        for (let x = 0; x < width; x++)
+            if (px[(y * width + x) * 4 + 3] > 40) {
+                left = Math.min(left, x);
+                top = Math.min(top, y);
+                right = Math.max(right, x);
+                bottom = Math.max(bottom, y);
+            }
+    const cut = document.createElement('canvas');
+    cut.width = right - left + 1;
+    cut.height = bottom - top + 1;
+    cut.getContext('2d').drawImage(canvas, -left, -top);
+    return cut.toDataURL();
+}
+const decoded = async (url) => {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return image;
+};
+export async function menuPictures() {
+    const units = {};
+    for (const [type, { cell }] of Object.entries(UNIT_RIGS)) {
+        const parts = new Map();
+        for (const [key, url] of Object.entries(UNIT_PARTS))
+            if (key.startsWith(type + '/')) parts.set(key, await decoded(url));
+        const [left, top, w, h] = cell;
+        const scale = 144 / h;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(w * scale);
+        canvas.height = 144;
+        const ctx = canvas.getContext('2d');
+        ctx.scale(scale, scale);
+        ctx.translate(-left, -top);
+        drawUnitPose(ctx, type, 'idle', 0, (key) => parts.get(key));
+        units[type] = trimmed(canvas);
+    }
+    const buildings = {};
+    for (const type of Object.keys(CONFIG.buildings)) {
+        if (type === 'core' || CONFIG.buildings[type].enemyOnly) continue;
+        const [left, top, w, h, markup] = facilitySprite(type);
+        const image = await decoded(
+            'data:image/svg+xml;charset=utf-8,' +
+                encodeURIComponent(svg(w * 3, h * 3, `${left} ${top} ${w} ${h}`, sheetDefs, markup)),
+        );
+        const canvas = document.createElement('canvas');
+        canvas.width = w * 3;
+        canvas.height = h * 3;
+        canvas.getContext('2d').drawImage(image, 0, 0);
+        buildings[type] = trimmed(canvas);
+    }
+    return { units, buildings };
+}
+
 export async function createArt(device, boards) {
     // Fixed regions reuse the same three authored PCB surfaces. Expanding the
     // world must not allocate a second set of full-board GPU textures.
