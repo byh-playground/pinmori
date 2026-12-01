@@ -123,7 +123,6 @@ const EN = {
     heroDescription: 'Grow a walking chip village and fuse units.',
     continue: 'Continue expedition',
     newGame: 'New expedition',
-    showcase: 'Try a large battle',
     homeHint: 'Desktop · mouse & keyboard / Mobile · touch',
     population: 'Units',
     parts: 'Parts',
@@ -1130,6 +1129,7 @@ function syncContinueButton() {
     const exists = Boolean(campaign || savedCampaign);
     $('continue-button').hidden = !exists;
     $('start-button').className = exists ? 'secondary' : 'primary';
+    $('duel-button').className = exists ? 'secondary' : 'primary';
 }
 function issue(command) {
     if (
@@ -3457,10 +3457,6 @@ function bindButtons() {
     };
     $('start-button').onclick = startNew;
     $('continue-button').onclick = continueGame;
-    $('showcase-button').onclick = async () => {
-        await audio.unlock();
-        navigate('showcase');
-    };
     $('home-button').onclick = () => {
         if (activeScreen !== 'main') navigate('settings');
     };

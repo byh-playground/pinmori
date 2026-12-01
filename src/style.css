@@ -3042,12 +3042,6 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
     font-size: 13px;
     word-break: keep-all;
 }
-.home-actions #showcase-button {
-    grid-column: 1 / -1;
-}
-.home-actions:has(#continue-button:not([hidden])) #showcase-button {
-    grid-column: auto;
-}
 .home-footer {
     display: flex;
     justify-content: space-between;
