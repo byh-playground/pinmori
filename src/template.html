@@ -191,13 +191,11 @@
                 </button>
             </aside>
             <div class="village-status">
-                <span class="base-icon" data-icon="chip"></span>
                 <div>
                     <div class="base-status-head">
                         <b data-t="villageCore">마을 코어</b><span id="core-hp">100%</span>
                     </div>
                     <div class="meter"><span id="core-bar"></span></div>
-                    <p id="base-action">모두 함께, 출발 준비</p>
                 </div>
                 <button
                     id="repair-button"
@@ -210,24 +208,6 @@
             </div>
             <div class="camera-actions">
                 <button
-                    id="zoom-in"
-                    class="icon-button"
-                    title="확대"
-                    data-title-key="zoomIn"
-                    aria-label="확대"
-                    data-aria-key="zoomIn"
-                    data-icon="plus"
-                ></button
-                ><button
-                    id="zoom-out"
-                    class="icon-button"
-                    title="축소"
-                    data-title-key="zoomOut"
-                    aria-label="축소"
-                    data-aria-key="zoomOut"
-                    data-icon="minus"
-                ></button
-                ><button
                     id="focus-button"
                     class="icon-button"
                     title="마을로 이동 (F)"
@@ -315,12 +295,13 @@
                         <i data-icon="return"></i><span data-t="recall">집결</span><kbd>3</kbd>
                     </button>
                 </div>
-                <span class="command-divider"></span
-                ><button id="growth-button" class="growth-button">
+                <button id="growth-button" class="growth-button">
                     <i data-icon="sprout"></i><span data-t="growth">성장</span
                     ><span class="available-dot" hidden></span></button
-                ><span class="command-divider"></span
-                ><button
+                >
+            </div>
+            <div class="time-controls">
+                <button
                     id="speed-button"
                     class="speed-button"
                     aria-label="게임 속도"
@@ -333,10 +314,6 @@
                     aria-label="일시정지"
                     data-icon="pause"
                 ></button>
-            </div>
-            <div class="bottom-meta">
-                <span id="save-status">수동 저장 · 설정에서 지금 저장</span
-                ><span id="battle-count"></span>
             </div>
         </section>
         <aside
@@ -666,6 +643,9 @@
                         spellcheck="false"
                     ></textarea>
                 </details>
+                <button id="settings-help" class="menu-link">
+                    <span data-icon="help"></span><span data-t="controlsHelp">조작 방법</span>
+                </button>
                 <button id="menu-button" class="menu-link">
                     <span data-icon="home"></span><span data-t="backMenu">메인 메뉴로</span>
                 </button>

@@ -690,7 +690,6 @@ function syncSaveNotice() {
 function saveError(error) {
     saveIssue = error?.code || error?.kind || 'storage';
     const message = syncSaveNotice();
-    $('save-status').textContent = tr('저장 확인 필요', 'Save needs attention');
     if (window.__pinVillageReady) toast(message, true);
 }
 async function saveGame() {
@@ -1705,16 +1704,8 @@ function updateVillageStatus() {
     const background = hp < 0.3 ? 'rgb(213, 140, 114)' : 'rgb(112, 151, 115)';
     if (bar.width !== width) bar.width = width;
     if (bar.backgroundColor !== background) bar.backgroundColor = background;
-    setText(
-        $('base-action'),
-        state.order.type === 'attack'
-            ? state.base.moving
-                ? tr('유닛이 앞장 · 마을이 따라가는 중', 'Units lead · village following')
-                : tr('진격 명령 · 마을 후방 지원', 'Advance ordered · village in support')
-            : state.base.moving
-              ? tr('마을 이동 중', 'Village moving')
-              : tr('모두 함께, 출발 준비', 'Together, ready to explore'),
-    );
+    // 수리 버튼은 코어가 다쳤을 때만 보인다.
+    if ($('repair-button').hidden !== hp >= 1) $('repair-button').hidden = hp >= 1;
     setAttribute(
         $('repair-button'),
         'title',
@@ -1781,21 +1772,6 @@ function updateHUD() {
     updateResourceUI(view);
     updateMission(view);
     updateVillageStatus();
-    setText(
-        $('save-status'),
-        state.mode === 'showcase'
-            ? tr('체험 모드 · 원정 기록은 그대로', 'Demo mode · expedition preserved')
-            : saveIssue
-              ? tr('저장 확인 필요', 'Save needs attention')
-              : tr('수동 저장 · 설정에서 지금 저장', 'Manual save · Save now in Settings'),
-    );
-    setText(
-        $('battle-count'),
-        tr(
-            `처치 ${state.stats.kills} · 회수 ${state.stats.partsCollected}`,
-            `${state.stats.kills} defeated · ${state.stats.partsCollected} parts collected`,
-        ),
-    );
     updateResearch();
     if (activeScreen === 'army') updateArmy(view);
     if (placingFacility) updatePlacement();
@@ -2074,7 +2050,7 @@ function pulseResource(kind) {
     const el = $(kind === 'parts' ? 'parts-info' : 'energy-info');
     el.animate?.(
         [
-            { backgroundColor: kind === 'parts' ? '#ffdf85' : '#a6ecdc' },
+            { backgroundColor: kind === 'parts' ? '#ffd46a66' : '#8fe9d259' },
             { backgroundColor: 'transparent' },
         ],
         {
@@ -3106,7 +3082,7 @@ function bindButtons() {
     const returnToPriorRoute = () => navigation.navigate(priorRoute);
     $('settings-button').onclick = () =>
         activeScreen === 'settings' ? returnToPriorRoute() : navigate('settings');
-    $('help-button').onclick = () => {
+    $('help-button').onclick = $('settings-help').onclick = () => {
         updateHelp();
         navigate('help');
     };
@@ -3245,14 +3221,6 @@ function bindButtons() {
         navigate('showcase');
     };
     $('focus-button').onclick = focusVillage;
-    $('zoom-in').onclick = () => {
-        follow = false;
-        renderer.zoomBy(1.2);
-    };
-    $('zoom-out').onclick = () => {
-        follow = false;
-        renderer.zoomBy(1 / 1.2);
-    };
     $('sheet-pause').onclick = $('pause-button').onclick = $('resume-button').onclick = togglePause;
     $('speed-button').onclick = () => {
         speed = speed === 1 ? 2 : 1;

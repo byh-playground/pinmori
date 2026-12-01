@@ -563,6 +563,8 @@ export class GameRenderer {
         }
         const deck = this.getDeckHeight(shown);
         for (const building of state.buildings) {
+            // 전류 공급 표시는 전류를 눌러 보거나 시설을 놓을 때만 띄운다.
+            if (this.resourceFocus !== 'energy' && !this.planning) break;
             if (building.progress < 1 || !['core', 'generator'].includes(building.type)) continue;
             const wx =
                 shown.base.x + (building.col + building.w / 2 - shown.base.cols / 2) * CELL.width;
@@ -578,12 +580,17 @@ export class GameRenderer {
                     full: state.resources.energy >= state.energyCap,
                 });
         }
+        // 같은 자리에 겹치는 입고 알림은 합쳐서 하나만 띄운다.
+        const deposits = [];
         for (const fx of shown.effects) {
             if (fx.type !== 'deposit' || !(fx.value > 0)) continue;
             const p = this.worldToScreen(fx.x, fx.y, 110 + (fx.ageMs / fx.durationMs) * 35);
-            if (inside(p))
-                markers.push({ id: `deposit:${fx.id}`, kind: 'deposit', ...p, amount: fx.value });
+            if (!inside(p)) continue;
+            const near = deposits.find((d) => Math.hypot(d.x - p.x, d.y - p.y) < 48);
+            if (near) near.amount += fx.value;
+            else deposits.push({ id: `deposit:${fx.id}`, kind: 'deposit', ...p, amount: fx.value });
         }
+        markers.push(...deposits);
         return markers;
     }
 
