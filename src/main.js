@@ -1782,7 +1782,7 @@ function updateHUD() {
     if (facilityPlanning()) updateFacilityPlanning();
     else if (activeScreen === 'build') updateFacilityBrowser();
     if (state.mode === 'campaign' && state.status !== 'playing' && !resultShown) showResult();
-    if (duelMode() && !resultShown && (duelExit || duelActive?.confirmedResult !== null)) showDuelResult();
+    if (duelMode() && duelActive && !resultShown && (duelExit || duelActive.confirmedResult !== null)) showDuelResult();
 }
 function closeResourceDetails() {
     resourceFocus = null;
@@ -3316,14 +3316,15 @@ function showDuelLobby() {
 
 function closeDuel() {
     const hadRound = !!duelActive;
+    duelRoom?.close();
     duelAbort?.abort();
     duelAbort = null;
-    duelRoom?.close();
     duelRoom = null;
     duelActive = null;
     duelExit = null;
     if (hadRound) {
         loop?.stop();
+        state = null;
         loop = createGameLoop();
         loop.start();
     }
@@ -3336,7 +3337,7 @@ function closeDuel() {
 async function connectDuel(role) {
     if (duelRoom || duelAbort) return;
     const code = $('duel-join-code').value.trim();
-    if (role === 'join' && !/^\\d{4}$/.test(code)) {
+    if (role === 'join' && !/^\d{4}$/.test(code)) {
         setText($('duel-lobby-status'), '4자리 방 코드를 입력하세요.');
         return;
     }
@@ -3392,6 +3393,7 @@ function beginDuelRound(active) {
     preview?.scenario.dispose();
     preview = null;
     loop?.stop();
+    loop = null;
     duelActive = active;
     duelExit = null;
     state = active.player;
