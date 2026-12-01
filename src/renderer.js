@@ -284,7 +284,7 @@ export class GameRenderer {
         this.polygonFans = [];
         this.captureEntities = [];
         this.poseRecords = new WeakMap();
-        const stepMs = 1000 / CONFIG.tickRate;
+        const stepMs = CONFIG.timing.simulationStepMs;
         this.presentation = new PresentationRuntime({
             stepMs,
             delayMs: stepMs,
