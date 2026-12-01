@@ -1160,7 +1160,7 @@ export class GameRenderer {
         }
     }
 
-    drawPinRing(shape, side, height, time, moving) {
+    drawPinRing(shape, side, height, timeMs, moving) {
         const { x, y, halfWidth, halfHeight } = shape;
         const count = Math.max(8, Math.round((halfWidth * 2) / 21));
         const spacing = (halfWidth * 2 - 24) / (count - 1);
@@ -1168,7 +1168,7 @@ export class GameRenderer {
         // +X recedes from this camera, so submit that end of the pin row first.
         for (let i = count - 1; i >= 0; i -= 1) {
             const xx = x - halfWidth + 12 + i * spacing;
-            const phase = time / 109 + (i % 2) * Math.PI + (side < 0 ? Math.PI : 0);
+            const phase = timeMs / 109 + (i % 2) * Math.PI + (side < 0 ? Math.PI : 0);
             const bend = moving ? Math.sin(phase) * 6.4 : 0;
             const swing = moving ? Math.max(0, Math.cos(phase)) * 7 : 0;
             const sections = [
