@@ -339,6 +339,18 @@ export function extendContent(config) {
         [5, '전원부 공업지대', '#648763', '유도 코일 공단과 외곽 도전'],
     ]) {
         config.boards.push({ id: i, x: i * 2100, y: 0, w: 1800, h: 1500, name, palette, subtitle });
-        config.bridges.push({ id: i - 1, x: i * 2100 - 300, y: 550, w: 300, h: 400 });
     }
+    // 모든 기판 사이에 대형 마을과 병력이 함께 지날 수 있는 통행 폭을 사용한다.
+    const bridgeHeight = 600;
+    config.bridges = config.boards.slice(1).map((board, id) => {
+        const previous = config.boards[id];
+        const x = previous.x + previous.w;
+        return {
+            id,
+            x,
+            y: previous.y + (previous.h - bridgeHeight) / 2,
+            w: board.x - x,
+            h: bridgeHeight,
+        };
+    });
 }

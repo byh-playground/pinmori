@@ -2259,7 +2259,7 @@ function buildMinimap(map) {
         terrain += `<text x="${(board.x + board.w / 2) / 20}" y="22" fill="#c2d4a8" opacity=".45" font-size="6" text-anchor="middle" font-family="sans-serif">0${board.id + 1}</text>`;
     }
     for (const bridge of CONFIG.bridges)
-        terrain += `<path d="M${bridge.x / 20} 50h${bridge.w / 20 + 2}" stroke="${bridge.id < state.unlockedBoard ? '#d6b465' : '#68775a'}" stroke-width="7"/>`;
+        terrain += `<rect x="${bridge.x / 20}" y="${12 + bridge.y / 20}" width="${bridge.w / 20 + 3}" height="${bridge.h / 20}" rx="1.5" fill="${bridge.id < state.unlockedBoard ? '#d6b465' : '#68775a'}"/>`;
     map.innerHTML = `${terrain}<g data-map-resources></g><g data-map-enemies></g><g data-map-outposts></g>
         <g data-map-village><circle r="5" fill="#d8f8b6" opacity=".22"/><circle r="2.5" fill="#e7f8c9"/></g>
         <rect data-map-camera width="22" height="16" fill="none" stroke="#ebeedb" stroke-opacity=".65" stroke-width=".7" rx="2"/>`;
