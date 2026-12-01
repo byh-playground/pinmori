@@ -20,7 +20,7 @@ import {
     duelVisible,
 } from '@game/sim';
 import { duelZone, outsideDuelZone } from '@game/duel-rules';
-import { openDuelRoom } from '@game/duel-net';
+import { openDuelRoom, duelConnectionError, DUEL_NETWORK_VERSION, DUEL_CONNECTION } from '@game/duel-net';
 import { villageShape } from '@game/village-footprint';
 import { BASIC_TYPES, FORMATIONS, RECIPES, TECH_FOR } from '@game/content';
 import { unitTrainingId, trainingDescription } from '@game/unit-growth';
@@ -446,6 +446,8 @@ let state,
     tree,
     preview;
 let duelRoom = null, duelActive = null, duelAbort = null, duelExit = null;
+let duelStatus = null, duelRequest = null, duelStartedAt = 0;
+const duelLog = [];
 const duelMode = () => state?.mode === 'duel';
 const sees = (point) => !duelMode() || (!!duelActive && duelVisible(state, duelActive.index, point));
 const clockText = (ms) => {
@@ -902,7 +904,8 @@ const navigation = createNavigation({
 });
 function scenePaused() {
     if (duelMode()) return modalOpen || document.hidden || state.status !== 'playing'
-        || duelRoom?.room.state !== 'open' || duelRoom.interruptedAt !== null;
+        || duelRoom?.room.state !== 'open' || duelRoom.interruptedAt !== null
+        || duelActive?.session.status !== 'running' || !!duelExit;
     return paused || modalOpen || document.hidden || state?.status !== 'playing';
 }
 function releaseControls() {
@@ -945,6 +948,10 @@ function setRoute(route) {
     const wasPlanning = facilityPlanning();
     activeScreen = route.screen;
     if (activeScreen === 'main' && duelActive) closeDuel();
+    if (activeScreen !== 'main' && !duelActive && !$('duel-lobby').hidden) {
+        closeDuel();
+        modalOpen = false;
+    }
     if (duelMode() && activeScreen === 'expedition') { navigate('army'); return; }
     const stage = route.query.get('stage');
     facilityMode = activeScreen === 'build' && ['place', 'manage'].includes(stage) ? stage : null;
@@ -1462,6 +1469,7 @@ $('world').addEventListener(
     { passive: false },
 );
 function collectInput() {
+    if (!$('duel-connection-overlay').hidden) { actions.consume(); return; }
     for (const name of [
         'move',
         'attack',
@@ -1478,6 +1486,7 @@ function collectInput() {
         if (name === 'escape') {
             if (modalOpen) {
                 if (!$('confirm-overlay').hidden) $('confirm-no').click();
+                else if (!$('duel-lobby').hidden) $('duel-close').click();
             } else if (resourceFocus) {
                 closeResourceDetails();
             } else if (document.body.classList.contains('map-open')) setMapOpen(false);
@@ -1554,9 +1563,10 @@ function updateMission(view) {
         setText($('duel-clock'), clockText(state.elapsedMs));
         const shape = villageShape(state.base);
         const danger = outsideDuelZone(state.base, zone, shape.halfWidth, shape.halfHeight);
-        const pausedForConnection = duelRoom?.room.state !== 'open' || duelRoom?.interruptedAt !== null;
+        const pausedForConnection = duelRoom?.room.state !== 'open' || duelRoom?.interruptedAt !== null
+            || duelActive?.session.status !== 'running';
         setText($('duel-zone-status'), pausedForConnection
-            ? '연결 복구 대기 · 최대 30초'
+            ? duelStatus?.phase === 'reconnecting' ? '연결 복구 대기 · ' + clockText(duelStatus.reconnectMs ?? DUEL_CONNECTION.reconnectMs) : '게임 상태 동기화 중'
             : danger ? '과전류 영역 · 코어 피해'
             : zone.phase === 'shrinking' ? '자기장 축소 중'
             : zone.nextStartMs === null ? '최종 안전 영역'
@@ -3264,6 +3274,8 @@ function finishConfirm(value) {
     resolve?.(value);
 }
 function showResult() {
+    $('duel-result-log').hidden = true;
+    $('duel-result-log-text').hidden = true;
     resultShown = true;
     modalOpen = true;
     resetInput();
@@ -3305,87 +3317,233 @@ function syncMissionToggle() {
         collapsed ? tr('목표 펼치기', 'Expand objective') : tr('목표 접기', 'Collapse objective'),
     );
 }
+const DUEL_PHASES = {
+    signaling: ['방 검색 서버 연결 중', '릴레이 연결을 확인하고 있어요.'],
+    waiting: ['친구의 참가를 기다리는 중', '방 코드 또는 초대 링크를 친구에게 보내세요.'],
+    finding: ['방 검색 중', '상대가 방을 만든 상태인지 확인하고 있어요.'],
+    negotiating: ['상대와 직접 연결 중', 'WebRTC 연결을 설정하고 있어요.'],
+    lobby: ['상대 연결 완료', '두 플레이어 모두 준비하면 대전을 시작해요.'],
+    syncing: ['게임 상태 동기화 중', '동일한 전장과 게임 상태를 확인하고 있어요.'],
+    reconnecting: ['연결 복구 중', '양쪽 경기 진행이 일시 정지돼요.'],
+    playing: ['대전 연결 완료', ''],
+    failed: ['연결 실패', ''],
+};
+
+function parseDuelCode(value) {
+    const input = String(value ?? '').trim();
+    if (/^\d{4}$/.test(input)) return input;
+    try {
+        const code = new URL(input).searchParams.get('duel');
+        return /^\d{4}$/.test(code ?? '') ? code : null;
+    } catch { return null; }
+}
+
+function duelDiagnosticText() {
+    const info = duelStatus ?? {};
+    return JSON.stringify({
+        product: CONFIG.version, sdk: SDK_VERSION, networkVersion: DUEL_NETWORK_VERSION,
+        role: duelRequest?.role ?? null, room: info.code ?? duelRequest?.code ?? null,
+        phase: info.phase ?? 'idle', rtcState: info.rtcState ?? null, iceState: info.iceState ?? null,
+        relayReady: info.relayReady ?? 0, failure: info.failure ?? null,
+        lastIssue: info.lastIssue ?? null, events: duelLog,
+    }, null, 2);
+}
+
+async function copyDuelText(value, note, success) {
+    try {
+        await navigator.clipboard.writeText(value);
+        setText(note, success);
+    } catch {
+        const field = $('duel-copy-fallback');
+        field.value = value;
+        field.hidden = false;
+        field.focus();
+        field.select();
+        setText(note, '텍스트를 선택했어요. 직접 복사해 주세요.');
+    }
+}
+
+function renderDuelStatus(info = duelStatus) {
+    const idle = !info;
+    const phase = info?.phase ?? 'idle';
+    const failed = phase === 'failed';
+    const connecting = ['signaling', 'waiting', 'finding', 'negotiating', 'syncing', 'reconnecting'].includes(phase);
+    const lobby = phase === 'lobby';
+    const hasCode = !!info?.code && !['signaling', 'failed'].includes(phase);
+    const host = info?.role === 'host';
+    const [title, detail] = DUEL_PHASES[phase] ?? ['친구와 대전', '방을 만들거나 방 코드로 참가하세요.'];
+    const showInputs = idle || failed;
+    $('duel-actions').hidden = !showInputs;
+    $('duel-room-card').hidden = !hasCode;
+    $('duel-copy').hidden = !hasCode;
+    $('duel-status-card').hidden = idle;
+    $('duel-loading').hidden = !connecting;
+    $('duel-player-list').hidden = !lobby;
+    $('duel-ready').hidden = !lobby;
+    $('duel-ready').disabled = !duelRoom || !!info?.ready;
+    setText($('duel-ready'), info?.ready ? '상대 준비 대기' : '준비 완료');
+    $('duel-retry').hidden = !failed || !duelRequest;
+    $('duel-reset-peer').hidden = !host || !duelRoom || !!duelActive || !['negotiating', 'lobby', 'reconnecting'].includes(phase);
+    $('duel-create').disabled = !showInputs || !!duelAbort;
+    $('duel-join').disabled = !showInputs || !!duelAbort;
+    $('duel-close').textContent = connecting || lobby ? '연결 취소 / 나가기' : '닫기';
+    $('duel-lobby').classList.toggle('connection-failed', failed);
+    $('duel-status-card').setAttribute('aria-busy', String(connecting));
+    if (hasCode) setText($('duel-room-code'), info.code);
+    setText($('duel-lobby-status'), title);
+    setText($('duel-status-detail'), info?.failure?.message ?? detail);
+    const elapsed = Math.max(info?.elapsedMs ?? 0, duelStartedAt ? performance.now() - duelStartedAt : 0);
+    const timingText = phase === 'signaling' ? '경과 ' + clockText(elapsed)
+        : phase === 'reconnecting' ? '남은 시간 ' + clockText(info.reconnectMs ?? DUEL_CONNECTION.reconnectMs)
+        : phase === 'finding' || phase === 'negotiating' ? info.remainingMs == null ? '경과 ' + clockText(elapsed) : '남은 시간 ' + clockText(info.remainingMs)
+        : '';
+    setText($('duel-time'), timingText);
+    $('duel-time').hidden = !timingText;
+    if (lobby) {
+        setText($('duel-local-ready'), info.ready ? '준비 완료' : '준비 필요');
+        setText($('duel-remote-ready'), info.remoteReady ? '준비 완료' : '준비 대기');
+        $('duel-local-ready').classList.toggle('ready', info.ready);
+        $('duel-remote-ready').classList.toggle('ready', info.remoteReady);
+    }
+    const issue = info?.failure ?? info?.lastIssue;
+    const issueText = issue ? issue.code + (issue.detail ? ' · ' + issue.detail : '') : '';
+    setText($('duel-issue'), issueText);
+    $('duel-issue').hidden = !issueText;
+    setText($('duel-connection-details'), info ? '릴레이 ' + (info.relayReady ?? 0) + '/' + (info.relayTotal ?? DUEL_CONNECTION.relays.length)
+        + ' · RTC ' + (info.rtcState ?? '대기') + ' · ICE ' + (info.iceState ?? '대기') : '연결 전');
+    if (issue?.code === 'version-mismatch' && !failed)
+        setText($('duel-status-detail'), '상대 게임 버전이 달라요. 두 기기를 새로고침해 주세요.');
+    if (resultShown && duelActive) {
+        $('result-primary').disabled = !!info?.ready || info?.state !== 'open' || !!duelExit;
+        if (failed) {
+            $('result-primary').hidden = true;
+            $('duel-result-log').hidden = false;
+            setText($('result-description'), info.failure?.message ?? '연결이 종료됐어요.');
+        }
+    }
+    const overlay = !!duelActive && !resultShown && !duelExit && ['syncing', 'reconnecting'].includes(phase);
+    $('duel-connection-overlay').hidden = !overlay;
+    if (overlay) {
+        setText($('duel-match-status'), title);
+        setText($('duel-match-detail'), detail + (timingText ? ' · ' + timingText : ''));
+    }
+}
+
 function showDuelLobby() {
     modalOpen = true;
     $('duel-lobby').hidden = false;
     $('duel-join-code').value = new URL(location.href).searchParams.get('duel') ?? '';
-    setText($('duel-lobby-status'), '방을 만들거나 상대의 방 코드를 입력하세요.');
-    $('duel-ready').hidden = true;
-    $('duel-copy').hidden = true;
+    $('duel-copy-fallback').hidden = true;
+    $('duel-input-error').hidden = true;
+    setText($('duel-copy-note'), '');
+    duelStatus = null;
+    duelRequest = null;
+    duelLog.length = 0;
+    renderDuelStatus();
 }
 
-function closeDuel() {
+function closeDuel({ preserveStatus = false } = {}) {
     const hadRound = !!duelActive;
-    duelRoom?.close();
-    duelAbort?.abort();
-    duelAbort = null;
+    const closingRoom = duelRoom;
+    const closingAttempt = duelAbort;
+    // Invalidate callbacks before close() emits a state event.
     duelRoom = null;
+    duelAbort = null;
+    closingRoom?.close();
+    closingAttempt?.abort();
     duelActive = null;
     duelExit = null;
+    if (!preserveStatus) duelStatus = null;
     if (hadRound) {
         loop?.stop();
         state = null;
         loop = createGameLoop();
         loop.start();
     }
-    $('duel-lobby').hidden = true;
+    if (!preserveStatus) $('duel-lobby').hidden = true;
+    $('duel-connection-overlay').hidden = true;
     $('duel-hud').hidden = true;
     $('duel-create').disabled = false;
     $('duel-join').disabled = false;
 }
 
-async function connectDuel(role) {
+async function connectDuel(role, retryCode = null) {
     if (duelRoom || duelAbort) return;
-    const code = $('duel-join-code').value.trim();
-    if (role === 'join' && !/^\d{4}$/.test(code)) {
-        setText($('duel-lobby-status'), '4자리 방 코드를 입력하세요.');
+    const code = role === 'join' ? parseDuelCode(retryCode ?? $('duel-join-code').value) : null;
+    if (role === 'join' && !code) {
+        $('duel-input-error').hidden = false;
+        setText($('duel-input-error'), '4자리 방 코드 또는 초대 링크를 입력하세요.');
+        $('duel-join-code').focus();
         return;
     }
     const attempt = new AbortController();
     duelAbort = attempt;
-    $('duel-create').disabled = true;
-    $('duel-join').disabled = true;
-    setText($('duel-lobby-status'), '방 연결 중…');
+    duelRequest = { role, code };
+    duelStartedAt = performance.now();
+    duelLog.length = 0;
+    $('duel-input-error').hidden = true;
+    $('duel-copy-fallback').hidden = true;
+    setText($('duel-copy-note'), '');
+    const isCurrent = () => duelAbort === attempt && !attempt.signal.aborted;
+    duelStatus = { role, code, phase: 'signaling', elapsedMs: 0, relayReady: 0, relayTotal: DUEL_CONNECTION.relays.length };
+    renderDuelStatus();
     try {
-        await audio.unlock();
+        // Audio is optional; a suspended AudioContext must not delay room creation.
+        try { Promise.resolve(audio.unlock()).catch(() => {}); } catch {}
         const connected = await openDuelRoom({
-            role, code: role === 'join' ? code : null, signal: attempt.signal,
+            role, code, signal: attempt.signal,
             onStatus(info) {
-                if (attempt.signal.aborted) return;
-                setText($('duel-room-code'), info.code);
-                $('duel-ready').hidden = info.state !== 'open';
-                $('duel-copy').hidden = false;
-                $('duel-ready').disabled = info.ready;
-                setText($('duel-lobby-status'), info.state === 'open'
-                    ? `나: ${info.ready ? '준비 완료' : '준비 필요'} · 상대: ${info.remoteReady ? '준비 완료' : '준비 대기'}`
-                    : '상대 연결 대기 · ' + info.state);
-                if (resultShown && duelActive && !duelExit)
-                    $('result-primary').disabled = info.ready || info.state !== 'open';
+                if (!isCurrent()) return;
+                duelStatus = info;
+                renderDuelStatus(info);
             },
-            onRound: beginDuelRound,
-            onExit(message, peerLeft) {
-                if (attempt.signal.aborted) return;
+            onDiagnostic(entry) {
+                if (!isCurrent()) return;
+                duelLog.push(entry);
+                if (duelLog.length > 64) duelLog.shift();
+            },
+            onRound(active) {
+                if (!isCurrent()) return;
+                beginDuelRound(active);
+            },
+            onExit(message, peerLeft, failure) {
+                if (!isCurrent()) return;
                 if (duelActive) {
-                    if (!duelExit) duelExit = { message, peerLeft };
+                    if (!duelExit) duelExit = { message, peerLeft, failure };
+                    $('duel-connection-overlay').hidden = true;
                     updateHUD();
                 } else {
-                    setText($('duel-lobby-status'), message);
-                    closeDuel();
-                    showDuelLobby();
-                    setText($('duel-lobby-status'), message);
+                    duelStatus = { ...duelStatus, phase: 'failed', failure: failure ?? { code: 'peer-left', message } };
+                    closeDuel({ preserveStatus: true });
+                    renderDuelStatus();
                 }
             },
         });
-        if (attempt.signal.aborted) { connected.close(); return; }
+        if (!isCurrent()) { connected.close(); return; }
         duelRoom = connected;
+        renderDuelStatus();
     } catch (error) {
-        if (!attempt.signal.aborted) {
-            setText($('duel-lobby-status'), error.message);
-            $('duel-create').disabled = false;
-            $('duel-join').disabled = false;
-            duelAbort = null;
-        }
+        if (!isCurrent()) return;
+        duelAbort = null;
+        const failure = duelConnectionError(error);
+        duelStatus = { ...duelStatus, phase: 'failed', failure };
+        renderDuelStatus();
     }
+}
+
+function prepareDuelReady() {
+    if (!duelRoom?.setReady(true)) {
+        setText($('duel-copy-note'), '연결을 확인하고 다시 준비 버튼을 눌러 주세요.');
+        return false;
+    }
+    return true;
+}
+
+function leaveDuelMatch() {
+    closeDuel();
+    modalOpen = false;
+    $('result-overlay').hidden = true;
+    navigate('main');
 }
 
 function beginDuelRound(active) {
@@ -3423,6 +3581,10 @@ function beginDuelRound(active) {
 function showDuelResult() {
     resultShown = true;
     modalOpen = true;
+    $('duel-connection-overlay').hidden = true;
+    $('duel-result-log').hidden = !duelExit;
+    setText($('duel-result-log'), '연결 진단 복사');
+    $('duel-result-log-text').hidden = true;
     releaseControls();
     const result = duelActive.confirmedResult;
     const title = duelExit ? (duelExit.peerLeft ? '승리 · 상대 이탈' : '연결 실패')
@@ -3436,9 +3598,10 @@ function showDuelResult() {
     $('result-primary').disabled = false;
     setText($('result-primary'), '재대전 준비');
     $('result-primary').onclick = () => {
-        duelRoom?.setReady(true);
-        $('result-primary').disabled = true;
-        setText($('result-primary'), '상대 준비 대기');
+        if (prepareDuelReady()) {
+            $('result-primary').disabled = true;
+            setText($('result-primary'), '상대 준비 대기');
+        }
     };
     $('result-overlay').hidden = false;
 }
@@ -3447,13 +3610,42 @@ function bindButtons() {
     $('duel-button').onclick = showDuelLobby;
     $('duel-create').onclick = () => connectDuel('host');
     $('duel-join').onclick = () => connectDuel('join');
-    $('duel-ready').onclick = () => duelRoom?.setReady(true);
-    $('duel-close').onclick = () => { closeDuel(); modalOpen = false; $('duel-lobby').hidden = true; };
+    $('duel-join-code').addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !$('duel-join').disabled) {
+            event.preventDefault();
+            void connectDuel('join');
+        }
+    });
+    $('duel-ready').onclick = prepareDuelReady;
+    $('duel-close').onclick = () => { closeDuel(); modalOpen = false; };
+    $('duel-retry').onclick = () => {
+        if (duelRequest) void connectDuel(duelRequest.role, duelRequest.code);
+    };
+    $('duel-reset-peer').onclick = () => {
+        if (duelRoom?.resetPeer()) setText($('duel-copy-note'), '같은 코드로 다른 상대의 연결을 기다려요.');
+    };
     $('duel-copy').onclick = async () => {
-        if (!duelRoom) return;
-        const url = new URL(location.href); url.search = ''; url.hash = ''; url.searchParams.set('duel', duelRoom.room.room);
-        try { await navigator.clipboard.writeText(url.href); setText($('duel-lobby-status'), '초대 링크를 복사했습니다.'); }
-        catch { setText($('duel-lobby-status'), '방 코드를 공유하세요: ' + duelRoom.room.room); }
+        if (!duelRoom || !duelStatus?.code) return;
+        const url = new URL(location.href); url.search = ''; url.hash = ''; url.searchParams.set('duel', duelStatus.code);
+        await copyDuelText(url.href, $('duel-copy-note'), '초대 링크를 복사했어요.');
+    };
+    $('duel-copy-log').onclick = () => copyDuelText(duelDiagnosticText(), $('duel-copy-note'), '연결 진단을 복사했어요.');
+    $('duel-match-log').onclick = async () => {
+        try { await navigator.clipboard.writeText(duelDiagnosticText()); setText($('duel-match-detail'), '연결 진단을 복사했어요.'); }
+        catch {
+            $('duel-match-log-text').hidden = false;
+            $('duel-match-log-text').value = duelDiagnosticText();
+            $('duel-match-log-text').focus();
+            $('duel-match-log-text').select();
+        }
+    };
+    $('duel-match-exit').onclick = leaveDuelMatch;
+    $('duel-result-log').onclick = async () => {
+        try { await navigator.clipboard.writeText(duelDiagnosticText()); setText($('duel-result-log'), '진단 내용 복사 완료'); }
+        catch {
+            const field = $('duel-result-log-text');
+            field.value = duelDiagnosticText(); field.hidden = false; field.focus(); field.select();
+        }
     };
     $('start-button').onclick = startNew;
     $('continue-button').onclick = continueGame;
@@ -3849,10 +4041,11 @@ function createGameLoop(online = null) {
         cancelFrame: (id) => cancelAnimationFrame(id),
         beforeFrame: () => {
             const started = performance.now();
-            if (online) {
-                state = online.player;
-                duelRoom?.poll();
-            }
+            if (online) state = online.player;
+            // Lobby polling must run before the first simulation session exists.
+            duelRoom?.poll();
+            if (duelAbort && !duelRoom && !$('duel-lobby').hidden && duelStatus?.phase === 'signaling')
+                setText($('duel-time'), '경과 ' + clockText(performance.now() - duelStartedAt));
             collectInput();
             frameMetrics.stage('input', performance.now() - started);
         },
@@ -3949,6 +4142,7 @@ async function boot() {
             saveBlocked: Boolean(saveIssue),
         }),
         performance: performanceReport,
+        connection: () => JSON.parse(duelDiagnosticText()),
         config: CONFIG,
     };
 }
