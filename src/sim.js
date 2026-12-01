@@ -12,6 +12,7 @@ import {
     extendContent,
 } from '@game/content';
 import { SeededPRNG, tickTime } from '@gamekit/deterministic';
+import { DUEL, DUEL_MAP, createDuelLayout, duelZone, outsideDuelZone, visibleInDuel } from '@game/duel-rules';
 import {
     UNIT_CHIP_WEIGHTS,
     UNIT_GROWTH,
@@ -666,6 +667,15 @@ const VILLAGE_FIELDS = [
 const HELD = new WeakMap();
 const worldOf = (state) => state.world ?? state;
 const ownerId = (state) => (state.world ? state.id : 0);
+export const getWorldMap = (state) => worldOf(state).mode === 'duel'
+    ? DUEL_MAP
+    : { width: CONFIG.worldWidth, height: 1500, boards: CONFIG.boards, bridges: CONFIG.bridges, landmarks: CONFIG.landmarks };
+const playerOwned = (state) => worldOf(state).mode === 'duel'
+    ? worldOf(state).duel.playerIds.includes(ownerId(state))
+    : ownerId(state) === 0;
+const experienceOf = (state) => worldOf(state).mode === 'duel'
+    ? (state.world ? state : state.villages[0]).unitExperience
+    : worldOf(state).unitExperience;
 const owned = (state, unit) => unit.villageId === ownerId(state);
 const hostile = (source, target) =>
     FACTIONS[source.factionId ?? source.side ?? 0].hostiles.includes(
@@ -716,11 +726,13 @@ function initializeWorld(state) {
     state.openedRegions = [];
     state.clearedRegions = [];
 }
-const formationOf = (v) => (v.gate === undefined ? FORMATIONS[v.formation] : GATES[v.gate]);
+const formationOf = (v) => v.duelProfile != null
+    ? GATES[v.duelProfile]
+    : (v.gate === undefined ? FORMATIONS[v.formation] : GATES[v.gate]);
 function makeSettlement(state, site) {
     const { name, factionId, board, x, y, gate } = site;
     const formation = gate === undefined ? site.formation : -1;
-    const formationData = gate === undefined ? FORMATIONS[formation] : GATES[gate];
+    const formationData = site.duelProfile != null ? GATES[site.duelProfile] : (gate === undefined ? FORMATIONS[formation] : GATES[gate]);
     const stage = site.stage ?? (site.giant ? 2 : 1);
     const rank = gate === undefined ? (site.rank ?? Math.max(1, board - 2)) : 0;
     const hp = site.hp ?? (site.giant ? 45000 : 2500) * (1 + 0.5 * rank);
@@ -730,6 +742,7 @@ function makeSettlement(state, site) {
         factionId,
         board,
         formation,
+        ...(site.duelProfile != null && { duelProfile: site.duelProfile }),
         ...(gate !== undefined && { gate }),
         rank,
         giant: !!site.giant,
@@ -1101,6 +1114,16 @@ function rebuild(state) {
 }
 function settlementPolicy(v) {
     const world = worldOf(v);
+    if (world.mode === 'duel') {
+        const zone = duelZone(world.elapsedMs);
+        const shape = villageShape(v.base);
+        // Retreat before the edge reaches the hull, then resume the ordinary policy.
+        if (outsideDuelZone(v.base, { ...zone, radius: Math.max(0, zone.radius - 120) }, shape.halfWidth, shape.halfHeight)) {
+            v.home = { x: zone.x, y: zone.y };
+            applyCommand(v, { type: 'move', ...v.home });
+            return;
+        }
+    }
     const units = formationOf(v).units;
     for (let i = 0; i < units.length; i++) {
         const type = units[(v.policyPhase + i) % units.length];
@@ -1146,7 +1169,7 @@ function settlementPolicy(v) {
     const near = !!danger && DISTANCE(v.base, danger.base) < 850;
     const patrol = {
         x: v.home.x + Math.cos(v.policyPhase * 0.25) * 230,
-        y: clamp(v.home.y + Math.sin(v.policyPhase * 0.25) * 190, 170, 1330),
+        y: clamp(v.home.y + Math.sin(v.policyPhase * 0.25) * 190, 170, getWorldMap(v).height - 170),
     };
     const dest = near ? danger.base : patrol;
     applyCommand(v, { type: 'attack', x: dest.x, y: dest.y, targetId: near ? danger.id : null });
@@ -1158,7 +1181,7 @@ function discoverVillages(state) {
 
 function recentRates(state) {
     const rates = { production: 0, repair: 0, turret: 0, generation: 0 };
-    const samples = ENERGY_SPENDING.get(state.villages[0]) ?? [];
+    const samples = ENERGY_SPENDING.get(state.world ? state : state.villages[0]) ?? [];
     const { energySampleMs, energyWindowMs } = CONFIG.economy;
     const second = Math.floor(state.elapsedMs / energySampleMs);
     for (const sample of samples)
@@ -1179,7 +1202,7 @@ function combatMultiplier(state, stat) {
 // 병종 레벨은 플레이어 원정 전체가 소유하며 개별 유닛이나 적 세력에 복제하지 않는다.
 export function getUnitProgress(state, type) {
     const unlocked = !TECH_FOR[type] || Boolean(state.research[TECH_FOR[type]]);
-    const progress = chipProgress(state.unitExperience[type] ?? 0);
+    const progress = chipProgress(experienceOf(state)[type] ?? 0);
     return {
         ...progress,
         unlocked,
@@ -1189,12 +1212,10 @@ export function getUnitProgress(state, type) {
     };
 }
 function unitLevelMultiplier(state, type) {
-    return ownerId(state) === 0
-        ? chipProgress(worldOf(state).unitExperience[type] ?? 0).multiplier
-        : 1;
+    return playerOwned(state) ? chipProgress(experienceOf(state)[type] ?? 0).multiplier : 1;
 }
 function unitTrainingRank(state, type) {
-    return ownerId(state) === 0 ? state.upgrades[unitTrainingId(type)] ?? 0 : 0;
+    return playerOwned(state) ? state.upgrades[unitTrainingId(type)] ?? 0 : 0;
 }
 function unitMaxHp(state, type, resident = true) {
     if (!resident) return CONFIG.units[type].hp;
@@ -1223,12 +1244,12 @@ function unitDamageMultiplier(state, unit) {
 }
 function unitRange(state, unit) {
     return CONFIG.units[unit.type].range +
-        (unit.villageId === 0 && unit.type === 'ranged'
-            ? trainingBonus(unit.type, unitTrainingRank(worldOf(state), unit.type)).range
+        (unit.villageId != null && playerOwned(villageOf(state, unit)) && unit.type === 'ranged'
+            ? trainingBonus(unit.type, unitTrainingRank(villageOf(state, unit), unit.type)).range
             : 0);
 }
 function awardUnitChip(state, type, x, y) {
-    if (state.mode !== 'campaign' || !Object.hasOwn(UNIT_CHIP_WEIGHTS, type)) return;
+    if (!['campaign', 'duel'].includes(state.mode) || !playerOwned(state) || !Object.hasOwn(UNIT_CHIP_WEIGHTS, type)) return;
     const progress = getUnitProgress(state, type);
     const tech = TECH_FOR[type];
     let kind = 'chip';
@@ -1236,9 +1257,9 @@ function awardUnitChip(state, type, x, y) {
         state.research[tech] = true;
         kind = 'chip-unlock';
     } else {
-        const total = state.unitExperience[type] ?? 0;
+        const total = experienceOf(state)[type] ?? 0;
         if (total >= UNIT_GROWTH.maxExperience) return;
-        state.unitExperience[type] = total + 1;
+        experienceOf(state)[type] = total + 1;
         if (getUnitProgress(state, type).level > progress.level) {
             kind = 'chip-level';
             refreshUnitHp(state, type);
@@ -1263,8 +1284,8 @@ function rollUnitChip(state, unit) {
 }
 
 function event(state, type, text, details = {}) {
-    if (state.world && state.id !== 0) return;
-    state.events.push({ type, text, ...details });
+    if (state.world && state.id !== 0 && !(state.mode === 'duel' && playerOwned(state))) return;
+    state.events.push({ type, text, ...(state.mode === 'duel' && { villageId: ownerId(state) }), ...details });
     if (state.events.length > 100) state.events.splice(0, state.events.length - 100);
 }
 function effect(state, type, x, y, details = {}) {
@@ -1514,6 +1535,7 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
         specialWarningRemaining: 0,
     };
     initializeWorld(state);
+    if (mode === 'duel') return initializeDuel(state);
     state.buildings.push(makeBuilding(state, 'core', 2, 1), makeBuilding(state, 'factory', 0, 0));
     const rng = new SeededPRNG(state.seed);
     if (mode === 'showcase') {
@@ -1579,6 +1601,89 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
     return state;
 }
 
+function initializeDuel(state) {
+    const layout = createDuelLayout(state.seed);
+    const first = state.villages[0];
+    const second = { id: nextId(state), name: '상대 마을', factionId: 1, unitExperience: {} };
+    for (const key of VILLAGE_FIELDS) second[key] = JSON.parse(JSON.stringify(first[key]));
+    first.unitExperience = state.unitExperience;
+    state.villages.push(attachVillage(state, second));
+    state.duel = { playerIds: [first.id, second.id], result: null, zoneDamageAcc: 0 };
+    state.rngState = layout.rngState;
+    // Campaign board prerequisites do not refer to a real region in the duel arena.
+    for (const [index, v] of state.villages.entries()) {
+        const at = layout.players[index];
+        Object.assign(v.base, at, { dir: index ? Math.PI : 0 });
+        v.order = { type: 'follow', ...at, targetId: null };
+        v.resources = { parts: DUEL.initialParts, energy: DUEL.initialEnergy };
+        v.buildings.push(makeBuilding(v, 'core', 2, 1), makeBuilding(v, 'factory', 0, 0));
+        for (const [type, count] of [['worker', DUEL.initialWorkers], ['melee', DUEL.initialMelee]]) {
+            for (let n = 0; n < count; n++) {
+                const pos = birthPosition(v, type);
+                if (!pos) throw new Error('대전 초기 유닛 배치 실패');
+                addUnit(v, type, 0, pos.x, pos.y);
+            }
+        }
+    }
+    for (const node of layout.deposits) addNode(state, node.x, node.y, node.parts);
+    for (const site of layout.neutrals) {
+        const profile = site.kind === 'strong' ? 1 : 0;
+        const gate = GATES[profile];
+        makeSettlement(state, {
+            ...site, board: 0, factionId: 2, formation: 0,
+            name: site.kind === 'strong' ? '강력한 중립 IC' : '중립 IC',
+            duelProfile: profile, rank: 0, stage: gate.stage, hp: gate.hp,
+            parts: gate.parts, mounts: gate.mounts,
+        });
+    }
+    return state;
+}
+
+export function duelPlayer(state, playerIndex) {
+    const id = state.duel?.playerIds[playerIndex];
+    return state.villages.find((v) => v.id === id) ?? null;
+}
+
+export function duelVisible(state, playerIndex, point) {
+    const player = duelPlayer(state, playerIndex);
+    return !!player && (point.villageId === player.id || visibleInDuel(point, player, state.units));
+}
+
+function applyDuelCommand(state, command) {
+    if (!Number.isInteger(command?.playerIndex) || state.mode !== 'duel') return;
+    const v = duelPlayer(state, command.playerIndex);
+    if (!v || v.base.hp <= 0 || ['rebuild', 'challenge'].includes(command.type)) return;
+    if (command.type === 'attack' && command.targetId != null) {
+        const target = state.units.find((u) => u.id === command.targetId)
+            ?? state.villages.find((other) => other.id === command.targetId)?.base;
+        if (!target || !hostile(v, target) || !duelVisible(state, command.playerIndex, target))
+            command = { ...command, targetId: null };
+    }
+    applyCommand(v, command);
+}
+
+function updateDuelZone(state) {
+    state.duel.zoneDamageAcc = TIME.every(state.duel.zoneDamageAcc, DUEL.zone.damageIntervalMs, () => {
+        const zone = duelZone(state.elapsedMs);
+        if (!zone.damagePerSecond) return;
+        const harm = (target, halfWidth = 0, halfHeight = 0) => {
+            if (target.hp <= 0 || !outsideDuelZone(target, zone, halfWidth, halfHeight)) return;
+            target.hp = Math.max(0, target.hp - target.maxHp * zone.damagePerSecond * DUEL.zone.damageIntervalMs / 1000);
+            if (target.hp === 0) {
+                delete target.lastHitFaction;
+                delete target.fuseQueued;
+                delete target.special;
+                target.zoneDeath = true;
+            }
+        };
+        for (const v of state.villages) {
+            const shape = villageShape(v.base);
+            harm(v.base, shape.halfWidth, shape.halfHeight);
+        }
+        for (const unit of state.units) harm(unit);
+    });
+}
+
 function polygon(x, y, w, h) {
     return {
         points: [
@@ -1593,35 +1698,36 @@ function runtime(state) {
     state = worldOf(state);
     let rt = RUNTIMES.get(state);
     if (rt && rt.unlockedBoard === state.unlockedBoard) return rt;
+    const map = getWorldMap(state);
     const blockedRects = [];
-    for (const bridge of CONFIG.bridges) {
+    for (const bridge of map.bridges) {
         if (bridge.id >= state.unlockedBoard)
-            blockedRects.push({ x: bridge.x, y: 0, w: bridge.w, h: 1500 });
+            blockedRects.push({ x: bridge.x, y: 0, w: bridge.w, h: map.height });
         else
             blockedRects.push(
                 { x: bridge.x, y: 0, w: bridge.w, h: bridge.y },
-                { x: bridge.x, y: bridge.y + bridge.h, w: bridge.w, h: 1500 - bridge.y - bridge.h },
+                { x: bridge.x, y: bridge.y + bridge.h, w: bridge.w, h: map.height - bridge.y - bridge.h },
             );
     }
     const field = new ObstacleField({
-        width: CONFIG.worldWidth,
-        height: 1500,
+        width: map.width,
+        height: map.height,
         fixedPoint: FP,
         polygons: blockedRects.map(({ x, y, w, h }) => polygon(x, y, w, h)),
-        circles: CONFIG.landmarks,
+        circles: map.landmarks,
     });
     const surface = new SurfaceMotion(field);
     const smallGrid = new PathGrid({
-        width: CONFIG.worldWidth,
-        height: 1500,
+        width: map.width,
+        height: map.height,
         cellSize: NAVIGATION.cellSize,
         passable: (x, y) => field.pointClear(x, y, NAVIGATION.smallRadius),
         passableEdge: (x, y, tx, ty) =>
             field.segmentClear(x, y, tx, ty, NAVIGATION.smallRadius, null, true, 0),
     });
     const largeGrid = new PathGrid({
-        width: CONFIG.worldWidth,
-        height: 1500,
+        width: map.width,
+        height: map.height,
         cellSize: NAVIGATION.cellSize,
         passable: (x, y) => field.pointClear(x, y, NAVIGATION.largeRadius),
         passableEdge: (x, y, tx, ty) =>
@@ -1645,6 +1751,7 @@ function runtime(state) {
     );
     rt = {
         unlockedBoard: state.unlockedBoard,
+        map,
         field,
         blockedRects,
         villageNavigation: new Map(),
@@ -1654,8 +1761,8 @@ function runtime(state) {
         motion: new MotionResult(),
         spatial: new UniformGrid({
             cellSize: 80,
-            width: CONFIG.worldWidth,
-            height: 1500,
+            width: map.width,
+            height: map.height,
             outside: 'clamp',
             groups: FACTIONS.length,
             track: 'index',
@@ -1684,27 +1791,28 @@ function runtime(state) {
 }
 
 function villageNavigation(rt, base) {
+    const { map } = rt;
     let nav = rt.villageNavigation.get(base.stage);
     if (!nav) {
         const terrain = createVillageTerrain({
-            width: CONFIG.worldWidth,
-            height: 1500,
+            width: map.width,
+            height: map.height,
             fixedPoint: FP,
             base,
             blockedRects: rt.blockedRects,
-            landmarks: CONFIG.landmarks,
+            landmarks: map.landmarks,
         });
-        nav = { terrain, grid: null, finder: null };
+        nav = { terrain, map, grid: null, finder: null };
         rt.villageNavigation.set(base.stage, nav);
     }
     return nav;
 }
 function prepareVillageRoute(nav) {
     if (nav.finder) return;
-    const { terrain } = nav;
+    const { terrain, map } = nav;
     nav.grid = new PathGrid({
-        width: CONFIG.worldWidth,
-        height: 1500,
+        width: map.width,
+        height: map.height,
         cellSize: NAVIGATION.cellSize,
         passable: (x, y) => terrain.pointClear(x, y),
         passableEdge: (x, y, tx, ty) => terrain.segmentClear(x, y, tx, ty),
@@ -1747,8 +1855,8 @@ function recoverVillagePosition(state, rt) {
     if (base.target && !terrain.pointClear(base.target.x, base.target.y)) setBaseDestination(base);
     else if (base.route?.stage !== base.stage) base.route = null;
 }
-function boardAt(x) {
-    for (const board of CONFIG.boards) if (x >= board.x && x <= board.x + board.w) return board.id;
+function boardAt(state, x) {
+    for (const board of getWorldMap(state).boards) if (x >= board.x && x <= board.x + board.w) return board.id;
     return -1;
 }
 function containsPoint(rect, x, y) {
@@ -1785,8 +1893,9 @@ function positionFromAnchor(rt, anchor, x, y, radius, minDistance) {
 function commandDestination(state, { type, x, y }) {
     const invalid = { warning: '이곳으로 갈 수 없어요. 기판이나 연결 버스 안쪽을 선택하세요.' };
     if (!Number.isFinite(x) || !Number.isFinite(y)) return invalid;
-    const bridge = CONFIG.bridges.find((item) => containsPoint(item, x, y));
-    const lockedBoard = CONFIG.boards.some(
+    const map = getWorldMap(state);
+    const bridge = map.bridges.find((item) => containsPoint(item, x, y));
+    const lockedBoard = map.boards.some(
         (board) => board.id > state.unlockedBoard && containsPoint(board, x, y),
     );
     if (lockedBoard || (bridge && bridge.id >= state.unlockedBoard))
@@ -2048,7 +2157,7 @@ function researchGate(state, id, cost) {
             code: 'building',
             reason: `${CONFIG.buildings[def.building].name}를 먼저 건설하세요.`,
         };
-    if (def.board != null && !state.clearedRegions.includes(def.board))
+    if (state.mode !== 'duel' && def.board != null && !state.clearedRegions.includes(def.board))
         return { ok: false, code: 'board', reason: '메모리 정원의 수호자를 처치하세요.' };
     if (!costAvailable(state, cost))
         return {
@@ -2480,7 +2589,7 @@ function productionDuration(state, type) {
 // 일꾼이 한 명도 없으면 부품이 들어오지 않아 교착된다. 생산 중지·정원·소켓 수와 무관하게 한 명을 예약하고,
 // 부품이나 전류가 모자라면 값을 받지 않는다. 관문 마을은 원래 일꾼을 두지 않는다.
 function ensureWorker(state) {
-    if (state.mode !== 'campaign' || state.gate !== undefined || state.base.hp <= 0) return;
+    if (!['campaign', 'duel'].includes(state.mode) || state.gate !== undefined || state.base.hp <= 0) return;
     if (state.queue.some((q) => q.type === 'worker')) return;
     if (state.units.some((u) => u.type === 'worker' && u.hp > 0 && owned(state, u))) return;
     const free = !costAvailable(state, CONFIG.units.worker.cost);
@@ -2771,7 +2880,7 @@ function siteAccess(state, rt, node) {
     if (
         node.parts <= 0 ||
         node.delivered ||
-        boardAt(node.x) > state.unlockedBoard ||
+        boardAt(state, node.x) > state.unlockedBoard ||
         DISTANCE(node, state.base) > SALVAGE.villageRadius ||
         nearestEnemy(
             state,
@@ -2972,8 +3081,8 @@ function formationGoal(state, unit) {
         offsetY = sin * forward + cos * offsetY;
     }
     return {
-        x: clamp(state.base.x + offsetX, 20, CONFIG.worldWidth - 20),
-        y: clamp(state.base.y + offsetY, 20, 1480),
+        x: clamp(state.base.x + offsetX, 20, getWorldMap(state).width - 20),
+        y: clamp(state.base.y + offsetY, 20, getWorldMap(state).height - 20),
         offsetX,
         offsetY,
         followBase: true,
@@ -3040,7 +3149,7 @@ function formationStep(state, rt, unit, goal, baseDesired, speed, dtMs) {
     const minDistance =
         hullExtent(state.base, goal.x - state.base.x, goal.y - state.base.y) + margin;
     const outsideBase = hullDistance(state.base, goal) >= margin;
-    const onUnlockedBoard = boardAt(goal.x) <= state.unlockedBoard;
+    const onUnlockedBoard = boardAt(state, goal.x) <= state.unlockedBoard;
     const rawTargetAllowed = outsideBase && onUnlockedBoard;
     if (
         !rawTargetAllowed ||
@@ -3059,8 +3168,8 @@ function formationStep(state, rt, unit, goal, baseDesired, speed, dtMs) {
     }
     // Feed forward the moving slot, then smoothly close the remaining formation error.
     // A hard arrival radius on a moving target made followers alternate walk/idle every tick.
-    const leaderX = clamp(baseDesired.x + goal.offsetX, 20, CONFIG.worldWidth - 20) - goal.x;
-    const leaderY = clamp(baseDesired.y + goal.offsetY, 20, 1480) - goal.y;
+    const leaderX = clamp(baseDesired.x + goal.offsetX, 20, getWorldMap(state).width - 20) - goal.x;
+    const leaderY = clamp(baseDesired.y + goal.offsetY, 20, getWorldMap(state).height - 20) - goal.y;
     const errorX = goal.x - unit.x;
     const errorY = goal.y - unit.y;
     const moving = Math.hypot(leaderX, leaderY) > 1 / FP;
@@ -3466,8 +3575,8 @@ function damage(state, target, amount, source) {
         Math.cos(Math.atan2(source.y - target.y, source.x - target.x) - target.dir) > 0
     ) {
         amount *=
-            target.villageId === 0
-                ? trainingBonus(target.type, unitTrainingRank(worldOf(state), target.type)).guard
+            target.villageId != null && playerOwned(villageOf(state, target))
+                ? trainingBonus(target.type, unitTrainingRank(villageOf(state, target), target.type)).guard
                 : 0.5;
         effect(state, 'shield-block', target.x, target.y, {
             side: target.side,
@@ -3901,7 +4010,7 @@ function releaseSpecial(state, rt, unit, profile) {
         if (unit.hp > 0) delete unit.lastHitFaction;
         unit.hp = 0;
         delete unit.special;
-        const multiplier = unit.villageId === 0 ? unitDamageMultiplier(state, unit) : 1;
+        const multiplier = unit.villageId != null && playerOwned(villageOf(state, unit)) ? unitDamageMultiplier(state, unit) : 1;
         blastAt(state, rt, { x: targetX, y: targetY },
             { ...profile, damage: profile.damage * multiplier }, unit, unit.id);
         
@@ -4192,7 +4301,19 @@ function cleanDeaths(state) {
         if (unit.hp > 0 || unit.rewarded || awaitingFuseBurst(unit)) continue;
         unit.rewarded = true;
         if (unit.type === 'worker') dropWorkerCargo(state, unit);
-        if (unit.side === 1) {
+        if (state.mode === 'duel') {
+            const victim = state.villages.find((v) => v.id === unit.villageId);
+            if (victim) victim.stats.losses++;
+            const killer = state.villages.find((v) => v.factionId === unit.lastHitFaction && playerOwned(v));
+            if (killer && hostile(killer, unit) && !unit.zoneDeath) {
+                killer.stats.kills++;
+                const rng = new SeededPRNG(state.rngState);
+                const chip = chipFromRoll(rng.nextInt(UNIT_GROWTH.rollScale));
+                state.rngState = rng.state;
+                if (chip) awardUnitChip(killer, chip, unit.x, unit.y);
+                addNode(state, unit.x, unit.y, unit.loot ?? CONFIG.units[unit.type].loot ?? 10);
+            }
+        } else if (unit.side === 1) {
             if (unit.lastHitFaction === 0) {
                 state.stats.kills++;
                 rollUnitChip(state, unit);
@@ -4211,7 +4332,16 @@ function cleanDeaths(state) {
     state.nodes = state.nodes.filter(
         (node) => (node.parts > 0 || node.deposit !== undefined) && !node.delivered,
     );
-    if (state.base.hp <= 0) {
+    if (state.mode === 'duel') {
+        const [a, b] = state.duel.playerIds.map((id) => state.villages.find((v) => v.id === id));
+        if (a.base.hp <= 0 || b.base.hp <= 0) {
+            state.duel.result = a.base.hp <= 0 && b.base.hp <= 0 ? 'draw' : a.base.hp <= 0 ? 1 : 0;
+            state.status = 'finished';
+            HELD.delete(a);
+            HELD.delete(b);
+            return;
+        }
+    } else if (state.base.hp <= 0) {
         state.base.hp = 0;
         HELD.delete(state.villages[0]);
         state.status = 'defeat';
@@ -4223,6 +4353,7 @@ function cleanDeaths(state) {
     }
     for (const v of state.villages.slice(1)) {
         if (v.base.hp > 0) continue;
+        if (state.mode === 'duel' && playerOwned(v)) continue;
         const active = state.challenge.active;
         if (active?.villageId === v.id) {
             const siteIndex = state.challenge.completed % SITES.length;
@@ -4239,6 +4370,8 @@ function cleanDeaths(state) {
             state.challenge.completed++;
             state.challenge.active = null;
             event(state, 'challenge', active.rank + '등급 격파 · 외곽에 전리품이 남았습니다.');
+        } else if (state.mode === 'duel') {
+            if (!v.base.zoneDeath) addNode(state, v.base.x, v.base.y, GATES[v.duelProfile]?.loot ?? 150);
         } else {
             const gate = GATES[v.gate];
             addNode(state, v.base.x, v.base.y, gate?.loot ?? (v.giant ? 500 : 150));
@@ -4270,7 +4403,10 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
     if (!state || state.schema !== SAVE_FORMAT) throw new Error('올바른 게임 상태가 아닙니다.');
     if (Math.abs(dtMs - TIME.stepMs) > 0.0001)
         throw new Error('시뮬레이션은 CONFIG.tickRate의 고정 시간 간격으로 실행해야 합니다.');
-    for (const command of commands) applyCommand(state, command);
+    for (const command of commands) {
+        if (state.mode === 'duel') applyDuelCommand(state, command);
+        else applyCommand(state, command);
+    }
     if (state.status !== 'playing') return state;
     state.tick++;
     state.elapsedMs = TIME.tickToMs(state.tick);
@@ -4291,7 +4427,7 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
     for (const v of state.villages) {
         updateEconomy(v);
         updateHeld(v);
-        if (v.id) v.policyAcc = TIME.every(v.policyAcc, TIMING.settlementPolicyMs, () => settlementPolicy(v));
+        if (v.id && !playerOwned(v)) v.policyAcc = TIME.every(v.policyAcc, TIMING.settlementPolicyMs, () => settlementPolicy(v));
     }
     const rt = runtime(state);
     buildSpatial(state, rt);
@@ -4303,6 +4439,7 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
     heavyCargo(state, rt, dtMs);
     moveBodies(state, rt, dtMs);
     updateCombat(state, rt, dtMs);
+    if (state.mode === 'duel') updateDuelZone(state);
     cleanDeaths(state);
     return state;
 }
@@ -4430,7 +4567,8 @@ export function getView(state) {
         ? { x: CONFIG.camps.central.x, y: CONFIG.camps.central.y, remaining: centralGuards }
         : null;
     let objective;
-    if (state.challenge.active)
+    if (state.mode === 'duel') objective = '상대 마을의 코어를 파괴하세요.';
+    else if (state.challenge.active)
         objective = state.challenge.active.rank + '등급 외곽 IC를 격파하세요.';
     else if (state.challenge.unlocked)
         objective = '외곽 도전에서 다음 등급이나 이전 등급을 선택하세요.';
@@ -4498,12 +4636,12 @@ export function getView(state) {
         productionStatus: production.waitingReason,
         objective,
         centralCamp,
-        regionName: CONFIG.boards[Math.max(0, boardAt(state.base.x))].name,
+        regionName: getWorldMap(state).boards[Math.max(0, boardAt(state, state.base.x))].name,
         ratioTotal: Object.values(state.ratios).reduce((a, b) => a + b, 0),
         targets,
         energyPerSecond: economy.powerPerSecond,
         economy,
-        enemyCount: state.units.filter((unit) => unit.side === 1 && unit.hp > 0).length,
+        enemyCount: state.units.filter((unit) => unit.hp > 0 && (state.mode === 'duel' ? hostile(state, unit) : unit.side === 1)).length,
         merges: Object.keys(RECIPES).map((type) => {
             const { chosen, ...p } = mergePlan(state, type);
             return p;
@@ -4958,7 +5096,7 @@ function recoverSavedPositions(state) {
                 unit.radius,
                 SPAWN_PADDING + NAVIGATION.cellSize,
                 (x, y) =>
-                    boardAt(x) <= state.unlockedBoard && rt.field.pointClear(x, y, unit.radius),
+                    boardAt(state, x) <= state.unlockedBoard && rt.field.pointClear(x, y, unit.radius),
             )
         )
             continue;
