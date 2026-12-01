@@ -5,6 +5,7 @@ import {
     applyCommand,
     getView,
     getBuildPreview,
+    getBuildingAtCell,
     getBuildingPosition,
     getGeneratorUpgrade,
     getDemolitionPreview,
@@ -2677,15 +2678,14 @@ function updateFacilityBrowser() {
     setText(inspect, tr('시설 관리', 'Manage'));
 }
 function openConstructionCell(x, y) {
-    const cell = renderer.screenToBuildCell(x, y, state, { inspect: true });
-    if (!cell.inBounds && cell.inspectId == null) return false;
+    const cell = renderer.screenToBuildCell(x, y, state);
+    if (!cell.inBounds) return false;
     const { col, row } = cell;
-    const building = inspectableBuildingInCell(col, row, cell.inspectId);
+    const building = getBuildingAtCell(state, col, row);
     if (building) {
         inspectBuilding(building);
         return true;
     }
-    if (!cell.inBounds) return false;
     navigation.navigate({
         screen: 'build',
         item: selectedBuilding,
@@ -2695,16 +2695,6 @@ function openConstructionCell(x, y) {
 }
 function enterPlacement() {
     navigation.navigate({ screen: 'build', item: selectedBuilding, query: 'stage=place' });
-}
-function inspectableBuildingInCell(col, row, buildingId) {
-    const picked = state.buildings.find((building) => building.id === buildingId);
-    return picked ?? state.buildings.find(
-        (building) =>
-            col >= building.col &&
-            col < building.col + building.w &&
-            row >= building.row &&
-            row < building.row + building.h,
-    );
 }
 function inspectBuilding(building) {
     if (facilityMode === 'place') return;
@@ -2831,7 +2821,7 @@ function updateFacilityPlanning() {
         setText(selection.children[0], tr('시설 관리', 'Manage facilities'));
         setText(selection.children[1], tr('선택 없음', 'No selection'));
         $('build-reason').classList.remove('invalid');
-        setText($('build-reason'), tr('설치된 시설을 선택하세요.', 'Select a built facility.'));
+        setText($('build-reason'), tr('시설의 바닥 격자를 선택하세요.', 'Select the grid beneath a facility.'));
         return;
     }
     if (inspected) {
@@ -2948,10 +2938,10 @@ function focusVillage() {
 }
 function manageOnVillage(x, y) {
     if (facilityMode !== 'manage' || state?.status !== 'playing' || !acceptFieldTap(x, y)) return;
-    const cell = renderer.screenToBuildCell(x, y, state, { inspect: true });
-    const building = inspectableBuildingInCell(cell.col, cell.row, cell.inspectId);
+    const cell = renderer.screenToBuildCell(x, y, state);
+    const building = cell.inBounds ? getBuildingAtCell(state, cell.col, cell.row) : null;
     if (building) inspectBuilding(building);
-    else toast(tr('설치된 시설을 선택하세요.', 'Select a built facility.'), true);
+    else toast(tr('시설의 바닥 격자를 선택하세요.', 'Select the grid beneath a facility.'), true);
 }
 function placeOnVillage(x, y) {
     if (facilityMode !== 'place' || state?.status !== 'playing' || !acceptFieldTap(x, y)) return;

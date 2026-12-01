@@ -102,7 +102,7 @@ function rankedPatrol(board, x, y, [melee, shields, ranged], loot) {
 export const CONFIG = {
     tickRate: 30,
     seed: 271828,
-    version: '0.8.3',
+    version: '0.8.4',
     units: {
         worker: {
             name: '일꾼',
@@ -1875,6 +1875,30 @@ function desiredStep(rt, unit, goal, speed, dtMs) {
     return directStep(unit, grid.centerX(chosen), grid.centerY(chosen), speed, dtMs, 1 / FP);
 }
 
+// 시설 선택과 건설 점유 판정은 같은 마을 로컬 격자 사각형을 사용한다.
+function findBuildingOverlap(state, col, row, w, h) {
+    return state.buildings.find(
+        (b) =>
+            col < b.col + b.w &&
+            col + w > b.col &&
+            row < b.row + b.h &&
+            row + h > b.row,
+    );
+}
+
+export function getBuildingAtCell(state, col, row) {
+    if (
+        !Number.isInteger(col) ||
+        !Number.isInteger(row) ||
+        col < 0 ||
+        row < 0 ||
+        col >= state.base.cols ||
+        row >= state.base.rows
+    )
+        return null;
+    return findBuildingOverlap(state, col, row, 1, 1) ?? null;
+}
+
 export function getBuildPreview(state, type, col, row) {
     const def = CONFIG.buildings[type];
     if (!Object.hasOwn(CONFIG.buildings, type) || type === 'core' || CONFIG.buildings[type].enemyOnly)
@@ -1896,15 +1920,7 @@ export function getBuildPreview(state, type, col, row) {
         row + def.h > state.base.rows
     )
         return { ...result, code: 'bounds', reason: '격자 안에 시설 전체가 들어가야 합니다.' };
-    if (
-        state.buildings.some(
-            (b) =>
-                col < b.col + b.w &&
-                col + def.w > b.col &&
-                row < b.row + b.h &&
-                row + def.h > b.row,
-        )
-    )
+    if (findBuildingOverlap(state, col, row, def.w, def.h))
         return { ...result, code: 'occupied', reason: '다른 시설과 겹칩니다.' };
     if (def.tech && !state.research[def.tech])
         return {

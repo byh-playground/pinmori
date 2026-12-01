@@ -439,7 +439,7 @@ export class GameRenderer {
         return this.displayState;
     }
 
-    screenToBuildCell(clientX, clientY, state, { inspect = false } = {}) {
+    screenToBuildCell(clientX, clientY, state) {
         const frame = this.deckPickFrame;
         const drawn = frame.source === state;
         const view = drawn ? this.deckPickView : this.viewport;
@@ -455,50 +455,7 @@ export class GameRenderer {
             col,
             row,
             inBounds: col >= 0 && row >= 0 && col < base.cols && row < base.rows,
-            ...(inspect && { inspectId: this.pickFacility(state.buildings, base, z + 0.8, screen, view) }),
         };
-    }
-
-    pickFacility(buildings, base, deck, screen, view) {
-        let id;
-        let closest = -Infinity;
-        const bottom = {};
-        const top = {};
-        view.screenToGroundInto(screen.x, screen.y, bottom, { z: deck });
-        for (const building of buildings) {
-            const height = FACILITY_HEIGHTS[building.type] ?? TURRET_ART[building.type]?.muzzleHeight;
-            if (!height) continue;
-            const { x, y } = getBuildingPosition(base, building, this.buildingPoint);
-            const depth = y * YAW_COS - x * YAW_SIN;
-            if (depth < closest) continue;
-            view.screenToGroundInto(screen.x, screen.y, top, { z: deck + height });
-            // 화면의 한 점을 높이별로 역투영한 선과 시설 점유 사각형의 교차를 검사한다.
-            let first = 0;
-            let last = 1;
-            for (const [axis, center, half] of [
-                ['x', x, building.w * CELL.width / 2],
-                ['y', y, building.h * CELL.height / 2],
-            ]) {
-                const start = bottom[axis];
-                const delta = top[axis] - start;
-                if (Math.abs(delta) < 1e-9) {
-                    if (Math.abs(start - center) > half) {
-                        first = 1;
-                        last = 0;
-                    }
-                    continue;
-                }
-                const a = (center - half - start) / delta;
-                const b = (center + half - start) / delta;
-                first = Math.max(first, Math.min(a, b));
-                last = Math.min(last, Math.max(a, b));
-            }
-            if (first <= last) {
-                id = building.id;
-                closest = depth;
-            }
-        }
-        return id;
     }
 
     focusVillage(state, { planning = false, area } = {}) {
