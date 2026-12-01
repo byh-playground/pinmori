@@ -93,7 +93,7 @@ function rankedPatrol(board, x, y, [melee, shields, ranged], loot) {
 export const CONFIG = {
     tickRate: 30,
     seed: 271828,
-    version: '0.7.0',
+    version: '0.7.1',
     units: {
         worker: {
             name: '일꾼',
@@ -2051,6 +2051,7 @@ export function applyCommand(state, command) {
             state,
             'command',
             command.type === 'move' ? '마을이 이동합니다.' : '유닛이 공격합니다.',
+            { command: command.type },
         );
     } else if (command.type === 'recall') {
         state.order = { type: 'follow', x: state.base.x, y: state.base.y, targetId: null };
@@ -2062,7 +2063,7 @@ export function applyCommand(state, command) {
                 unit.action = 'return';
                 if (unit.type === 'worker') dropWorkerCargo(state, unit);
             }
-        event(state, 'command', '모든 유닛이 마을로 돌아옵니다.');
+        event(state, 'command', '모든 유닛이 마을로 돌아옵니다.', { command: 'recall' });
     } else if (command.type === 'production') {
         state.productionPaused = Boolean(command.paused);
         event(
