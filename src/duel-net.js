@@ -103,6 +103,7 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
     });
     let round = 0;
     let active = null;
+    let currentStart = null;
     let ready = false;
     let remoteReady = false;
     let closed = false;
@@ -134,8 +135,12 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
         if (role !== 'host' || room.state !== 'open' || !ready || !remoteReady) return;
         if (active && active.confirmedResult === null) return;
         const seed = crypto.getRandomValues(new Uint32Array(1))[0];
-        if (send({ type: 'start', seed, round: round + 1 }) === false) return;
-        install(seed, round + 1);
+        const start = { type: 'start', seed, round: round + 1 };
+        if (send(start) === false) return;
+        // The reliable channel can still lose an accepted message if the connection
+        // is replaced before delivery. Retain the last round identity for reconnection.
+        currentStart = start;
+        install(seed, start.round);
     }
     const unsubscribeApp = room.app.subscribe((bytes) => {
         let message;
@@ -145,7 +150,11 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
             remoteReady = message.ready === true;
             notify();
             startIfReady();
-        } else if (message.type === 'start' && role === 'join' && ready && remoteReady
+        } else if (message.type === 'ready' && role === 'host' && currentStart
+            && message.round === round - 1 && message.ready === true) {
+            // The guest has not installed the current round yet.
+            send(currentStart);
+        } else if (message.type === 'start' && role === 'join' && ready
             && Number.isInteger(message.seed) && message.seed >= 0 && message.seed <= 0xffffffff
             && message.round === round + 1 && (!active || active.confirmedResult !== null)) {
             install(message.seed, message.round);
@@ -159,6 +168,7 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
         if (event.state === 'open') {
             interruptedAt = null;
             send({ type: 'ready', round, ready });
+            if (role === 'host' && currentStart) send(currentStart);
             startIfReady();
         }
         notify();
