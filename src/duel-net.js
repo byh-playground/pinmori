@@ -110,7 +110,7 @@ export function createDuelSession({ seed, sessionId, localPlayerId, transport, c
 // channels, retransmission and rollback. Status is available before room creation resolves.
 export function duelConnectionError(error) {
     const code = String(error?.code ?? error?.reason ?? 'connection-error');
-    const detail = String(error?.message ?? error ?? '').slice(0, 400);
+    const detail = String(error?.message ?? (typeof error === 'string' ? error : '')).slice(0, 400);
     let message;
     if (code === 'version-mismatch')
         message = '게임 버전이 달라 연결할 수 없어요. 두 기기 모두 새로고침해 주세요.';
@@ -118,10 +118,10 @@ export function duelConnectionError(error) {
     else if (code === 'timeout') message = '방을 찾지 못했거나 연결 시간이 초과됐어요. 코드와 방장 접속 상태를 확인해 주세요.';
     else if (code === 'reconnect-timeout') message = '30초 안에 연결을 복구하지 못했어요.';
     else if (code === 'sync-timeout') message = '상대와 게임 상태 동기화에 실패했어요. 다시 연결해 주세요.';
-    else if (/WebRTC|RTCPeerConnection|WebSocket|secure context|crypto/i.test(detail))
-        message = '이 브라우저에서 온라인 연결을 사용할 수 없어요. 최신 Chrome 또는 Edge에서 HTTPS로 열어 주세요.';
-    else if (/Nostr relay|Nostr WebSocket|signaling|relay/i.test(detail))
+    else if (/Nostr relay|Nostr WebSocket error|signaling|relay/i.test(detail))
         message = '방 검색 서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.';
+    else if (/WebRTC|RTCPeerConnection|WebSocket support|secure context|crypto/i.test(detail))
+        message = '이 브라우저에서 온라인 연결을 사용할 수 없어요. 최신 Chrome 또는 Edge에서 HTTPS로 열어 주세요.';
     else message = '대전 연결 중 오류가 발생했어요. 다시 시도해 주세요.';
     return { code, detail, message };
 }
@@ -199,8 +199,11 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
             if (role === 'join') displayedCode = event.room ?? displayedCode;
         } else if (event.type === 'signaling-ready') {
             displayedCode = event.room ?? displayedCode;
-            phase = role === 'host' ? 'waiting' : 'finding';
-            deadline = role === 'join' ? performance.now() + DUEL_CONNECTION.guestFindMs : null;
+            if (interruptedAt !== null || active) phase = 'reconnecting';
+            else {
+                phase = role === 'host' ? 'waiting' : 'finding';
+                deadline ??= role === 'join' ? performance.now() + DUEL_CONNECTION.guestFindMs : null;
+            }
         } else if (event.type === 'version-mismatch') {
             lastIssue = { code: 'version-mismatch', detail: 'local ' + event.local + ' / remote ' + event.remote };
         } else if (event.type === 'attempt-failed' || event.type === 'error') {
@@ -250,7 +253,10 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
                         interruptedAt = performance.now();
                         phase = 'reconnecting';
                         // GameKit heartbeat may detect loss before RTC does.
-                        room.reconnect({ reason: 'peer-heartbeat' });
+                        queueMicrotask(() => {
+                            if (!closed && !ended && interruptedAt !== null && room.state === 'open')
+                                room.reconnect({ reason: 'peer-heartbeat' });
+                        });
                     }
                     if (event.type === 'peer-resumed') interruptedAt = null;
                     if (['peer-ready', 'peer-resumed', 'reconciled', 'recovered', 'peer-interrupted', 'peer-timeout', 'version-mismatch', 'handshake-mismatch'].includes(event.type))
@@ -268,7 +274,9 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
     function startIfReady() {
         if (closed || ended || role !== 'host' || room?.state !== 'open' || !ready || !remoteReady) return;
         if (active && active.confirmedResult === null) return;
-        const seed = crypto.getRandomValues(new Uint32Array(1))[0];
+        let seed;
+        try { seed = crypto.getRandomValues(new Uint32Array(1))[0]; }
+        catch (error) { exit(error); return; }
         const start = { type: 'start', seed, round: round + 1 };
         if (!send(start)) return;
         currentStart = start;
