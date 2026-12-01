@@ -439,7 +439,7 @@ export class GameRenderer {
         return this.displayState;
     }
 
-    screenToBuildCell(clientX, clientY, state) {
+    screenToBuildCell(clientX, clientY, state, { inspect = false } = {}) {
         const frame = this.deckPickFrame;
         const drawn = frame.source === state;
         const view = drawn ? this.deckPickView : this.viewport;
@@ -455,7 +455,7 @@ export class GameRenderer {
             col,
             row,
             inBounds: col >= 0 && row >= 0 && col < base.cols && row < base.rows,
-            inspectId: this.pickFacility(state.buildings, base, z + 0.8, screen, view),
+            ...(inspect && { inspectId: this.pickFacility(state.buildings, base, z + 0.8, screen, view) }),
         };
     }
 
