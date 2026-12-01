@@ -117,7 +117,8 @@ export function duelConnectionError(error) {
     else if (code === 'room-in-use') message = '이미 사용 중인 방 코드예요. 새 방을 만들어 주세요.';
     else if (code === 'timeout') message = '방을 찾지 못했거나 연결 시간이 초과됐어요. 코드와 방장 접속 상태를 확인해 주세요.';
     else if (code === 'reconnect-timeout') message = '30초 안에 연결을 복구하지 못했어요.';
-    else if (code === 'sync-timeout') message = '상대와 게임 상태 동기화에 실패했어요. 다시 연결해 주세요.';
+    else if (code === 'sync-timeout' || code === 'handshake-mismatch') message = '상대와 게임 상태 동기화에 실패했어요. 두 기기를 새로고침하고 다시 연결해 주세요.';
+    else if (['connect-timeout', 'rtc-failed', 'negotiation-error'].includes(code)) message = '상대를 찾았지만 직접 연결하지 못했어요. 다른 네트워크에서 다시 시도해 주세요.';
     else if (/Nostr relay|Nostr WebSocket error|signaling|relay/i.test(detail))
         message = '방 검색 서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.';
     else if (/WebRTC|RTCPeerConnection|WebSocket support|secure context|crypto/i.test(detail))
@@ -164,7 +165,7 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
         onStatus?.({
             code: displayedCode, role, phase,
             state: room?.state ?? 'connecting', ready, remoteReady, round,
-            relayReady: [...relayStates.values()].filter((v) => v === 'ready').length,
+            relayReady: [...relayStates.values()].filter((v) => v === 'connected').length,
             relayTotal: DUEL_CONNECTION.relays.length,
             elapsedMs: Math.round(now - startedAt),
             remainingMs: deadline == null ? null : Math.max(0, deadline - now),
@@ -190,9 +191,14 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
     // The latter cannot see events emitted before createNostrRoom resolves.
     function handleTransportEvent(event) {
         if (closed || ended || signal?.aborted) return;
+        // 'published' means an event was accepted, not a relay state transition.
+        // Do not fill the diagnostic ring with routine heartbeat publications.
+        if (event.type === 'signaler' && event.status === 'published') return;
         record(event);
         if (event.type === 'signaler') {
-            if (event.relay) relayStates.set(event.relay, event.status);
+            if (event.relay && ['connecting', 'connected', 'error', 'closed'].includes(event.status))
+                relayStates.set(event.relay, event.status);
+            if (event.status === 'closed' && !event.relay) relayStates.clear();
             if (event.status === 'error') lastIssue = { code: 'relay-error', detail: event.message ?? '' };
         } else if (event.type === 'room') {
             // A host code is public only after the SDK's collision check has completed.
@@ -231,7 +237,8 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
                 startIfReady();
             } else if (event.state === 'failed') {
                 const reason = event.reason ?? room?.failure?.reason ?? 'timeout';
-                exit({ code: reason, message: lastIssue?.detail || room?.failure?.message || reason });
+                const cause = reason === 'timeout' && ['connect-timeout', 'rtc-failed', 'negotiation-error'].includes(lastIssue?.code) ? lastIssue.code : reason;
+                exit({ code: cause, message: lastIssue?.detail || room?.failure?.message || reason });
             }
         }
         notify();
