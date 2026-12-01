@@ -3,7 +3,7 @@
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-        <meta name="theme-color" content="#173e35" />
+        <meta name="theme-color" content="#243c58" />
         <meta
             name="description"
             content="핀모리 — 걸어 다니는 반도체 마을을 키우고, 유닛을 합쳐 싸우는 게임."
@@ -91,17 +91,10 @@
             </div>
         </header>
         <main id="home" data-gamekit-ui>
+            <h1 class="home-title">핀모리<small>PINMORI</small></h1>
             <div class="home-copy">
-                <p class="eyebrow">
-                    <span class="live-dot"></span> A LITTLE VILLAGE. A GROWING EXPEDITION.
-                </p>
-                <h1>
-                    <span data-t="hero1">작은 핀에서,</span><br /><em data-t="hero2"
-                        >든든한 유닛 부대로.</em
-                    >
-                </h1>
                 <p class="hero-description" data-t="heroDescription">
-                    우리의 마을은 멈추지 않아요.<br />회로 위를 걷고, 모으고, 함께 강해지세요.
+                    걷는 반도체 마을을 키우고 유닛을 합성하세요.
                 </p>
                 <div class="home-actions">
                     <button id="continue-button" class="primary" hidden>
@@ -114,26 +107,10 @@
                     </button>
                 </div>
                 <div id="save-notice" class="notice" hidden></div>
-                <div class="home-features">
-                    <span
-                        ><i data-icon="chip"></i
-                        ><span data-t="walkingVillage">걷는 마을</span></span
-                    ><span
-                        ><i data-icon="swarm"></i><span data-t="swarmCombat">유닛 전투</span></span
-                    ><span
-                        ><i data-icon="sprout"></i
-                        ><span data-t="growTogether">함께 성장</span></span
-                    >
+                <div class="home-footer">
+                    <span>v{{GAME_VERSION}}</span
+                    ><span data-t="homeHint">PC · 마우스와 키보드 / 모바일 · 터치</span>
                 </div>
-            </div>
-            <div class="home-caption">
-                <span class="scene-number">01 — 03</span>
-                <p data-t="sceneCaption">에메랄드 기판, 첫 번째 원정</p>
-                <span class="caption-line"></span>
-            </div>
-            <div class="home-footer">
-                <span>VERSION {{GAME_VERSION}} · PLAYABLE BUILD</span
-                ><span data-t="homeHint">PC · 마우스와 키보드 / 모바일 · 터치</span>
             </div>
         </main>
         <section id="hud" hidden data-gamekit-ui>

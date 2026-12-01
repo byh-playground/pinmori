@@ -111,17 +111,10 @@ const EN = {
     backToBattlefield: 'Return to battlefield',
     closeSettings: 'Close settings',
     closeHelp: 'Close help',
-    hero1: 'From little pins,',
-    hero2: 'to a mighty unit force.',
-    heroDescription:
-        'A village that never stands still.<br>Explore the circuit. Grow stronger, together.',
+    heroDescription: 'Grow a walking chip village and fuse units.',
     continue: 'Continue expedition',
     newGame: 'New expedition',
     showcase: 'Try a large battle',
-    walkingVillage: 'A walking village',
-    swarmCombat: 'Unit combat',
-    growTogether: 'Grow together',
-    sceneCaption: 'Emerald circuits. A new beginning.',
     homeHint: 'Desktop · mouse & keyboard / Mobile · touch',
     population: 'Units',
     parts: 'Parts',
@@ -1680,7 +1673,7 @@ function updateVillageStatus() {
     setAttribute(hpLabel, 'aria-label', critical ? tr('위험 · ', 'Danger · ') + health : health);
     const bar = $('core-bar').style;
     const width = hp * 100 + '%';
-    const background = critical ? 'rgb(213, 140, 114)' : 'rgb(112, 151, 115)';
+    const background = critical ? 'var(--danger)' : 'var(--success)';
     if (bar.width !== width) bar.width = width;
     if (bar.backgroundColor !== background) bar.backgroundColor = background;
     // 수리 버튼은 코어가 다쳤을 때만 보인다.
