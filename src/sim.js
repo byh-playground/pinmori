@@ -107,6 +107,8 @@ const TIMING = Object.freeze({
     productionCheckMs: 200,
     settlementPolicyMs: 2000,
     preparationMergeMs: 500,
+    settlementPrepareMs: 14000,
+    giantSettlementPrepareMs: 24000,
     powerIntervalMs: 1000,
     depositIntervalMs: 1000,
     recallDurationMs: 7000,
@@ -812,11 +814,13 @@ function prepareSettlement(v) {
     const formation = formationOf(v);
     const normal = { ...v.ratios };
     if (formation.units.includes('repair')) normalizeRatios(v, { worker: 100 });
-    const duration = formation.prepareMs ?? (v.giant ? 24000 : 14000);
-    let elapsed = TIME.start(duration),
+    const durationMs =
+        formation.prepareMs ??
+        (v.giant ? TIMING.giantSettlementPrepareMs : TIMING.settlementPrepareMs);
+    let remainingUnits = TIME.start(durationMs),
         commandAcc = 0,
         mergeIndex = 0;
-    while (!TIME.done(elapsed)) {
+    while (!TIME.done(remainingUnits)) {
         if (formation.army) {
             const roster = Object.values(unitCounts(v)).reduce((sum, n) => sum + n, 0);
             v.productionPaused = roster + v.queue.length >= formation.army;
@@ -827,7 +831,7 @@ function prepareSettlement(v) {
             const type = formation.units[mergeIndex % formation.units.length];
             if (type && mergePlan(v, type).ok && mergeOnce(v, type, true)) mergeIndex++;
         });
-        elapsed = TIME.advance(elapsed);
+        remainingUnits = TIME.advance(remainingUnits);
     }
     if (v.gate === undefined) normalizeRatios(v, normal);
     PREPARING.delete(v);
@@ -5199,7 +5203,7 @@ function migrateClock(state) {
         const old = owner[key];
         if (!Number.isSafeInteger(old) || old < 0)
             throw new Error(`저장된 시간 값이 잘못되었습니다: ${key}`);
-        const scaled = old / LEGACY_TICK_RATE * TIME.tickRate;
+        const scaled = (old * TIME.tickRate) / LEGACY_TICK_RATE;
         owner[key] = countdown ? Math.ceil(scaled) : Math.floor(scaled);
     };
     const countdown = (owner, key) => convert(owner, key, true);
