@@ -816,7 +816,7 @@ export class GameRenderer {
         const end = x + w;
         const bottom = y + h;
         const center = project(x + w / 2, y + h / 2);
-        if (!this.visible(center.x, center.y, 300)) return;
+        if (!this.visible(center.x, center.y, Math.hypot(w, h) / 2 + 32)) return;
         const noAccess = !unlocked;
         this.polyWorld(
             [

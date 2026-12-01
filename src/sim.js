@@ -93,7 +93,7 @@ function rankedPatrol(board, x, y, [melee, shields, ranged], loot) {
 export const CONFIG = {
     tickRate: 30,
     seed: 271828,
-    version: '0.7.1',
+    version: '0.7.2',
     units: {
         worker: {
             name: '일꾼',
@@ -482,10 +482,6 @@ export const CONFIG = {
             palette: '#648c6a',
         },
     ],
-    bridges: [
-        { id: 0, x: 1800, y: 620, w: 300, h: 260 },
-        { id: 1, x: 3900, y: 620, w: 300, h: 260 },
-    ],
 };
 
 extendContent(CONFIG);
@@ -509,7 +505,13 @@ const IMPACT_REMAINDER_SCALE = 10000;
 const FOLLOW = { arrivalMs: 200, settleDistance: 1, spacing: 12, goldenAngle: 2.399963229728653 };
 const ATTACK_ADVANCE = { clearance: 100, startMargin: 25 };
 const BASE_ARRIVAL_DISTANCE = 6;
-const NAVIGATION = { cellSize: 40, smallRadius: 12, largeRadius: 110, lookahead: 4 };
+const NAVIGATION = {
+    cellSize: 40,
+    smallRadius: 12,
+    largeRadius: 110,
+    lookahead: 4,
+    bridgeClearance: 50,
+};
 const SPAWN_PADDING = 30;
 const CARGO_RADIUS = 25;
 const SALVAGE = {
@@ -1690,18 +1692,17 @@ function commandDestination(state, { type, x, y }) {
     const rt = runtime(state);
     if (type !== 'move') return rt.field.pointClear(x, y, 12) ? { x, y } : invalid;
     const { terrain } = villageNavigation(rt, state.base);
-    if (terrain.pointClear(x, y)) return { x, y };
-    const halfHeight = villageShape(state.base).halfHeight;
-    if (bridge && bridge.h >= halfHeight * 2) {
+    if (bridge) {
+        const inset = villageShape(state.base).halfHeight + NAVIGATION.bridgeClearance;
         const safeX = Math.round(x * FP) / FP;
         const safeY = clamp(
             Math.round(y * FP) / FP,
-            bridge.y + halfHeight,
-            bridge.y + bridge.h - halfHeight,
+            bridge.y + inset,
+            bridge.y + bridge.h - inset,
         );
-        if (terrain.pointClear(safeX, safeY)) return { x: safeX, y: safeY };
+        return terrain.pointClear(safeX, safeY) ? { x: safeX, y: safeY } : invalid;
     }
-    return invalid;
+    return terrain.pointClear(x, y) ? { x, y } : invalid;
 }
 function directStep(unit, gx, gy, speed, dtMs, settleDistance = 1) {
     const dx = gx - unit.x;
