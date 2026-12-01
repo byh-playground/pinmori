@@ -102,7 +102,8 @@ function rankedPatrol(board, x, y, [melee, shields, ranged], loot) {
 export const CONFIG = {
     tickRate: 30,
     seed: 271828,
-    version: '0.8.4',
+    version: '0.8.5',
+    mergeInput: { holdMs: 500, repeatMs: 100 },
     units: {
         worker: {
             name: '일꾼',
@@ -979,7 +980,7 @@ function updateHeld(state) {
             return;
         }
         held.ids.clear();
-        held.remaining = TIME.start(250);
+        held.remaining = TIME.start(CONFIG.mergeInput.repeatMs);
     }
 }
 function queueBasic(state, type, emergency = false) {
@@ -2142,7 +2143,7 @@ export function applyCommand(state, command) {
             return;
         }
         if (plan.ok && !mergeOnce(v, command.unitType)) return;
-        HELD.set(v, { type: command.unitType, ids: new Set(), remaining: TIME.start(300) });
+        HELD.set(v, { type: command.unitType, ids: new Set(), remaining: TIME.start(CONFIG.mergeInput.repeatMs) });
         return;
     }
     if (command.type === 'challenge') {

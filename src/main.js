@@ -2346,7 +2346,6 @@ function fillPictures() {
     });
 }
 const UNIT_TYPES = [...BASIC_TYPES].sort();
-const MERGE_HOLD_MS = 300;
 
 function buildArmyUI() {
     if (armyKey === settings.language) return;
@@ -2463,7 +2462,7 @@ function startMergeGesture(event) {
         if (activeScreen !== 'army' || resourceFocus || scenePaused()) return;
         gesture.held = true;
         issue({ type: 'merge-hold', unitType: button.dataset.merge });
-    }, MERGE_HOLD_MS);
+    }, CONFIG.mergeInput.holdMs);
     mergeGesture = gesture;
     button.setPointerCapture(event.pointerId);
 }
