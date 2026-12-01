@@ -1469,6 +1469,7 @@ $('world').addEventListener(
     { passive: false },
 );
 function collectInput() {
+    if (!$('duel-connection-overlay').hidden) { actions.consume(); return; }
     for (const name of [
         'move',
         'attack',
@@ -3273,6 +3274,8 @@ function finishConfirm(value) {
     resolve?.(value);
 }
 function showResult() {
+    $('duel-result-log').hidden = true;
+    $('duel-result-log-text').hidden = true;
     resultShown = true;
     modalOpen = true;
     resetInput();
@@ -3414,6 +3417,7 @@ function renderDuelStatus(info = duelStatus) {
         $('result-primary').disabled = !!info?.ready || info?.state !== 'open' || !!duelExit;
         if (failed) {
             $('result-primary').hidden = true;
+            $('duel-result-log').hidden = false;
             setText($('result-description'), info.failure?.message ?? '연결이 종료됐어요.');
         }
     }
@@ -3578,6 +3582,9 @@ function showDuelResult() {
     resultShown = true;
     modalOpen = true;
     $('duel-connection-overlay').hidden = true;
+    $('duel-result-log').hidden = !duelExit;
+    setText($('duel-result-log'), '연결 진단 복사');
+    $('duel-result-log-text').hidden = true;
     releaseControls();
     const result = duelActive.confirmedResult;
     const title = duelExit ? (duelExit.peerLeft ? '승리 · 상대 이탈' : '연결 실패')
@@ -3633,6 +3640,13 @@ function bindButtons() {
         }
     };
     $('duel-match-exit').onclick = leaveDuelMatch;
+    $('duel-result-log').onclick = async () => {
+        try { await navigator.clipboard.writeText(duelDiagnosticText()); setText($('duel-result-log'), '진단 내용 복사 완료'); }
+        catch {
+            const field = $('duel-result-log-text');
+            field.value = duelDiagnosticText(); field.hidden = false; field.focus(); field.select();
+        }
+    };
     $('start-button').onclick = startNew;
     $('continue-button').onclick = continueGame;
     $('home-button').onclick = () => {
