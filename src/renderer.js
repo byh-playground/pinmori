@@ -1,7 +1,8 @@
 import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
 import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering';
 import { PresentationRuntime, RenderObject } from '@gamekit/interpolation';
-import { CONFIG, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond } from '@game/sim';
+import { CONFIG, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, duelVisible } from '@game/sim';
+import { DUEL, duelZone } from '@game/duel-rules';
 import { DEPOSITS } from '@game/content';
 import { villageShape } from '@game/village-footprint';
 import {
@@ -24,7 +25,9 @@ const ATTACK_SHOWN_MS = 180;
 // Anchor salvage groups in fixed board cells. Camera movement does not regroup a battle.
 const LOOT_CELL = 96;
 const LOOT_COLS = Math.ceil(CONFIG.worldWidth / LOOT_CELL);
-const LOOT_CELLS = LOOT_COLS * Math.ceil(CONFIG.boards[0].h / LOOT_CELL);
+const LOOT_ROWS = Math.ceil(Math.max(CONFIG.boards[0].h, DUEL.height) / LOOT_CELL);
+const LOOT_CELLS = LOOT_COLS * LOOT_ROWS;
+const FOG_CELL = 200;
 const initialCenter = { x: 614, y: 835 };
 const danger = '#ff7f8b';
 const sunlight = '#ffda8b';
@@ -274,6 +277,9 @@ export class GameRenderer {
         this.camera = { ...initialCenter, zoom: 1 };
         this.focusTarget = { ...initialCenter };
         this.renderList = [];
+        this.map = { width: CONFIG.worldWidth, height: CONFIG.boards[0].h };
+        this.duelMode = false;
+        this.fogCells = [];
         this.lootCounts = new Uint16Array(LOOT_CELLS);
         this.lootAnchors = Array(LOOT_CELLS).fill(null);
         this.occupiedLootCells = new Uint16Array(LOOT_CELLS);
@@ -334,8 +340,22 @@ export class GameRenderer {
         this.captureEntities.push(record);
     }
 
+    setWorld(state) {
+        this.map = getWorldMap(state);
+        this.duelMode = state.mode === 'duel';
+    }
+
+    localIndex(state) {
+        return state.mode === 'duel' ? state.duel.playerIds.indexOf(state.id ?? 0) : -1;
+    }
+
+    sees(state, point) {
+        return state.mode !== 'duel' || duelVisible(state, this.localIndex(state), point);
+    }
+
     capture(state, tickTimeMs, reset = false) {
         if (!state || !Number.isFinite(tickTimeMs)) return;
+        this.setWorld(state);
         const discontinuity =
             reset || state !== this.presentationState || state.tick < this.presentationTick;
         if (!discontinuity && state.tick === this.presentationTick) return;
@@ -343,16 +363,26 @@ export class GameRenderer {
         // The SDK captures field values synchronously. Stable entity descriptors carry no snapshot data.
         const entities = this.captureEntities;
         entities.length = 0;
-        this.queuePose(state.base, VillagePose, '');
+        const localId = state.id ?? 0;
+        this.queuePose(state.base, VillagePose, '', 'village');
         for (const village of state.villages ?? []) {
-            if (village.id !== 0 && village.base.hp > 0)
+            if (village.id !== localId && village.base.hp > 0 && this.sees(state, village.base))
                 this.queuePose(village.base, VillagePose, 'village:', `village:${village.id}`);
         }
         for (const unit of state.units)
-            if (presentUnit(unit)) this.queuePose(unit, UnitPose, 'unit:');
-        for (const node of state.nodes) if (node.parts > 0) this.queuePose(node, LootPose, 'loot:');
-        for (const shot of state.projectiles) this.queuePose(shot, ShotPose, 'shot:');
-        for (const fx of state.effects) this.queuePose(fx, EffectPose, 'effect:');
+            if (presentUnit(unit) && this.sees(state, unit)) this.queuePose(unit, UnitPose, 'unit:');
+        for (const node of state.nodes)
+            if (node.parts > 0 && this.sees(state, node)) this.queuePose(node, LootPose, 'loot:');
+        for (const shot of state.projectiles)
+            if (this.sees(state, shot)) this.queuePose(shot, ShotPose, 'shot:');
+        for (const fx of state.effects)
+            if (this.sees(state, fx)) this.queuePose(fx, EffectPose, 'effect:');
+        this.fogCells.length = 0;
+        if (this.duelMode)
+            for (let y = 0; y < this.map.height; y += FOG_CELL)
+                for (let x = 0; x < this.map.width; x += FOG_CELL)
+                    if (!this.sees(state, { x: x + FOG_CELL / 2, y: y + FOG_CELL / 2 }))
+                        this.fogCells.push({ x, y });
         this.presentation.capture(
             {
                 revision: this.presentationEpoch,
@@ -397,18 +427,27 @@ export class GameRenderer {
         this.displayVillages.length = 0;
         this.villagePoses.clear();
         let base = null;
+        const localId = state.id ?? 0;
+        const localFaction = state.factionId ?? 0;
+        const colorModel = (model) => {
+            if (!this.duelMode || model.factionId == null) return model;
+            const friendly = model.factionId === localFaction;
+            return { ...model, side: friendly ? 0 : 1, factionId: friendly ? 0 : model.factionId === 2 ? 2 : 1 };
+        };
         frame.forEach((model, id) => {
             if (id === 'village') base = model;
             else if (id.startsWith('village:')) this.villagePoses.set(id, model);
-            else if (id.startsWith('unit:')) {
-                this.displayUnits.push(model);
-                if (model.side === 0 && model.carry > 0) this.displayCarriers.push(model);
-            } else if (id.startsWith('loot:')) this.displayNodes.push(model);
-            else if (id.startsWith('shot:')) this.displayShots.push(model);
-            else if (id.startsWith('effect:')) this.displayEffects.push(model);
+            else if (id.startsWith('unit:') && this.sees(state, model)) {
+                const shown = colorModel(model);
+                this.displayUnits.push(shown);
+                if (shown.side === 0 && shown.carry > 0) this.displayCarriers.push(shown);
+            } else if (id.startsWith('loot:') && this.sees(state, model)) this.displayNodes.push(model);
+            else if (id.startsWith('shot:') && this.sees(state, model)) this.displayShots.push(colorModel(model));
+            else if (id.startsWith('effect:') && this.sees(state, model)) this.displayEffects.push(colorModel(model));
         });
         for (const village of state.villages ?? []) {
-            const pose = village.id === 0 ? base : this.villagePoses.get(`village:${village.id}`);
+            if (village.id !== localId && !this.sees(state, village.base)) continue;
+            const pose = village.id === localId ? base : this.villagePoses.get(`village:${village.id}`);
             if (!pose) continue;
             let view = this.villageViews.get(village);
             if (!view) {
@@ -417,6 +456,7 @@ export class GameRenderer {
             }
             Object.assign(view, village, {
                 base: pose,
+                ...(this.duelMode && { factionId: village.id === localId ? 0 : village.factionId === 2 ? 2 : 1 }),
                 elapsedMs: frame.timeMs ?? state.elapsedMs,
                 effects: this.displayEffects,
             });
@@ -424,10 +464,11 @@ export class GameRenderer {
         }
         this.displaySource = state;
         this.displayState = {
-            ...state,
-            // The shared simulation exposes player fields as non-enumerable
-            // accessors. Copy that village's values without invoking its setters.
-            ...state.villages?.[0],
+            ...(state.world ?? state),
+            // Copy the local village, not the first village on both peers.
+            ...(state.world ? state : state.villages?.[0]),
+            localVillageId: localId,
+            ...(this.duelMode && { factionId: 0 }),
             base,
             units: this.displayUnits,
             nodes: this.displayNodes,
@@ -611,8 +652,8 @@ export class GameRenderer {
     }
 
     focus(x, y, instant = false) {
-        this.focusTarget.x = clamp(x, 0, CONFIG.worldWidth);
-        this.focusTarget.y = clamp(y, -130, 1560);
+        this.focusTarget.x = clamp(x, 0, this.map.width);
+        this.focusTarget.y = clamp(y, -130, this.map.height + 60);
         if (instant) {
             Object.assign(this.camera, this.focusTarget);
             this.syncCamera();
@@ -774,6 +815,7 @@ export class GameRenderer {
         for (let i = startX; i < x + width; i += pitch) {
             for (let j = startY; j < y + height; j += pitch) ctx.fillRect(i, j, 2, 2);
         }
+        if (this.duelMode) return;
         for (const board of this.art.boards) {
             if (
                 board.x + board.width < x ||
@@ -784,6 +826,36 @@ export class GameRenderer {
                 continue;
             ctx.drawRegion(board.region, board.x, board.y, board.width, board.height);
         }
+    }
+
+    drawDuelFloor(elapsedMs) {
+        const { width, height } = this.map;
+        this.worldRect(0, 0, width, height, 0, '#426953');
+        const pitch = 250;
+        for (let x = 0; x <= width; x += pitch)
+            this.lineWorld([[x, 0, 0], [x, height, 0]], '#557b61', 1);
+        for (let y = 0; y <= height; y += pitch)
+            this.lineWorld([[0, y, 0], [width, y, 0]], '#557b61', 1);
+        for (const cell of this.fogCells) {
+            const p = project(cell.x + FOG_CELL / 2, cell.y + FOG_CELL / 2);
+            if (!this.visible(p.x, p.y, FOG_CELL)) continue;
+            this.ctx.globalAlpha = 0.36;
+            this.worldRect(cell.x, cell.y, cell.x + FOG_CELL, cell.y + FOG_CELL, 0, '#182f32');
+        }
+        this.ctx.globalAlpha = 1;
+        const zone = duelZone(elapsedMs);
+        const outsideRadius = Math.hypot(width, height);
+        const segments = 64;
+        this.ctx.globalAlpha = 0.28;
+        for (let n = 0; n < segments; n++) {
+            const a = n * TAU / segments, b = (n + 1) * TAU / segments;
+            const at = (r, angle) => [zone.x + Math.cos(angle) * r, zone.y + Math.sin(angle) * r, 0];
+            this.polyWorld([at(zone.radius, a), at(outsideRadius, a), at(outsideRadius, b), at(zone.radius, b)], '#835aab');
+        }
+        this.ctx.globalAlpha = 1;
+        this.ring(zone.x, zone.y, zone.radius, '#c8a6f1', 5);
+        if (zone.phase === 'warning' && zone.nextRadius !== null)
+            this.ring(zone.x, zone.y, zone.nextRadius, '#f4d78c', 3, true);
     }
 
     drawBridge(bridge, unlocked) {
@@ -1686,7 +1758,7 @@ export class GameRenderer {
     collectLooseLoot(node) {
         const col = Math.min(LOOT_COLS - 1, Math.floor(node.x / LOOT_CELL));
         const row = Math.min(
-            Math.ceil(CONFIG.boards[0].h / LOOT_CELL) - 1,
+            LOOT_ROWS - 1,
             Math.floor(node.y / LOOT_CELL),
         );
         const cell = row * LOOT_COLS + col;
@@ -2221,7 +2293,8 @@ export class GameRenderer {
             return;
         this.viewport.applyToContext(this.ctx);
         this.layFloor();
-        CONFIG.bridges.forEach((bridge, i) => this.drawBridge(bridge, state.unlockedBoard > i));
+        if (this.duelMode) this.drawDuelFloor(now);
+        else CONFIG.bridges.forEach((bridge, i) => this.drawBridge(bridge, state.unlockedBoard > i));
         this.drawTurretRange(state, options.inspectedBuildingId);
         this.drawOrder(
             state,
@@ -2249,7 +2322,7 @@ export class GameRenderer {
         const p = project(base.x, base.y + 34);
         if (this.visible(p.x, p.y, 300)) list.push({ kind: 'base', p });
         for (const village of state.villages ?? []) {
-            if (village.id === 0 || village.base.hp <= 0) continue;
+            if (village.id === state.localVillageId || village.base.hp <= 0) continue;
             const p = project(village.base.x, village.base.y + 34);
             if (this.visible(p.x, p.y, 330)) list.push({ kind: 'village', p, item: village });
         }
@@ -2258,7 +2331,7 @@ export class GameRenderer {
                 const p = project(site.x, site.y);
                 if (this.visible(p.x, p.y, 110)) list.push({ kind: 'challenge', p, item: site });
             }
-        for (const entry of sceneryItems) {
+        for (const entry of this.duelMode ? [] : sceneryItems) {
             if (this.visible(entry.p.x, entry.p.y, 95)) list.push(entry);
         }
         for (const node of state.nodes) {

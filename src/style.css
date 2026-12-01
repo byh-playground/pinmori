@@ -3171,3 +3171,15 @@ body:has(#home:not([hidden])) #brandbar .brand > span:last-child {
     font-weight: 800;
     overflow-wrap: anywhere;
 }
+
+/* Duel status is independent of the existing resource bar and panels. */
+#duel-hud { position: absolute; top: 88px; left: 50%; transform: translateX(-50%); z-index: 5;
+    display: flex; align-items: center; gap: 8px; padding: 7px 13px; border-radius: 16px;
+    color: #51446d; background: #f2eef6; font-size: 12px; box-shadow: 0 2px 10px #192e3633;
+    white-space: nowrap; pointer-events: none; }
+#duel-hud[hidden] { display: none; }
+#duel-hud.danger { color: #923e4d; background: #fff0ed; }
+.duel-dialog { display: grid; gap: 10px; }
+.duel-code { font-size: 30px; font-variant-numeric: tabular-nums; letter-spacing: .16em; text-align: center; }
+.duel-join-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.duel-join-row input { width: 100%; min-width: 0; padding: 10px; border-radius: 10px; border: 1px solid #adc1c5; font: inherit; }
