@@ -1607,6 +1607,7 @@ function initializeDuel(state) {
     const second = { id: nextId(state), name: '상대 마을', factionId: 1, unitExperience: {} };
     for (const key of VILLAGE_FIELDS) second[key] = JSON.parse(JSON.stringify(first[key]));
     first.unitExperience = state.unitExperience;
+    delete state.unitExperience;
     state.villages.push(attachVillage(state, second));
     state.duel = { playerIds: [first.id, second.id], result: null, zoneDamageAcc: 0 };
     state.rngState = layout.rngState;
@@ -1642,6 +1643,54 @@ function initializeDuel(state) {
 export function duelPlayer(state, playerIndex) {
     const id = state.duel?.playerIds[playerIndex];
     return state.villages.find((v) => v.id === id) ?? null;
+}
+
+// Rollback snapshots must be lossless, unlike campaign imports which repair legacy positions.
+// Presentation events are consumed by the local UI and are not authoritative.
+export function snapshotDuel(state) {
+    if (state.mode !== 'duel') throw new Error('대전 스냅샷만 지원합니다.');
+    const world = worldOf(state);
+    const { events, ...authoritative } = world;
+    return JSON.parse(JSON.stringify({
+        ...authoritative,
+        held: world.villages.flatMap((v) => {
+            const value = HELD.get(v);
+            return value ? [{ id: v.id, type: value.type, remaining: value.remaining, ids: [...value.ids] }] : [];
+        }),
+    }));
+}
+
+export function restoreDuel(snapshot) {
+    if (snapshot?.mode !== 'duel' || snapshot.schema !== SAVE_FORMAT
+        || !Number.isSafeInteger(snapshot.tick) || snapshot.tick < 0
+        || snapshot.elapsedMs !== TIME.tickToMs(snapshot.tick)
+        || !Array.isArray(snapshot.duel?.playerIds) || snapshot.duel.playerIds.length !== 2
+        || !Array.isArray(snapshot.villages) || !Array.isArray(snapshot.units)
+        || !Array.isArray(snapshot.nodes) || !Array.isArray(snapshot.projectiles)
+        || !Array.isArray(snapshot.effects) || !Array.isArray(snapshot.held)
+        || !['playing', 'finished'].includes(snapshot.status))
+        throw new Error('대전 스냅샷 형식이 잘못되었습니다.');
+    const { held, ...state } = JSON.parse(JSON.stringify(snapshot));
+    const owners = new Set(state.villages.map((v) => v.id));
+    if (owners.size !== state.villages.length || state.duel.playerIds.some((id) => !owners.has(id))
+        || state.villages[0]?.id !== state.duel.playerIds[0]
+        || state.duel.playerIds[0] === state.duel.playerIds[1]
+        || state.units.some((u) => !owners.has(u.villageId))
+        || state.villages.some((v) => !Number.isFinite(v.base?.x) || !Number.isFinite(v.base?.y)
+            || !Number.isFinite(v.base?.hp) || v.base.x < 0 || v.base.x > DUEL.width
+            || v.base.y < 0 || v.base.y > DUEL.height))
+        throw new Error('대전 스냅샷의 소유권 또는 위치가 잘못되었습니다.');
+    for (const v of state.villages) attachVillage(state, v);
+    attachPlayerFields(state);
+    state.events = [];
+    for (const value of held) {
+        const v = state.villages.find((owner) => owner.id === value.id);
+        if (!v || !Object.hasOwn(RECIPES, value.type) || !Array.isArray(value.ids)
+            || !Number.isSafeInteger(value.remaining) || value.remaining < 0)
+            throw new Error('대전 합성 상태가 잘못되었습니다.');
+        HELD.set(v, { type: value.type, remaining: value.remaining, ids: new Set(value.ids) });
+    }
+    return state;
 }
 
 export function duelVisible(state, playerIndex, point) {
@@ -3201,6 +3250,9 @@ function combatTarget(state, rt, unit) {
 
 function attackObjective(state, rt) {
     const target = rt.idMap.get(state.order.targetId);
+    if (state.mode === 'duel' && playerOwned(state) && target
+        && !visibleInDuel(target, state.world ? state : state.villages[0], state.units))
+        return state.order;
     return target?.hp > 0 ? target : state.order;
 }
 
@@ -4641,7 +4693,9 @@ export function getView(state) {
         targets,
         energyPerSecond: economy.powerPerSecond,
         economy,
-        enemyCount: state.units.filter((unit) => unit.hp > 0 && (state.mode === 'duel' ? hostile(state, unit) : unit.side === 1)).length,
+        enemyCount: state.units.filter((unit) => unit.hp > 0 && (state.mode === 'duel'
+            ? hostile(state, unit) && visibleInDuel(unit, state.world ? state : state.villages[0], state.units)
+            : unit.side === 1)).length,
         merges: Object.keys(RECIPES).map((type) => {
             const { chosen, ...p } = mergePlan(state, type);
             return p;
