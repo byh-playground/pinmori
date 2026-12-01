@@ -2697,10 +2697,18 @@ body:has(#hud:not([hidden])) #settings-button {
     position: absolute;
     top: 9px;
     right: 10px;
-    width: 7px;
-    height: 7px;
+    width: 16px;
+    height: 16px;
     border-radius: 50%;
     background: #efd77d;
+    color: #14493a;
+    font: 700 13px/16px 'Outfit', sans-serif;
+    text-align: center;
+}
+
+.growth-button[data-guide-route='build'] .available-dot,
+.growth-button[data-guide-route='army'] .available-dot {
+    display: none;
 }
 
 #hud .minimap-wrap {
@@ -3265,12 +3273,12 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
     display: none;
 }
 #guide-title {
-    font-size: 13px;
+    font-size: 14px;
     line-height: 1.4;
 }
 #guide-detail {
     margin: 0;
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.4;
     color: #5c6b52;
 }
@@ -3312,5 +3320,26 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
 @media (prefers-reduced-motion: reduce) {
     #guide-ring {
         animation: none;
+    }
+}
+
+/* 핵심 버튼은 눌림 상태를 즉시 표시한다. 터치 영역 자체는 줄이지 않는다. */
+.commandbar button:not(:disabled):active > i,
+.time-controls button:not(:disabled):active > svg,
+.sheet-quick button:not(:disabled):active > svg {
+    opacity: 0.65;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .command {
+        position: relative;
+    }
+    .command kbd {
+        display: block;
+        position: absolute;
+        top: 3px;
+        right: 5px;
+        font: 600 10px/1 'Outfit', sans-serif;
+        opacity: 0.8;
     }
 }

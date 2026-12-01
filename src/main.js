@@ -17,7 +17,7 @@ import {
 import { BASIC_TYPES, FORMATIONS, RECIPES, TECH_FOR } from '@game/content';
 import { GameRenderer } from '@game/renderer';
 import { menuPictures } from '@game/art';
-import { GUIDE_STEPS, advanceGuide, createGuide } from '@game/guide';
+import { GUIDE_STEPS, advanceGuide, createGuide, observeGuideCommand } from '@game/guide';
 import { createLoop } from '@gamekit/simloop';
 import { ActionState, createDOMInput } from '@gamekit/input';
 import { createSave, indexedDbAdapter, memoryAdapter, SaveError } from '@gamekit/save';
@@ -1145,6 +1145,13 @@ function handleEvents(current) {
     const audible = activeScreen !== 'main' && !debugMode;
     if (audible) playWorldCues(current);
     for (const event of events) {
+        if (event.type === 'command' && event.command) {
+            if (current.mode === 'campaign') {
+                syncGuide(current);
+                observeGuideCommand(guide, event.command);
+            }
+            if (activeScreen !== 'main') pulseCommand(event.command);
+        }
         if (audible && event.type !== 'energy')
             audio.play(
                 {
@@ -1238,7 +1245,6 @@ function eventEnglish(event) {
 function selectCommand(command) {
     if (command === 'recall') {
         issue({ type: 'recall' });
-        audio.play('command');
         selectedCommand = DEFAULT_COMMAND;
     } else selectedCommand = command;
     updateCommandBar();
@@ -1297,7 +1303,6 @@ function pointCommand(x, y, selectDeck = false) {
     } else {
         issue({ type: 'move', x: point.x, y: point.y });
     }
-    audio.play('command');
 }
 const actions = new ActionState();
 const points = new Map();
@@ -1429,7 +1434,7 @@ function collectInput() {
         } else if (activeScreen !== 'main' && !modalOpen) {
             if (['move', 'attack', 'recall'].includes(name) && !scenePaused()) selectCommand(name);
             if (name === 'focus') focusVillage();
-            if (name === 'growth') navigate('army');
+            if (name === 'growth') navigate(guidedGrowthRoute ?? 'army');
             if (name === 'build') navigate('build');
             if (name === 'tech') navigate('tech');
             if (name === 'pause') togglePause();
@@ -1669,10 +1674,13 @@ function chooseChallengeRank(value) {
 function updateVillageStatus() {
     const hp = Math.max(0, state.base.hp / state.base.maxHp),
         health = Math.ceil(hp * 100) + '%';
-    setText($('core-hp'), health);
+    const critical = hp < 0.3;
+    const hpLabel = $('core-hp');
+    setText(hpLabel, critical ? '! ' + health : health);
+    setAttribute(hpLabel, 'aria-label', critical ? tr('위험 · ', 'Danger · ') + health : health);
     const bar = $('core-bar').style;
     const width = hp * 100 + '%';
-    const background = hp < 0.3 ? 'rgb(213, 140, 114)' : 'rgb(112, 151, 115)';
+    const background = critical ? 'rgb(213, 140, 114)' : 'rgb(112, 151, 115)';
     if (bar.width !== width) bar.width = width;
     if (bar.backgroundColor !== background) bar.backgroundColor = background;
     // 수리 버튼은 코어가 다쳤을 때만 보인다.
@@ -1725,6 +1733,7 @@ function updateResearch() {
     } else anyAvailable = techIds.some((id) => canResearch(state, id).ok);
     const dot = $('growth-button').querySelector('.available-dot');
     if (dot.hidden === anyAvailable) dot.hidden = !anyAvailable;
+    updateGrowthAction(guidedGrowthRoute);
 }
 function updateHUD() {
     if (!state || (activeScreen === 'main' && !diagnosticsEnabled)) return;
@@ -1965,15 +1974,42 @@ function locateResource() {
 // ---- 첫 원정 안내: 단계 판단은 guide.js, 여기서는 문구와 가리킬 곳을 고른다.
 let guide = createGuide();
 let guideState = null;
+let guidedGrowthRoute = null;
+
+function syncGuide(current) {
+    if (current === guideState) return;
+    guideState = current;
+    guide = createGuide();
+}
+
+function updateGrowthAction(route) {
+    guidedGrowthRoute = route ?? null;
+    const button = $('growth-button');
+    const labels = {
+        tech: tr('연구', 'Research'),
+        build: tr('건설', 'Build'),
+        army: tr('유닛', 'Units'),
+    };
+    const label = labels[route] ?? tr('성장', 'Growth');
+    setAttribute(button, 'data-guide-route', guidedGrowthRoute ?? '');
+    const ready =
+        (route == null || route === 'tech') && !button.querySelector('.available-dot').hidden;
+    setText(button.querySelector('[data-t="growth"]'), label);
+    setAttribute(
+        button,
+        'aria-label',
+        ready ? label + tr(' · 연구 가능', ' · Research available') : label,
+    );
+}
 const visibleElement = (selector) => {
     const el = document.querySelector(selector);
     return el?.checkVisibility({ visibilityProperty: true }) ? el : null;
 };
 // 성장 패널을 거치는 일: 지금 화면에서 다음에 눌러야 할 것 하나.
 function panelTarget(tab, inside) {
-    if (!growthRoutes.includes(activeScreen)) return '#growth-button';
-    if (activeScreen !== tab) return `[data-tab="${tab}"]`;
-    return inside;
+    if (!growthRoutes.includes(activeScreen)) return { target: '#growth-button', growthRoute: tab };
+    if (activeScreen !== tab) return { target: `[data-tab="${tab}"]` };
+    return { target: inside };
 }
 function researchTarget(id) {
     const chosen = document.querySelector(`#tech-root .tt-node[data-id="${id}"]`);
@@ -2004,28 +2040,48 @@ function guideContent(id) {
     const parts = Math.floor(state.resources.parts);
     const gathering = (cost) => ({
         title: tr('부품을 모으는 중이에요', 'Gathering parts'),
-        detail: `${parts} / ${cost}`,
+        detail: tr(`일꾼이 자동 수집 · ${parts}/${cost}`, `Workers collect automatically · ${parts}/${cost}`),
     });
-    if (id === 'attack')
+    if (id === 'attack') {
+        if (growthRoutes.includes(activeScreen))
+            return {
+                title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
+                detail: tr('병사를 먼저 보내 볼 거예요', 'Send your units first'),
+                target: '#close-growth',
+            };
+        if (selectedCommand !== 'attack')
+            return {
+                title: tr('진격을 선택하세요', 'Select Attack'),
+                detail: tr('병사가 먼저 가고 마을이 뒤따라가요', 'Units lead, your village follows'),
+                target: '#cmd-attack',
+            };
         return {
             title: tr('땅을 눌러 병사를 보내세요', 'Tap the ground to send your units'),
-            detail: tr('적을 누르면 그 적을 노려요', 'Tap an enemy to target it'),
-            // 마을 앞의 안전한 땅.
+            detail: tr('병사가 먼저 가고 마을이 뒤따라가요', 'Units lead, your village follows'),
             point: screenPoint(state.base.x + 220, state.base.y - 60),
         };
-    if (id === 'rally')
+    }
+    if (id === 'rally') {
+        const growing = growthRoutes.includes(activeScreen);
+        if (growing && !visibleElement('#sheet-recall'))
+            return {
+                title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
+                detail: tr('집결로 병사를 불러올 거예요', 'Call your units back with Rally'),
+                target: '#close-growth',
+            };
         return {
             title: tr('집결을 눌러 병사를 불러오세요', 'Press Rally to call them back'),
             detail: tr('떨어진 부품은 일꾼이 알아서 가져와요', 'Workers collect the loot on their own'),
-            target: growthRoutes.includes(activeScreen) ? '#sheet-recall' : '#cmd-recall',
+            target: growing ? '#sheet-recall' : '#cmd-recall',
         };
+    }
     if (id === 'expand') {
         const cost = CONFIG.techs.expansion.cost.parts;
         if (parts < cost) return gathering(cost);
         return {
             title: tr('마을을 증축하세요', 'Expand your village'),
             detail: tr(`병력 상한 25 → 100 · 부품 ${cost}`, `Unit cap 25 → 100 · ${cost} parts`),
-            target: researchTarget('expansion'),
+            ...researchTarget('expansion'),
         };
     }
     if (id === 'lab') {
@@ -2039,12 +2095,12 @@ function guideContent(id) {
                 ? tr('마을의 빈 칸을 누르세요', 'Tap an empty cell in your village')
                 : tr('연구소를 지으세요', 'Build a lab'),
             detail: tr('새 병종과 강화를 열어요', 'It unlocks new units and upgrades'),
-            target: placing
-                ? selectedBuildCell && '#build-done'
+            ...(placing
+                ? { target: selectedBuildCell && '#build-done' }
                 : panelTarget(
                       'build',
                       selectedBuilding === 'lab' ? '#facility-place' : '[data-building="lab"]',
-                  ),
+                  )),
             point: placing && !selectedBuildCell ? freeCellPoint('lab') : null,
         };
     }
@@ -2055,14 +2111,14 @@ function guideContent(id) {
             return {
                 title: tr('원거리 병사를 연구하세요', 'Research ranged units'),
                 detail: tr(`부품 ${cost}`, `${cost} parts`),
-                target: researchTarget('ranged'),
+                ...researchTarget('ranged'),
             };
         }
         if (!state.ratios.ranged)
             return {
                 title: tr('원거리 비율을 올리세요', 'Raise the ranged share'),
                 detail: tr('다음 생산부터 섞여 나와요', 'New orders include them'),
-                target: panelTarget('army', '#share-ranged'),
+                ...panelTarget('army', '#share-ranged'),
             };
         return { title: tr('원거리 병사를 기다려요', 'Your first ranged unit is coming'), detail: '' };
     }
@@ -2077,10 +2133,7 @@ function guideContent(id) {
 }
 function renderGuide() {
     const root = $('guide');
-    if (state !== guideState) {
-        guideState = state;
-        guide = createGuide();
-    }
+    syncGuide(state);
     const active =
         state?.mode === 'campaign' &&
         state.status === 'playing' &&
@@ -2088,12 +2141,16 @@ function renderGuide() {
         !modalOpen &&
         !resourceFocus &&
         !settings.guideOff;
-    const step = active ? advanceGuide(guide, state, state.elapsedMs) : GUIDE_STEPS.length;
+    const step = active ? advanceGuide(guide, state) : GUIDE_STEPS.length;
     const shown = step < GUIDE_STEPS.length;
     if (root.hidden === shown) root.hidden = !shown;
     document.body.classList.toggle('guiding', shown);
-    if (!shown) return;
-    const { title, detail, target, point } = guideContent(GUIDE_STEPS[step].id);
+    if (!shown) {
+        if (guidedGrowthRoute !== null) updateGrowthAction(null);
+        return;
+    }
+    const { title, detail, target, point, growthRoute } = guideContent(GUIDE_STEPS[step].id);
+    if (guidedGrowthRoute !== (growthRoute ?? null)) updateGrowthAction(growthRoute);
     setText($('guide-title'), title);
     setText($('guide-detail'), detail);
     setText($('guide-count'), `${step + 1}/${GUIDE_STEPS.length}`);
@@ -2163,6 +2220,20 @@ function updateWorldLabels() {
         label.element.remove();
         worldLabels.elements.delete(id);
     }
+}
+let activeCommandPulse = null;
+function pulseCommand(command) {
+    if (settings.reducedMotion || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const button =
+        (command === 'recall' && visibleElement('#sheet-recall')) ||
+        visibleElement('#cmd-' + command);
+    const glyph = button?.querySelector('svg');
+    if (!glyph) return;
+    activeCommandPulse?.cancel();
+    activeCommandPulse = glyph.animate?.(
+        [{ transform: 'scale(1)' }, { transform: 'scale(1.2)' }, { transform: 'scale(1)' }],
+        { duration: 180, easing: 'ease-out' },
+    );
 }
 function pulseResource(kind) {
     if (settings.reducedMotion) return;
@@ -3199,7 +3270,7 @@ function bindButtons() {
     };
     $('close-settings').onclick = returnToPriorRoute;
     $('close-help').onclick = $('help-done').onclick = returnToPriorRoute;
-    $('growth-button').onclick = () => navigate('army');
+    $('growth-button').onclick = () => navigate(guidedGrowthRoute ?? 'army');
     $('close-growth').onclick = closeToPlay;
     $('build-done').onclick = () => {
         inspectedBuildingId = null;
