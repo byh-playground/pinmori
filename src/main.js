@@ -15,6 +15,7 @@ import {
 } from '@game/sim';
 import { BASIC_TYPES, FORMATIONS, RECIPES, TECH_FOR } from '@game/content';
 import { GameRenderer } from '@game/renderer';
+import { menuPictures } from '@game/art';
 import { createLoop } from '@gamekit/simloop';
 import { ActionState, createDOMInput } from '@gamekit/input';
 import { createSave, indexedDbAdapter, memoryAdapter, SaveError } from '@gamekit/save';
@@ -342,7 +343,6 @@ function translate() {
     updateHelp();
     updateHUD();
     updatePause();
-    setSheetCollapsed(sheetCollapsed);
 }
 function toast(text, warning = false) {
     if (!text) return;
@@ -473,7 +473,6 @@ let resourceFocus = null,
     placingFacility = false,
     selectedBuildCell = null,
     buildReturnView = null,
-    sheetCollapsed = false,
     frameLayout = 0;
 const growthRoutes = ['army', 'build', 'tech', 'expedition'];
 const fieldRoutes = ['play', 'showcase', ...growthRoutes];
@@ -932,19 +931,6 @@ function setMapOpen(open) {
         open ? tr('회로 지도 닫기', 'Close circuit map') : tr('회로 지도 열기', 'Open circuit map'),
     );
 }
-function setSheetCollapsed(collapsed) {
-    if (collapsed) cancelMergeGesture();
-    sheetCollapsed = collapsed;
-    document.body.classList.toggle('sheet-collapsed', collapsed);
-    const button = $('collapse-growth');
-    button.setAttribute('aria-expanded', String(!collapsed));
-    button.title = tr(
-        collapsed ? '성장 펼치기' : '성장 접기',
-        collapsed ? 'Expand panel' : 'Collapse panel',
-    );
-    button.setAttribute('aria-label', button.title);
-    scheduleVillageFrame();
-}
 function navigate(screen, item) {
     if (screen === 'build') item ??= selectedBuilding;
     if (screen === 'tech') item ??= research.item;
@@ -998,8 +984,6 @@ function setRoute(route) {
     $('hud').hidden = activeScreen === 'main';
     const growth = growthRoutes.includes(activeScreen);
     document.body.classList.toggle('growth-open', growth);
-    if (!growth || !growthRoutes.includes(old) || (placingFacility && !wasPlacing))
-        setSheetCollapsed(false);
     $('growth-panel').hidden = !growth;
     $('growth-panel').dataset.screen = activeScreen;
     $('settings-overlay').hidden = activeScreen !== 'settings';
@@ -1014,7 +998,6 @@ function setRoute(route) {
     growthRoutes.forEach((id) => ($(id + '-tab').hidden = activeScreen !== id));
     $('facility-browser').hidden = placingFacility;
     $('build-placement').hidden = !placingFacility;
-    $('collapse-growth').hidden = placingFacility;
     if (activeScreen === 'army') buildArmyUI();
     if (activeScreen === 'tech') {
         rebuildTree();
@@ -1695,9 +1678,6 @@ function chooseChallengeRank(value) {
 function updateVillageStatus() {
     const hp = Math.max(0, state.base.hp / state.base.maxHp),
         health = Math.ceil(hp * 100) + '%';
-    const status = paused ? tr('일시정지', 'Paused') : tr('진행 중', 'Live');
-    setText($('growth-status'), `${status} · ${tr('코어', 'Core')} ${health}`);
-    $('growth-status').classList.toggle('danger', hp < 0.3);
     setText($('core-hp'), health);
     const bar = $('core-bar').style;
     const width = hp * 100 + '%';
@@ -2191,56 +2171,51 @@ function observeMinimap() {
     });
     observer.observe($('minimap'));
 }
-function robotFace(type) {
-    return `<span class="unit-face" style="--unit:${CONFIG.units[type].color};background:${CONFIG.units[type].color}22"><span class="mini-robot"></span></span>`;
+// 병사·건물 그림은 한 번 만들어 두고, 화면을 다시 그릴 때마다 같은 것을 붙인다.
+let pictures = null;
+function fillPictures() {
+    pictures ??= menuPictures();
+    pictures.then((made) => {
+        for (const image of document.querySelectorAll('img[data-art]')) {
+            const [group, type] = image.dataset.art.split(':');
+            if (image.getAttribute('src') !== made[group][type]) image.src = made[group][type];
+        }
+    });
 }
 const UNIT_TYPES = [...BASIC_TYPES].sort();
 const MERGE_HOLD_MS = 300;
-const MERGE_ICONS = {
-    shield: 'shield',
-    artillery: 'capacitor',
-    piercer: 'rapid',
-    charger: 'move',
-    electric: 'energy',
-    repair: 'repair',
-    bomber: 'focus',
-};
 
 function buildArmyUI() {
     if (armyKey === settings.language) return;
     cancelMergeGesture();
     armyKey = settings.language;
-    $('ratio-rows').innerHTML = UNIT_TYPES.map((type) => {
-        const def = CONFIG.units[type];
-        const name = unitName(type);
-        const cost = tr(
-            `부품 ${def.cost.parts} · 전류 ${def.cost.energy}`,
-            `${def.cost.parts} parts · ${def.cost.energy} power`,
-        );
-        return `<article class="unit-row" id="unit-${type}">
-            <div class="unit-summary">
-                ${robotFace(type)}
-                <label for="share-${type}">${name}</label>
-                <span class="unit-cost">${cost}</span>
-                <output id="ratio-${type}" for="share-${type}">0%</output>
-            </div>
+    $('ratio-rows').innerHTML = UNIT_TYPES.map(
+        (type) => `<div class="unit-row" id="unit-${type}">
+            <button class="unit-art" data-about="${type}" aria-label="${unitName(type)}"><img data-art="units:${type}" alt=""></button>
+            <label for="share-${type}">${unitName(type)}</label>
             <input id="share-${type}" type="range" min="0" max="100" value="0" data-unit="${type}" aria-describedby="count-${type}">
-            <p class="unit-count" id="count-${type}"></p>
-        </article>`;
-    }).join('');
+            <output id="ratio-${type}" for="share-${type}">0%</output>
+            <span class="unit-count" id="count-${type}"></span>
+        </div>`,
+    ).join('');
     $('merge-cards').innerHTML = Object.keys(RECIPES)
-        .map((type) => {
-            const def = CONFIG.units[type];
-            const name = unitName(type);
-            return `<article class="merge-card" id="merge-${type}">
-            <header><span class="merge-emblem" style="--unit-tint:${def.color}66">${icon(MERGE_ICONS[type])}</span><h4>${name}</h4><b id="owned-${type}"></b></header>
-            <p class="merge-effect">${descFor(type === 'repair' ? 'repairUnit' : type, def)}</p>
-            <p class="merge-materials" id="materials-${type}"></p>
-            <p class="merge-status" id="merge-status-${type}"></p>
-            <button class="small-button merge-action" data-merge="${type}" aria-label="${tr(`${name} 합성`, `Fuse ${name}`)}" aria-describedby="materials-${type} merge-status-${type}"></button>
-        </article>`;
-        })
+        .map(
+            (type) => `<button class="merge-tile" id="merge-${type}" data-merge="${type}" aria-describedby="materials-${type}">
+            <b class="merge-owned" id="owned-${type}"></b>
+            <img data-art="units:${type}" alt="">
+            <span class="merge-name">${unitName(type)}</span>
+            <small id="materials-${type}"></small>
+        </button>`,
+        )
         .join('');
+    setText(
+        $('merge-hint'),
+        tr('특수 유닛 합성 · 누르면 1기, 길게 누르면 반복', 'Fusion · tap for one, hold to repeat'),
+    );
+    fillPictures();
+}
+function unitDescription(type) {
+    return descFor(type === 'repair' ? 'repairUnit' : type, CONFIG.units[type]);
 }
 function changeUnitShare(type, value) {
     const { unlockedTypes, workforceMinRatio } = getView(state);
@@ -2279,42 +2254,31 @@ function changeUnitShare(type, value) {
     lastHUDMs = 0;
 }
 function updateMergeCards(merges) {
-    const total = merges.reduce((sum, merge) => sum + merge.owned, 0);
-    setText($('special-count'), tr(`보유 ${total}기`, `${total} owned`));
     for (const merge of merges) {
-        const { type, recipe, ready, unlocked, owned, possible, holding, reason, ok } = merge;
-        const row = $('merge-' + type);
-        const button = row.querySelector('[data-merge]');
-        row.classList.toggle('locked', !unlocked);
-        row.classList.toggle('holding', holding);
-        button.dataset.unlocked = String(unlocked);
-        setText($('owned-' + type), tr(`보유 ${owned}`, `${owned} owned`));
-        setText(
-            $('materials-' + type),
-            Object.entries(recipe)
-                .map(
-                    ([material, required]) =>
-                        `${unitName(material)} ${ready[material] ?? 0}/${required}`,
-                )
-                .join(' · '),
-        );
-        const unavailable = !unlocked
-            ? state.blueprints[type]
-                ? 'Research required.'
-                : 'Recover the blueprint.'
-            : 'More eligible materials near the village are needed.';
-        const status = holding
-            ? tr('누르는 중 · 다음 한 세트 대기', 'Holding · gathering one batch')
-            : ok && possible > 0
-              ? tr(`${possible}회 합성 가능`, `${possible} ready to fuse`)
-              : tr(reason, unavailable);
-        setText($('merge-status-' + type), status);
-        setText(button, unlocked ? tr('합성', 'Fuse') : tr('조건 보기', 'View requirements'));
+        const { type, recipe, ready, unlocked, owned, possible, holding, ok } = merge;
+        const tile = $('merge-' + type);
+        tile.classList.toggle('locked', !unlocked);
+        tile.classList.toggle('holding', holding);
+        tile.classList.toggle('ready', unlocked && ok && possible > 0);
+        tile.dataset.unlocked = String(unlocked);
+        setText($('owned-' + type), String(owned));
+        const materials = Object.entries(recipe)
+            .map(
+                ([material, required]) =>
+                    `${unitName(material)} ${ready[material] ?? 0}/${required}`,
+            )
+            .join(' ');
+        const state_ = unlocked
+            ? materials
+            : state.blueprints[type]
+              ? tr('연구 필요', 'Research')
+              : tr('설계도 필요', 'Blueprint');
+        setText($('materials-' + type), state_);
         setAttribute(
-            button,
+            tile,
             'aria-label',
             unlocked
-                ? tr(`${unitName(type)} 합성`, `Fuse ${unitName(type)}`)
+                ? tr(`${unitName(type)} 합성 · ${materials} · 보유 ${owned}`, `Fuse ${unitName(type)}`)
                 : tr(`${unitName(type)} 합성 조건 보기`, `View ${unitName(type)} requirements`),
         );
     }
@@ -2331,7 +2295,7 @@ function startMergeGesture(event) {
         timer: null,
     };
     gesture.timer = setTimeout(() => {
-        if (activeScreen !== 'army' || sheetCollapsed || resourceFocus || scenePaused()) return;
+        if (activeScreen !== 'army' || resourceFocus || scenePaused()) return;
         gesture.held = true;
         issue({ type: 'merge-hold', unitType: button.dataset.merge });
     }, MERGE_HOLD_MS);
@@ -2351,13 +2315,12 @@ function endMergeGesture(event) {
     const gesture = mergeGesture;
     if (gesture?.pointerId !== event.pointerId) return;
     cancelMergeGesture();
-    if (event.type === 'pointerup' && !gesture.held && !sheetCollapsed && !resourceFocus) {
+    if (event.type === 'pointerup' && !gesture.held && !resourceFocus) {
         issue({ type: 'merge', unitType: gesture.button.dataset.merge });
     }
 }
 function updateArmy(view) {
     buildArmyUI();
-    setText($('ratio-total'), view.ratioTotal + '%');
     const pendingRatios = pending.findLast((command) => command.type === 'ratios')?.values;
     for (const type of UNIT_TYPES) {
         const input = $('share-' + type);
@@ -2369,32 +2332,15 @@ function updateArmy(view) {
         if (Number(input.value) !== ratio) input.value = ratio;
         setText($('ratio-' + type), ratio + '%');
         const target = view.targets.find((item) => item.type === type)?.count ?? 0;
-        const count = view.counts[type];
-        const queued = view.queuedCounts[type];
         setText(
             $('count-' + type),
-            open
-                ? tr(
-                      `현재 ${count} · 제작 ${queued} · 목표 ${target}`,
-                      `${count} now · ${queued} queued · ${target} target`,
-                  )
-                : tr(
-                      `현재 ${count} · 연구소 및 펄스 사격 연구 필요`,
-                      `${count} now · requires a lab and Pulse fire`,
-                  ),
+            open ? `${view.counts[type]}/${target}` : tr('연구 필요', 'Research'),
         );
     }
-    setText(
-        $('workforce-target'),
-        tr(
-            `일꾼 목표 ${view.workforceTarget}기 · 최소 ${view.workforceFloor}기 (${view.workforceMinRatio}%)`,
-            `Worker target ${view.workforceTarget} · minimum ${view.workforceFloor} (${view.workforceMinRatio}%)`,
-        ),
-    );
     updateMergeCards(view.merges);
     const productionAction = state.productionPaused
-        ? tr('생산 재개', 'Resume production')
-        : tr('생산 중지', 'Pause production');
+        ? tr('생산 재개', 'Resume')
+        : tr('생산 중지', 'Pause');
     setText($('production-action'), productionAction);
     const productionIcon = $('production-icon');
     const actionIcon = state.productionPaused ? 'play' : 'pause';
@@ -2402,60 +2348,97 @@ function updateArmy(view) {
         productionIcon.dataset.icon = actionIcon;
         setIcon('production-icon', actionIcon);
     }
-    setText($('queue-count'), tr(`${view.reserved}기 예약`, `${view.reserved} queued`));
-    setText($('production-status'), productionMessage(view));
     const q = view.queue[0];
-    $('queue-orders').hidden = !q;
-    if (q) {
-        const name = unitName(q.type);
-        setText($('queue-cost'), tr(`${name} 생산 중`, `Producing ${name}`));
-        const width = `${Math.min(100, (1 - q.remainingMs / q.durationMs) * 100)}%`;
-        const progress = $('queue-progress').style;
-        if (progress.width !== width) progress.width = width;
-    }
+    setText(
+        $('production-status'),
+        q && !state.productionPaused
+            ? tr(`${unitName(q.type)} 생산 중`, `Producing ${unitName(q.type)}`)
+            : productionMessage(view),
+    );
+    const width = q ? `${Math.min(100, (1 - q.remainingMs / q.durationMs) * 100)}%` : '0%';
+    const progress = $('queue-progress').style;
+    if (progress.width !== width) progress.width = width;
 }
-const FACILITY_GROUPS = [
-    { name: ['기반 시설', 'Infrastructure'], types: ['generator', 'factory', 'housing'] },
-    { name: ['지원', 'Support'], types: ['lab', 'repair'] },
-    { name: ['기본 방어', 'Basic defense'], types: ['rapidTurret'] },
-];
+// 건물이 하는 일을 글 대신 그림 기호로 먼저 알아보게 한다.
+const FX_ICON = (body) =>
+    `<svg viewBox="0 0 34 20" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const fxMan = (x) =>
+    `<circle cx="${x}" cy="6" r="3.6" fill="#2f6fb5"/><path d="M${x - 5} 18c0-8 10-8 10 0z" fill="#2f6fb5"/>`;
+const fxFoe = (x, y) => `<circle cx="${x}" cy="${y}" r="3" fill="#c8434f"/>`;
+const fxPlus = (x) => `<path d="M${x} 6v8M${x - 4} 10h8" stroke="#2c7a4b" stroke-width="2.6"/>`;
+const FACILITY_FX = {
+    generator: {
+        icon: FX_ICON('<path d="M14 2 8 11h5l-2 7 7-10h-5z" fill="#f2b32c"/>' + fxPlus(26)),
+        tag: ['+5/초', '+5/s'],
+        about: ['전류를 만들고 저장 상한이 늘어요', 'Makes power and raises storage'],
+    },
+    factory: {
+        icon: FX_ICON(fxMan(7) + '<path d="M14 11h6m-3-3 3 3-3 3" stroke="#44594c"/>' + fxMan(27)),
+        tag: ['+1 동시', '+1 line'],
+        about: ['병사를 하나 더 동시에 뽑아요', 'Builds one more unit at a time'],
+    },
+    housing: {
+        icon: FX_ICON(fxMan(7) + fxMan(17) + fxPlus(29)),
+        tag: ['+25명', '+25'],
+        about: ['거느릴 수 있는 병력이 늘어요', 'More units can follow you'],
+    },
+    lab: {
+        icon: FX_ICON(
+            '<path d="M13 2h8M15 2v6l-5 8c-1 1 0 2 1 2h12c1 0 2-1 1-2l-5-8V2" stroke="#3d6c9c"/><path d="M12.5 14h9l2 3h-13z" fill="#7fc3e8"/>',
+        ),
+        tag: ['연구', 'Research'],
+        about: ['새 병종과 강화를 열어요', 'Unlocks units and upgrades'],
+    },
+    repair: {
+        icon: FX_ICON(
+            '<path d="M17 18C7 12 8 3 13 3c2 0 4 2 4 4 0-2 2-4 4-4 5 0 6 9-4 15z" fill="#e4707a"/><path d="M17 7v7M13.5 10.5h7" stroke="#fff"/>',
+        ),
+        tag: ['수리', 'Repair'],
+        about: ['가까운 코어와 병사를 고쳐요', 'Repairs the core and nearby units'],
+    },
+    rapidTurret: {
+        icon: FX_ICON('<path d="M2 6h9M2 10h15M2 14h9" stroke="#44594c"/>' + fxFoe(26, 10)),
+        tag: ['한 명', 'Single'],
+        about: ['적 한 명씩 빠르게 쏴요', 'Fires fast at one enemy'],
+    },
+    capacitorTurret: {
+        icon: FX_ICON(
+            '<path d="M2 15C7 3 14 3 19 8" stroke="#44594c"/><circle cx="24" cy="11" r="8.5" stroke="#d9822b" stroke-dasharray="3 3"/>' +
+                fxFoe(21, 9) +
+                fxFoe(27, 10) +
+                fxFoe(24, 15),
+        ),
+        tag: ['범위', 'Area'],
+        about: ['멀리 있는 무리를 한꺼번에 때려요', 'Shells a distant group'],
+    },
+    coilTurret: {
+        icon: FX_ICON(
+            '<path d="m2 9 7-5 3 9 9-7 1 8 8-3" stroke="#6a55d8"/>' +
+                fxFoe(12, 13) +
+                fxFoe(22, 15) +
+                fxFoe(31, 11),
+        ),
+        tag: ['연쇄·감속', 'Chain'],
+        about: ['번개가 옮겨 가며 느리게 해요', 'Lightning jumps and slows'],
+    },
+};
+const FACILITY_ORDER = Object.keys(FACILITY_FX);
 let facilityLanguage = null;
 
-function facilityNode(type) {
-    const def = CONFIG.buildings[type];
-    return `<button class="building-option" data-building="${type}" aria-pressed="false">
-        ${icon(BUILD_ICONS[type])}<b>${nameFor(type, def)}</b>
-        ${def.tech ? `<span class="facility-lock" aria-label="${tr('잠김', 'Locked')}" hidden>${icon('lock')}</span>` : ''}
-    </button>`;
-}
 function buildConstructionUI() {
     if (facilityLanguage === settings.language) return;
     facilityLanguage = settings.language;
-    const groups = FACILITY_GROUPS.map(
-        ({ name, types }) => `<section class="facility-group">
-            <h3>${tr(...name)}</h3>
-            <div class="facility-nodes" style="--facility-count:${types.length}">${types.map(facilityNode).join('')}</div>
-        </section>`,
-    );
-    const advanced = Object.keys(CONFIG.buildings).filter((type) => CONFIG.buildings[type].tech);
-    const gate = CONFIG.buildings[advanced[0]].tech;
-    const { building, requires } = CONFIG.techs[gate];
-    const chain = [
-        `<button class="facility-step" data-building="${building}">
-            <span>${nameFor(building, CONFIG.buildings[building])}</span> <small>${tr('완공', 'Completed')}</small>
-        </button>`,
-        ...[...requires, gate].map(
-            (id) =>
-                `<button class="facility-step" data-research="${id}">${nameFor(id, CONFIG.techs[id], true)}</button>`,
-        ),
-    ].join(`<span aria-hidden="true">${icon('arrow')}</span>`);
-    $('building-options').innerHTML = `
-        <div class="facility-roles">${groups.join('')}</div>
-        <section class="facility-unlock">
-            <h3>${tr('고급 방어 해금', 'Advanced defense unlocks')}</h3>
-            <div class="facility-chain">${chain}</div>
-            <div class="facility-branches">${advanced.map(facilityNode).join('')}</div>
-        </section>`;
+    $('building-options').innerHTML = FACILITY_ORDER.map((type) => {
+        const def = CONFIG.buildings[type];
+        return `<button class="building-option" data-building="${type}" aria-pressed="false">
+            <span class="building-cost">${icon('parts')}${def.cost.parts}</span>
+            ${def.tech ? `<span class="facility-lock" aria-label="${tr('잠김', 'Locked')}" hidden>${icon('lock')}</span>` : ''}
+            <img data-art="buildings:${type}" alt="">
+            <b>${nameFor(type, def)}</b>
+            <span class="fx">${FACILITY_FX[type].icon}${tr(...FACILITY_FX[type].tag)}</span>
+        </button>`;
+    }).join('');
+    fillPictures();
 }
 function completedFacility(type) {
     return state.buildings.find((item) => item.type === type && item.progress >= 1);
@@ -2481,32 +2464,16 @@ function updateFacilityBrowser() {
             const lock = el.querySelector('.facility-lock');
             if (lock) lock.hidden = !locked;
         });
-    $('building-options')
-        .querySelectorAll('.facility-step')
-        .forEach((el) => {
-            const met = el.dataset.research
-                ? Boolean(state.research[el.dataset.research])
-                : Boolean(completedFacility(el.dataset.building));
-            setAttribute(el, 'data-met', met);
-            const label = tr(met ? '충족' : '미충족', met ? 'Complete' : 'Incomplete');
-            setAttribute(
-                el,
-                'aria-label',
-                `${el.textContent.trim().replace(/\s+/g, ' ')} · ${label}`,
-            );
-        });
+    const picture = $('facility-picture');
+    if (picture.dataset.art !== 'buildings:' + selectedBuilding) {
+        picture.dataset.art = 'buildings:' + selectedBuilding;
+        fillPictures();
+    }
     setText($('facility-name'), nameFor(selectedBuilding, def));
-    setText(
-        $('facility-cost'),
-        tr(
-            `부품 ${def.cost.parts} · ${def.w}×${def.h}`,
-            `${def.cost.parts} parts · ${def.w}×${def.h}`,
-        ),
-    );
-    const description = descFor(selectedBuilding, def);
+    const about = tr(...FACILITY_FX[selectedBuilding].about);
     setText(
         $('facility-description'),
-        def.weapon ? `${description} · ${turretStatsText(def.weapon)}` : description,
+        `${about} · ${tr(`${def.w}×${def.h}칸`, `${def.w}×${def.h}`)}`,
     );
     const status = $('facility-status');
     const cell = selectedBuildCell;
@@ -2516,10 +2483,12 @@ function updateFacilityBrowser() {
             ? tr('배치 가능', 'Ready to build')
             : buildCheckReason(check)
         : locked
-          ? tr(`${required} 필요`, `Requires ${required}`)
+          ? tr(`${required} 연구 필요`, `Requires ${required}`)
           : partsShort
             ? tr(`부품 ${partsShort} 부족`, `Need ${partsShort} more parts`)
-            : '';
+            : def.weapon
+              ? turretStatsText(def.weapon)
+              : '';
     setText(
         status,
         cell
@@ -2527,17 +2496,21 @@ function updateFacilityBrowser() {
             : reason,
     );
     status.hidden = !reason;
-    const requirement = $('facility-requirement');
-    requirement.hidden = !locked;
-    setText(requirement, tr('필요 연구 보기', 'View required research'));
-    $('facility-place').disabled = cell ? !check.ok : locked;
+    // 잠긴 시설의 버튼은 필요한 연구로 보낸다.
+    const place = $('facility-place');
+    place.disabled = Boolean(cell && !check.ok);
+    place.dataset.locked = String(locked && !cell);
     setText(
-        $('facility-place'),
-        cell ? tr('선택한 셀에 건설', 'Build in selected cell') : tr('배치하기', 'Place facility'),
+        place,
+        cell
+            ? tr('여기 건설', 'Build here')
+            : locked
+              ? tr('연구 보기', 'Research')
+              : tr('배치', 'Place'),
     );
     const inspect = $('facility-inspect');
     inspect.hidden = !inspectableFacility(selectedBuilding);
-    setText(inspect, tr('설치된 시설 보기', 'Inspect built facility'));
+    setText(inspect, tr('설치된 것', 'Built one'));
 }
 function openConstructionCell(x, y) {
     const cell = renderer.screenToBuildCell(x, y, state);
@@ -2550,7 +2523,6 @@ function openConstructionCell(x, y) {
         toast(tr('마을 위의 빈 셀을 선택하세요.', 'Choose an empty village cell.'), true);
         return true;
     }
-    setSheetCollapsed(false);
     navigation.navigate({
         screen: 'build',
         item: selectedBuilding,
@@ -3099,13 +3071,15 @@ function bindButtons() {
     };
     $('building-options').onclick = ({ target }) => {
         const button = target.closest('button');
-        if (!button) return;
-        if (button.dataset.research) navigate('tech', button.dataset.research);
-        else navigation.replace({ ...navigation.snapshot(), item: button.dataset.building });
+        if (button) navigation.replace({ ...navigation.snapshot(), item: button.dataset.building });
     };
     $('facility-place').onclick = () => {
         if (selectedBuildCell) {
             requestConstruction(selectedBuildCell);
+            return;
+        }
+        if ($('facility-place').dataset.locked === 'true') {
+            navigate('tech', CONFIG.buildings[selectedBuilding].tech);
             return;
         }
         enterPlacement();
@@ -3118,8 +3092,6 @@ function bindButtons() {
         inspectBuilding(building);
         $('build-done').focus();
     };
-    $('facility-requirement').onclick = () =>
-        navigate('tech', CONFIG.buildings[selectedBuilding].tech);
     $('build-tree').onclick = () => {
         navigate('build');
         $('building-options').querySelector('.building-option[aria-pressed="true"]')?.focus();
@@ -3135,22 +3107,17 @@ function bindButtons() {
     };
     $('build-focus').onclick = focusVillage;
     $('tech-fit').onclick = () => tree?.fit();
-    $('collapse-growth').onclick = () => setSheetCollapsed(!sheetCollapsed);
     $('parts-info').onclick = () => toggleResourceDetails('parts');
     $('energy-info').onclick = () => toggleResourceDetails('energy');
     $('close-resource').onclick = closeResourceDetails;
     $('locate-resource').onclick = locateResource;
     $('resource-production').onclick = () => {
         closeResourceDetails();
-        setSheetCollapsed(false);
         navigate('army');
     };
     document.querySelectorAll('[data-tab]').forEach(
         (el) =>
-            (el.onclick = () => {
-                if (sheetCollapsed) setSheetCollapsed(false);
-                navigate(el.dataset.tab);
-            }),
+            (el.onclick = () => navigate(el.dataset.tab)),
     );
     document.querySelectorAll('[data-command]').forEach(
         (el) =>
@@ -3162,10 +3129,23 @@ function bindButtons() {
     $('sheet-recall').onclick = () => {
         if (!scenePaused()) selectCommand('recall');
     };
+    $('ratio-rows').onclick = ({ target }) => {
+        const type = target.closest('[data-about]')?.dataset.about;
+        if (!type) return;
+        const { cost } = CONFIG.units[type];
+        toast(
+            `${unitName(type)} · ${tr(`부품 ${cost.parts} · 전류 ${cost.energy}`, `${cost.parts} parts · ${cost.energy} power`)} — ${unitDescription(type)}`,
+        );
+    };
     $('ratio-rows').oninput = ({ target }) => {
         if (target.dataset.unit) changeUnitShare(target.dataset.unit, Number(target.value));
     };
     const mergeCards = $('merge-cards');
+    mergeCards.addEventListener('pointerdown', (event) => {
+        // 누른 병사가 하는 일을 안내 줄에 보여 준다.
+        const type = event.target.closest('[data-merge]')?.dataset.merge;
+        if (type) setText($('merge-hint'), `${unitName(type)} · ${unitDescription(type)}`);
+    });
     mergeCards.addEventListener('pointerdown', startMergeGesture);
     mergeCards.addEventListener('pointerup', endMergeGesture);
     mergeCards.addEventListener('pointercancel', endMergeGesture);

@@ -206,6 +206,22 @@
                     data-icon="repair"
                 ></button>
             </div>
+            <div class="sheet-quick">
+                <button
+                    id="sheet-recall"
+                    class="icon-button"
+                    aria-label="집결"
+                    title="집결"
+                    data-icon="return"
+                ></button
+                ><button
+                    id="sheet-pause"
+                    class="icon-button"
+                    aria-label="일시정지"
+                    title="일시정지"
+                    data-icon="pause"
+                ></button>
+            </div>
             <div class="camera-actions">
                 <button
                     id="focus-button"
@@ -351,45 +367,6 @@
             aria-label="마을 성장"
             data-aria-key="villageGrowth"
         >
-            <div class="panel-header">
-                <div class="panel-heading">
-                    <h2 data-t="growthTitle">더 강한 우리 마을</h2>
-                    <p class="panel-state"><span id="growth-status">원정 진행 중</span></p>
-                </div>
-                <div class="panel-actions">
-                    <button
-                        id="sheet-recall"
-                        class="icon-button"
-                        aria-label="집결"
-                        title="집결"
-                        data-icon="return"
-                    ></button
-                    ><button
-                        id="sheet-pause"
-                        class="icon-button"
-                        aria-label="일시정지"
-                        title="일시정지"
-                        data-icon="pause"
-                    ></button
-                    ><button
-                        id="collapse-growth"
-                        class="icon-button"
-                        aria-label="성장 패널 접기"
-                        title="패널 접기"
-                        aria-expanded="true"
-                        data-icon="chevron"
-                    ></button
-                    ><button
-                        id="close-growth"
-                        class="icon-button"
-                        aria-label="성장 닫기"
-                        data-aria-key="closeGrowth"
-                        title="전장으로"
-                        data-title-key="backToBattlefield"
-                        data-icon="close"
-                    ></button>
-                </div>
-            </div>
             <nav class="panel-tabs">
                 <button data-tab="army" class="active">
                     <i data-icon="swarm"></i><span data-t="army">유닛</span></button
@@ -400,60 +377,42 @@
                 ><button data-tab="expedition">
                     <i data-icon="flag"></i><span data-t="exploration">탐험</span>
                 </button>
+                <button
+                    id="close-growth"
+                    class="icon-button"
+                    aria-label="성장 닫기"
+                    data-aria-key="closeGrowth"
+                    title="전장으로"
+                    data-title-key="backToBattlefield"
+                    data-icon="close"
+                ></button>
             </nav>
             <div id="army-tab" class="tab-content">
-                <section class="basic-production" aria-labelledby="basic-heading">
-                    <div class="production-card">
-                        <div class="production-heading">
-                            <i data-icon="factory"></i><b data-t="productionQueue">생산 현황</b
-                            ><span id="queue-count"></span>
-                            <button id="production-toggle" class="production-toggle">
-                                <i id="production-icon" data-icon="pause"></i>
-                                <span id="production-action">생산 중지</span>
-                            </button>
-                        </div>
-                        <p id="production-status"></p>
-                        <div id="queue-orders" class="queue-orders" hidden>
-                            <p id="queue-cost"></p>
-                            <div class="meter"><span id="queue-progress"></span></div>
-                        </div>
-                    </div>
-                    <div class="section-heading">
-                        <h3 id="basic-heading" data-t="productionRatio">기본 유닛 생산 비율</h3>
-                        <span class="pill" id="ratio-total">100%</span>
-                    </div>
-                    <p class="ratio-hint" data-t="ratioHint">다음 생산부터 적용돼요.</p>
-                    <div id="ratio-rows"></div>
-                    <p id="workforce-target"></p>
-                </section>
-                <section class="merge-section" aria-labelledby="merge-heading">
-                    <div class="section-heading">
-                        <h3 id="merge-heading" data-t="mergeHeading">특수 유닛 합성</h3>
-                        <span class="pill" id="special-count"></span>
-                    </div>
-                    <p class="ratio-hint" data-t="mergeHint">
-                        마을 근처에서 싸우지 않는 유닛을 합쳐요. 한 번 누르면 1기, 누르고 있으면
-                        반복합니다.
-                    </p>
-                    <div id="merge-cards"></div>
-                </section>
+                <div class="production-line">
+                    <p id="production-status"></p>
+                    <div class="meter"><span id="queue-progress"></span></div>
+                    <button id="production-toggle" class="production-toggle">
+                        <i id="production-icon" data-icon="pause"></i>
+                        <span id="production-action">생산 중지</span>
+                    </button>
+                </div>
+                <div id="ratio-rows"></div>
+                <p id="merge-hint"></p>
+                <div id="merge-cards"></div>
             </div>
             <div id="build-tab" class="tab-content" hidden>
                 <div id="facility-browser">
                     <div id="building-options"></div>
                     <section class="facility-detail" aria-labelledby="facility-name">
-                        <div class="facility-detail-head">
+                        <img id="facility-picture" alt="" />
+                        <div class="facility-text">
                             <h3 id="facility-name"></h3>
-                            <span id="facility-cost"></span>
+                            <p id="facility-description"></p>
+                            <p id="facility-status"></p>
                         </div>
-                        <p id="facility-description"></p>
-                        <p id="facility-status"></p>
-                        <div class="build-actions">
+                        <div class="facility-actions">
+                            <button id="facility-place" class="primary">배치</button>
                             <button id="facility-inspect" class="small-button" hidden></button>
-                            <button id="facility-requirement" class="small-button" hidden></button>
-                            <button id="facility-place" class="primary" data-t="enterPlacement">
-                                배치하기
-                            </button>
                         </div>
                     </section>
                 </div>
