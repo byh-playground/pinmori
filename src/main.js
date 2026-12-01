@@ -144,7 +144,7 @@ const EN = {
     enterPlacement: 'Place facility',
     facilityMap: 'Facility map',
     showVillage: 'Find village',
-    returnToPlacement: 'Keep placing',
+    returnToPlacement: 'Place mode',
     fitResearch: 'Fit all',
     combatResearch: 'Combat',
     villageResearch: 'Village',
@@ -456,10 +456,11 @@ let paused = false,
     hoveredCell = null,
     resultShown = false;
 let resourceFocus = null,
-    placingFacility = false,
+    facilityMode = null,
     selectedBuildCell = null,
     buildReturnView = null,
     frameLayout = 0;
+const facilityPlanning = () => facilityMode !== null;
 const growthRoutes = ['army', 'build', 'tech', 'expedition'];
 const fieldRoutes = ['play', 'showcase', ...growthRoutes];
 const managementCommands = new Set([
@@ -929,11 +930,11 @@ function closeToPlay() {
 function setRoute(route) {
     const old = activeScreen;
     if (old === 'army' && route.screen !== 'army') cancelMergeGesture();
-    const wasPlacing = placingFacility;
-    const sameFacility = selectedBuilding === route.item;
+    const wasPlanning = facilityPlanning();
     activeScreen = route.screen;
-    placingFacility = activeScreen === 'build' && route.query.get('stage') === 'place';
-    const cell = activeScreen === 'build' && /^(\d{1,2}),(\d{1,2})$/.exec(route.query.get('cell'));
+    const stage = route.query.get('stage');
+    facilityMode = activeScreen === 'build' && ['place', 'manage'].includes(stage) ? stage : null;
+    const cell = activeScreen === 'build' && !facilityPlanning() && /^(\d{1,2}),(\d{1,2})$/.exec(route.query.get('cell'));
     selectedBuildCell = cell ? { col: Number(cell[1]), row: Number(cell[2]) } : null;
     if (activeScreen === 'tech') research.item = route.item;
     if (!['settings', 'help'].includes(activeScreen)) priorRoute = route;
@@ -942,11 +943,11 @@ function setRoute(route) {
         return;
     }
     if (activeScreen === 'build') selectedBuilding = route.item;
-    if (old === 'build' && activeScreen === 'build' && !wasPlacing && !placingFacility) {
+    if (old === 'build' && activeScreen === 'build' && !wasPlanning && !facilityPlanning()) {
         updateFacilityBrowser();
         return;
     }
-    if (wasPlacing && !placingFacility && buildReturnView && renderer) {
+    if (wasPlanning && !facilityPlanning() && buildReturnView && renderer) {
         renderer.camera.zoom = buildReturnView.zoom;
         follow = buildReturnView.follow;
         if (follow)
@@ -954,8 +955,8 @@ function setRoute(route) {
         else renderer.focus(buildReturnView.x, buildReturnView.y, true);
         buildReturnView = null;
     }
-    if (!placingFacility || !wasPlacing || !sameFacility) inspectedBuildingId = null;
-    document.body.classList.toggle('placement-mode', placingFacility);
+    inspectedBuildingId = null;
+    document.body.classList.toggle('placement-mode', facilityPlanning());
     closeResourceDetails();
     setMapOpen(false);
     const campaignRoute =
@@ -966,6 +967,10 @@ function setRoute(route) {
         beginPreview(true, previewSize);
     } else if (!state || (activeScreen === 'main' && preview?.playable !== false)) {
         beginPreview(false);
+    }
+    if (facilityMode === 'manage') {
+        const id = Number(route.query.get('building'));
+        inspectedBuildingId = state.buildings.find((building) => building.id === id)?.id ?? null;
     }
     $('home').hidden = activeScreen !== 'main';
     $('hud').hidden = activeScreen === 'main';
@@ -983,8 +988,8 @@ function setRoute(route) {
         setAttribute(el, 'aria-current', selected ? 'page' : 'false');
     });
     growthRoutes.forEach((id) => ($(id + '-tab').hidden = activeScreen !== id));
-    $('facility-browser').hidden = placingFacility;
-    $('build-placement').hidden = !placingFacility;
+    $('facility-browser').hidden = facilityPlanning();
+    $('build-placement').hidden = !facilityPlanning();
     if (activeScreen === 'army') buildArmyUI();
     if (activeScreen === 'tech') {
         rebuildTree();
@@ -994,7 +999,7 @@ function setRoute(route) {
     releaseControls();
     updateHUD();
     updatePause();
-    if (placingFacility && !wasPlacing) {
+    if (facilityPlanning() && !wasPlanning) {
         buildReturnView = { ...renderer.camera, follow };
         follow = true;
     }
@@ -1167,18 +1172,19 @@ function handleEvents(current) {
         if (activeScreen !== 'main' && event.type === 'deposit') pulseResource('parts');
         if (activeScreen !== 'main' && event.type === 'energy') pulseResource('energy');
         if (activeScreen === 'main') continue;
-        if (event.type === 'build' && placingFacility) {
+        if (event.type === 'build' && facilityPlanning()) {
             hoveredCell = null;
             hoverWorld = null;
         }
         if (event.type === 'demolish') {
             if (event.refund.parts > 0) pulseResource('parts');
             if (event.refund.energy > 0) pulseResource('energy');
-            if (placingFacility && inspectedBuildingId === event.buildingId) {
-                inspectedBuildingId = null;
-                hoveredCell = null;
-                hoverWorld = null;
-                updatePlacement();
+            if (facilityMode === 'manage' && inspectedBuildingId === event.buildingId) {
+                navigation.replace({
+                    screen: 'build',
+                    item: selectedBuilding,
+                    query: { stage: 'manage' },
+                });
                 $('build-focus').focus();
             }
         }
@@ -1352,7 +1358,8 @@ const device = createDOMInput({
     },
     gestures: { tap: 'point', tapMs: 500, dragSlop: 10 },
     onGesture: (event) => {
-        if (placingFacility) placeOnVillage(event.x, event.y);
+        if (facilityMode === 'place') placeOnVillage(event.x, event.y);
+        else if (facilityMode === 'manage') manageOnVillage(event.x, event.y);
         else pointCommand(event.x, event.y, true);
     },
     onPointer: (event) => {
@@ -1371,13 +1378,12 @@ const device = createDOMInput({
             audio.unlock();
         }
         if (type === 'move') {
-            if (placingFacility && renderer && state) {
+            if (facilityMode === 'place' && renderer && state) {
                 const cell = renderer.screenToBuildCell(x, y, state);
-                hoverWorld = cell;
-                if (cell.inBounds || cell.inspectId != null)
-                    previewCell(cell.col, cell.row, cell.inspectId);
+                hoverWorld = cell.inBounds ? cell : null;
+                if (cell.inBounds) previewCell(cell.col, cell.row);
                 else hoveredCell = null;
-            } else hoverWorld = renderer?.screenToWorld(x, y);
+            } else if (facilityMode !== 'manage') hoverWorld = renderer?.screenToWorld(x, y);
             const old = points.get(pointerId);
             if (!old) return;
             const dx = x - old.x,
@@ -1447,7 +1453,7 @@ function collectInput() {
             } else if (resourceFocus) {
                 closeResourceDetails();
             } else if (document.body.classList.contains('map-open')) setMapOpen(false);
-            else if (placingFacility) navigate('build');
+            else if (facilityPlanning()) navigate('build');
             else if ([...growthRoutes, 'settings', 'help'].includes(activeScreen)) closeToPlay();
             else if (activeScreen !== 'main') togglePause();
         } else if (activeScreen !== 'main' && !modalOpen) {
@@ -1775,7 +1781,7 @@ function updateHUD() {
     updateVillageStatus();
     updateResearch();
     if (activeScreen === 'army') updateArmy(view);
-    if (placingFacility) updatePlacement();
+    if (facilityPlanning()) updateFacilityPlanning();
     else if (activeScreen === 'build') updateFacilityBrowser();
     if (state.mode === 'campaign' && state.status !== 'playing' && !resultShown) showResult();
 }
@@ -2110,7 +2116,7 @@ function guideContent(id) {
         if (state.buildings.some((b) => b.type === 'lab'))
             return { title: tr('연구소를 짓는 중이에요', 'Building the lab'), detail: '' };
         if (parts < lab.cost.parts) return gathering(lab.cost.parts);
-        const placing = placingFacility && selectedBuilding === 'lab';
+        const placing = facilityMode === 'place' && selectedBuilding === 'lab';
         return {
             title: placing
                 ? tr('마을의 빈 칸을 누르세요', 'Tap an empty cell in your village')
@@ -2118,10 +2124,12 @@ function guideContent(id) {
             detail: tr('새 병종과 강화를 열어요', 'It unlocks new units and upgrades'),
             ...(placing
                 ? { target: selectedBuildCell && '#build-done' }
-                : panelTarget(
-                      'build',
-                      selectedBuilding === 'lab' ? '#facility-place' : '[data-building="lab"]',
-                  )),
+                : facilityMode === 'manage'
+                  ? { target: '#build-tree' }
+                  : panelTarget(
+                        'build',
+                        selectedBuilding === 'lab' ? '#facility-place' : '[data-building="lab"]',
+                    )),
             point: placing && !selectedBuildCell ? freeCellPoint('lab') : null,
         };
     }
@@ -2196,7 +2204,7 @@ function updateWorldLabels() {
 
     const frame = ++worldLabels.frame;
     const selectedMarker =
-        placingFacility && inspectedBuildingId !== null ? `energy:${inspectedBuildingId}` : null;
+        facilityMode === 'manage' && inspectedBuildingId !== null ? `energy:${inspectedBuildingId}` : null;
     for (const marker of renderer.resourceMarkers(state)) {
         if (!Number.isFinite(marker.x) || !Number.isFinite(marker.y)) continue;
         let label = worldLabels.elements.get(marker.id);
@@ -2746,16 +2754,11 @@ function updateFacilityBrowser() {
     setText(inspect, tr('시설 관리', 'Manage'));
 }
 function openConstructionCell(x, y) {
-    const cell = renderer.screenToBuildCell(x, y, state);
+    const cell = renderer.screenToBuildCell(x, y, state, { inspect: true });
     if (!cell.inBounds && cell.inspectId == null) return false;
     const { col, row } = cell;
     const building = inspectableBuildingInCell(col, row, cell.inspectId);
     if (building) {
-        navigation.navigate({
-            screen: 'build',
-            item: building.type === 'core' ? selectedBuilding : building.type,
-            query: 'stage=place',
-        });
         inspectBuilding(building);
         return true;
     }
@@ -2781,10 +2784,14 @@ function inspectableBuildingInCell(col, row, buildingId) {
     );
 }
 function inspectBuilding(building) {
-    inspectedBuildingId = building.id;
-    hoveredCell = null;
-    hoverWorld = null;
-    updatePlacement();
+    if (facilityMode === 'place') return;
+    const route = {
+        screen: 'build',
+        item: building.type === 'core' ? selectedBuilding : building.type,
+        query: { stage: 'manage', building: String(building.id) },
+    };
+    if (facilityMode === 'manage') navigation.replace(route);
+    else navigation.navigate(route);
 }
 function updateGeneratorDetails(building, upgrade) {
     const { code, level, maxLevel, powerPerSecond, nextPowerPerSecond, storageCapacity, cost } =
@@ -2862,15 +2869,18 @@ function updateTurretDetails(building) {
     $('build-reason').classList.remove('invalid');
     $('build-selection').classList.toggle('power-shortage', code === 'no-power' && !paused);
 }
-function updatePlacement() {
-    const inspected = state.buildings.find((building) => building.id === inspectedBuildingId);
+function updateFacilityPlanning() {
+    const managing = facilityMode === 'manage';
+    const inspected = managing
+        ? state.buildings.find((building) => building.id === inspectedBuildingId)
+        : null;
     const type = inspected?.type ?? selectedBuilding;
     const def = CONFIG.buildings[type];
     const selection = $('build-selection');
     setText(selection.children[0], nameFor(type, def));
     if (!inspected || !def.weapon) selection.classList.remove('power-shortage');
     $('build-focus').hidden = Boolean(inspected);
-    $('build-done').hidden = !inspected;
+    $('build-done').hidden = !managing;
     $('generator-purchase').hidden = inspected?.type !== 'generator';
     const demolish = $('demolish-building');
     demolish.hidden = !inspected;
@@ -2894,6 +2904,13 @@ function updatePlacement() {
     $('build-upgrade-note').hidden = true;
     const stats = $('build-turret-stats');
     stats.hidden = !(inspected && def.weapon);
+    if (managing && !inspected) {
+        setText(selection.children[0], tr('시설 관리', 'Manage facilities'));
+        setText(selection.children[1], tr('선택 없음', 'No selection'));
+        $('build-reason').classList.remove('invalid');
+        setText($('build-reason'), tr('설치된 시설을 선택하세요.', 'Select a built facility.'));
+        return;
+    }
     if (inspected) {
         if (def.weapon) {
             setText(stats, turretStatsText(def.weapon));
@@ -2925,7 +2942,7 @@ function updatePlacement() {
         ),
     );
     if (hoveredCell) {
-        previewCell(hoveredCell.col, hoveredCell.row, hoveredCell.inspectId);
+        previewCell(hoveredCell.col, hoveredCell.row);
         return;
     }
     const required =
@@ -2938,7 +2955,7 @@ function updatePlacement() {
         reason,
         required
             ? tr(`${required} 연구가 필요해요.`, `Research ${required} first.`)
-            : tr('빈 칸에 건설 · 기존 시설을 누르면 관리', 'Tap an empty cell to build, or a facility to manage.'),
+            : tr('빈 격자를 눌러 배치하세요.', 'Tap an empty grid cell to place.'),
     );
 }
 function buildCheckReason(check) {
@@ -2958,18 +2975,9 @@ function buildCheckReason(check) {
             return 'This facility cannot be placed.';
     }
 }
-function previewCell(col, row, buildingId) {
-    if (inspectedBuildingId !== null) return;
-    const building = inspectableBuildingInCell(col, row, buildingId);
-    hoveredCell = { col, row, inspectId: building?.id };
-    if (building) {
-        $('build-reason').classList.remove('invalid');
-        setText(
-            $('build-reason'),
-            tr('시설을 누르면 관리할 수 있어요.', 'Tap this facility to manage it.'),
-        );
-        return;
-    }
+function previewCell(col, row) {
+    if (facilityMode !== 'place') return;
+    hoveredCell = { col, row };
     const check = getBuildPreview(state, selectedBuilding, col, row);
     $('build-reason').classList.toggle('invalid', !check.ok);
     setText(
@@ -3001,7 +3009,7 @@ function frameVillageInPanel() {
         height: Math.max(1, bottom - top - 8),
     };
     if (area.width >= 140 && area.height >= 100)
-        renderer.focusVillage(state, { planning: placingFacility, area });
+        renderer.focusVillage(state, { planning: facilityPlanning(), area });
 }
 function scheduleVillageFrame() {
     if (frameLayout) cancelAnimationFrame(frameLayout);
@@ -3015,16 +3023,17 @@ function focusVillage() {
     if (growthRoutes.includes(activeScreen)) frameVillageInPanel();
     else renderer.focus(state.base.x + (renderer.narrow ? 112 : 240), state.base.y - 10, true);
 }
-function placeOnVillage(x, y) {
-    if (!placingFacility || state?.status !== 'playing' || !acceptFieldTap(x, y)) return;
-    const cell = renderer.screenToBuildCell(x, y, state);
-    hoverWorld = cell;
+function manageOnVillage(x, y) {
+    if (facilityMode !== 'manage' || state?.status !== 'playing' || !acceptFieldTap(x, y)) return;
+    const cell = renderer.screenToBuildCell(x, y, state, { inspect: true });
     const building = inspectableBuildingInCell(cell.col, cell.row, cell.inspectId);
-    if (building) {
-        inspectBuilding(building);
-        return;
-    }
-    if (inspectedBuildingId !== null) return;
+    if (building) inspectBuilding(building);
+    else toast(tr('설치된 시설을 선택하세요.', 'Select a built facility.'), true);
+}
+function placeOnVillage(x, y) {
+    if (facilityMode !== 'place' || state?.status !== 'playing' || !acceptFieldTap(x, y)) return;
+    const cell = renderer.screenToBuildCell(x, y, state);
+    hoverWorld = cell.inBounds ? cell : null;
     if (!cell.inBounds) {
         hoveredCell = null;
         toast(tr('마을 위의 격자를 눌러주세요.', 'Tap a grid cell on the village.'), true);
@@ -3038,6 +3047,7 @@ function placeOnVillage(x, y) {
     requestConstruction(cell);
 }
 function requestConstruction({ col, row }) {
+    if (activeScreen !== 'build' || facilityMode === 'manage') return;
     if (pending.some((c) => c.type === 'build' && c.col === col && c.row === row)) return;
     issue({ type: 'build', buildingType: selectedBuilding, col, row });
 }
@@ -3339,10 +3349,8 @@ function bindButtons() {
     $('growth-button').onclick = () => navigate(guidedGrowthRoute ?? 'army');
     $('close-growth').onclick = closeToPlay;
     $('build-done').onclick = () => {
-        inspectedBuildingId = null;
-        hoveredCell = null;
-        hoverWorld = null;
-        updatePlacement();
+        if (facilityMode !== 'manage') return;
+        enterPlacement();
         $('build-focus').focus();
     };
     $('building-options').onclick = ({ target }) => {
@@ -3364,7 +3372,6 @@ function bindButtons() {
     $('facility-inspect').onclick = () => {
         const building = inspectableFacility(selectedBuilding);
         if (!building) return;
-        enterPlacement();
         inspectBuilding(building);
         $('build-done').focus();
     };
@@ -3373,16 +3380,16 @@ function bindButtons() {
         $('building-options').querySelector('.building-option[aria-pressed="true"]')?.focus();
     };
     $('generator-purchase').onclick = () => {
-        if (!placingFacility || inspectedBuildingId === null) return;
+        if (facilityMode !== 'manage' || inspectedBuildingId === null) return;
         const upgrade = getGeneratorUpgrade(state, inspectedBuildingId);
         if (!upgrade.ok || upgrade.level !== Number($('generator-purchase').dataset.level)) {
-            updatePlacement();
+            updateFacilityPlanning();
             return;
         }
         issue({ type: 'upgrade-generator', buildingId: inspectedBuildingId });
     };
     $('demolish-building').onclick = async () => {
-        if (!placingFacility || inspectedBuildingId === null || modalOpen) return;
+        if (facilityMode !== 'manage' || inspectedBuildingId === null || modalOpen) return;
         const current = state;
         const buildingId = inspectedBuildingId;
         const preview = getDemolitionPreview(current, buildingId);
@@ -3401,7 +3408,7 @@ function bindButtons() {
             tr(name + ' 철거', 'Demolish ' + name),
             tr(`${amount} 반환 · 지불한 비용의 절반. `, `Refund ${amount} · half the paid cost. `) + note,
         );
-        if (!accepted || state !== current || !placingFacility || inspectedBuildingId !== buildingId)
+        if (!accepted || state !== current || facilityMode !== 'manage' || inspectedBuildingId !== buildingId)
             return;
         issue({ type: 'demolish', buildingId });
     };
@@ -3655,17 +3662,14 @@ function render(frameTimeMs) {
     const previousStats = renderer.stats;
     renderer.draw(state, {
         selectedCommand,
-        buildType: placingFacility || selectedBuildCell ? selectedBuilding : null,
-        inspectedBuildingId: placingFacility ? inspectedBuildingId : null,
-        hoverWorld:
-            placingFacility && (inspectedBuildingId !== null || hoveredCell?.inspectId != null)
-                ? null
-                : selectedBuildCell || hoveredCell || hoverWorld,
+        buildType: facilityMode === 'place' || selectedBuildCell ? selectedBuilding : null,
+        inspectedBuildingId: facilityMode === 'manage' ? inspectedBuildingId : null,
+        hoverWorld: facilityMode === 'manage' ? null : selectedBuildCell || hoveredCell || hoverWorld,
         frameTimeMs: dt,
         frameNowMs: frameTimeMs,
         paused: scenePaused(),
         speed,
-        planning: placingFacility,
+        planning: facilityPlanning(),
         growthOpen: growthRoutes.includes(activeScreen),
         resourceFocus,
         follow: activeScreen === 'main' ? false : follow,
