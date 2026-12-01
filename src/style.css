@@ -3186,3 +3186,13 @@ body:has(#home:not([hidden])) #brandbar .brand > span:last-child {
 .merge-tile.locked .merge-level {
     color: var(--muted);
 }
+
+/* 철거는 선택한 시설의 확인 동작과 분리된 위험 버튼이다. */
+#demolish-building {
+    min-width: 0;
+    background: #fff0f1;
+    color: var(--danger);
+    border: 1px solid var(--danger);
+    font-weight: 800;
+    overflow-wrap: anywhere;
+}
