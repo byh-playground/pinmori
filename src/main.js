@@ -487,7 +487,7 @@ const minimap = {
 };
 const research = { item: null, language: null, view: null };
 const expedition = { rank: null, preview: null };
-const HUD_INTERVAL_MS = 200;
+const HUD_INTERVAL_MS = CONFIG.timing.hudIntervalMs;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 let saveIssue = null;
 // 이어 할 수 없는 이전 형식의 원정이 남아 있다. 새 원정을 저장하면 덮어쓴다.
@@ -1021,7 +1021,7 @@ function beginPreview(playable = false, size = 100) {
         definition: {
             seed: CONFIG.seed,
             tickRate: CONFIG.tickRate,
-            endTick: CONFIG.tickRate * 45,
+            endTick: Math.ceil(CONFIG.timing.showcaseDurationMs / CONFIG.timing.simulationStepMs),
             loop: true,
             timeline: [],
         },
@@ -3524,7 +3524,10 @@ function bindButtons() {
         .forEach((button) => button.addEventListener('click', () => audio.play('click', 0.5)));
 }
 const session = {
-    profile: { tickRate: CONFIG.tickRate, maxCatchupSteps: 5 },
+    profile: {
+        tickRate: CONFIG.tickRate,
+        maxCatchupSteps: Math.ceil(CONFIG.timing.maxCatchupMs / CONFIG.timing.simulationStepMs),
+    },
     pace: 1,
     poll() {},
     releaseInput() {
@@ -3545,7 +3548,9 @@ const session = {
 function render(frameTimeMs) {
     if (!state || !renderer) return;
     syncMusic();
-    const dt = lastFrame ? Math.min(60, Math.max(0, frameTimeMs - lastFrame)) : 16;
+    const frameDeltaMs = lastFrame
+        ? Math.min(CONFIG.timing.maxRenderDeltaMs, Math.max(0, frameTimeMs - lastFrame))
+        : CONFIG.timing.renderFrameMs;
     lastFrame = frameTimeMs;
     let started = performance.now();
     const previousStats = renderer.stats;
@@ -3554,7 +3559,7 @@ function render(frameTimeMs) {
         buildType: facilityMode === 'place' || selectedBuildCell ? selectedBuilding : null,
         inspectedBuildingId: facilityMode === 'manage' ? inspectedBuildingId : null,
         hoverWorld: facilityMode === 'manage' ? null : selectedBuildCell || hoveredCell || hoverWorld,
-        frameTimeMs: dt,
+        frameTimeMs: frameDeltaMs,
         frameNowMs: frameTimeMs,
         paused: scenePaused(),
         speed,
@@ -3659,6 +3664,7 @@ async function boot() {
     });
     loop = createLoop({
         session,
+        frame: { minHz: 1000 / CONFIG.timing.renderFrameMs },
         requestFrame: requestGameFrame,
         cancelFrame: (id) => cancelAnimationFrame(id),
         beforeFrame: () => {

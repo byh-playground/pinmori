@@ -99,10 +99,31 @@ function rankedPatrol(board, x, y, [melee, shields, ranged], loot) {
     };
 }
 
+const TIMING = Object.freeze({
+    simulationStepMs: 100,
+    renderFrameMs: 1000 / 60,
+    maxCatchupMs: 500,
+    aiIntervalMs: 200,
+    productionCheckMs: 200,
+    settlementPolicyMs: 2000,
+    preparationMergeMs: 500,
+    settlementPrepareMs: 14000,
+    giantSettlementPrepareMs: 24000,
+    powerIntervalMs: 1000,
+    depositIntervalMs: 1000,
+    recallDurationMs: 7000,
+    hitSoundIntervalMs: 133,
+    killSoundIntervalMs: 167,
+    showcaseDurationMs: 45000,
+    hudIntervalMs: 200,
+    maxRenderDeltaMs: 60,
+});
+
 export const CONFIG = {
-    tickRate: 30,
+    timing: TIMING,
+    tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.8.5',
+    version: '0.8.6',
     mergeInput: { holdMs: 500, repeatMs: 100 },
     units: {
         worker: {
@@ -500,10 +521,18 @@ const RESIDENT_TYPES = [...BASIC_TYPES, ...Object.keys(RECIPES)];
 const COMBAT_TECHS = Object.entries(CONFIG.techs).filter(([, tech]) => tech.combatBonus);
 const CAMPS = Object.entries(CONFIG.camps);
 const MAX_ACTOR_RADIUS = Math.max(...Object.values(CONFIG.units).map((unit) => unit.radius));
-// 저장 형식. 스키마 3은 명시적인 칩 성장 이관 경로로 읽는다.
-const SAVE_FORMAT = 4;
+// 스키마 3/4는 30 TPS 타이머 인코딩, 스키마 5는 새 고정 시간 간격을 사용한다.
+const SAVE_FORMAT = 5;
+const LEGACY_TICK_RATE = 30;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 const TIME = tickTime({ tickRate: CONFIG.tickRate });
+// Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
+// without adding persistent counters for stateless global cadence (audio and deposit refill).
+function periodDue(state, periodMs) {
+    if (state.tick === 0) return false;
+    const previousUnits = (state.tick - 1) * (TIME.start(1000) / TIME.tickRate);
+    return TIME.fires(previousUnits % TIME.start(periodMs), periodMs) > 0;
+}
 const MAX_TURRET_RANGE = Math.max(
     ...Object.values(CONFIG.buildings).map((building) => building.weapon?.range ?? 0),
 );
@@ -785,22 +814,24 @@ function prepareSettlement(v) {
     const formation = formationOf(v);
     const normal = { ...v.ratios };
     if (formation.units.includes('repair')) normalizeRatios(v, { worker: 100 });
-    const duration = formation.prepareMs ?? (v.giant ? 24000 : 14000);
-    let elapsed = TIME.start(duration),
+    const durationMs =
+        formation.prepareMs ??
+        (v.giant ? TIMING.giantSettlementPrepareMs : TIMING.settlementPrepareMs);
+    let remainingUnits = TIME.start(durationMs),
         commandAcc = 0,
         mergeIndex = 0;
-    while (!TIME.done(elapsed)) {
+    while (!TIME.done(remainingUnits)) {
         if (formation.army) {
             const roster = Object.values(unitCounts(v)).reduce((sum, n) => sum + n, 0);
             v.productionPaused = roster + v.queue.length >= formation.army;
         }
         updateEconomy(v);
-        commandAcc = TIME.every(commandAcc, 500, () => {
+        commandAcc = TIME.every(commandAcc, TIMING.preparationMergeMs, () => {
             if (v.ratios.worker === 100 && unitCounts(v).worker >= 12) normalizeRatios(v, normal);
             const type = formation.units[mergeIndex % formation.units.length];
             if (type && mergePlan(v, type).ok && mergeOnce(v, type, true)) mergeIndex++;
         });
-        elapsed = TIME.advance(elapsed);
+        remainingUnits = TIME.advance(remainingUnits);
     }
     if (v.gate === undefined) normalizeRatios(v, normal);
     PREPARING.delete(v);
@@ -2183,7 +2214,7 @@ export function applyCommand(state, command) {
     } else if (command.type === 'recall') {
         state.order = { type: 'follow', x: state.base.x, y: state.base.y, targetId: null };
         setBaseDestination(state.base);
-        state.recallRemaining = TIME.start(7000);
+        state.recallRemaining = TIME.start(TIMING.recallDurationMs);
         for (const unit of state.units)
             if (owned(state, unit)) {
                 unit.targetId = null;
@@ -2303,7 +2334,7 @@ function updateEconomy(state) {
             effect(state, 'ring', state.base.x, state.base.y, { radius: 120, durationMs: 700 });
         }
     }
-    state.powerAcc = TIME.every(state.powerAcc, 1000, () => {
+    state.powerAcc = TIME.every(state.powerAcc, TIMING.powerIntervalMs, () => {
         const power = powerSources(state);
         state.energyCap = energyCapacity(power);
         const previous = state.resources.energy;
@@ -2337,7 +2368,7 @@ function updateEconomy(state) {
         });
         return false;
     });
-    state.productionAcc = TIME.every(state.productionAcc, 200, () => reserveProduction(state));
+    state.productionAcc = TIME.every(state.productionAcc, TIMING.productionCheckMs, () => reserveProduction(state));
     state.repairAcc = TIME.every(state.repairAcc, CONFIG.repair.intervalMs, () =>
         repairVillage(state),
     );
@@ -3458,7 +3489,7 @@ function damage(state, target, amount, source) {
         radius: target.radius || 15,
         durationMs: 180,
     });
-    if (state.tick % 4 === 0) event(state, 'hit', '', { x: target.x, y: target.y });
+    if (periodDue(worldOf(state), TIMING.hitSoundIntervalMs)) event(state, 'hit', '', { x: target.x, y: target.y });
 }
 
 function launchProjectile(state, source, target, amount, profile, details = {}) {
@@ -4173,7 +4204,7 @@ function cleanDeaths(state) {
             radius: unit.radius,
             durationMs: 600,
         });
-        if (state.tick % 5 === 0)
+        if (periodDue(state, TIMING.killSoundIntervalMs))
             event(state, 'kill', '', { x: unit.x, y: unit.y, side: unit.side });
     }
     state.units = state.units.filter((unit) => unit.hp > 0 || awaitingFuseBurst(unit));
@@ -4255,16 +4286,16 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
     state.effects = state.effects.filter((fx) => fx.ageMs < fx.durationMs);
     if (state.mode === 'campaign') {
         openRegions(state);
-        if (state.tick % CONFIG.tickRate === 0) refillDeposits(state);
+        if (periodDue(state, TIMING.depositIntervalMs)) refillDeposits(state);
     }
     for (const v of state.villages) {
         updateEconomy(v);
         updateHeld(v);
-        if (v.id) v.policyAcc = TIME.every(v.policyAcc, 2000, () => settlementPolicy(v));
+        if (v.id) v.policyAcc = TIME.every(v.policyAcc, TIMING.settlementPolicyMs, () => settlementPolicy(v));
     }
     const rt = runtime(state);
     buildSpatial(state, rt);
-    state.aiAcc = TIME.every(state.aiAcc, 200, () => {
+    state.aiAcc = TIME.every(state.aiAcc, TIMING.aiIntervalMs, () => {
         think(state, rt);
         for (const v of state.villages) if (v.order.type === 'attack') planAttackAdvance(v, rt);
         discoverVillages(state);
@@ -5138,7 +5169,7 @@ function migrateChipGrowth(state) {
         if (type !== 'shield' && blueprints[type]) player.research[TECH_FOR[type]] = true;
     for (const village of state.villages) delete village.blueprints;
     state.unitExperience = {};
-    state.schema = SAVE_FORMAT;
+    state.schema = 4;
 }
 // 0.8.0까지의 저장에는 개별 투자액이 없었다. 초기 무상 시설과
 // 기존 건설·개량의 고정 가격을 기준으로 최초 복원에서만 기록한다.
@@ -5161,10 +5192,79 @@ function migrateBuildingInvestment(state) {
     }
 }
 
+// Only the serialization boundary knows the old tick rate. Counters are GameKit's
+// integer time units (ms × TPS), not ticks. Countdown values round up, accumulators
+// round down; derived display fields are recomputed with the current GameKit clock.
+function migrateClock(state) {
+    if (state.schema === SAVE_FORMAT) return;
+    const legacyTime = tickTime({ tickRate: LEGACY_TICK_RATE });
+    const convert = (owner, key, countdown = false) => {
+        if (!owner || !Object.hasOwn(owner, key)) return;
+        const old = owner[key];
+        if (!Number.isSafeInteger(old) || old < 0)
+            throw new Error(`저장된 시간 값이 잘못되었습니다: ${key}`);
+        const scaled = (old * TIME.tickRate) / LEGACY_TICK_RATE;
+        owner[key] = countdown ? Math.ceil(scaled) : Math.floor(scaled);
+    };
+    const countdown = (owner, key) => convert(owner, key, true);
+    const migrateRemaining = (owner) => {
+        if (!owner) return;
+        countdown(owner, 'remaining');
+        owner.remainingMs = TIME.remainingMs(owner.remaining);
+    };
+    const migrateVillage = (village) => {
+        countdown(village, 'recallRemaining');
+        for (const key of ['productionAcc', 'powerAcc', 'repairAcc', 'policyAcc'])
+            convert(village, key);
+        for (const building of village.buildings ?? []) {
+            countdown(building, 'buildRemaining');
+            if (building.progress < 1)
+                building.progress = Math.max(
+                    0,
+                    1 - TIME.remainingMs(building.buildRemaining) / CONFIG.buildings[building.type].buildMs,
+                );
+            if (!building.weapon) continue;
+            convert(building.weapon, 'fireAcc');
+            countdown(building.weapon, 'slam');
+            migrateRemaining(building.weapon.telegraph);
+        }
+        for (const item of village.queue ?? []) {
+            countdown(item, 'time');
+            item.remainingMs = TIME.remainingMs(item.time);
+        }
+    };
+    if (
+        !Number.isSafeInteger(state.tick) ||
+        state.tick < 0 ||
+        state.elapsedMs !== legacyTime.tickToMs(state.tick)
+    )
+        throw new Error('이전 원정의 시간 형식이 잘못되었습니다.');
+    state.tick = Math.floor(state.elapsedMs / TIME.stepMs);
+    state.elapsedMs = TIME.tickToMs(state.tick);
+    convert(state, 'aiAcc');
+    countdown(state, 'specialWarningRemaining');
+    for (const village of state.villages ?? [state]) migrateVillage(village);
+    for (const unit of state.units ?? []) {
+        convert(unit, 'fireAcc');
+        countdown(unit, 'slowRemaining');
+        countdown(unit, 'specialCooldown');
+        migrateRemaining(unit.special);
+        migrateRemaining(unit.impact);
+    }
+    for (const projectile of state.projectiles ?? []) {
+        if (!Object.hasOwn(projectile, 'flightRemaining')) continue;
+        countdown(projectile, 'flightRemaining');
+        projectile.ageMs = TIME.elapsedMs(projectile.flightRemaining, projectile.durationMs);
+    }
+    if (state.checkpoint) migrateClock(state.checkpoint);
+    state.schema = SAVE_FORMAT;
+}
+
 export function restoreGame(snapshot) {
-    if (![3, SAVE_FORMAT].includes(snapshot?.schema)) throw new Error(OUTDATED_SAVE);
+    if (![3, 4, SAVE_FORMAT].includes(snapshot?.schema)) throw new Error(OUTDATED_SAVE);
     const state = JSON.parse(JSON.stringify(snapshot));
     migrateChipGrowth(state);
+    migrateClock(state);
     // 기존에 지급된 칩·연구는 그대로 유지하고 폐지된 거점 상태만 버린다.
     delete state.outposts;
     validateWorld(state);
