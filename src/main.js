@@ -10,11 +10,13 @@ import {
     getTurretStatus,
     getChallengePreview,
     canResearch,
+    getUnitProgress,
     snapshotGame,
     restoreGame,
     OUTDATED_SAVE,
 } from '@game/sim';
 import { BASIC_TYPES, FORMATIONS, RECIPES, TECH_FOR } from '@game/content';
+import { unitTrainingId, trainingDescription } from '@game/unit-growth';
 import { GameRenderer } from '@game/renderer';
 import { menuPictures } from '@game/art';
 import { GUIDE_STEPS, advanceGuide, createGuide, observeGuideCommand } from '@game/guide';
@@ -133,7 +135,7 @@ const EN = {
     build: 'Build',
     research: 'Research',
     exploration: 'Explore',
-    blueprintOutposts: 'Blueprint outposts',
+    blueprintOutposts: 'Unit chip outposts',
     challengeHeading: 'Frontier challenges',
     challengeRank: 'Rank',
     challengeLocation: 'Find challenge site',
@@ -1151,7 +1153,9 @@ function handleEvents(current) {
                     build: 'produce',
                     repair: 'produce',
                     unlock: 'unlock',
-                    blueprint: 'unlock',
+                    chip: 'produce',
+                    'chip-unlock': 'unlock',
+                    'chip-level': 'unlock',
                     challenge: 'unlock',
                     rebuild: 'produce',
                 }[event.type] ?? event.type,
@@ -1172,7 +1176,9 @@ function handleEvents(current) {
                 'unlock',
                 'repair',
                 'merge',
-                'blueprint',
+                'chip',
+                'chip-unlock',
+                'chip-level',
                 'challenge',
                 'rebuild',
             ].includes(event.type)
@@ -1223,7 +1229,9 @@ function eventEnglish(event) {
             ? 'Frontier challenges unlocked.'
             : 'A new circuit is open!';
     if (event.type === 'merge') return 'Special unit fused.';
-    if (event.type === 'blueprint') return 'Blueprint recovered.';
+    if (event.type === 'chip') return unitName(event.unitType) + ' chip +1';
+    if (event.type === 'chip-unlock') return 'New unit discovered · ' + unitName(event.unitType);
+    if (event.type === 'chip-level') return unitName(event.unitType) + ' Lv.' + event.level + '!';
     if (event.type === 'rebuild') return 'Village rebuilt.';
     if (event.type === 'challenge')
         return state.challenge.active
@@ -1511,7 +1519,7 @@ function updateMission(view) {
         tr('기본 유닛을 생산하고 합성하세요', 'Produce and fuse your first units'),
         tr('연구와 시설로 전투력을 키우세요', 'Build facilities and research upgrades'),
         tr('구리 배선 평원을 정찰하세요', 'Scout the Copper plains'),
-        tr('축전기 지대의 설계도를 찾으세요', 'Find blueprints in the Capacitor field'),
+        tr('축전기 지대의 칩 거점을 찾으세요', 'Find chip outposts in the Capacitor field'),
         tr('전원부 공업지대에 진격하세요', 'Advance into the Power district'),
     ];
     const { challenge } = view;
@@ -1541,7 +1549,7 @@ function updateMission(view) {
         : tr(
               view.objective,
               challenge.unlocked
-                  ? 'Explore the circuits, recover blueprints, and choose a challenge rank.'
+                  ? 'Explore the circuits, collect unit chips, and choose a challenge rank.'
                   : `Secure ${EN_BOARD_NAMES[stage]} to open the next circuit.`,
           );
     setText($('region'), `0${board.id + 1} / ${boardName(board)}`);
@@ -1575,7 +1583,7 @@ function updateExpedition(view, heading, detail) {
         state.unlockedBoard,
         ...state.outposts.map(
             (site) =>
-                `${site.owner}:${site.recipes.map((type) => Boolean(state.blueprints[type])).join(',')}`,
+                `${site.owner}:${site.claimed}`,
         ),
     ].join('|');
     if (key !== expedition.outpostsKey) {
@@ -1589,7 +1597,7 @@ function updateExpedition(view, heading, detail) {
                 button.type = 'button';
                 button.className = 'outpost-link';
                 button.dataset.outpost = site.id;
-                const acquired = site.recipes.every((type) => state.blueprints[type]);
+                const acquired = site.claimed;
                 button.dataset.acquired = String(acquired);
                 const faction = CONFIG.factions.find((item) => item.id === site.owner);
                 const status = acquired
@@ -1600,7 +1608,7 @@ function updateExpedition(view, heading, detail) {
                         ? tr(`${faction.name} 점령`, `Held by ${EN_FACTION_NAMES[faction.id]}`)
                         : tr('회수 가능', 'Available');
                 name.textContent = `${outpostName(site)} · ${status}`;
-                reward.textContent = `${boardName(board)} · ${site.recipes.map(unitName).join(' / ')}`;
+                reward.textContent = `${boardName(board)} · ${site.chips.map(unitName).join(' / ')}`;
                 button.append(name, reward);
                 return button;
             }),
@@ -1695,7 +1703,9 @@ function readResearchView() {
                 check: canResearch(state, id),
                 buildingReady: !tech.building || Boolean(completedFacility(tech.building)),
                 boardReady: tech.board == null || state.clearedRegions.includes(tech.board),
-                blueprintReady: !tech.blueprint || Boolean(state.blueprints[tech.blueprint]),
+                progressKey: tech.chipUnlock || tech.unitTraining
+                    ? JSON.stringify(getUnitProgress(state, tech.chipUnlock ?? tech.unitTraining))
+                    : '',
             },
         ]),
     );
@@ -1715,7 +1725,7 @@ function updateResearch() {
                 next.check.reason !== prev.check.reason ||
                 next.buildingReady !== prev.buildingReady ||
                 next.boardReady !== prev.boardReady ||
-                next.blueprintReady !== prev.blueprintReady
+                next.progressKey !== prev.progressKey
             );
         });
         if (changed) {
@@ -2270,7 +2280,7 @@ function buildMinimap(map) {
             `translate(${site.x / 20} ${site.y / 20 + 12}) rotate(45) translate(-2.5,-2.5)`,
         );
         const title = document.createElementNS(SVG_NS, 'title');
-        title.textContent = `${outpostName(site)} · ${site.recipes.map(unitName).join(' / ')}`;
+        title.textContent = `${outpostName(site)} · ${site.chips.map(unitName).join(' / ')}`;
         mark.append(title);
         minimap.outposts.append(mark);
     }
@@ -2347,7 +2357,7 @@ function updateMinimap() {
     }
     while (group.children.length > index) group.lastElementChild.remove();
     for (const [i, site] of state.outposts.entries()) {
-        const acquired = site.recipes.every((type) => state.blueprints[type]);
+        const acquired = site.claimed;
         setAttribute(minimap.outposts.children[i], 'fill', acquired ? '#c4dc96' : '#f4c76a');
         setAttribute(
             minimap.outposts.children[i],
@@ -2395,7 +2405,7 @@ function buildArmyUI() {
     $('ratio-rows').innerHTML = UNIT_TYPES.map(
         (type) => `<div class="unit-row" id="unit-${type}">
             <button class="unit-art" data-about="${type}" aria-label="${unitName(type)}"><img data-art="units:${type}" alt=""></button>
-            <label for="share-${type}">${unitName(type)}</label>
+            <label for="share-${type}">${unitName(type)}<small class="unit-level" id="progress-${type}"></small></label>
             <input id="share-${type}" type="range" min="0" max="100" value="0" data-unit="${type}" aria-describedby="count-${type}">
             <output id="ratio-${type}" for="share-${type}">0%</output>
             <span class="unit-count" id="count-${type}"></span>
@@ -2405,6 +2415,7 @@ function buildArmyUI() {
         .map(
             (type) => `<button class="merge-tile" id="merge-${type}" data-merge="${type}" aria-describedby="materials-${type}">
             <b class="merge-owned" id="owned-${type}"></b>
+            <span class="merge-level" id="progress-${type}"></span>
             <img data-art="units:${type}" alt="">
             <span class="merge-name">${unitName(type)}</span>
             <small id="materials-${type}"></small>
@@ -2413,7 +2424,7 @@ function buildArmyUI() {
         .join('');
     setText(
         $('merge-hint'),
-        tr('특수 유닛 합성 · 누르면 1기, 길게 누르면 반복', 'Fusion · tap for one, hold to repeat'),
+        tr('적 처치로 병종 발견 · 탭 1기, 길게 반복 합성', 'Defeat enemies to discover units · tap or hold to fuse'),
     );
     fillPictures();
 }
@@ -2456,6 +2467,10 @@ function changeUnitShare(type, value) {
     }
     lastHUDMs = 0;
 }
+function unitProgressText(type) {
+    const p = getUnitProgress(state, type);
+    return p.unlocked ? 'Lv.' + p.level + ' ' + p.xp + '/' + p.next : tr('미발견', 'Undiscovered');
+}
 function updateMergeCards(merges) {
     for (const merge of merges) {
         const { type, recipe, ready, unlocked, owned, possible, holding, ok } = merge;
@@ -2465,23 +2480,20 @@ function updateMergeCards(merges) {
         tile.classList.toggle('ready', unlocked && ok && possible > 0);
         tile.dataset.unlocked = String(unlocked);
         setText($('owned-' + type), String(owned));
+        setText($('progress-' + type), unitProgressText(type));
         const materials = Object.entries(recipe)
             .map(
                 ([material, required]) =>
                     `${unitName(material)} ${ready[material] ?? 0}/${required}`,
             )
             .join(' ');
-        const state_ = unlocked
-            ? materials
-            : state.blueprints[type]
-              ? tr('연구 필요', 'Research')
-              : tr('설계도 필요', 'Blueprint');
+        const state_ = unlocked ? materials : tr('처치 보상', 'Kill reward');
         setText($('materials-' + type), state_);
         setAttribute(
             tile,
             'aria-label',
             unlocked
-                ? tr(`${unitName(type)} 합성 · ${materials} · 보유 ${owned}`, `Fuse ${unitName(type)}`)
+                ? tr(`${unitName(type)} 합성 · ${unitProgressText(type)} · ${materials} · 보유 ${owned}`, `Fuse ${unitName(type)} · ${unitProgressText(type)}`)
                 : tr(`${unitName(type)} 합성 조건 보기`, `View ${unitName(type)} requirements`),
         );
     }
@@ -2534,6 +2546,7 @@ function updateArmy(view) {
         input.disabled = !open;
         if (Number(input.value) !== ratio) input.value = ratio;
         setText($('ratio-' + type), ratio + '%');
+        setText($('progress-' + type), unitProgressText(type));
         const target = view.targets.find((item) => item.type === type)?.count ?? 0;
         setText(
             $('count-' + type),
@@ -2983,9 +2996,11 @@ function requestConstruction({ col, row }) {
     issue({ type: 'build', buildingType: selectedBuilding, col, row });
 }
 function researchName(node) {
-    return node.blueprint
-        ? tr(`${unitName(node.blueprint)} 합성`, `Fuse ${unitName(node.blueprint)}`)
-        : nameFor(node.id, node, true);
+    if (node.chipUnlock)
+        return tr(unitName(node.chipUnlock) + ' 발견', 'Discover ' + unitName(node.chipUnlock));
+    if (node.unitTraining)
+        return tr(unitName(node.unitTraining) + ' 특화', unitName(node.unitTraining) + ' training');
+    return nameFor(node.id, node, true);
 }
 function rebuildTree() {
     if (!state) return;
@@ -3002,7 +3017,7 @@ function rebuildTree() {
             ...def,
             id,
             max: def.repeatable ? Number.MAX_SAFE_INTEGER : 1,
-            category: def.blueprint || id === 'shields' ? '합성' : def.branch,
+            category: def.chipUnlock ? '합성' : def.branch,
             branch: 'all',
         })),
         level: (id) => research.view.get(id).level,
@@ -3013,7 +3028,7 @@ function rebuildTree() {
         renderNode: (node, el) => {
             el.dataset.branch = node.category;
             el.title = researchName(node);
-            const label = TECH_SHORT_NAMES[settings.language][node.id] ?? el.title;
+            const label = node.chipUnlock || node.unitTraining ? el.title : TECH_SHORT_NAMES[settings.language][node.id] ?? el.title;
             el.innerHTML = icon(TECH_ICONS[node.id]) + `<span>${label}</span>`;
         },
         renderDetail: (node, el) => {
@@ -3048,6 +3063,9 @@ function rebuildTree() {
                         ? `${node.requires.filter((id) => research.view.get(id).level > 0).length}/${node.requires.length}`
                         : '';
                 if (check?.code === 'parts') return tr('부품 부족', 'Not enough parts');
+                if (check?.code === 'chip') return tr('칩 발견 필요', 'Discover chip');
+                if (check?.code === 'unit-level')
+                    return 'Lv.' + (getUnitProgress(state, node.unitTraining).researchRank + 2);
                 return requirement
                     ? tr(`선행 ${requirement} 충족`, `${requirement} prerequisites met`)
                     : '';
@@ -3064,14 +3082,21 @@ function updateResearchDetail() {
     if (id) renderResearchDetail({ ...CONFIG.techs[id], id });
 }
 function renderResearchDetail(node) {
-    const { check, level, blueprintReady, boardReady, buildingReady } = research.view.get(node.id);
+    const { check, level, boardReady, buildingReady } = research.view.get(node.id);
     const format = (amount) => amount.toLocaleString(settings.language);
     const { cost } = check;
-    const effect = node.repeatable
-        ? tr(`다음 단계 · ${check.nextEffect}`, `Next level · ${descFor(node.id, node, true)}`)
-        : descFor(node.blueprint === 'repair' ? 'repairUnit' : node.id, node, true);
+    const type = node.chipUnlock ?? node.unitTraining;
+    const progress = type ? getUnitProgress(state, type) : null;
+    const effect = node.unitTraining
+        ? tr('다음 단계 · ', 'Next level · ') +
+          trainingDescription(type, level + 1, settings.language)
+        : node.chipUnlock
+          ? unitDescription(type)
+          : node.repeatable
+            ? tr(`다음 단계 · ${check.nextEffect}`, `Next level · ${descFor(node.id, node, true)}`)
+            : descFor(node.id, node, true);
     const price =
-        node.repeatable || !level
+        !node.chipUnlock && (node.repeatable || !level)
             ? tr(`부품 ${format(cost.parts)}`, `${format(cost.parts)} parts`)
             : '';
     setText($('tech-effect'), [effect, price].filter(Boolean).join(' · '));
@@ -3086,13 +3111,15 @@ function renderResearchDetail(node) {
                 ),
             );
     }
-    if (node.blueprint) {
-        const site = state.outposts.find((outpost) => outpost.recipes.includes(node.blueprint));
+    if (progress) {
+        const bonus = Math.round((progress.multiplier - 1) * 100);
         gates.push(
-            blueprintReady
-                ? tr('설계도 확보 ✓', 'Blueprint recovered ✓')
-                : tr(`${site.name} 설계도 필요`, `Blueprint required at ${outpostName(site)}`),
+            progress.unlocked
+                ? tr(`Lv.${progress.level} · 칩 ${progress.xp}/${progress.next} · 기본 +${bonus}%`, `Lv.${progress.level} · chips ${progress.xp}/${progress.next} · base +${bonus}%`)
+                : tr(`적 처치당 ${progress.chance * 100}% · 첫 칩 즉시 발견`, `${progress.chance * 100}% per kill · first chip unlocks`),
         );
+        if (node.unitTraining && progress.level < level + 2)
+            gates.push(tr(`다음 연구: 병종 Lv.${level + 2}`, `Next research: unit Lv.${level + 2}`));
     }
     $('tech-gates').hidden = gates.length === 0;
     setText($('tech-gates'), gates.join(' · '));
@@ -3127,8 +3154,8 @@ function updateHelp() {
             'flag',
             tr('새 기판과 등급에 도전하세요', 'Explore new circuits and challenge ranks'),
             tr(
-                '거대 IC를 격파하면 다음 기판에 갈 수 있어요. 고정 거점의 설계도를 회수해 새 합성을 연구하세요. 외곽에서는 이미 도달한 낮은 등급에도 다시 도전할 수 있어요.',
-                'Defeat giant ICs to open the next circuit. Recover blueprints from fixed outposts to research new recipes. The frontier lets you replay lower ranks you have reached.',
+                '거대 IC를 격파하면 다음 기판에 갈 수 있어요. 적을 처치하면 어느 지역에서든 병종 칩을 얻을 수 있고, 첫 칩은 병종을 열고 중복 칩은 레벨을 올려요. 외곽에서는 낮은 등급에도 다시 도전할 수 있어요.',
+                'Defeat giant ICs to open the next circuit. Unit chips can drop from enemies anywhere: discover units, level them up and unlock training. Replay reached frontier ranks.',
             ),
         ],
         [
@@ -3138,8 +3165,8 @@ function updateHelp() {
                 'Rebuild somewhere safe if your core falls',
             ),
             tr(
-                '패배하면 유닛과 일부 자원을 잃습니다. 시설·연구·설계도·세계 진행은 이어집니다. 브라우저 기록은 설정의 지금 저장으로 남겨요.',
-                'Defeat costs your units and some resources. Rebuild with your facilities, research, blueprints, and world progress. Select Save now in Settings to keep a browser save.',
+                '패배하면 유닛과 일부 자원을 잃습니다. 시설·연구·병종 레벨·세계 진행은 이어집니다. 브라우저 기록은 설정의 지금 저장으로 남겨요.',
+                'Defeat costs your units and some resources. Rebuild with your facilities, research, unit levels, and world progress. Select Save now in Settings to keep a browser save.',
             ),
         ],
         [
@@ -3213,7 +3240,7 @@ function showResult() {
     $('result-title').textContent = tr('마을 코어가 파괴됐어요', 'Your core was destroyed');
     $('result-description').textContent = tr(
         '유닛과 일부 자원을 잃었어요. 시설·연구·설계도를 갖고 안전한 지점에서 기본 유닛과 다시 시작합니다. 현재 세계의 진행도 이어집니다.',
-        'You lost your units and some resources. Rebuild in a safe spot with a basic crew, your facilities, research, and blueprints. World progress carries on.',
+        'You lost your units and some resources. Rebuild in a safe spot with a basic crew, your facilities, research, and unit levels. World progress carries on.',
     );
     const cleared = state.clearedRegions.length;
     $('result-stats').innerHTML =
@@ -3335,10 +3362,7 @@ function bindButtons() {
     $('ratio-rows').onclick = ({ target }) => {
         const type = target.closest('[data-about]')?.dataset.about;
         if (!type) return;
-        const { cost } = CONFIG.units[type];
-        toast(
-            `${unitName(type)} · ${tr(`부품 ${cost.parts} · 전류 ${cost.energy}`, `${cost.parts} parts · ${cost.energy} power`)} — ${unitDescription(type)}`,
-        );
+        navigate('tech', unitTrainingId(type));
     };
     $('ratio-rows').oninput = ({ target }) => {
         if (target.dataset.unit) changeUnitShare(target.dataset.unit, Number(target.value));

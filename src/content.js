@@ -1,4 +1,5 @@
 // Fixed board, faction and formation data. All production and ability execution lives in sim.
+import { UNIT_GROWTH, unitTrainingId, trainingDescription } from '@game/unit-growth';
 export const BASIC_TYPES = ['worker', 'melee', 'ranged'];
 export const RECIPES = {
     shield: { melee: 3 },
@@ -18,14 +19,14 @@ export const TECH_FOR = {
     ),
 };
 export const OUTPOSTS = [
-    { id: 'copper', name: '동박 압축 프레스', board: 3, x: 6670, y: 490, recipes: ['charger', 'bomber'] },
+    { id: 'copper', name: '동박 압축 프레스', board: 3, x: 6670, y: 490, chips: ['charger', 'bomber'] },
     {
         id: 'capacitor',
         name: '축전기 탄도 시험장',
         board: 4,
         x: 8850,
         y: 1050,
-        recipes: ['artillery', 'piercer'],
+        chips: ['artillery', 'piercer'],
     },
     {
         id: 'induction',
@@ -33,7 +34,7 @@ export const OUTPOSTS = [
         board: 5,
         x: 10850,
         y: 420,
-        recipes: ['electric', 'repair'],
+        chips: ['electric', 'repair'],
     },
 ];
 // 되살아나는 부품 광맥. 1초마다 perSecond만큼 max까지 다시 찬다. 일꾼이 다른 부품처럼 실어 나른다.
@@ -249,23 +250,31 @@ export function extendContent(config) {
             attackIntervalMs: id === 'piercer' ? 1800 : 1100,
             frontOffset: range < 50 ? 45 : -35,
         };
-        config.techs[id] = {
-            name: name + ' 합성',
-            description,
-            blueprint: id,
-            cost: { parts: 150, energy: 0 },
-            building: 'lab',
-            requires: [
-                { charger: 'shields', artillery: 'supportWeapons', electric: 'supportWeapons' }[
-                    id
-                ] ?? 'ranged',
-            ],
+        config.techs[id] = { name: name + ' 발견', description };
+    }
+    for (const [type, techId] of Object.entries(TECH_FOR)) {
+        const def = config.techs[techId];
+        config.techs[techId] = {
+            name: config.units[type].name + ' 발견',
+            description: def.description,
+            chipUnlock: type,
+            cost: { parts: 0, energy: 0 },
+            requires: [],
             branch: '합성',
         };
     }
-    config.techs.repair.requires = [];
-    config.techs.piercer.requires = ['focusedFire'];
-    config.techs.electric.requires = ['supportWeapons', 'reinforcedArmor'];
+    for (const type of [...BASIC_TYPES, ...Object.keys(RECIPES)]) {
+        config.techs[unitTrainingId(type)] = {
+            name: config.units[type].name + ' 특화',
+            description: trainingDescription(type, 1),
+            unitTraining: type,
+            repeatable: true,
+            cost: { parts: UNIT_GROWTH.researchCost, energy: 0 },
+            requires: TECH_FOR[type] ? [TECH_FOR[type]] : type === 'ranged' ? ['ranged'] : [],
+            building: 'lab',
+            branch: '개량',
+        };
+    }
     config.units.bomber.radius = 9;
     config.units.bomber.attackIntervalMs = 1200;
     config.units.artillery.special = {
@@ -334,7 +343,7 @@ export function extendContent(config) {
         };
     config.techs.serviceTuning.requires = ['megacity', 'logistics'];
     for (const [i, name, palette, subtitle] of [
-        [3, '구리 배선 평원', '#4c9972', '압연 프레스와 경쟁하는 원정대'],
+        [3, '구리 배선 평원', '#4c9972', '병종 칩 거점과 경쟁하는 원정대'],
         [4, '커패시터 지대', '#527f91', '축전기 사이의 교차 사선'],
         [5, '전원부 공업지대', '#648763', '유도 코일 공단과 외곽 도전'],
     ]) {

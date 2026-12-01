@@ -12,6 +12,15 @@ import {
     extendContent,
 } from '@game/content';
 import { SeededPRNG, tickTime } from '@gamekit/deterministic';
+import {
+    UNIT_CHIP_WEIGHTS,
+    UNIT_GROWTH,
+    chipFromRoll,
+    chipProgress,
+    unitTrainingId,
+    trainingBonus,
+    trainingDescription,
+} from '@game/unit-growth';
 import { UniformGrid } from '@gamekit/spatial';
 import {
     ObstacleField,
@@ -93,7 +102,7 @@ function rankedPatrol(board, x, y, [melee, shields, ranged], loot) {
 export const CONFIG = {
     tickRate: 30,
     seed: 271828,
-    version: '0.7.3',
+    version: '0.8.0',
     units: {
         worker: {
             name: '일꾼',
@@ -490,8 +499,8 @@ const RESIDENT_TYPES = [...BASIC_TYPES, ...Object.keys(RECIPES)];
 const COMBAT_TECHS = Object.entries(CONFIG.techs).filter(([, tech]) => tech.combatBonus);
 const CAMPS = Object.entries(CONFIG.camps);
 const MAX_ACTOR_RADIUS = Math.max(...Object.values(CONFIG.units).map((unit) => unit.radius));
-// 저장 형식. 올리면 이전 원정 기록은 이어 할 수 없다.
-const SAVE_FORMAT = 3;
+// 저장 형식. 스키마 3은 명시적인 칩 성장 이관 경로로 읽는다.
+const SAVE_FORMAT = 4;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 const TIME = tickTime({ tickRate: CONFIG.tickRate });
 const MAX_TURRET_RANGE = Math.max(
@@ -611,7 +620,6 @@ const VILLAGE_FIELDS = [
     'buildings',
     'research',
     'upgrades',
-    'blueprints',
     'ratios',
     'queue',
     'productionPaused',
@@ -665,7 +673,7 @@ function initializeWorld(state) {
     }
     state.villages = [attachVillage(state, player)];
     attachPlayerFields(state);
-    state.outposts = OUTPOSTS.map((p) => ({ ...p, owner: null, discovered: false }));
+    state.outposts = OUTPOSTS.map((p) => ({ ...p, owner: null, discovered: false, claimed: false }));
     state.challenge = {
         highestCleared: 0,
         unlocked: false,
@@ -723,7 +731,6 @@ function makeSettlement(state, site) {
             logistics: true,
         },
         upgrades: { attackTuning: rank, hullTuning: rank },
-        blueprints: { shield: true },
         ratios:
             gate === undefined
                 ? {
@@ -743,7 +750,6 @@ function makeSettlement(state, site) {
     });
     for (const type of formationData.units) {
         v.research[TECH_FOR[type]] = true;
-        v.blueprints[type] = true;
     }
     const mounts = site.mounts ?? [
         ['core', 2, 1],
@@ -838,7 +844,7 @@ function mergePlan(state, type) {
         counts = unitCounts(state),
         ready = {},
         chosen = [];
-    const unlocked = !!state.research[TECH_FOR[type]] && !!state.blueprints[type];
+    const unlocked = Boolean(state.research[TECH_FOR[type]]);
     let possible = Infinity,
         reason = '';
     for (const [material, quantity] of Object.entries(recipe)) {
@@ -863,9 +869,7 @@ function mergePlan(state, type) {
     }
     if (!unlocked) {
         possible = 0;
-        reason = state.blueprints[type]
-            ? CONFIG.techs[TECH_FOR[type]].name + ' 연구 필요'
-            : '설계도 거점을 확보하세요.';
+        reason = '적 처치 보상으로 병종 칩을 발견하세요.';
     }
     const remaining =
         capacity(state) -
@@ -1121,15 +1125,10 @@ function updateOutposts(state) {
         if (!visitors.length || visitors.some((v) => hostile(v, visitors[0]))) continue;
         const v = visitors[0];
         p.owner = v.factionId;
-        for (const type of p.recipes)
-            if (!v.blueprints[type]) {
-                v.blueprints[type] = true;
-                event(v, 'blueprint', CONFIG.units[type].name + ' 설계도 회수', {
-                    unitType: type,
-                    x: p.x,
-                    y: p.y,
-                });
-            }
+        if (v.factionId === 0 && !p.claimed && state.mode === 'campaign') {
+            p.claimed = true;
+            for (const type of p.chips) awardUnitChip(state, type, p.x, p.y);
+        }
     }
     for (const v of state.villages)
         if (v.id && DISTANCE(state.base, v.base) < 850) v.discovered = true;
@@ -1153,6 +1152,92 @@ function combatMultiplier(state, stat) {
             multiplier + (state.research[id] ? (tech.combatBonus[stat] ?? 0) : 0),
         1 + 0.1 * (state.upgrades?.[stat === 'hp' ? 'hullTuning' : 'attackTuning'] ?? 0),
     );
+}
+
+// 병종 레벨은 플레이어 원정 전체가 소유하며 개별 유닛이나 적 세력에 복제하지 않는다.
+export function getUnitProgress(state, type) {
+    const unlocked = !TECH_FOR[type] || Boolean(state.research[TECH_FOR[type]]);
+    const progress = chipProgress(state.unitExperience[type] ?? 0);
+    return {
+        ...progress,
+        unlocked,
+        level: unlocked ? progress.level : 0,
+        researchRank: state.upgrades[unitTrainingId(type)] ?? 0,
+        chance: UNIT_CHIP_WEIGHTS[type] / UNIT_GROWTH.rollScale,
+    };
+}
+function unitLevelMultiplier(state, type) {
+    return ownerId(state) === 0
+        ? chipProgress(worldOf(state).unitExperience[type] ?? 0).multiplier
+        : 1;
+}
+function unitTrainingRank(state, type) {
+    return ownerId(state) === 0 ? state.upgrades[unitTrainingId(type)] ?? 0 : 0;
+}
+function unitMaxHp(state, type, resident = true) {
+    if (!resident) return CONFIG.units[type].hp;
+    return (
+        CONFIG.units[type].hp *
+        (type === 'worker' ? 1 : combatMultiplier(state, 'hp')) *
+        unitLevelMultiplier(state, type)
+    );
+}
+function refreshUnitHp(state, type = null) {
+    for (const unit of state.units) {
+        if (!owned(state, unit) || unit.hp <= 0 || (type && unit.type !== type)) continue;
+        const health = unit.hp / unit.maxHp;
+        unit.maxHp = unitMaxHp(state, unit.type);
+        unit.hp = unit.maxHp * health;
+    }
+}
+function unitDamageMultiplier(state, unit) {
+    if (unit.villageId == null) return 1;
+    const village = villageOf(state, unit);
+    return (
+        combatMultiplier(village, 'damage') *
+        unitLevelMultiplier(village, unit.type) *
+        trainingBonus(unit.type, unitTrainingRank(village, unit.type)).damage
+    );
+}
+function unitRange(state, unit) {
+    return CONFIG.units[unit.type].range +
+        (unit.villageId === 0 && unit.type === 'ranged'
+            ? trainingBonus(unit.type, unitTrainingRank(worldOf(state), unit.type)).range
+            : 0);
+}
+function awardUnitChip(state, type, x, y) {
+    if (state.mode !== 'campaign' || !Object.hasOwn(UNIT_CHIP_WEIGHTS, type)) return;
+    const progress = getUnitProgress(state, type);
+    const tech = TECH_FOR[type];
+    let kind = 'chip';
+    if (tech && !progress.unlocked) {
+        state.research[tech] = true;
+        kind = 'chip-unlock';
+    } else {
+        const total = state.unitExperience[type] ?? 0;
+        if (total >= UNIT_GROWTH.maxExperience) return;
+        state.unitExperience[type] = total + 1;
+        if (getUnitProgress(state, type).level > progress.level) {
+            kind = 'chip-level';
+            refreshUnitHp(state, type);
+        }
+    }
+    const next = getUnitProgress(state, type);
+    const message =
+        kind === 'chip-unlock'
+            ? '새 병종 발견 · ' + CONFIG.units[type].name
+            : kind === 'chip-level'
+              ? CONFIG.units[type].name + ' Lv.' + next.level + ' 달성!'
+              : CONFIG.units[type].name + ' 칩 +1';
+    event(state, kind, message, { unitType: type, level: next.level, x, y });
+    effect(state, 'ring', x, y, { radius: 45, durationMs: 500 });
+}
+function rollUnitChip(state, unit) {
+    if (state.mode !== 'campaign' || unit.lastHitFaction !== 0 || unit.side !== 1) return;
+    const rng = new SeededPRNG(state.rngState);
+    const type = chipFromRoll(rng.nextInt(UNIT_GROWTH.rollScale));
+    state.rngState = rng.state;
+    if (type) awardUnitChip(state, type, unit.x, unit.y);
 }
 
 function event(state, type, text, details = {}) {
@@ -1183,7 +1268,7 @@ function addUnit(state, type, side, x, y, extra = {}) {
     const resident = side === 0;
     const villageId = resident ? ownerId(state) : null;
     const factionId = resident ? (state.factionId ?? 0) : 1;
-    const maxHp = def.hp * (resident && type !== 'worker' ? combatMultiplier(state, 'hp') : 1);
+    const maxHp = unitMaxHp(state, type, resident);
     const unit = {
         id: nextId(state),
         side: factionId === 0 ? 0 : 1,
@@ -1369,6 +1454,7 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
         nextId: 0,
         status: 'playing',
         resources: { parts: 50, energy: 50 },
+        unitExperience: {},
         energyCap: 100,
         base: {
             x: 400,
@@ -1396,7 +1482,6 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
         events: [],
         stats: { kills: 0, losses: 0, partsCollected: 0, produced: 0 },
         upgrades: {},
-        blueprints: { shield: true },
         order: { type: 'follow', x: 400, y: 850, targetId: null },
         recallRemaining: 0,
         aiAcc: 0,
@@ -1878,10 +1963,19 @@ function researchGate(state, id, cost) {
         return { ok: false, code: 'missing', reason: '없는 기술입니다.' };
     if (def.repeatable && (state.upgrades[id] ?? 0) >= 1e9)
         return { ok: false, code: 'limit', reason: '연구 등급의 수치 상한에 도달했습니다.' };
-    if (def.blueprint && !state.blueprints[def.blueprint])
-        return { ok: false, code: 'blueprint', reason: '고정 거점 설계도가 필요합니다.' };
     if (!def.repeatable && state.research[id])
         return { ok: false, code: 'completed', reason: '연구 완료' };
+    if (def.chipUnlock)
+        return { ok: false, code: 'chip', reason: '적 처치 시 병종 칩을 발견하면 즉시 열립니다.' };
+    if (def.unitTraining) {
+        const progress = getUnitProgress(state, def.unitTraining);
+        if (!progress.unlocked || progress.level <= progress.researchRank + 1)
+            return {
+                ok: false,
+                code: 'unit-level',
+                reason: '병종 Lv.' + (progress.researchRank + 2) + ' 필요',
+            };
+    }
     const missing = def.requires.filter((key) => !state.research[key]);
     if (missing.length)
         return {
@@ -1915,7 +2009,11 @@ export function canResearch(state, id) {
         ...researchGate(state, id, cost),
         cost,
         level,
-        nextEffect: def.repeatable ? def.bonusText : def.description,
+        nextEffect: def.unitTraining
+            ? trainingDescription(def.unitTraining, level + 1)
+            : def.repeatable
+              ? def.bonusText
+              : def.description,
     };
 }
 function normalizeRatios(state, input) {
@@ -2111,16 +2209,7 @@ export function applyCommand(state, command) {
         spend(state, result.cost);
         if (tech.repeatable) state.upgrades[command.id] = (state.upgrades[command.id] ?? 0) + 1;
         else state.research[command.id] = true;
-        if (tech.combatBonus?.hp || command.id === 'hullTuning') {
-            const multiplier = combatMultiplier(state, 'hp');
-            for (const unit of state.units) {
-                const def = CONFIG.units[unit.type];
-                if (!owned(state, unit) || unit.hp <= 0 || unit.type === 'worker') continue;
-                const health = unit.hp / unit.maxHp;
-                unit.maxHp = def.hp * multiplier;
-                unit.hp = unit.maxHp * health;
-            }
-        }
+        if (tech.combatBonus?.hp || command.id === 'hullTuning') refreshUnitHp(state);
         if (command.id === 'expansion' || command.id === 'megacity') {
             const stage = command.id === 'expansion' ? 1 : 2;
             state.base.stage = stage;
@@ -2414,7 +2503,6 @@ function canStrike(rt, unit, target, reach) {
 
 function playerTarget(state, rt, unit) {
     const scanRadius = 260;
-    const def = CONFIG.units[unit.type];
     const explicit = state.order.type === 'attack' ? state.order.targetId : null;
     queryHostileUnits(rt, unit, unit.x, unit.y, scanRadius);
     let target = null;
@@ -2425,7 +2513,7 @@ function playerTarget(state, rt, unit) {
         const distance = DISTANCE(unit, candidate);
         if (distance > scanRadius) continue;
         const gap = distance - unit.radius - candidate.radius;
-        const grade = gap <= def.range + 2 ? 0 : 1;
+        const grade = gap <= unitRange(state, unit) + 2 ? 0 : 1;
         const offset = gap - (candidate.id === explicit ? scanRadius : 0);
         const directScore = grade * scanRadius * 2 + offset;
         if (directScore > best || (directScore === best && candidate.id >= target.id)) continue;
@@ -2553,7 +2641,10 @@ function think(state, rt) {
 }
 function workerLoad(state) {
     return Math.round(
-        (state.research.logistics ? 20 : 10) * (1 + 0.1 * (state.upgrades.serviceTuning ?? 0)),
+        (state.research.logistics ? 20 : 10) *
+            (1 + 0.1 * (state.upgrades.serviceTuning ?? 0)) *
+            unitLevelMultiplier(state, 'worker') *
+            trainingBonus('worker', unitTrainingRank(state, 'worker')).service,
     );
 }
 function pickupPosition(state, rt, node, radius) {
@@ -2930,7 +3021,7 @@ function combatGoal(state, rt, unit) {
     const target = combatTarget(state, rt, unit);
     if (target) {
         const targetRadius = target.isCore ? 0 : target.radius;
-        const reach = def.range + unit.radius + targetRadius;
+        const reach = unitRange(state, unit) + unit.radius + targetRadius;
         unit.dir = Math.atan2(target.y - unit.y, target.x - unit.x);
         if (canStrike(rt, unit, target, reach + 2)) {
             unit.action = 'attack';
@@ -3291,7 +3382,10 @@ function damage(state, target, amount, source) {
         source &&
         Math.cos(Math.atan2(source.y - target.y, source.x - target.x) - target.dir) > 0
     ) {
-        amount *= 0.5;
+        amount *=
+            target.villageId === 0
+                ? trainingBonus(target.type, unitTrainingRank(worldOf(state), target.type)).guard
+                : 0.5;
         effect(state, 'shield-block', target.x, target.y, {
             side: target.side,
             dir: target.dir,
@@ -3337,9 +3431,7 @@ function launchProjectile(state, source, target, amount, profile, details = {}) 
 
 function fire(state, unit, target) {
     const def = CONFIG.units[unit.type];
-    const attackDamage =
-        def.damage *
-        (unit.villageId != null ? combatMultiplier(villageOf(state, unit), 'damage') : 1);
+    const attackDamage = def.damage * unitDamageMultiplier(state, unit);
     unit.attackMs = 180;
     if (unit.type === 'electric') {
         const v = villageOf(state, unit);
@@ -3636,7 +3728,11 @@ function blastAt(state, rt, origin, profile, source, sourceId) {
 function abilityTier(state, unit) {
     return unit.villageId == null
         ? 0
-        : Math.min(3, Math.floor((villageOf(state, unit).upgrades.attackTuning ?? 0) / 2));
+        : Math.min(
+              UNIT_GROWTH.specialtyTierCap,
+              Math.floor((villageOf(state, unit).upgrades.attackTuning ?? 0) / 2),
+          ) +
+              trainingBonus(unit.type, unitTrainingRank(villageOf(state, unit), unit.type)).tier;
 }
 function shapedAttack(type, tier) {
     const base = CONFIG.units[type].special;
@@ -3718,9 +3814,14 @@ function releaseSpecial(state, rt, unit, profile) {
     const attack = unit.special;
     const { angle, targetX, targetY } = attack;
     if (profile.kind === 'fuse') {
+        // 자발적인 자폭은 비치명적인 마지막 피해만으로 처치 보상을 만들지 않는다.
+        if (unit.hp > 0) delete unit.lastHitFaction;
         unit.hp = 0;
         delete unit.special;
-        blastAt(state, rt, { x: targetX, y: targetY }, profile, unit, unit.id);
+        const multiplier = unit.villageId === 0 ? unitDamageMultiplier(state, unit) : 1;
+        blastAt(state, rt, { x: targetX, y: targetY },
+            { ...profile, damage: profile.damage * multiplier }, unit, unit.id);
+        
         return;
     }
     unit.specialCooldown = TIME.start(profile.cooldownMs);
@@ -3759,7 +3860,7 @@ function releaseSpecial(state, rt, unit, profile) {
             damage(
                 state,
                 t,
-                profile.damage * combatMultiplier(villageOf(state, unit), 'damage'),
+                profile.damage * unitDamageMultiplier(state, unit),
                 unit,
             );
         effect(state, 'pierce', unit.x, unit.y, {
@@ -3784,8 +3885,7 @@ function releaseSpecial(state, rt, unit, profile) {
         state,
         unit,
         target,
-        profile.damage *
-            (unit.villageId != null ? combatMultiplier(villageOf(state, unit), 'damage') : 1),
+        profile.damage * unitDamageMultiplier(state, unit),
         { speed: 0, radius: profile.shellRadius, durationMs: profile.flightMs },
         {
             special: 'artillery',
@@ -3832,8 +3932,7 @@ function ramHits(state, rt, unit, profile) {
         damage(
             state,
             target,
-            profile.damage *
-                (unit.villageId != null ? combatMultiplier(villageOf(state, unit), 'damage') : 1),
+            profile.damage * unitDamageMultiplier(state, unit),
             unit,
         );
         if (!isBase && target.hp > 0) kick(target, angle, profile.impulse);
@@ -3936,7 +4035,12 @@ function updateCombat(state, rt, dtMs) {
                 canStrike(rt, unit, t, def.range + (t.isCore ? 0 : t.radius) + unit.radius)
             ) {
                 spend(v, { parts: 0, energy: 1 }, 'repair');
-                t.hp = Math.min(t.maxHp, t.hp + 25 * (1 + 0.1 * (v.upgrades.serviceTuning ?? 0)));
+                const healing =
+                    25 *
+                    (1 + 0.1 * (v.upgrades.serviceTuning ?? 0)) *
+                    unitLevelMultiplier(v, unit.type) *
+                    trainingBonus(unit.type, unitTrainingRank(v, unit.type)).service;
+                t.hp = Math.min(t.maxHp, t.hp + healing);
                 unit.fireAcc = TIME.spend(unit.fireAcc, def.attackIntervalMs);
                 unit.attackMs = 180;
                 effect(state, 'repair-beam', unit.x, unit.y, {
@@ -3955,7 +4059,7 @@ function updateCombat(state, rt, dtMs) {
                 hostile(unit, target) &&
                 !(unit.villageId != null && !TIME.done(villageOf(state, unit).recallRemaining))
             ) {
-                const reach = def.range + unit.radius + (target.isCore ? 0 : target.radius);
+                const reach = unitRange(state, unit) + unit.radius + (target.isCore ? 0 : target.radius);
                 if (
                     TIME.charged(unit.fireAcc, def.attackIntervalMs) &&
                     canStrike(rt, unit, target, reach + 4)
@@ -4006,7 +4110,10 @@ function cleanDeaths(state) {
         unit.rewarded = true;
         if (unit.type === 'worker') dropWorkerCargo(state, unit);
         if (unit.side === 1) {
-            if (unit.lastHitFaction === 0) state.stats.kills++;
+            if (unit.lastHitFaction === 0) {
+                state.stats.kills++;
+                rollUnitChip(state, unit);
+            }
             addNode(state, unit.x, unit.y, unit.loot ?? CONFIG.units[unit.type].loot ?? 10);
         } else state.stats.losses++;
         effect(state, 'kill', unit.x, unit.y, {
@@ -4254,7 +4361,7 @@ export function getView(state) {
         objective = '외곽 도전에서 다음 등급이나 이전 등급을 선택하세요.';
     else if (state.unlockedBoard >= 3)
         objective =
-            CONFIG.boards[state.unlockedBoard].name + ' · 설계도를 회수하고 거대 IC를 공략하세요.';
+            CONFIG.boards[state.unlockedBoard].name + ' · 병종 칩을 모으고 거대 IC를 공략하세요.';
     else if (state.mode === 'showcase')
         objective = '대규모 전투 체험 · 공격 위치를 바꾸며 전선을 지휘하세요';
     else if (state.stats.kills === 0)
@@ -4351,7 +4458,7 @@ function assertRemaining(value, name, maxMs, minimum = 0) {
 
 function validateEnemyAction(unit, nextId) {
     const tier = unit.special?.tier ?? 0;
-    if (!Number.isInteger(tier) || tier < 0 || tier > 3)
+    if (!Number.isInteger(tier) || tier < 0 || tier > UNIT_GROWTH.specialtyTierCap * 2)
         throw new Error('저장된 행동 등급이 잘못되었습니다.');
     const profile = shapedAttack(unit.type, tier);
     const action = unit.special;
@@ -4692,7 +4799,7 @@ function validateSnapshot(snapshot, depth = 0) {
                 projectile.durationMs !== lob.flightMs ||
                 !Number.isInteger(projectile.tier ?? 0) ||
                 (projectile.tier ?? 0) < 0 ||
-                (projectile.tier ?? 0) > 3 ||
+                (projectile.tier ?? 0) > UNIT_GROWTH.specialtyTierCap * 2 ||
                 projectile.blastRadius !==
                     shapedAttack('artillery', projectile.tier ?? 0).blastRadius ||
                 !Number.isSafeInteger(projectile.sourceId) ||
@@ -4813,6 +4920,21 @@ function validateWorld(world) {
             list.some((b) => !boards.includes(b) || b > world.unlockedBoard)
         )
             fail();
+    const xp = world.unitExperience;
+    if (
+        !xp ||
+        typeof xp !== 'object' ||
+        Array.isArray(xp) ||
+        Object.entries(xp).some(
+            ([type, amount]) =>
+                !Object.hasOwn(UNIT_CHIP_WEIGHTS, type) ||
+                !Number.isSafeInteger(amount) ||
+                amount < 0 ||
+                amount > UNIT_GROWTH.maxExperience ||
+                (amount > 0 && TECH_FOR[type] && !world.villages[0].research?.[TECH_FOR[type]]),
+        )
+    )
+        fail();
     const ids = new Set(),
         owners = new Map();
     function register(id) {
@@ -4853,18 +4975,18 @@ function validateWorld(world) {
             fail();
         if (
             !v.upgrades ||
-            !v.blueprints ||
             !v.ratios ||
             Object.keys(v.ratios).some((k) => !BASIC_TYPES.includes(k)) ||
             Object.entries(v.upgrades).some(
                 ([k, n]) =>
                     !CONFIG.techs[k]?.repeatable || !Number.isSafeInteger(n) || n < 0 || n > 1e9,
-            ) ||
-            Object.entries(v.blueprints).some(
-                ([k, val]) => !Object.hasOwn(RECIPES, k) || val !== true,
             )
         )
             fail();
+        for (const type of Object.keys(UNIT_CHIP_WEIGHTS)) {
+            const rank = v.upgrades[unitTrainingId(type)] ?? 0;
+            if (rank > 0 && (v.id || rank >= chipProgress(xp[type] ?? 0).level)) fail();
+        }
         for (const b of v.buildings) register(b.id);
     }
     for (const entity of [...world.units, ...world.nodes, ...world.projectiles])
@@ -4920,7 +5042,8 @@ function validateWorld(world) {
                 p.x !== OUTPOSTS[i].x ||
                 p.y !== OUTPOSTS[i].y ||
                 p.board !== OUTPOSTS[i].board ||
-                JSON.stringify(p.recipes) !== JSON.stringify(OUTPOSTS[i].recipes) ||
+                JSON.stringify(p.chips) !== JSON.stringify(OUTPOSTS[i].chips) ||
+                typeof p.claimed !== 'boolean' ||
                 typeof p.discovered !== 'boolean' ||
                 !(p.owner === null || FACTIONS[p.owner]),
         )
@@ -4967,10 +5090,29 @@ function roundParts(state) {
         node.originalParts = Math.round(node.originalParts);
     }
 }
+// 스키마 3의 원정을 잃지 않고 새 칩 계약으로 한 번 이관한다.
+function migrateChipGrowth(state) {
+    if (state.schema !== 3) return;
+    const player = state.villages?.[0];
+    if (!player?.blueprints || !Array.isArray(state.outposts))
+        throw new Error('이전 병종 설계도 기록이 잘못되었습니다.');
+    const blueprints = player.blueprints;
+    for (const type of Object.keys(RECIPES))
+        if (type !== 'shield' && blueprints[type]) player.research[TECH_FOR[type]] = true;
+    for (const site of state.outposts) {
+        site.chips = site.recipes;
+        delete site.recipes;
+        site.claimed = site.chips.every((type) => Boolean(blueprints[type]));
+    }
+    for (const village of state.villages) delete village.blueprints;
+    state.unitExperience = {};
+    state.schema = SAVE_FORMAT;
+}
 export function restoreGame(snapshot) {
-    if (snapshot?.schema !== SAVE_FORMAT) throw new Error(OUTDATED_SAVE);
-    validateWorld(snapshot);
+    if (![3, SAVE_FORMAT].includes(snapshot?.schema)) throw new Error(OUTDATED_SAVE);
     const state = JSON.parse(JSON.stringify(snapshot));
+    migrateChipGrowth(state);
+    validateWorld(state);
     for (const village of state.villages) attachVillage(state, village);
     attachPlayerFields(state);
     roundParts(state);

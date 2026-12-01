@@ -3164,3 +3164,25 @@ body:has(#home:not([hidden])) #brandbar .brand > span:last-child {
         min-height: 48px;
     }
 }
+
+/* 병종 성장 정보는 기존 카드 높이와 터치 영역을 유지한다. */
+.unit-row label .unit-level {
+    display: block;
+    font: 700 9px/1.25 'Outfit', 'Noto Sans KR', sans-serif;
+    color: var(--primary);
+    white-space: nowrap;
+}
+.merge-level {
+    position: absolute;
+    top: 4px;
+    left: 5px;
+    max-width: calc(100% - 26px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font: 700 9px/1.2 'Outfit', 'Noto Sans KR', sans-serif;
+    color: var(--primary);
+}
+.merge-tile.locked .merge-level {
+    color: var(--muted);
+}

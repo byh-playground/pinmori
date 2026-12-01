@@ -2,7 +2,7 @@
 
 작업 전에 [BLOOM 공통 개발 규칙](https://github.com/byh-playground/bloom-reference/blob/main/AGENTS.md)을 전체 읽고, [GameKit 모듈 색인](https://github.com/byh-playground/bloom-gamekit#하려는-일--모듈)을 확인한다. 이 문서는 핀모리 고유 사항만 기록한다.
 
-- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.7.3`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
+- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.8.0`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
 - 권위 상태와 게임 규칙은 `src/sim.js`, 콘텐츠 수치는 `src/content.js`, 마을 외곽 계산은 `src/village-footprint.js`가 각각 소유한다. 입력과 렌더는 판정을 중복하지 않는다.
 - 실행 원본은 `src/`와 `build.py`다. `index.html`은 이 원본으로 만든 **직접 실행 가능한 정적 HTML 스냅샷**이며 GitHub Pages에 빌드 없이 게시할 수 있다. 소스를 바꾼 경우 `python build.py`로 생성한 `dist/index.html`과 저장소 루트의 `index.html` 바이트가 일치해야 한다. `dist/`와 자동 생성 `.openai/`는 커밋하지 않는다.
 - 외부 GameKit은 `build.py`의 **고정 배포 SHA**를 사용한다. CDN 의존성을 임의로 최신 브랜치 주소로 바꾸지 않는다.
