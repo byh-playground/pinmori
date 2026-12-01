@@ -101,7 +101,7 @@
                         <span data-t="continue">이어서 원정</span></button
                     ><button id="start-button" class="primary">
                         <span data-t="newGame">새 원정 시작</span></button
-                    ><button id="showcase-button" class="secondary">
+                    ><button id="duel-button" class="primary">1 VS 1 대전</button><button id="showcase-button" class="secondary">
                         <span data-icon="swarm"></span
                         ><span data-t="showcase">대규모 전투 체험</span>
                     </button>
@@ -114,6 +114,7 @@
             </div>
         </main>
         <section id="hud" hidden data-gamekit-ui>
+            <div id="duel-hud" hidden><b id="duel-clock">0:00</b><span id="duel-zone-status"></span></div>
             <div class="resourcebar">
                 <div
                     class="resource"
@@ -608,6 +609,20 @@
                 </div>
                 <div id="help-content"></div>
                 <button id="help-done" class="primary" data-t="gotIt">좋아, 출발하자</button>
+            </section>
+        </div>
+        <div id="duel-lobby" class="full-overlay" hidden data-gamekit-ui>
+            <section class="dialog duel-dialog" role="dialog" aria-modal="true" aria-labelledby="duel-title">
+                <p class="eyebrow">1 VS 1</p>
+                <h2 id="duel-title">친구와 대전</h2>
+                <p id="duel-lobby-status" role="status">방을 만들거나 참가하세요.</p>
+                <strong id="duel-room-code" class="duel-code"></strong>
+                <button id="duel-create" class="primary">방 만들기</button>
+                <label for="duel-join-code">방 코드</label>
+                <div class="duel-join-row"><input id="duel-join-code" inputmode="numeric" maxlength="4" placeholder="0000"><button id="duel-join" class="secondary">참가</button></div>
+                <button id="duel-copy" class="secondary" hidden>초대 링크 복사</button>
+                <button id="duel-ready" class="primary" hidden>준비 완료</button>
+                <button id="duel-close" class="secondary">닫기</button>
             </section>
         </div>
         <div id="result-overlay" class="full-overlay" hidden data-gamekit-ui>
