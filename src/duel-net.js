@@ -119,6 +119,8 @@ export function duelConnectionError(error) {
     else if (code === 'reconnect-timeout') message = '30초 안에 연결을 복구하지 못했어요.';
     else if (code === 'sync-timeout' || code === 'handshake-mismatch') message = '상대와 게임 상태 동기화에 실패했어요. 두 기기를 새로고침하고 다시 연결해 주세요.';
     else if (['connect-timeout', 'rtc-failed', 'negotiation-error'].includes(code)) message = '상대를 찾았지만 직접 연결하지 못했어요. 다른 네트워크에서 다시 시도해 주세요.';
+    else if (/WebCrypto|secure context|secure randomness/i.test(detail))
+        message = '보안 연결이 필요해요. 최신 Chrome 또는 Edge에서 HTTPS 주소로 열어 주세요.';
     else if (/Nostr relay|Nostr WebSocket error|signaling|relay/i.test(detail))
         message = '방 검색 서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.';
     else if (/WebRTC|RTCPeerConnection|WebSocket support|secure context|crypto/i.test(detail))
@@ -265,7 +267,7 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
                                 room.reconnect({ reason: 'peer-heartbeat' });
                         });
                     }
-                    if (event.type === 'peer-resumed') interruptedAt = null;
+                    if (event.type === 'peer-resumed' && room.state === 'open') interruptedAt = null;
                     if (['peer-ready', 'peer-resumed', 'reconciled', 'recovered', 'peer-interrupted', 'peer-timeout', 'version-mismatch', 'handshake-mismatch'].includes(event.type))
                         record(event);
                     notify();
