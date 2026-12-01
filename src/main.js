@@ -7,6 +7,7 @@ import {
     getBuildPreview,
     getBuildingPosition,
     getGeneratorUpgrade,
+    getDemolitionPreview,
     getTurretStatus,
     getChallengePreview,
     canResearch,
@@ -463,6 +464,7 @@ const growthRoutes = ['army', 'build', 'tech', 'expedition'];
 const fieldRoutes = ['play', 'showcase', ...growthRoutes];
 const managementCommands = new Set([
     'build',
+    'demolish',
     'upgrade-generator',
     'research',
     'ratios',
@@ -1126,7 +1128,7 @@ function issue(command) {
             return;
         if (command.type === 'repair' && pending.some((next) => next.type === 'repair')) return;
         if (
-            command.type === 'upgrade-generator' &&
+            ['upgrade-generator', 'demolish'].includes(command.type) &&
             pending.some(
                 (next) => next.type === command.type && next.buildingId === command.buildingId,
             )
@@ -1151,6 +1153,7 @@ function handleEvents(current) {
             audio.play(
                 {
                     build: 'produce',
+                    demolish: 'produce',
                     repair: 'produce',
                     unlock: 'unlock',
                     chip: 'produce',
@@ -1168,11 +1171,23 @@ function handleEvents(current) {
             hoveredCell = null;
             hoverWorld = null;
         }
+        if (event.type === 'demolish') {
+            if (event.refund.parts > 0) pulseResource('parts');
+            if (event.refund.energy > 0) pulseResource('energy');
+            if (placingFacility && inspectedBuildingId === event.buildingId) {
+                inspectedBuildingId = null;
+                hoveredCell = null;
+                hoverWorld = null;
+                updatePlacement();
+                $('build-focus').focus();
+            }
+        }
         if (
             [
                 'warning',
                 'research',
                 'build',
+                'demolish',
                 'unlock',
                 'repair',
                 'merge',
@@ -1223,6 +1238,9 @@ function eventEnglish(event) {
     if (event.type === 'research') return 'Research complete.';
     if (event.type === 'build')
         return event.upgrade ? 'Capacitor station upgraded.' : 'Construction started.';
+    if (event.type === 'demolish')
+        return nameFor(event.buildingType, CONFIG.buildings[event.buildingType]) +
+            ' demolished · +' + event.refund.parts + ' parts';
     if (event.type === 'repair') return 'Core repaired: +500 HP.';
     if (event.type === 'unlock')
         return state.challenge.unlocked
@@ -2660,7 +2678,6 @@ function completedFacility(type) {
     return state.buildings.find((item) => item.type === type && item.progress >= 1);
 }
 function inspectableFacility(type) {
-    if (!isInspectable(type)) return null;
     return completedFacility(type) ?? state.buildings.find((item) => item.type === type);
 }
 function updateFacilityBrowser() {
@@ -2726,19 +2743,23 @@ function updateFacilityBrowser() {
     );
     const inspect = $('facility-inspect');
     inspect.hidden = !inspectableFacility(selectedBuilding);
-    setText(inspect, tr('설치된 것', 'Built one'));
+    setText(inspect, tr('시설 관리', 'Manage'));
 }
 function openConstructionCell(x, y) {
     const cell = renderer.screenToBuildCell(x, y, state);
-    if (!cell.inBounds) return false;
+    if (!cell.inBounds && cell.inspectId == null) return false;
     const { col, row } = cell;
-    const occupied = state.buildings.some(
-        (b) => col >= b.col && col < b.col + b.w && row >= b.row && row < b.row + b.h,
-    );
-    if (occupied) {
-        toast(tr('마을 위의 빈 셀을 선택하세요.', 'Choose an empty village cell.'), true);
+    const building = inspectableBuildingInCell(col, row, cell.inspectId);
+    if (building) {
+        navigation.navigate({
+            screen: 'build',
+            item: building.type === 'core' ? selectedBuilding : building.type,
+            query: 'stage=place',
+        });
+        inspectBuilding(building);
         return true;
     }
+    if (!cell.inBounds) return false;
     navigation.navigate({
         screen: 'build',
         item: selectedBuilding,
@@ -2749,19 +2770,14 @@ function openConstructionCell(x, y) {
 function enterPlacement() {
     navigation.navigate({ screen: 'build', item: selectedBuilding, query: 'stage=place' });
 }
-function isInspectable(type) {
-    return type === 'generator' || Boolean(CONFIG.buildings[type]?.weapon);
-}
 function inspectableBuildingInCell(col, row, buildingId) {
-    return state.buildings.find(
+    const picked = state.buildings.find((building) => building.id === buildingId);
+    return picked ?? state.buildings.find(
         (building) =>
-            isInspectable(building.type) &&
-            (buildingId != null
-                ? building.id === buildingId
-                : col >= building.col &&
-                  col < building.col + building.w &&
-                  row >= building.row &&
-                  row < building.row + building.h),
+            col >= building.col &&
+            col < building.col + building.w &&
+            row >= building.row &&
+            row < building.row + building.h,
     );
 }
 function inspectBuilding(building) {
@@ -2856,6 +2872,25 @@ function updatePlacement() {
     $('build-focus').hidden = Boolean(inspected);
     $('build-done').hidden = !inspected;
     $('generator-purchase').hidden = inspected?.type !== 'generator';
+    const demolish = $('demolish-building');
+    demolish.hidden = !inspected;
+    if (inspected) {
+        const preview = getDemolitionPreview(state, inspected.id);
+        demolish.disabled = !preview.ok;
+        setText(
+            demolish,
+            preview.ok
+                ? tr(`철거 +${preview.refund.parts}`, `Remove +${preview.refund.parts}`)
+                : tr('철거 불가', 'Protected'),
+        );
+        setAttribute(
+            demolish,
+            'aria-label',
+            preview.ok
+                ? tr(`철거 · 부품 ${preview.refund.parts} 반환`, `Demolish · refund ${preview.refund.parts} parts`)
+                : tr('코어 철거 불가', 'Core cannot be demolished'),
+        );
+    }
     $('build-upgrade-note').hidden = true;
     const stats = $('build-turret-stats');
     stats.hidden = !(inspected && def.weapon);
@@ -2863,7 +2898,23 @@ function updatePlacement() {
         if (def.weapon) {
             setText(stats, turretStatsText(def.weapon));
             updateTurretDetails(inspected);
-        } else updateGeneratorDetails(inspected, getGeneratorUpgrade(state, inspected.id));
+        } else if (inspected.type === 'generator') {
+            updateGeneratorDetails(inspected, getGeneratorUpgrade(state, inspected.id));
+        } else {
+            setText(
+                selection.children[1],
+                inspected.progress >= 1
+                    ? tr('설치 완료', 'Built')
+                    : tr(`건설 중 ${Math.floor(inspected.progress * 100)}%`, `Building ${Math.floor(inspected.progress * 100)}%`),
+            );
+            $('build-reason').classList.remove('invalid');
+            setText(
+                $('build-reason'),
+                inspected.type === 'core'
+                    ? tr('마을 코어는 철거할 수 없어요.', 'The village core cannot be demolished.')
+                    : descFor(type, def),
+            );
+        }
         return;
     }
     setText(
@@ -2887,7 +2938,7 @@ function updatePlacement() {
         reason,
         required
             ? tr(`${required} 연구가 필요해요.`, `Research ${required} first.`)
-            : tr('마을 격자의 빈 칸을 눌러 건설하세요.', 'Tap an empty village cell to build.'),
+            : tr('빈 칸에 건설 · 기존 시설을 누르면 관리', 'Tap an empty cell to build, or a facility to manage.'),
     );
 }
 function buildCheckReason(check) {
@@ -2915,12 +2966,7 @@ function previewCell(col, row, buildingId) {
         $('build-reason').classList.remove('invalid');
         setText(
             $('build-reason'),
-            CONFIG.buildings[building.type].weapon
-                ? tr('포탑을 누르면 상태를 볼 수 있어요.', 'Tap this turret to see its status.')
-                : tr(
-                      '발전소를 누르면 강화 정보를 볼 수 있어요.',
-                      'Tap this station to see its upgrades.',
-                  ),
+            tr('시설을 누르면 관리할 수 있어요.', 'Tap this facility to manage it.'),
         );
         return;
     }
@@ -3334,6 +3380,30 @@ function bindButtons() {
             return;
         }
         issue({ type: 'upgrade-generator', buildingId: inspectedBuildingId });
+    };
+    $('demolish-building').onclick = async () => {
+        if (!placingFacility || inspectedBuildingId === null || modalOpen) return;
+        const current = state;
+        const buildingId = inspectedBuildingId;
+        const preview = getDemolitionPreview(current, buildingId);
+        if (!preview.ok) return;
+        const { type, refund } = preview;
+        const name = nameFor(type, CONFIG.buildings[type]);
+        const amount = tr(`부품 ${refund.parts}`, `${refund.parts} parts`) +
+            (refund.energy ? tr(` · 전류 ${refund.energy}`, ` · ${refund.energy} power`) : '');
+        const note = {
+            generator: tr('발전량과 전류 저장 한도가 줄어들 수 있어요.', 'Power generation and storage may decrease.'),
+            housing: tr('기존 병력은 유지되고 새 생산은 줄어든 정원에 맞춰 제한돼요.', 'Existing units remain; new production respects the lower cap.'),
+            factory: tr('예약된 병력은 완성되지만 새 생산 소켓 수가 줄어요.', 'Queued units finish; fewer slots remain for new production.'),
+            lab: tr('연구는 유지되지만 마지막 연구소를 철거하면 일부 생산과 연구가 제한돼요.', 'Research remains, but removing the last lab restricts some production and research.'),
+        }[type] ?? '';
+        const accepted = await confirmAction(
+            tr(name + ' 철거', 'Demolish ' + name),
+            tr(`${amount} 반환 · 지불한 비용의 절반. `, `Refund ${amount} · half the paid cost. `) + note,
+        );
+        if (!accepted || state !== current || !placingFacility || inspectedBuildingId !== buildingId)
+            return;
+        issue({ type: 'demolish', buildingId });
     };
     $('build-focus').onclick = focusVillage;
     $('tech-fit').onclick = () => tree?.fit();

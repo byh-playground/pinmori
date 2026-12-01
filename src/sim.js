@@ -102,7 +102,7 @@ function rankedPatrol(board, x, y, [melee, shields, ranged], loot) {
 export const CONFIG = {
     tickRate: 30,
     seed: 271828,
-    version: '0.8.0',
+    version: '0.8.1',
     units: {
         worker: {
             name: '일꾼',
@@ -570,6 +570,9 @@ const powerSources = (state) => {
         powerPerSecond: corePowerPerSecond + generatorPowerPerSecond,
     };
 };
+const energyCapacity = (power) =>
+    100 + power.generatorCount * CONFIG.buildings.generator.storageCapacity;
+
 function hullExtent(base, dx, dy) {
     return hullRayDistance(base, dx || (dy ? 0 : 1), dy);
 }
@@ -1348,6 +1351,7 @@ function makeBuilding(state, type, col, row, complete = true) {
         h: def.h,
         progress: complete ? 1 : 0,
         buildRemaining: complete ? 0 : TIME.start(def.buildMs),
+        invested: complete ? { parts: 0, energy: 0 } : { ...def.cost },
         ...(def.levels && { level: 1 }),
         ...(def.weapon && { weapon: { fireAcc: 0, dir: 0 } }),
     };
@@ -1929,6 +1933,26 @@ export function getBuildPreview(state, type, col, row) {
         };
     return { ...result, ok: true, code: 'ready', reason: '클릭하여 건설' };
 }
+export function getDemolitionPreview(state, buildingId) {
+    const building = state.buildings.find((item) => item.id === buildingId);
+    const result = { ok: false, refund: { parts: 0, energy: 0 } };
+    if (!building)
+        return { ...result, code: 'missing', reason: '철거할 시설이 없습니다.' };
+    if (building.type === 'core')
+        return { ...result, code: 'core', reason: '마을 코어는 철거할 수 없습니다.' };
+    if (state.status !== 'playing')
+        return { ...result, code: 'inactive', reason: '원정 진행 중에만 철거할 수 있습니다.' };
+    return {
+        ok: true,
+        code: 'ready',
+        type: building.type,
+        refund: {
+            parts: Math.floor(building.invested.parts / 2),
+            energy: Math.floor(building.invested.energy / 2),
+        },
+    };
+}
+
 export function getGeneratorUpgrade(state, buildingId) {
     const def = CONFIG.buildings.generator;
     const building = state.buildings.find(
@@ -2193,12 +2217,36 @@ export function applyCommand(state, command) {
         spend(state, upgrade.cost);
         const building = state.buildings.find((item) => item.id === command.buildingId);
         building.level = upgrade.level + 1;
+        building.invested.parts += upgrade.cost.parts;
+        building.invested.energy += upgrade.cost.energy;
         event(
             state,
             'build',
             `축전 발전소 ${building.level}단계 · 전류 +${upgrade.nextPowerPerSecond}/초`,
             { upgrade: true, level: building.level, powerPerSecond: upgrade.nextPowerPerSecond },
         );
+    } else if (command.type === 'demolish') {
+        const preview = getDemolitionPreview(state, command.buildingId);
+        if (!preview.ok) {
+            event(state, 'warning', preview.reason);
+            return;
+        }
+        const { refund, type } = preview;
+        const id = command.buildingId;
+        state.buildings = state.buildings.filter((building) => building.id !== id);
+        // 제거된 포탑의 탄은 더 이상 저장 가능한 발사체가 아니다.
+        world.projectiles = world.projectiles.filter((shot) => shot.buildingId !== id);
+        const rt = RUNTIMES.get(world);
+        rt?.turretTargets.delete(id);
+        rt?.firedTurrets.delete(id);
+        if (type === 'generator') state.energyCap = energyCapacity(powerSources(state));
+        state.resources.parts += refund.parts;
+        state.resources.energy = Math.min(state.energyCap, state.resources.energy + refund.energy);
+        event(state, 'demolish', CONFIG.buildings[type].name + ' 철거 · 부품 +' + refund.parts, {
+            buildingId: id,
+            buildingType: type,
+            refund,
+        });
     } else if (command.type === 'research') {
         const result = canResearch(state, command.id);
         if (!result.ok) {
@@ -2253,7 +2301,7 @@ function updateEconomy(state) {
     }
     state.powerAcc = TIME.every(state.powerAcc, 1000, () => {
         const power = powerSources(state);
-        state.energyCap = 100 + power.generatorCount * CONFIG.buildings.generator.storageCapacity;
+        state.energyCap = energyCapacity(power);
         const previous = state.resources.energy;
         state.resources.energy = Math.min(state.energyCap, previous + power.powerPerSecond);
         const credited = state.resources.energy - previous;
@@ -4691,6 +4739,16 @@ function validateSnapshot(snapshot, depth = 0) {
         assertFinite(building.progress, 'building.progress', 0, 1);
         assertFinite(building.buildRemaining, 'building.buildRemaining', 0, 100000000);
         if (
+            building.invested !== undefined &&
+            (!building.invested ||
+                !['parts', 'energy'].every(
+                    (key) =>
+                        Number.isSafeInteger(building.invested[key]) &&
+                        building.invested[key] >= 0,
+                ))
+        )
+            throw new Error('저장된 시설 투자 비용이 잘못되었습니다.');
+        if (
             building.level !== undefined &&
             (!def.levels ||
                 !Number.isInteger(building.level) ||
@@ -5108,11 +5166,33 @@ function migrateChipGrowth(state) {
     state.unitExperience = {};
     state.schema = SAVE_FORMAT;
 }
+// 0.8.0까지의 저장에는 개별 투자액이 없었다. 초기 무상 시설과
+// 기존 건설·개량의 고정 가격을 기준으로 최초 복원에서만 기록한다.
+function migrateBuildingInvestment(state) {
+    for (const village of state.villages) {
+        for (const building of village.buildings) {
+            if (building.invested !== undefined) continue;
+            const def = CONFIG.buildings[building.type];
+            // 구형 createGame은 코어/첫 생산 소켓을 ID 1/2로, 체험 시설은 ID 3~7로 생성했다.
+            // 적 마을은 초기 시설을 무상으로 배치하고 발전소만 유상 개량했다.
+            const initial = village.id !== 0 || building.id <= (state.mode === 'showcase' ? 7 : 2);
+            const invested = initial ? { parts: 0, energy: 0 } : { ...def.cost };
+            for (let index = 1; index < (building.level ?? 1); index++) {
+                const cost = def.levels[index].cost;
+                invested.parts += cost.parts;
+                invested.energy += cost.energy;
+            }
+            building.invested = invested;
+        }
+    }
+}
+
 export function restoreGame(snapshot) {
     if (![3, SAVE_FORMAT].includes(snapshot?.schema)) throw new Error(OUTDATED_SAVE);
     const state = JSON.parse(JSON.stringify(snapshot));
     migrateChipGrowth(state);
     validateWorld(state);
+    migrateBuildingInvestment(state);
     for (const village of state.villages) attachVillage(state, village);
     attachPlayerFields(state);
     roundParts(state);
