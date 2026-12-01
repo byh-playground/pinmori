@@ -754,15 +754,6 @@ const SPRITES = {
     glow: [-24, -24, 48, 48, oval(0, 0, 24, 24, fill('amber-glow'))],
     mintGlow: [-24, -24, 48, 48, oval(0, 0, 24, 24, fill('mint-glow'))],
     dangerGlow: [-24, -24, 48, 48, oval(0, 0, 24, 24, fill('red-glow'))],
-    blueprintBeacon: [
-        -40,
-        -70,
-        80,
-        82,
-        fixedChip() +
-            box(-17, -63, 34, 26, 3, '#dcf8ed', 'stroke="#456d75" stroke-width="2"') +
-            line('M-10 -55h9v10h11m-20 0h5m5-11h10m-3 4v9', '#40849b', 2),
-    ],
     challengeBeacon: [
         -43,
         -81,

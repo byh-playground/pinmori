@@ -136,7 +136,6 @@ const EN = {
     build: 'Build',
     research: 'Research',
     exploration: 'Explore',
-    blueprintOutposts: 'Unit chip outposts',
     challengeHeading: 'Frontier challenges',
     challengeRank: 'Rank',
     challengeLocation: 'Find challenge site',
@@ -482,12 +481,11 @@ const minimap = {
     resources: null,
     knownResources: new WeakMap(),
     enemyGroup: null,
-    outposts: null,
     village: null,
     camera: null,
 };
 const research = { item: null, language: null, view: null };
-const expedition = { rank: null, preview: null, outpostsKey: '' };
+const expedition = { rank: null, preview: null };
 const HUD_INTERVAL_MS = 200;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 let saveIssue = null;
@@ -1060,7 +1058,6 @@ function beginCampaign(next) {
     state = next;
     campaign = next;
     expedition.rank = null;
-    expedition.outpostsKey = '';
     syncContinueButton();
     resultShown = false;
     paused = false;
@@ -1503,11 +1500,6 @@ const EN_BOARD_NAMES = [
     'Capacitor field',
     'Power district',
 ];
-const EN_OUTPOST_NAMES = {
-    copper: 'Copper foil press',
-    capacitor: 'Capacitor ballistics range',
-    induction: 'Induction repair station',
-};
 const EN_FORMATION_NAMES = [
     'Armored vanguard',
     'Mortar battery',
@@ -1516,18 +1508,8 @@ const EN_FORMATION_NAMES = [
     'Armored supply crew',
     'Capacitor gunline',
 ];
-const EN_FACTION_NAMES = [
-    'Pinmori',
-    'Error Guard',
-    'Copper Union',
-    'Capacitor League',
-    'Coil Works',
-];
 function boardName(board) {
     return tr(board.name, EN_BOARD_NAMES[board.id]);
-}
-function outpostName(site) {
-    return tr(site.name, EN_OUTPOST_NAMES[site.id]);
 }
 function updateMission(view) {
     const board =
@@ -1543,7 +1525,7 @@ function updateMission(view) {
         tr('기본 유닛을 생산하고 합성하세요', 'Produce and fuse your first units'),
         tr('연구와 시설로 전투력을 키우세요', 'Build facilities and research upgrades'),
         tr('구리 배선 평원을 정찰하세요', 'Scout the Copper plains'),
-        tr('축전기 지대의 칩 거점을 찾으세요', 'Find chip outposts in the Capacitor field'),
+        tr('축전 거대 IC를 공략하세요', 'Defeat the giant Capacitor IC'),
         tr('전원부 공업지대에 진격하세요', 'Advance into the Power district'),
     ];
     const { challenge } = view;
@@ -1602,42 +1584,6 @@ function focusExpedition(point) {
 function updateExpedition(view, heading, detail) {
     setText($('expedition-goal'), heading);
     setText($('expedition-goal-detail'), detail);
-    const key = [
-        settings.language,
-        state.unlockedBoard,
-        ...state.outposts.map(
-            (site) =>
-                `${site.owner}:${site.claimed}`,
-        ),
-    ].join('|');
-    if (key !== expedition.outpostsKey) {
-        expedition.outpostsKey = key;
-        $('outpost-list').replaceChildren(
-            ...state.outposts.map((site) => {
-                const button = document.createElement('button');
-                const name = document.createElement('b');
-                const reward = document.createElement('span');
-                const board = CONFIG.boards[site.board];
-                button.type = 'button';
-                button.className = 'outpost-link';
-                button.dataset.outpost = site.id;
-                const acquired = site.claimed;
-                button.dataset.acquired = String(acquired);
-                const faction = CONFIG.factions.find((item) => item.id === site.owner);
-                const status = acquired
-                    ? tr('획득', 'Recovered')
-                    : site.board > state.unlockedBoard
-                      ? tr('버스 잠김', 'Bridge locked')
-                      : faction
-                        ? tr(`${faction.name} 점령`, `Held by ${EN_FACTION_NAMES[faction.id]}`)
-                        : tr('회수 가능', 'Available');
-                name.textContent = `${outpostName(site)} · ${status}`;
-                reward.textContent = `${boardName(board)} · ${site.chips.map(unitName).join(' / ')}`;
-                button.append(name, reward);
-                return button;
-            }),
-        );
-    }
     const { challenge } = view;
     const available = state.mode === 'campaign' && challenge.unlocked;
     $('challenge-selector').hidden = !available;
@@ -2289,27 +2235,13 @@ function buildMinimap(map) {
     }
     for (const bridge of CONFIG.bridges)
         terrain += `<rect x="${bridge.x / 20}" y="${12 + bridge.y / 20}" width="${bridge.w / 20 + 3}" height="${bridge.h / 20}" rx="1.5" fill="${bridge.id < state.unlockedBoard ? '#d6b465' : '#68775a'}"/>`;
-    map.innerHTML = `${terrain}<g data-map-resources></g><g data-map-enemies></g><g data-map-outposts></g>
+    map.innerHTML = `${terrain}<g data-map-resources></g><g data-map-enemies></g>
         <g data-map-village><circle r="5" fill="#d8f8b6" opacity=".22"/><circle r="2.5" fill="#e7f8c9"/></g>
         <rect data-map-camera width="22" height="16" fill="none" stroke="#ebeedb" stroke-opacity=".65" stroke-width=".7" rx="2"/>`;
     minimap.board = state.unlockedBoard;
     minimap.language = settings.language;
     minimap.enemyGroup = map.querySelector('[data-map-enemies]');
     minimap.resources = map.querySelector('[data-map-resources]');
-    minimap.outposts = map.querySelector('[data-map-outposts]');
-    for (const site of state.outposts) {
-        const mark = document.createElementNS(SVG_NS, 'rect');
-        mark.setAttribute('width', '5');
-        mark.setAttribute('height', '5');
-        mark.setAttribute(
-            'transform',
-            `translate(${site.x / 20} ${site.y / 20 + 12}) rotate(45) translate(-2.5,-2.5)`,
-        );
-        const title = document.createElementNS(SVG_NS, 'title');
-        title.textContent = `${outpostName(site)} · ${site.chips.map(unitName).join(' / ')}`;
-        mark.append(title);
-        minimap.outposts.append(mark);
-    }
     minimap.village = map.querySelector('[data-map-village]');
     minimap.camera = map.querySelector('[data-map-camera]');
 }
@@ -2382,15 +2314,6 @@ function updateMinimap() {
         markEnemy(village.base.x, village.base.y, 4, '#f0a279', 1);
     }
     while (group.children.length > index) group.lastElementChild.remove();
-    for (const [i, site] of state.outposts.entries()) {
-        const acquired = site.claimed;
-        setAttribute(minimap.outposts.children[i], 'fill', acquired ? '#c4dc96' : '#f4c76a');
-        setAttribute(
-            minimap.outposts.children[i],
-            'fill-opacity',
-            site.board > state.unlockedBoard ? 0.5 : 1,
-        );
-    }
     setAttribute(
         minimap.village,
         'transform',
@@ -3295,7 +3218,7 @@ function showResult() {
     $('result-kicker').textContent = tr('재건', 'REBUILD');
     $('result-title').textContent = tr('마을 코어가 파괴됐어요', 'Your core was destroyed');
     $('result-description').textContent = tr(
-        '유닛과 일부 자원을 잃었어요. 시설·연구·설계도를 갖고 안전한 지점에서 기본 유닛과 다시 시작합니다. 현재 세계의 진행도 이어집니다.',
+        '유닛과 일부 자원을 잃었어요. 시설·연구·병종 레벨을 유지한 채 안전한 지점에서 기본 유닛과 다시 시작합니다. 현재 세계의 진행도 이어집니다.',
         'You lost your units and some resources. Rebuild in a safe spot with a basic crew, your facilities, research, and unit levels. World progress carries on.',
     );
     const cleared = state.clearedRegions.length;
@@ -3388,28 +3311,10 @@ function bindButtons() {
         }
         issue({ type: 'upgrade-generator', buildingId: inspectedBuildingId });
     };
-    $('demolish-building').onclick = async () => {
+    $('demolish-building').onclick = () => {
         if (facilityMode !== 'manage' || inspectedBuildingId === null || modalOpen) return;
-        const current = state;
         const buildingId = inspectedBuildingId;
-        const preview = getDemolitionPreview(current, buildingId);
-        if (!preview.ok) return;
-        const { type, refund } = preview;
-        const name = nameFor(type, CONFIG.buildings[type]);
-        const amount = tr(`부품 ${refund.parts}`, `${refund.parts} parts`) +
-            (refund.energy ? tr(` · 전류 ${refund.energy}`, ` · ${refund.energy} power`) : '');
-        const note = {
-            generator: tr('발전량과 전류 저장 한도가 줄어들 수 있어요.', 'Power generation and storage may decrease.'),
-            housing: tr('기존 병력은 유지되고 새 생산은 줄어든 정원에 맞춰 제한돼요.', 'Existing units remain; new production respects the lower cap.'),
-            factory: tr('예약된 병력은 완성되지만 새 생산 소켓 수가 줄어요.', 'Queued units finish; fewer slots remain for new production.'),
-            lab: tr('연구는 유지되지만 마지막 연구소를 철거하면 일부 생산과 연구가 제한돼요.', 'Research remains, but removing the last lab restricts some production and research.'),
-        }[type] ?? '';
-        const accepted = await confirmAction(
-            tr(name + ' 철거', 'Demolish ' + name),
-            tr(`${amount} 반환 · 지불한 비용의 절반. `, `Refund ${amount} · half the paid cost. `) + note,
-        );
-        if (!accepted || state !== current || facilityMode !== 'manage' || inspectedBuildingId !== buildingId)
-            return;
+        if (!getDemolitionPreview(state, buildingId).ok) return;
         issue({ type: 'demolish', buildingId });
     };
     $('build-focus').onclick = focusVillage;
@@ -3471,11 +3376,6 @@ function bindButtons() {
         else if (event.detail === 0) issue({ type: 'merge', unitType });
     };
     $('world-progress').onclick = () => navigate('expedition');
-    $('outpost-list').onclick = ({ target }) => {
-        const id = target.closest('[data-outpost]')?.dataset.outpost;
-        const site = state.outposts.find((item) => item.id === id);
-        if (site) focusExpedition(site);
-    };
     $('challenge-rank').oninput = ({ target }) => {
         const rank = target.valueAsNumber;
         if (Number.isInteger(rank) && rank >= 1 && rank <= Number(target.max))
