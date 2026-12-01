@@ -124,7 +124,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.8.6',
+    version: '0.8.7',
     mergeInput: { holdMs: 500, repeatMs: 100 },
     units: {
         worker: {
@@ -517,6 +517,7 @@ export const CONFIG = {
 };
 
 extendContent(CONFIG);
+const CAMPAIGN_MAP = Object.freeze({ width: CONFIG.worldWidth, height: 1500, boards: CONFIG.boards, bridges: CONFIG.bridges, landmarks: CONFIG.landmarks });
 const PLAYER_TYPES = BASIC_TYPES;
 const RESIDENT_TYPES = [...BASIC_TYPES, ...Object.keys(RECIPES)];
 const COMBAT_TECHS = Object.entries(CONFIG.techs).filter(([, tech]) => tech.combatBonus);
@@ -669,7 +670,7 @@ const worldOf = (state) => state.world ?? state;
 const ownerId = (state) => (state.world ? state.id : 0);
 export const getWorldMap = (state) => worldOf(state).mode === 'duel'
     ? DUEL_MAP
-    : { width: CONFIG.worldWidth, height: 1500, boards: CONFIG.boards, bridges: CONFIG.bridges, landmarks: CONFIG.landmarks };
+    : CAMPAIGN_MAP;
 const playerOwned = (state) => worldOf(state).mode === 'duel'
     ? worldOf(state).duel.playerIds.includes(ownerId(state))
     : ownerId(state) === 0;
@@ -1202,7 +1203,7 @@ function combatMultiplier(state, stat) {
 // 병종 레벨은 플레이어 원정 전체가 소유하며 개별 유닛이나 적 세력에 복제하지 않는다.
 export function getUnitProgress(state, type) {
     const unlocked = !TECH_FOR[type] || Boolean(state.research[TECH_FOR[type]]);
-    const progress = chipProgress(experienceOf(state)[type] ?? 0);
+    const progress = chipProgress(experienceOf(state)?.[type] ?? 0);
     return {
         ...progress,
         unlocked,
@@ -1611,6 +1612,8 @@ function initializeDuel(state) {
     state.villages.push(attachVillage(state, second));
     state.duel = { playerIds: [first.id, second.id], result: null, zoneDamageAcc: 0 };
     state.rngState = layout.rngState;
+    // Mirror the initial roster as well as the starting villages.
+    const initialPositions = [];
     // Campaign board prerequisites do not refer to a real region in the duel arena.
     for (const [index, v] of state.villages.entries()) {
         const at = layout.players[index];
@@ -1618,11 +1621,14 @@ function initializeDuel(state) {
         v.order = { type: 'follow', ...at, targetId: null };
         v.resources = { parts: DUEL.initialParts, energy: DUEL.initialEnergy };
         v.buildings.push(makeBuilding(v, 'core', 2, 1), makeBuilding(v, 'factory', 0, 0));
+        let rosterIndex = 0;
         for (const [type, count] of [['worker', DUEL.initialWorkers], ['melee', DUEL.initialMelee]]) {
             for (let n = 0; n < count; n++) {
-                const pos = birthPosition(v, type);
+                const mirror = initialPositions[rosterIndex++];
+                const pos = index ? { x: DUEL.width - mirror.x, y: DUEL.height - mirror.y } : birthPosition(v, type);
                 if (!pos) throw new Error('대전 초기 유닛 배치 실패');
-                addUnit(v, type, 0, pos.x, pos.y);
+                if (!index) initialPositions.push(pos);
+                addUnit(v, type, 0, pos.x, pos.y, { dir: index ? Math.PI : 0 });
             }
         }
     }
@@ -1702,6 +1708,7 @@ function applyDuelCommand(state, command) {
     if (!Number.isInteger(command?.playerIndex) || state.mode !== 'duel') return;
     const v = duelPlayer(state, command.playerIndex);
     if (!v || v.base.hp <= 0 || ['rebuild', 'challenge'].includes(command.type)) return;
+    if (['merge', 'merge-hold'].includes(command.type) && !Object.hasOwn(RECIPES, command.unitType)) return;
     if (command.type === 'attack' && command.targetId != null) {
         const target = state.units.find((u) => u.id === command.targetId)
             ?? state.villages.find((other) => other.id === command.targetId)?.base;
@@ -4578,7 +4585,7 @@ function turretTarget(runtime, building) {
 }
 
 function turretPowerDemand(state) {
-    const rt = RUNTIMES.get(state);
+    const rt = RUNTIMES.get(worldOf(state));
     let turretCount = 0;
     let turretCapacityPerSecond = 0;
     let turretDemandPerSecond = 0;
@@ -4601,7 +4608,7 @@ export function getTurretStatus(state, buildingId) {
     const energyPerSecond = (weapon.energy * 1000) / weapon.intervalMs;
     const result = { weapon, position, energyPerSecond };
     if (building.progress < 1) return { ...result, code: 'building', reason: '건설 중' };
-    const rt = RUNTIMES.get(state);
+    const rt = RUNTIMES.get(worldOf(state));
     if (rt?.firedTurrets.has(building.id)) return { ...result, code: 'active', reason: '사격 중' };
     if (!turretTarget(rt, building))
         return { ...result, code: 'idle', reason: '사거리 내 적 없음' };
