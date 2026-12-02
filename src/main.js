@@ -1211,7 +1211,7 @@ function handleEvents(current) {
         if (activeScreen !== 'main' && event.type === 'deposit') pulseResource('parts');
         if (activeScreen !== 'main' && event.type === 'energy') pulseResource('energy');
         if (activeScreen === 'main') continue;
-        if (event.type === 'portal') {
+        if (event.type === 'portal' || event.type === 'rebuild') {
             renderer.setWorld(current);
             renderer.focus(current.base.x, current.base.y, true);
             follow = true;
@@ -1614,7 +1614,7 @@ function updateMission(view) {
     const heading =
         state.mode === 'showcase'
             ? tr('100기와 500기의 대규모 전투', 'Large battles with 100 or 500 units')
-            : state.mode === 'campaign' && state.unlockedBoard > 0 && (stage !== 5 || !challenge.active)
+            : state.mode === 'campaign' && state.unlockedBoard > 0 && (stage !== 5 || !challenge.unlocked)
               ? tr(`${boardName(board)} 탐험`, `Explore ${boardName(board)}`)
               : challenge.active
               ? tr(
@@ -1642,7 +1642,7 @@ function updateMission(view) {
                   ? 'Explore the circuits, collect unit chips, and choose a challenge rank.'
                   : state.mode === 'campaign' && state.unlockedBoard > 0
                     ? 'Select a portal on the field or in Explore to travel.'
-                    : `Secure ${EN_BOARD_NAMES[stage]} to open the next circuit.`,
+                    : 'Complete the six-step training to unlock the portals.',
           );
     setText($('region'), boardName(board));
     setText($('objective'), heading);
@@ -2347,7 +2347,7 @@ function buildMinimap(map) {
     setAttribute(map, 'viewBox', `${left} 0 ${width} ${worldMap.height / 20 + 25}`);
     for (const board of local ? [local] : worldMap.boards) {
         const open = board.id <= state.unlockedBoard;
-        terrain += `<rect x="${board.x / 20 + 3}" y="12" width="${board.w / 20 - 2}" height="${board.h / 20}" rx="5" fill="${open ? '#416b50' : '#2b4d42'}" stroke="${open ? '#9cbf79' : '#56735a'}" stroke-width=".8"/>`;
+        terrain += `<rect x="${board.x / 20 + 3}" y="12" width="${board.w / 20 - 2}" height="${board.h / 20}" rx="5" fill="${open ? board.palette ?? '#416b50' : '#2b4d42'}" stroke="${open ? '#9cbf79' : '#56735a'}" stroke-width=".8"/>`;
         terrain += `<text x="${(board.x + board.w / 2) / 20}" y="22" fill="#c2d4a8" opacity=".45" font-size="6" text-anchor="middle" font-family="sans-serif">0${board.id + 1}</text>`;
     }
     for (const bridge of local ? [] : worldMap.bridges)

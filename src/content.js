@@ -6,10 +6,10 @@ export const BASIC_TYPES = ['worker', 'melee', 'ranged'];
 export const WORLD_LINKS = [
     [0, 1, [480, 330], [450, 750]],
     [1, 2, [1250, 270], [430, 750]],
-    [1, 3, [900, 1200], [420, 750]],
+    [1, 3, [1390, 1200], [300, 1190]],
     [2, 4, [1350, 1200], [400, 300]],
-    [3, 4, [1350, 1150], [420, 1150]],
-    [4, 5, [1350, 750], [430, 300]],
+    [3, 4, [1510, 1260], [420, 1150]],
+    [4, 5, [1500, 210], [430, 300]],
 ];
 export const PORTAL = Object.freeze({ radius: 86, arrivalRadius: 28, respawnMs: 15000 });
 export const WORLD_ROSTERS = [

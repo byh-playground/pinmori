@@ -16,6 +16,10 @@ export const GUIDE_STEPS = [
     },
 ];
 
+// 조작 연습은 안내에서만 판단한다. 네 가지 실질 목표는 포털 해금과 공유한다.
+export const campaignTrainingReady = (state) =>
+    GUIDE_STEPS.slice(2).every((step) => step.done(state));
+
 export const createGuide = () => ({ step: -1, practice: 0 });
 
 /** 시뮬레이션이 승인한 명령만 입력한다. 같은 틱의 진격·집결도 순서대로 기록한다. */
@@ -31,7 +35,7 @@ export function advanceGuide(guide, state) {
         else if (state.order.type === 'attack' && guide.practice === 0) guide.practice = 1;
     }
     const pending = GUIDE_STEPS.findIndex(
-        (step, index) => index >= guide.step && !step.done(state, guide),
+        (step) => !step.done(state, guide),
     );
     guide.step = pending < 0 ? GUIDE_STEPS.length : pending;
     return guide.step;
