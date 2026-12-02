@@ -5,7 +5,8 @@ import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 const server = createServer(async (req, res) => {
     try {
-        const path = req.url === '/' ? 'index.html' : req.url.slice(1);
+        const pathname = new URL(req.url, 'http://localhost').pathname;
+        const path = pathname === '/' ? 'index.html' : pathname.slice(1);
         res.setHeader('Content-Type', path.endsWith('.html') ? 'text/html' : 'text/javascript');
         res.end(await readFile(path));
     } catch { res.statusCode = 404; res.end(); }
