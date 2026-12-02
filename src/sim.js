@@ -1068,7 +1068,8 @@ function birthPosition(state, type, consumed = null, reserved = []) {
         if (
             state.units.some((u) => !consumed?.has(u) && u.hp > 0 && Math.hypot(u.x - x, u.y - y) < u.radius + radius) ||
             reserved.some((point) => Math.hypot(point.x - x, point.y - y) < 2 * radius) ||
-            state.villages.some((v) => hullDistance(v.base, { x, y }) < radius)
+            state.villages.some((v) => hullDistance(v.base, { x, y }) < radius) ||
+            (isOpenCampaign(state) && sleepingNear(boardRecord(state).ecology, {x,y}, radius + MAX_ACTOR_RADIUS).some(u => DISTANCE(u,{x,y}) < u.radius + radius))
         )
             continue;
         return { x, y };
@@ -1578,7 +1579,7 @@ function initializeOpenBoard(state, id, player = null, army = null, preferred = 
         if (player) {
             player.boardId = id;
             player.base.boardId = id;
-            const plan = planLocalArrival(state, preferred ?? def.start, army ?? []);
+            const plan = planLocalArrival(state, preferred ?? def.start, army ?? []) ?? planLocalArrival(state, def.start, army ?? []);
             if (!plan) throw new Error('No initial player placement');
             Object.assign(player.base, plan.base);
             setBaseDestination(player.base);
@@ -2525,21 +2526,22 @@ function portalPositions(origin, maxRadius) {
 
 // 이동 전에 모든 목적 위치를 계산한다. 실패해도 플레이어의 상태는 바뀌지 않는다.
 // Use a bounded local placement search around the entry, not a sort of millions of board cells.
-function planLocalArrival(state, exit, army) {
+function planLocalArrival(state, exit, army, movingBase = state.base, movingOwner = 0) {
     const rt = runtime(state), ec = boardRecord(state).ecology;
-    const villages = state.villages.filter(v => v.id !== 0 && v.base.hp > 0);
-    const terrain = villageNavigation(rt, state.base).terrain;
-    const shape = villageShape(state.base), radius = Math.hypot(shape.halfWidth, shape.halfHeight);
-    const grid = createPlacementIndex(state.units.filter(u => !owned(state,u)), ec);
+    const villages = state.villages.filter(v => v.id !== movingOwner && v.base.hp > 0);
+    const terrain = villageNavigation(rt, movingBase).terrain;
+    const shape = villageShape(movingBase), radius = Math.hypot(shape.halfWidth, shape.halfHeight);
+    const grid = createPlacementIndex(state.units.filter(u => u.villageId !== movingOwner), ec);
     const nearby = [];
     const candidates = point => {
         grid.queryCircle(point.x, point.y, radius + MAX_ACTOR_RADIUS, nearby);
         return [...nearby,...sleepingNear(ec,point,radius + MAX_ACTOR_RADIUS)];
     };
-    const base = portalPositions(exit,PORTAL.exitSearchRadius).map(p => ({...state.base,...p})).find(p =>
+    const base = portalPositions(exit,PORTAL.exitSearchRadius).map(p => ({...movingBase,...p})).find(p =>
         terrain.pointClear(p.x,p.y) && villages.every(v=>!hullSeparation(v.base,p)) &&
         candidates(p).every(u=>u.hp<=0 || hullDistance(p,u)>=u.radius));
     if (!base) return null;
+    if (!army.length) return {base:{x:base.x,y:base.y},positions:[]};
     const spacing = Math.max(24,2*army.reduce((r,u)=>Math.max(r,u.radius),0)+4);
     const points = [];
     const ringCount = Math.ceil(OPEN_WORLD.portalClearance/spacing);
@@ -3733,6 +3735,7 @@ function combatGoal(state, rt, unit) {
     }
     const target = combatTarget(state, rt, unit);
     if (target) {
+        if (unit.spawnOrigin) { unit.fieldReturning = true; delete unit.roamTarget; }
         const targetRadius = target.isCore ? 0 : target.radius;
         const reach = unitRange(state, unit) + unit.radius + targetRadius;
         unit.dir = Math.atan2(target.y - unit.y, target.x - unit.x);
@@ -3759,6 +3762,7 @@ function combatGoal(state, rt, unit) {
     }
     const response = combatResponse(state, rt, unit);
     if (response && unit.type !== 'repair' && DISTANCE(unit, response.point) > COMBAT_AI.retreatMargin) {
+        if (unit.spawnOrigin) { unit.fieldReturning = true; delete unit.roamTarget; }
         unit.action = 'walk';
         return response.point.isCore ? hullExterior(response.point, unit, unit.radius + 1) : response.point;
     }
@@ -5126,7 +5130,8 @@ function stepBoard(state,dtMs) {
         if (unit.hitStopCooldownMs > 0) unit.hitStopCooldownMs = Math.max(0, unit.hitStopCooldownMs - dtMs);
         if (unit.slowRemaining) unit.slowRemaining = TIME.advance(unit.slowRemaining);
     }
-    for (const v of state.villages) v.base.hitMs = Math.max(0, (v.base.hitMs || 0) - dtMs);
+    if (isOpenCampaign(state)) for (const v of state.villages) v.base.hitMs = Math.max(0, (v.base.hitMs || 0) - dtMs);
+    else state.base.hitMs = Math.max(0, (state.base.hitMs || 0) - dtMs);
     for (const fx of state.effects) {
         const ageMs = fx.ageMs;
         fx.ageMs += dtMs;
@@ -5369,8 +5374,9 @@ export function getView(state) {
 export function snapshotGame(state) {
     const { effects, events, ...authoritative } = state;
     const snapshot = JSON.parse(JSON.stringify(authoritative));
+    if (snapshot.openWorld) for (const record of snapshot.openWorld.boards) if (record) delete record.effects;
     if (PORTAL_TRAVEL.has(state)) {
-        const player = snapshot.villages[0];
+        const player = snapshot.openWorld ? snapshot.openWorld.boards[snapshot.openWorld.currentBoardId].villages[0] : snapshot.villages[0];
         setBaseDestination(player.base);
         player.order = { type: 'follow', x: player.base.x, y: player.base.y, targetId: null };
         player.recallRemaining = 0;
@@ -5387,7 +5393,7 @@ function assertRemaining(value, name, maxMs, minimum = 0) {
     if (!Number.isInteger(value)) throw new Error(`저장 데이터 오류: ${name}`);
 }
 
-function validateEnemyAction(unit, nextId) {
+function validateEnemyAction(unit, nextId, maxX = CONFIG.worldWidth, maxY = 1500) {
     const tier = unit.special?.tier ?? 0;
     if (!Number.isInteger(tier) || tier < 0 || tier > UNIT_GROWTH.specialtyTierCap * 2)
         throw new Error('저장된 행동 등급이 잘못되었습니다.');
@@ -5418,15 +5424,15 @@ function validateEnemyAction(unit, nextId) {
         )
             throw new Error('저장된 특수 공격 단계가 잘못되었습니다.');
         for (const key of ['originX', 'targetX'])
-            assertFinite(action[key], key, 0, CONFIG.worldWidth);
-        for (const key of ['originY', 'targetY']) assertFinite(action[key], key, 0, 1500);
+            assertFinite(action[key], key, 0, maxX);
+        for (const key of ['originY', 'targetY']) assertFinite(action[key], key, 0, maxY);
         assertFinite(action.angle, 'special.angle', -100, 100);
         assertRemaining(action.remaining, 'special.remaining', action.durationMs, 1);
         if (action.remainingMs !== TIME.remainingMs(action.remaining))
             throw new Error('저장된 특수 공격 시간이 잘못되었습니다.');
         if (action.phase === 'charge') {
-            assertFinite(action.lastX, 'special.lastX', 0, CONFIG.worldWidth);
-            assertFinite(action.lastY, 'special.lastY', 0, 1500);
+            assertFinite(action.lastX, 'special.lastX', 0, maxX);
+            assertFinite(action.lastY, 'special.lastY', 0, maxY);
             if (
                 !Array.isArray(action.hitIds) ||
                 new Set(action.hitIds).size !== action.hitIds.length ||
@@ -5463,10 +5469,12 @@ function validateEnemyAction(unit, nextId) {
 }
 
 function validateSnapshot(snapshot, depth = 0) {
+    const maxX = snapshot?.openWorld ? OPEN_WORLD.boardSize : CONFIG.worldWidth;
+    const maxY = snapshot?.openWorld ? OPEN_WORLD.boardSize : 1500;
     if (
         !snapshot ||
         typeof snapshot !== 'object' ||
-        snapshot.schema !== SAVE_FORMAT ||
+        snapshot.schema !== (snapshot.openWorld ? OPEN_WORLD.schema : SAVE_FORMAT) ||
         !['campaign', 'showcase'].includes(snapshot.mode)
     )
         throw new Error('지원하지 않는 저장 형식입니다.');
@@ -5479,8 +5487,8 @@ function validateSnapshot(snapshot, depth = 0) {
     assertFinite(snapshot.resources?.parts, 'parts', 0, Number.MAX_SAFE_INTEGER);
     assertFinite(snapshot.resources?.energy, 'energy', 0, 1000000);
     assertFinite(snapshot.energyCap, 'energyCap', 0, 1000000);
-    assertFinite(snapshot.base?.x, 'base.x', 0, CONFIG.worldWidth);
-    assertFinite(snapshot.base?.y, 'base.y', 0, 1500);
+    assertFinite(snapshot.base?.x, 'base.x', 0, maxX);
+    assertFinite(snapshot.base?.y, 'base.y', 0, maxY);
     assertFinite(snapshot.base?.hp, 'base.hp', 0, Number.MAX_SAFE_INTEGER);
     assertFinite(snapshot.base?.maxHp, 'base.maxHp', 1, Number.MAX_SAFE_INTEGER);
     if (
@@ -5533,7 +5541,7 @@ function validateSnapshot(snapshot, depth = 0) {
                 unit[key],
                 `unit.${key}`,
                 0,
-                key === 'x' ? CONFIG.worldWidth : key === 'y' ? 1500 : Number.MAX_SAFE_INTEGER,
+                key === 'x' ? maxX : key === 'y' ? maxY : Number.MAX_SAFE_INTEGER,
             );
         if (
             unit.formationSlot !== undefined &&
@@ -5564,7 +5572,7 @@ function validateSnapshot(snapshot, depth = 0) {
             if (!Number.isInteger(unit.slowRemaining))
                 throw new Error('저장된 감속 시간이 잘못되었습니다.');
         }
-        validateEnemyAction(unit, snapshot.nextId);
+        validateEnemyAction(unit, snapshot.nextId, maxX, maxY);
         if (
             (unit.side === 0 || unit.villageId != null) &&
             unit.hp > 0 &&
@@ -5581,8 +5589,8 @@ function validateSnapshot(snapshot, depth = 0) {
             assertFinite(unit[key], `unit.${key}`, key === 'dir' ? -100 : 0, 1000000);
     }
     for (const node of snapshot.nodes) {
-        assertFinite(node.x, 'node.x', 0, CONFIG.worldWidth);
-        assertFinite(node.y, 'node.y', 0, 1500);
+        assertFinite(node.x, 'node.x', 0, maxX);
+        assertFinite(node.y, 'node.y', 0, maxY);
         assertFinite(node.parts, 'node.parts', 0, Number.MAX_SAFE_INTEGER);
         if (
             !Number.isInteger(node.force) ||
@@ -5592,7 +5600,7 @@ function validateSnapshot(snapshot, depth = 0) {
         )
             throw new Error('저장된 운반 정보가 잘못되었습니다.');
         if (node.deposit !== undefined) {
-            const spot = DEPOSITS[node.deposit];
+            const spot = (snapshot.boardDepositDefs ?? DEPOSITS)[node.deposit];
             if (!spot || node.x !== spot.x || node.y !== spot.y || node.parts > spot.max)
                 throw new Error('저장된 광맥 정보가 잘못되었습니다.');
         }
@@ -5647,8 +5655,8 @@ function validateSnapshot(snapshot, depth = 0) {
                 throw new Error('저장된 포탑 정보가 잘못되었습니다.');
             if (slam !== undefined) assertRemaining(slam, 'weapon.slam', def.weapon.slamMs);
             if (telegraph) {
-                assertFinite(telegraph.x, 'telegraph.x', 0, CONFIG.worldWidth);
-                assertFinite(telegraph.y, 'telegraph.y', 0, 1500);
+                assertFinite(telegraph.x, 'telegraph.x', 0, maxX);
+                assertFinite(telegraph.y, 'telegraph.y', 0, maxY);
                 assertRemaining(telegraph.remaining, 'telegraph.remaining', def.weapon.tellMs, 1);
                 if (
                     telegraph.radius !== def.weapon.blastRadius ||
@@ -5678,8 +5686,8 @@ function validateSnapshot(snapshot, depth = 0) {
         assertFinite(item.durationMs, 'queue.durationMs', 1, 100000);
     }
     if (snapshot.base.target) {
-        assertFinite(snapshot.base.target.x, 'base.target.x', 0, CONFIG.worldWidth);
-        assertFinite(snapshot.base.target.y, 'base.target.y', 0, 1500);
+        assertFinite(snapshot.base.target.x, 'base.target.x', 0, maxX);
+        assertFinite(snapshot.base.target.y, 'base.target.y', 0, maxY);
     }
     if (
         !snapshot.ratios ||
@@ -5690,8 +5698,8 @@ function validateSnapshot(snapshot, depth = 0) {
         throw new Error('저장 데이터의 필수 항목이 없습니다.');
     if (!['follow', 'attack'].includes(snapshot.order.type))
         throw new Error('저장된 유닛 명령이 잘못되었습니다.');
-    assertFinite(snapshot.order.x, 'order.x', 0, CONFIG.worldWidth);
-    assertFinite(snapshot.order.y, 'order.y', 0, 1500);
+    assertFinite(snapshot.order.x, 'order.x', 0, maxX);
+    assertFinite(snapshot.order.y, 'order.y', 0, maxY);
     for (const key of Object.keys(snapshot.research))
         if (!CONFIG.techs[key] || typeof snapshot.research[key] !== 'boolean')
             throw new Error('저장된 연구 기록이 잘못되었습니다.');
@@ -5740,8 +5748,8 @@ function validateSnapshot(snapshot, depth = 0) {
                 projectile.sourceId > snapshot.nextId
             )
                 throw new Error('저장된 곡사탄이 잘못되었습니다.');
-            assertFinite(projectile.originX, 'projectile.originX', 0, CONFIG.worldWidth);
-            assertFinite(projectile.originY, 'projectile.originY', 0, 1500);
+            assertFinite(projectile.originX, 'projectile.originX', 0, maxX);
+            assertFinite(projectile.originY, 'projectile.originY', 0, maxY);
             assertRemaining(
                 projectile.flightRemaining,
                 'projectile.flightRemaining',
@@ -5818,14 +5826,15 @@ function validateCombatAlerts(world) {
     if (!alerts || typeof alerts !== 'object' || Array.isArray(alerts)) throw new Error('저장된 전투 경계 상태가 잘못되었습니다.');
     for (const [key, alert] of Object.entries(alerts)) {
         const known = key.startsWith('camp:') ? Object.hasOwn(CONFIG.camps, key.slice(5))
-            : /^loose:[0-5]$/.test(key) || (key.startsWith('village:') && world.villages.some(v => 'village:' + v.id === key));
+            : /^loose:[0-5]$/.test(key) || (key.startsWith('village:') && world.villages.some(v => 'village:' + v.id === key))
+                || (isOpenCampaign(world) && key.startsWith('spawn:') && Number.isInteger(Number(key.slice(6))) && !!boardRecord(world).ecology.groups[Number(key.slice(6))]);
         if (!known || !alert || !FACTIONS[alert.factionId] ||
             (alert.sourceId !== null && (!Number.isSafeInteger(alert.sourceId) || alert.sourceId < 0 || alert.sourceId > world.nextId)) ||
             !Number.isSafeInteger(alert.expiresMs) || alert.expiresMs < 0 ||
             alert.expiresMs > world.elapsedMs + COMBAT_AI.responseMs)
             throw new Error('저장된 전투 경계 상태가 잘못되었습니다.');
-        assertFinite(alert.x, 'combatAlert.x', 0, world.mode === 'duel' ? DUEL.width : CONFIG.worldWidth);
-        assertFinite(alert.y, 'combatAlert.y', 0, world.mode === 'duel' ? DUEL.height : 1500);
+        assertFinite(alert.x, 'combatAlert.x', 0, world.mode === 'duel' ? DUEL.width : isOpenCampaign(world) ? OPEN_WORLD.boardSize : CONFIG.worldWidth);
+        assertFinite(alert.y, 'combatAlert.y', 0, world.mode === 'duel' ? DUEL.height : isOpenCampaign(world) ? OPEN_WORLD.boardSize : 1500);
     }
 }
 
