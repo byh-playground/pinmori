@@ -921,17 +921,29 @@ function makeSettlement(state, site) {
 // A newly discovered village has a finite, authored preparation budget. Reconstruct its opening
 // roster by advancing the actual sockets, generation and merge commands before entering the map.
 const PREPARING = new WeakSet();
-function settlementRosterGoal(v, type, desired, counts) {
-    const batch = RECIPES[type];
-    if (!batch || counts[type] >= batch.count) return desired;
-    return Math.min(capacity(v), desired + Math.max(0, recipeSize(batch) - batch.count));
+// AI stages its first missing squad through the same paid basic production and merge commands.
+function settlementStaging(v, counts, queued) {
+    const formation = formationOf(v);
+    const desired = formation.army ?? (v.giant ? 85 : 35);
+    const type = formation.units.find((type) => counts[type] < RECIPES[type].count);
+    const targets = {};
+    if (type) {
+        for (const [material, quantity] of Object.entries(RECIPES[type].materials))
+            targets[material] = quantity + (material === 'worker' ? workforceTarget(v) : 0);
+    }
+    const missing = Object.entries(targets).reduce(
+        (sum, [material, quantity]) => sum + Math.max(0, quantity - counts[material] - queued[material]),
+        0,
+    );
+    const goal = Math.min(
+        capacity(v),
+        Math.max(desired, populationOf(counts) + populationOf(queued) + missing),
+    );
+    return { type, targets, goal };
 }
 function prepareSettlement(v) {
     PREPARING.add(v);
     const formation = formationOf(v);
-    const normal = { ...v.ratios };
-    const repairTarget = workforceTarget(v) + (RECIPES.repair.materials.worker);
-    if (formation.units.includes('repair')) normalizeRatios(v, { worker: 100 });
     const durationMs =
         formation.prepareMs ??
         (v.giant ? TIMING.giantSettlementPrepareMs : TIMING.settlementPrepareMs);
@@ -941,19 +953,17 @@ function prepareSettlement(v) {
     while (!TIME.done(remainingUnits)) {
         if (formation.army) {
             const counts = unitCounts(v);
-            const type = formation.units[mergeIndex % formation.units.length];
-            const goal = settlementRosterGoal(v, type, formation.army, counts);
-            v.productionPaused = populationOf(counts) + v.queue.length >= goal;
+            const staging = settlementStaging(v, counts, queuedCounts(v));
+            v.productionPaused = populationOf(counts) + v.queue.length >= staging.goal;
         }
         updateEconomy(v);
         commandAcc = TIME.every(commandAcc, TIMING.preparationMergeMs, () => {
-            if (v.ratios.worker === 100 && unitCounts(v).worker >= repairTarget) normalizeRatios(v, normal);
-            const type = formation.units[mergeIndex % formation.units.length];
-            if (type && mergePlan(v, type).ok && mergeBatch(v, type, true)) mergeIndex++;
+            const staging = settlementStaging(v, unitCounts(v), queuedCounts(v));
+            const type = staging.type ?? formation.units[mergeIndex % formation.units.length];
+            if (type && mergeBatch(v, type, true)) mergeIndex++;
         });
         remainingUnits = TIME.advance(remainingUnits);
     }
-    if (v.gate === undefined) normalizeRatios(v, normal);
     PREPARING.delete(v);
 }
 function openRegions(state, board = getCampaignBoard(state)) {
@@ -1122,8 +1132,11 @@ function mergeBatch(state, type, quiet = false) {
         }
         exits.push(exit);
     }
-    const hp = [...consumed].reduce((sum, unit) => sum + unit.hp, 0);
-    const maxHp = [...consumed].reduce((sum, unit) => sum + unit.maxHp, 0);
+    let hp = 0, maxHp = 0;
+    for (const unit of consumed) {
+        hp += unit.hp;
+        maxHp += unit.maxHp;
+    }
     const world = worldOf(state);
     world.units = world.units.filter((unit) => !consumed.has(unit));
     for (const exit of exits) {
@@ -1242,33 +1255,22 @@ function settlementPolicy(v) {
         }
     }
     const units = formationOf(v).units;
-    for (let i = 0; i < units.length; i++) {
-        const type = units[(v.policyPhase + i) % units.length];
-        if (mergePlan(v, type).ok) {
-            applyCommand(v, { type: 'merge', unitType: type });
-            break;
+    const staging = settlementStaging(v, unitCounts(v), queuedCounts(v));
+    if (staging.type) {
+        if (mergePlan(v, staging.type).ok) applyCommand(v, { type: 'merge', unitType: staging.type });
+    } else {
+        for (let i = 0; i < units.length; i++) {
+            const type = units[(v.policyPhase + i) % units.length];
+            if (mergePlan(v, type).ok) {
+                applyCommand(v, { type: 'merge', unitType: type });
+                break;
+            }
         }
     }
     const pop = unitCounts(v);
-    const desired = formationOf(v).army ?? (v.giant ? 85 : 35);
-    const population = populationOf(pop);
-    const type = units[v.policyPhase % units.length];
-    const goal = settlementRosterGoal(v, type, desired, pop);
-    if (v.productionPaused !== (population + v.queue.length >= goal))
-        applyCommand(v, { type: 'production', paused: population + v.queue.length >= goal });
-    if (units.includes('repair')) {
-        const target = workforceFloor(v) + RECIPES.repair.materials.worker;
-        const workerRatio = Math.ceil((target / capacity(v)) * 100);
-        const needReserve = pop.repair < RECIPES.repair.count && pop.worker < target;
-        const next = needReserve ? workerRatio : Math.ceil((workforceFloor(v) * 100) / capacity(v));
-        if (v.ratios.worker !== next) {
-            const melee = FORMATIONS[v.formation].melee;
-            applyCommand(v, {
-                type: 'ratios',
-                values: { worker: next, melee, ranged: 100 - next - melee },
-            });
-        }
-    }
+    const next = settlementStaging(v, pop, queuedCounts(v));
+    const pause = populationOf(pop) + v.queue.length >= next.goal;
+    if (v.productionPaused !== pause) applyCommand(v, { type: 'production', paused: pause });
     v.policyPhase++;
     // 관문 마을은 자리를 지킨다.
     if (v.gate !== undefined || v.policyPhase % 4 !== 1) return;
@@ -2864,14 +2866,27 @@ function productionPlan(state, counts, queued, targets) {
     const population = populationOf(counts);
     const openCapacity = Math.max(0, capacity(state) - population - state.queue.length);
     const offers = [];
+    const staging = playerOwned(state) ? null : settlementStaging(state, counts, queued);
     const needs = targets
-        .map((target) => ({ ...target, assigned: counts[target.type] + queued[target.type] }))
+        .map((target) => {
+            const priorityCount = staging?.targets[target.type] ?? 0;
+            return {
+                ...target,
+                priorityCount,
+                count: Math.max(target.count, priorityCount),
+                assigned: counts[target.type] + queued[target.type],
+            };
+        })
         .filter((target) => target.count > target.assigned);
     // Keep one upcoming request visible even while every production slot is occupied.
-    const maxOffers = Math.min(openCapacity, Math.max(freeSlots, 1));
+    const stagingRoom = staging && (!PREPARING.has(state) || formationOf(state).army)
+        ? Math.max(0, staging.goal - population - state.queue.length)
+        : openCapacity;
+    const maxOffers = Math.min(openCapacity, stagingRoom, Math.max(freeSlots, 1));
     for (let i = 0; i < maxOffers; i++) {
         needs.sort(
             (a, b) =>
+                Number(b.assigned < b.priorityCount) - Number(a.assigned < a.priorityCount) ||
                 a.assigned / a.count - b.assigned / b.count ||
                 b.count - b.assigned - (a.count - a.assigned) ||
                 a.index - b.index,

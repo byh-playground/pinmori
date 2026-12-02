@@ -2571,7 +2571,6 @@ function updateMergeCards(merges) {
         tile.classList.toggle('locked', !unlocked);
         tile.classList.toggle('ready', unlocked && ok && possible > 0);
         tile.dataset.unlocked = String(unlocked);
-        tile.dataset.ready = String(ok);
         setText($('owned-' + type), String(owned));
         setText($('progress-' + type), unitProgressText(type));
         const materials = Object.entries(recipe)
@@ -3775,7 +3774,7 @@ function bindButtons() {
     mergeCards.addEventListener('pointerdown', (event) => {
         // 누른 병사가 하는 일을 안내 줄에 보여 준다.
         const type = event.target.closest('[data-merge]')?.dataset.merge;
-        if (type) setText($('merge-hint'), `${unitName(type)} · ${unitDescription(type)}`);
+        if (type) setText($('merge-hint'), `${unitName(type)} +${RECIPES[type].count} · ${unitDescription(type)}`);
     });
     mergeCards.onclick = (event) => {
         const button = event.target.closest('[data-merge]');
