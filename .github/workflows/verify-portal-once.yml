@@ -1,0 +1,50 @@
+name: One-off portal scenario verification
+on:
+  push:
+    branches: [verify/portal-world-090]
+permissions:
+  contents: read
+jobs:
+  scenarios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: byh-playground/bloom-gamekit
+          ref: 3538dc46a909c4d785464423041b72c9b797246c
+          path: _verify/gamekit
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify syntax and HTML snapshot bytes
+        run: |
+          for file in src/*.js; do node --check "$file"; done
+          python3 build.py
+          cmp index.html dist/index.html
+      - name: Portal campaign and duel regression
+        run: |
+          git worktree add --detach _verify/baseline 3e26ff807556ce8799d047ca0ce4f8b5ef4fa605
+          timeout 180s node --experimental-loader ./_verify/loader.mjs ./_verify/scenarios.mjs
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: byh-playground/bloom-gamekit
+          ref: 3538dc46a909c4d785464423041b72c9b797246c
+          path: _verify/gamekit
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Browser smoke on actual pinned SDK
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.51.1
+          timeout 180s node _verify/browser.mjs
