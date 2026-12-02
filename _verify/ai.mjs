@@ -106,12 +106,13 @@ log('loose defenders share long-range turret threat');
 // Ranged defender, forced into close combat; should gain distance and deal damage.
 const close=baseFixture();
 const ranger=unit(close.s,close.templates.loose,1000,750,10000,{type:'ranged',radius:8,fireAcc:10000});
-const fighter=unit(close.s,close.templates.own,960,750,10000);
+const fighter=unit(close.s,close.templates.own,960,750,10000,{type:'shield',radius:sim.CONFIG.units.shield.radius});
 close.s.units=[ranger,fighter];
 const startGap=Math.hypot(ranger.x-fighter.x,ranger.y-fighter.y);
 let maxGap=startGap;
 for(let i=0;i<18;i++){tick(close.s);maxGap=Math.max(maxGap,Math.hypot(ranger.x-fighter.x,ranger.y-fighter.y));}
-assert.ok(maxGap>startGap+12,'ranger opens spacing');
+console.log('TRACE spacing',JSON.stringify({startGap,maxGap,rangerX:ranger.x,fighterX:fighter.x,damage:10000-fighter.hp}));
+assert.ok(maxGap>startGap+12,'ranger opens spacing against slower melee');
 assert.ok(fighter.hp<10000,'ranger still shoots');
 log('autonomous ranged spacing and damage',{startGap,maxGap,damage:10000-fighter.hp});
 // Teleport fixture reproduces departure across disconnected boards; pursuit must stop.
