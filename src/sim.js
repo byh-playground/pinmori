@@ -3128,7 +3128,7 @@ function opponentTarget(state, rt, unit, response, groupTarget) {
     queryHostileUnits(rt, unit, unit.x, unit.y, scan);
     for (const index of rt.nearby) consider(state.units[index]);
     for (const village of state.villages) consider(village.base);
-    if (!chosen) consider(response?.target, true);
+    if (!chosen || best >= scan * 2) consider(response?.target, true);
     if (!chosen) consider(groupTarget, true);
     return chosen;
 }
@@ -3163,7 +3163,10 @@ function think(state, rt) {
         } else {
             const response = combatResponse(state, rt, unit);
             const groupTarget = rt.campAlerts.get(unit.campId);
-            unit.targetId = opponentTarget(village, rt, unit, response, groupTarget)?.id ?? null;
+            // Preserve the authored idle patrol aggro radius; a hit explicitly overrides it.
+            unit.targetId = unit.campId && !response && !groupTarget
+                ? null
+                : opponentTarget(village, rt, unit, response, groupTarget)?.id ?? null;
         }
     }
     for (const v of state.villages) assignWorkers(v, rt);
