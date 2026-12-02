@@ -1,4 +1,10 @@
-# 핀모리 (Pinmori) 0.9.5 실행 계약
+# 핀모리 (Pinmori) 0.9.6 실행 계약
+
+## 0.9.6 표시 시간축과 수명 계약
+- GameKit 0.67.4 `PresentationRuntime`의 `initialSource`/`initialTimeMs`와 `endTimeMs`를 사용한다. 논리 틱은 100ms, 렌더 지연은 1틱이다. 일반탄·포탑탄은 생성 틱 시작의 발사 자세와 끝 표본을 연결하고, 곡사탄은 실제 발사 경계에서 시작한다. 명중·만료의 종료 표본은 완료 틱의 비권위 관찰 기록으로 유지하며, 논리 피해·충돌·투사체 제거 판정을 변경하지 않는다. 한 틱에 생성·종료한 탄환도 표시 구간을 얻는다.
+- 이펙트는 실제 시작·종료 시각으로 보간하고, 시설의 진행률·공격 예고·마을의 제거 및 부착 위치는 동일 표시 프레임에서 소비한다. 포탑 발사 높이와 포구 효과는 발사 당시 덱 자세로 고정한다. 자폭 경고는 보간 유닛 중심을 따르고, 적 선택은 실제 그린 화면 위치에서 ID를 선택한 뒤 권위 생존·시야를 확인한다.
+- 일반 일시정지는 현재 표시 시각을 고정하고, 포털·재건·월드 교체·롤백은 명시적으로 새 epoch를 시작한다. 전투 효과음은 공통 PresentationEventQueue에서 표시된 확정 효과만 전달하며, 미확정 대전 효과음은 기다리거나 늦으면 생략한다. 미니맵의 마을·카메라·자기장 위치는 표시 프레임을 따르고 적·부품 마커의 목록 갱신은 200ms를 유지한다.
+- 스키마 5 원정 저장은 유지한다. 구 저장의 진행 중 포탑탄에 없는 발사 덱 정보만 실제 소유 시설을 찾아 로드시 1회 이관한다. 새 대전의 권위 스냅샷에는 발사 덱 자세가 포함되므로 네트워크 호환 버전은 pinmori-duel6이다. 이전 SDK 버전·배포물을 변경하지 않는다.
 
 ## 0.9.5 앱 설치 UI 계약
 - 홈 좌측 상단은 [PWA.md](PWA.md)의 설치 버튼 전용 위치다. 기존 칩 버튼과 하단 설치 버튼을 제거한다. 기존 도움말 및 설정 경로는 유지한다.
@@ -71,7 +77,7 @@
 | 기존 경로 호환 별칭 | `dist/pin-village.html`. 정식 실행 파일과 바이트가 같아야 함 |
 | 저장 내보내기 파일 | `pinmori-save.json` |
 | 빌드 | Python 3에서 `python build.py`. 소스·템플릿을 단일 HTML로 묶는 패키징 단계 |
-| 공용 SDK | BLOOM GameKit **0.67.3**, 불변 dist **`3538dc46a909c4d785464423041b72c9b797246c`** |
+| 공용 SDK | BLOOM GameKit **0.67.4**, 불변 dist **`294c20f8444d40a8271b4fe9a30beae4eb20f79c`** |
 | 외부 ESM | 동일 dist의 `simloop`, `deterministic`, `pathfield`, `spatial`, `geometry`, `contact-solver`, `rendering`, `interpolation`, `input`, `camera`, `tech-tree`, `navigation`, `save`, `audio`, `scenario`, `debug-tools` 16개 |
 | 게임 ESM | `@game/sim`, `@game/content`, `@game/village-footprint`, `@game/art`, `@game/renderer` 등을 문서 내 data URL로 연결 |
 

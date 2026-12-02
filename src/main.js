@@ -33,14 +33,15 @@ import { createLoop } from '@gamekit/simloop';
 import { ActionState, createDOMInput } from '@gamekit/input';
 import { createSave, indexedDbAdapter, memoryAdapter, SaveError } from '@gamekit/save';
 import { AudioPlayer } from '@gamekit/audio';
+import { PresentationEventQueue } from '@gamekit/presentation-events';
 import { createNavigation } from '@gamekit/navigation';
 import { createTechTree } from '@gamekit/tech-tree';
 import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
 
 // Pinmori. Game-specific rules and art are in this document.
-// External SDK is pinned to BLOOM GameKit 0.67.3 / dist 3538dc46a909c4d785464423041b72c9b797246c.
-const SDK_VERSION = '0.67.3';
+// External SDK is pinned to BLOOM GameKit 0.67.4 / dist 294c20f8444d40a8271b4fe9a30beae4eb20f79c.
+const SDK_VERSION = '0.67.4';
 const $ = (id) => document.getElementById(id);
 function setText(element, value) {
     const text = String(value);
@@ -452,6 +453,7 @@ let duelRoom = null, duelActive = null, duelAbort = null, duelExit = null;
 let duelStatus = null, duelRequest = null, duelStartedAt = 0;
 const duelLog = [];
 const duelMode = () => state?.mode === 'duel';
+const displayedWorld = () => renderer?.displaySource === state ? renderer.displayState : null;
 const sees = (point) => duelMode()
     ? !!duelActive && duelVisible(state, duelActive.index, point)
     : state?.mode !== 'campaign' || getCampaignBoard(state, point.x) === getCampaignBoard(state);
@@ -1184,7 +1186,6 @@ function handleEvents(current) {
     const events = current.events.splice(0).filter((event) =>
         current.mode !== 'duel' || event.villageId === current.id);
     const audible = activeScreen !== 'main' && !debugMode;
-    if (audible) playWorldCues(current);
     for (const event of events) {
         if (event.type === 'command' && event.command) {
             if (current.mode === 'campaign') {
@@ -1193,7 +1194,7 @@ function handleEvents(current) {
             }
             if (activeScreen !== 'main') pulseCommand(event.command);
         }
-        if (audible && event.type !== 'energy')
+        if (audible && !['energy', 'hit', 'kill', 'pulse'].includes(event.type))
             audio.play(
                 {
                     build: 'produce',
@@ -1213,6 +1214,7 @@ function handleEvents(current) {
         if (activeScreen !== 'main' && event.type === 'energy') pulseResource('energy');
         if (activeScreen === 'main') continue;
         if (event.type === 'portal' || event.type === 'rebuild') {
+            renderer.invalidatePresentation();
             renderer.setWorld(current);
             renderer.focus(current.base.x, current.base.y, true);
             follow = true;
@@ -1257,7 +1259,6 @@ function handleEvents(current) {
             );
     }
 }
-const worldAudio = new WeakMap();
 const EFFECT_SOUND = {
     'turret-arc': 'arc',
     'turret-fire': 'shoot',
@@ -1267,26 +1268,48 @@ const EFFECT_SOUND = {
     'shield-block': 'hit',
     pierce: 'shoot',
     pulse: 'hit',
+    hit: 'hit',
+    kill: 'kill',
 };
-function playWorldCues(current) {
-    let sampled = worldAudio.get(current);
-    if (!sampled) {
-        sampled = { phase: -1, lastEffect: -1 };
-        worldAudio.set(current, sampled);
+let cueOwner = null, cueQueue = null, cueStepPhase = -1;
+function playWorldCues(current, shown, frame) {
+    if (activeScreen === 'main' || debugMode || document.hidden) {
+        cueQueue?.setPresentationActive(false);
+        return;
     }
-    // Two pin groups alternate contact. Keep the same stride phase as drawPinRing.
-    const phase = Math.floor(current.elapsedMs / (109 * Math.PI) + 0.5);
-    if (current.base.moving && phase !== sampled.phase) audio.play('step', 0.52);
-    sampled.phase = phase;
-    for (let i = current.effects.length - 1; i >= 0; i--) {
-        const effect = current.effects[i];
-        if (effect.id <= sampled.lastEffect) break;
-        if (duelMode() && !sees(effect)) continue;
-        const sound = EFFECT_SOUND[effect.type];
-        if (sound) audio.play(sound, 0.68);
+    // A duel session owns its confirmed one-shots even when rollback replaces the world object.
+    const owner = duelMode() ? duelActive : current;
+    const stepMs = CONFIG.timing.simulationStepMs;
+    if (owner !== cueOwner || !cueQueue) {
+        cueQueue?.dispose();
+        cueOwner = owner;
+        cueStepPhase = -1;
+        cueQueue = new PresentationEventQueue({
+            display: { stepMs, maxLatenessMs: stepMs * 2 },
+            adapters: { sound: { start: (event) => audio.play(event.payload.sound, 0.68) } },
+        });
     }
-    const latest = current.effects.at(-1);
-    if (latest) sampled.lastEffect = latest.id;
+    cueQueue.setPresentationActive(true);
+    const confirmed = duelMode() ? Math.min(current.tick, duelActive.session.confirmedTick + 1) : current.tick;
+    // Only visible, confirmed effects enter the one-shot journal. Predicted sounds cannot be unplayed.
+    if (confirmed >= 0) {
+        for (const effect of shown.effects) {
+            const sound = EFFECT_SOUND[effect.type];
+            if (!sound || effect.ageMs > stepMs * 2) continue;
+            const tick = Math.max(0, Math.round((frame.timeMs - effect.ageMs) / stepMs));
+            if (tick > confirmed) continue;
+            cueQueue.emit({
+                tick, sequence: 0, entityId: effect.id, generation: 0,
+                kind: 'sound', payload: { sound }, durationMs: 0,
+            });
+        }
+        cueQueue.confirmThrough(Math.max(confirmed, cueQueue.confirmedTick));
+        cueQueue.present(frame);
+    }
+    // Footsteps are continuous cosmetic feedback, using the same displayed stride phase as the pins.
+    const phase = Math.floor(frame.timeMs / (109 * Math.PI) + 0.5);
+    if (shown.base.moving && phase !== cueStepPhase) audio.play('step', 0.52);
+    cueStepPhase = phase;
 }
 function eventEnglish(event) {
     if (event.type === 'research') return 'Research complete.';
@@ -1359,23 +1382,7 @@ function pointCommand(x, y, selectDeck = false) {
         return;
     }
     if (selectedCommand === 'attack') {
-        let nearest = null,
-            best = Infinity;
-        const enemies = [
-            ...state.units.filter((unit) => unit.hp > 0 && (duelMode() ? unit.factionId !== state.factionId && sees(unit) : unit.side === 1 && sees(unit))),
-            ...state.villages
-                .filter((village) => village.id !== (state.id ?? 0) && village.base.hp > 0 && sees(village.base))
-                .map((village) => village.base),
-        ];
-        for (const unit of enemies) {
-            const height = unit.isCore ? 28 : 12;
-            const screen = renderer.worldToScreen(unit.x, unit.y, height);
-            const distance = Math.hypot(screen.x - x, screen.y - y);
-            if (distance < Math.max(22, unit.radius * renderer.camera.zoom) && distance < best) {
-                best = distance;
-                nearest = unit;
-            }
-        }
+        const nearest = renderer.pickHostile(state, x, y);
         issue(
             nearest
                 ? { type: 'attack', x: nearest.x, y: nearest.y, targetId: nearest.id }
@@ -2113,12 +2120,14 @@ function screenPoint(x, y, z = 20) {
     return inside ? { x: point.x, y: point.y } : null;
 }
 function freeCellPoint(type) {
+    const shown = displayedWorld();
+    if (!shown?.base) return null;
     const def = CONFIG.buildings[type];
     for (let row = state.base.rows - def.h; row >= 0; row--)
         for (let col = 0; col + def.w <= state.base.cols; col++) {
             if (!getBuildPreview(state, type, col, row).ok) continue;
-            const spot = getBuildingPosition(state.base, { col, row, w: def.w, h: def.h });
-            return screenPoint(spot.x, spot.y, renderer.getDeckHeight(state));
+            const spot = getBuildingPosition(shown.base, { col, row, w: def.w, h: def.h });
+            return screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown));
         }
     return null;
 }
@@ -2144,7 +2153,7 @@ function guideContent(id) {
         return {
             title: tr('땅을 눌러 병사를 보내세요', 'Tap the ground to send your units'),
             detail: tr('병사가 먼저 가고 마을이 뒤따라가요', 'Units lead, your village follows'),
-            point: screenPoint(state.base.x + 220, state.base.y - 60),
+            point: displayedWorld()?.base ? screenPoint(displayedWorld().base.x + 220, displayedWorld().base.y - 60) : null,
         };
     }
     if (id === 'rally') {
@@ -2389,11 +2398,11 @@ function discoverMapResources() {
     }
     minimap.knownResources.set(state, known);
 }
-function drawMinimapResources() {
+function drawMinimapResources(shown) {
     const known = minimap.knownResources.get(state);
     const group = minimap.resources;
     let index = 0;
-    for (const node of state.nodes) {
+    for (const node of shown.nodes) {
         if (index === MAX_RESOURCE_MARKS) break;
         const deposit = node.deposit !== undefined;
         if (!known?.has(node.id) || (node.parts <= 0 && !deposit) || node.delivered || !sees(node)) continue;
@@ -2413,11 +2422,13 @@ function drawMinimapResources() {
 }
 function updateMinimap() {
     if (!minimap.visible || !state || activeScreen === 'main') return;
+    const shown = displayedWorld();
+    if (!shown?.base) return;
     if (minimap.board !== (state.mode === 'campaign' ? getCampaignBoard(state) : state.unlockedBoard) || minimap.unlock !== state.unlockedBoard || minimap.mode !== state.mode || minimap.language !== settings.language)
         buildMinimap($('minimap'));
-    drawMinimapResources();
+    drawMinimapResources(shown);
     if (duelMode()) {
-        const zone = duelZone(state.elapsedMs);
+        const zone = duelZone(shown.elapsedMs);
         minimap.zone.innerHTML = `<circle cx="${zone.x / 20}" cy="${zone.y / 20 + 12}" r="${zone.radius / 20}" fill="none" stroke="#b8a3ee" stroke-width="1.4"/>`
             + (zone.nextRadius === null ? '' : `<circle cx="${zone.x / 20}" cy="${zone.y / 20 + 12}" r="${zone.nextRadius / 20}" fill="none" stroke="#e5c77f" stroke-dasharray="3 2"/>`);
     }
@@ -2435,24 +2446,32 @@ function updateMinimap() {
         setAttribute(dot, 'fill', fill);
         setAttribute(dot, 'opacity', opacity);
     };
-    for (const unit of state.units) {
+    for (const unit of shown.units) {
         if (unit.hp <= 0 || unit.board > state.unlockedBoard) continue;
         if (duelMode()) {
-            if (sees(unit)) markEnemy(unit.x, unit.y, 1, unit.factionId === state.factionId ? '#a7dcf5' : '#dd8f85', 0.8);
+            if (sees(unit)) markEnemy(unit.x, unit.y, 1, unit.side === 0 ? '#a7dcf5' : '#dd8f85', 0.8);
         } else if (unit.side === 1 && sees(unit)) markEnemy(unit.x, unit.y, 1, '#dd8f85', 0.8);
     }
-    for (const village of state.villages) {
-        if (village.id === (state.id ?? 0) || village.base.hp <= 0 || (duelMode() ? !sees(village.base) : !village.discovered || !sees(village.base))) continue;
+    const discovered = new Set(state.villages.filter((v) => v.discovered).map((v) => v.id));
+    for (const village of shown.villages) {
+        if (village.id === shown.localVillageId || village.base.hp <= 0 || !sees(village.base) ||
+            (!duelMode() && !discovered.has(village.id))) continue;
         markEnemy(village.base.x, village.base.y, 4, '#f0a279', 1);
     }
     while (group.children.length > index) group.lastElementChild.remove();
+    updateMinimapPose(shown);
+}
+function updateMinimapPose(shown) {
+    if (!minimap.visible || activeScreen === 'main' || !shown?.base || !minimap.village || !minimap.camera) return;
     setAttribute(
         minimap.village,
         'transform',
-        `translate(${state.base.x / 20} ${state.base.y / 20 + 12})`,
+        `translate(${shown.base.x / 20} ${shown.base.y / 20 + 12})`,
     );
     setAttribute(minimap.camera, 'x', renderer.camera.x / 20 - 11);
     setAttribute(minimap.camera, 'y', renderer.camera.y / 20 + 4);
+    const zoneCircle = minimap.zone?.firstElementChild;
+    if (duelMode() && zoneCircle) setAttribute(zoneCircle, 'r', duelZone(shown.elapsedMs).radius / 20);
 }
 function observeMinimap() {
     // The stylesheet controls when the map is visible. The HUD never queries layout.
@@ -4023,7 +4042,7 @@ function render(frameTimeMs) {
     lastFrame = frameTimeMs;
     let started = performance.now();
     const previousStats = renderer.stats;
-    renderer.draw(state, {
+    const presented = renderer.draw(state, {
         selectedCommand,
         buildType: facilityMode === 'place' || selectedBuildCell ? selectedBuilding : null,
         inspectedBuildingId: facilityMode === 'manage' ? inspectedBuildingId : null,
@@ -4041,6 +4060,10 @@ function render(frameTimeMs) {
         reducedMotion: settings.reducedMotion,
     });
     frameMetrics.stage('draw', performance.now() - started);
+    if (presented) {
+        playWorldCues(state, renderer.displayState, presented);
+        updateMinimapPose(renderer.displayState);
+    }
     if (renderer.stats !== previousStats) {
         if (Number.isFinite(renderer.stats?.drawCalls))
             frameMetrics.count('drawCalls', renderer.stats.drawCalls);
