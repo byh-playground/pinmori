@@ -161,7 +161,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.10.0',
+    version: '0.10.1',
     units: {
         worker: {
             name: '일꾼',
@@ -661,7 +661,8 @@ const capacity = (state) =>
     Math.min(500, stageCapacity(state.base.stage) + 25 * countBuilt(state, 'housing'));
 const unitCounts = (state) => {
     const counts = Object.fromEntries(RESIDENT_TYPES.map((type) => [type, 0]));
-    for (const unit of state.units) if (owned(state, unit) && unit.hp > 0) counts[unit.type]++;
+    const id = ownerId(state);
+    for (const unit of state.units) if (unit.villageId === id && unit.hp > 0) counts[unit.type]++;
     return counts;
 };
 const unlockedTypes = (state) =>
@@ -778,7 +779,9 @@ const hostile = (source, target) =>
         target.factionId ?? target.side ?? 0,
     );
 const villageOf = (state, unit) =>
-    state.villages.find((v) => v.id === unit.villageId) ?? worldOf(state);
+    unit.villageId == null
+        ? worldOf(state)
+        : (state.villages.find((v) => v.id === unit.villageId) ?? worldOf(state));
 function attachVillage(world, village) {
     Object.setPrototypeOf(village, world);
     Object.defineProperty(village, 'world', { value: world });
@@ -1955,7 +1958,9 @@ function runtime(state) {
         pairBudget: 128,
         maxZeroTimeRepeats: 32,
         restitution: CONFIG.impact.restitution,
-        cellSize: 64,
+        // The 40,000-unit sparse campaign needs fewer dense grid cells.
+        // Keep the existing duel grid; candidate contact order is unchanged.
+        cellSize: isOpenCampaign(state) ? 128 : 64,
     });
     // Ordinary friendly movement stays soft. A body already carrying an impulse is
     // solid against every faction, so it can transfer momentum to its own ranks.
@@ -3233,7 +3238,10 @@ function responseKey(state, unit) {
     return playerOwned(village) ? null : 'village:' + village.id;
 }
 function sameCombatBoard(state, a, b) {
-    return state.mode !== 'campaign' || (boardAt(state, a.x) >= 0 && boardAt(state, a.x) === boardAt(state, b.x));
+    if (state.mode !== 'campaign') return true;
+    if (isOpenCampaign(state))
+        return a.x >= 0 && a.x < OPEN_WORLD.boardSize && b.x >= 0 && b.x < OPEN_WORLD.boardSize;
+    return boardAt(state, a.x) >= 0 && boardAt(state, a.x) === boardAt(state, b.x);
 }
 function combatAnchor(state, unit) {
     if (unit.villageId != null) return villageOf(state, unit).base;
@@ -3316,10 +3324,15 @@ function opponentTarget(state, rt, unit, response, groupTarget) {
     let chosen = null;
     let best = Infinity;
     const consider = (target, remote = false) => {
-        if (!target || target.hp <= 0 || !hostile(unit, target) || !withinCombatArea(state, unit, target, response)) return;
+        if (!target || target.hp <= 0 || !hostile(unit, target)) return;
         const distance = target.isCore ? hullDistance(target, unit) : DISTANCE(target, unit);
-        if (!remote && distance > scan) return;
+        if ((!remote && distance > scan) || !withinCombatArea(state, unit, target, response)) return;
         const inRange = distance <= reach + unit.radius + (target.isCore ? 0 : target.radius);
+        const directScore =
+            distance + (inRange ? 0 : scan) + (target.isCore ? scan * 0.25 : 0) -
+            (target.id === unit.targetId ? COMBAT_AI.targetStickiness : 0);
+        // A blocked line only increases the score. Skip geometry if even a clear line loses.
+        if (directScore > best || (directScore === best && chosen && target.id >= chosen.id)) return;
         const line = canStrike(rt, unit, target, Infinity);
         // Prefer an enemy that can actually be engaged, then a nearby unit rather than a distant core.
         const score = distance + (line ? 0 : scan * 2) + (inRange ? 0 : scan) +
@@ -3405,9 +3418,16 @@ function pickupPosition(state, rt, node, radius) {
 }
 function approachAroundVillages(state, rt, unit, goal) {
     const clear = (x, y, tx, ty) => rt.field.segmentClear(x, y, tx, ty, unit.radius, null, true, 0);
-    for (const v of state.villages) {
-        if (goal === v.base || hullDistance(v.base, goal) < unit.radius) continue;
-        const next = hullDetour(v.base, unit, goal, unit.radius, clear);
+    for (const { base, halfWidth, halfHeight } of rt.movementHulls) {
+        // A disjoint swept AABB cannot intersect the rounded hull.
+        if (
+            Math.min(unit.x, goal.x) > base.x + halfWidth + unit.radius ||
+            Math.max(unit.x, goal.x) < base.x - halfWidth - unit.radius ||
+            Math.min(unit.y, goal.y) > base.y + halfHeight + unit.radius ||
+            Math.max(unit.y, goal.y) < base.y - halfHeight - unit.radius
+        ) continue;
+        if (goal === base || hullDistance(base, goal) < unit.radius) continue;
+        const next = hullDetour(base, unit, goal, unit.radius, clear);
         if (next !== goal) return next;
     }
     return goal;
@@ -4155,6 +4175,7 @@ function moveBodies(state, rt, dtMs) {
         motions.push(motion);
     }
     separateVillagePositions(bases, motions, rt);
+    rt.movementHulls = bases.map(({ base }) => ({ base, ...villageShape(base) }));
     const bodies = rt.solver.begin(live.length, dtMs / 1000);
     const decay = Math.pow(0.5, dtMs / CONFIG.impact.halfLifeMs);
     const hasImpulse = live.some((unit) => unit.impact);
@@ -4192,18 +4213,23 @@ function moveBodies(state, rt, dtMs) {
     rt.solver.end();
     rt.solver.separate();
     limitVillagePush(state, bases, motions, rt, bodies);
+    const hullTravel = bases.map(({ base }, i) => DISTANCE(base, motions[i]));
     for (let i = 0; i < live.length; i++) {
         const unit = live[i];
         let endpoint = { x: bodies.x[i] / FP, y: bodies.y[i] / FP };
+        let reach = unit.radius + DISTANCE(unit, endpoint);
         for (let j = 0; j < bases.length; j++) {
             const base = bases[j].base;
             const next = motions[j];
+            const { halfWidth, halfHeight } = rt.movementHulls[j];
+            const bound = reach + hullTravel[j];
             if (
-                hullDistance(base, unit) >
-                unit.radius + DISTANCE(unit, endpoint) + DISTANCE(base, next)
-            )
-                continue;
+                Math.abs(unit.x - base.x) > halfWidth + bound ||
+                Math.abs(unit.y - base.y) > halfHeight + bound ||
+                hullDistance(base, unit) > bound
+            ) continue;
             endpoint = unitHullContact(rt, base, next, unit, endpoint, bodies, i);
+            reach = unit.radius + DISTANCE(unit, endpoint);
         }
         unit.x = Math.round(endpoint.x * FP) / FP;
         unit.y = Math.round(endpoint.y * FP) / FP;
@@ -5131,7 +5157,7 @@ function cleanDeaths(state) {
     }
 }
 
-export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
+export function stepGame(state, commands = [], dtMs = TIME.stepMs, profile = null) {
     if (!state || state.schema !== (isOpenCampaign(state) ? OPEN_WORLD.schema : SAVE_FORMAT)) throw new Error('올바른 게임 상태가 아닙니다.');
     if (Math.abs(dtMs - TIME.stepMs) > 0.0001)
         throw new Error('시뮬레이션은 CONFIG.tickRate의 고정 시간 간격으로 실행해야 합니다.');
@@ -5154,15 +5180,27 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
         // The global tick advances once. Every visited board runs the same combat/economy,
         // never a guessed background battle. Unvisited boards have no live state.
         for (const record of state.openWorld.boards) if (record)
-            withBoard(state,record.boardId,()=>stepBoard(state,dtMs));
+            withBoard(state, record.boardId, () => stepBoard(state, dtMs, profile));
         if(state.status==='playing') updatePortalTravel(state);
-    } else stepBoard(state,dtMs);
+    } else stepBoard(state, dtMs, profile);
     return state;
 }
 
-function stepBoard(state,dtMs) {
+function stepBoard(state, dtMs, profile) {
+    // Injected observation only. Clock readings never enter authoritative state.
+    let stamp = profile?.now();
+    const mark = (name) => {
+        if (!profile) return;
+        const now = profile.now();
+        profile.stage(name, now - stamp);
+        stamp = now;
+    };
     beginPresentationTick(state);
-    if(isOpenCampaign(state)) { serviceOpenBoard(state); activateFields(state); }
+    if (isOpenCampaign(state)) {
+        serviceOpenBoard(state);
+        activateFields(state);
+    }
+    mark('simWake');
     for (const v of state.villages) v.recallRemaining = TIME.advance(v.recallRemaining);
     const stopped = [];
     for (const unit of state.units) {
@@ -5187,26 +5225,33 @@ function stepBoard(state,dtMs) {
         }
     }
     state.effects = state.effects.filter((fx) => fx.ageMs < fx.durationMs);
+    mark('simTimers');
     if (state.mode === 'campaign' && periodDue(state,TIMING.depositIntervalMs)) refillDeposits(state);
     for (const v of state.villages) {
         updateEconomy(v);
         if (v.id && !playerOwned(v)) v.policyAcc = TIME.every(v.policyAcc, TIMING.settlementPolicyMs, () => settlementPolicy(v));
     }
+    mark('simEconomy');
     const rt = runtime(state);
     buildSpatial(state, rt);
+    mark('simSpatial');
     state.aiAcc = TIME.every(state.aiAcc, TIMING.aiIntervalMs, () => {
         think(state, rt);
         for (const v of state.villages) if (v.order.type === 'attack') planAttackAdvance(v, rt);
         discoverVillages(state);
     });
+    mark('simAI');
     heavyCargo(state, rt, dtMs);
     moveBodies(state, rt, dtMs);
+    mark('simMovement');
     updateCombat(state, rt, dtMs);
+    mark('simCombat');
     // Newly hit units retain the full stop into the next step.
     for (const unit of stopped) unit.hitStopMs = Math.max(0, unit.hitStopMs - dtMs);
     if (state.mode === 'duel') updateDuelZone(state);
     cleanDeaths(state);
     if (isOpenCampaign(state)) settleFields(state);
+    mark('simCleanup');
 }
 
 function productionEconomy(state, counts, queued, targets) {
