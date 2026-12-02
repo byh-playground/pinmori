@@ -10,8 +10,11 @@ import {
     DEPOSITS,
     FACTIONS,
     extendContent,
+    WORLD_LINKS,
+    PORTAL,
 } from '@game/content';
 import { SeededPRNG, tickTime } from '@gamekit/deterministic';
+import { campaignTrainingReady } from '@game/guide';
 import { DUEL, DUEL_MAP, createDuelLayout, duelZone, outsideDuelZone, visibleInDuel } from '@game/duel-rules';
 import {
     UNIT_CHIP_WEIGHTS,
@@ -100,6 +103,25 @@ function rankedPatrol(board, x, y, [melee, shields, ranged], loot) {
     };
 }
 
+function themedPatrol(board, x, y, groups, loot) {
+    return {
+        board,
+        x,
+        y,
+        aggroRadius: 250,
+        leashRadius: 420,
+        guardScanRadius: 245,
+        loot,
+        ranks: groups.map(([type, count], index) => ({
+            type,
+            count,
+            offsetX: (index - (groups.length - 1) / 2) * 40,
+            spacing: 27,
+            rows: 9,
+        })),
+    };
+}
+
 const TIMING = Object.freeze({
     simulationStepMs: 100,
     renderFrameMs: 1000 / 60,
@@ -124,7 +146,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.8.9',
+    version: '0.9.0',
     mergeInput: { holdMs: 500, repeatMs: 100 },
     units: {
         worker: {
@@ -477,6 +499,12 @@ export const CONFIG = {
         goldenEntrance: rankedPatrol(2, 4600, 450, [34, 30, 42], 1640),
         goldenLower: rankedPatrol(2, 4750, 1100, [38, 36, 48], 1850),
         goldenGuard: rankedPatrol(2, 5250, 600, [50, 50, 70], 2610),
+        copperVanguard: themedPatrol(3, 7060, 370, [['melee', 18], ['charger', 8], ['shield', 8]], 850),
+        copperFuse: themedPatrol(3, 7490, 1100, [['melee', 18], ['bomber', 10], ['charger', 6]], 950),
+        capacitorBattery: themedPatrol(4, 9180, 280, [['ranged', 18], ['artillery', 10], ['electric', 8]], 1150),
+        capacitorSupport: themedPatrol(4, 9600, 1140, [['shield', 12], ['ranged', 7], ['electric', 10]], 1300),
+        powerLine: themedPatrol(5, 11400, 370, [['shield', 20], ['piercer', 16], ['electric', 12]], 1850),
+        powerAssault: themedPatrol(5, 11050, 1260, [['charger', 18], ['shield', 8], ['ranged', 20]], 1750),
     },
     repair: { intervalMs: 1000, radius: 250, hpPerHub: 25, energyPerHub: 1 },
     enemyWarnings: { max: 3, gapMs: 200 },
@@ -511,7 +539,7 @@ export const CONFIG = {
             h: 1500,
             name: '황금 프로세서',
             subtitle: '강력한 적 유닛이 기다리는 곳',
-            palette: '#648c6a',
+            palette: '#b39a61',
         },
     ],
 };
@@ -666,6 +694,7 @@ const VILLAGE_FIELDS = [
     'stats',
 ];
 const HELD = new WeakMap();
+const PORTAL_TRAVEL = new WeakMap();
 const worldOf = (state) => state.world ?? state;
 const ownerId = (state) => (state.world ? state.id : 0);
 export const getWorldMap = (state) => worldOf(state).mode === 'duel'
@@ -850,16 +879,34 @@ function prepareSettlement(v) {
     if (v.gate === undefined) normalizeRatios(v, normal);
     PREPARING.delete(v);
 }
-function openRegions(state) {
-    for (let board = 3; board <= state.unlockedBoard; board++) {
-        if (state.openedRegions.includes(board)) continue;
-        state.openedRegions.push(board);
-        for (const site of SETTLEMENTS.filter((site) => site.board === board)) {
-            makeSettlement(state, site);
-            addNode(state, site.x + 120, site.y + 160, 600);
-        }
-        for (const supply of REGION_SUPPLIES)
-            if (supply.board === board) addNode(state, supply.x, supply.y, supply.parts);
+function openRegions(state, board = getCampaignBoard(state)) {
+    if (board < 3 || board > state.unlockedBoard || state.openedRegions.includes(board)) return;
+    state.openedRegions.push(board);
+    for (const site of SETTLEMENTS.filter((site) => site.board === board)) {
+        makeSettlement(state, site);
+        addNode(state, site.x + 120, site.y + 160, 600);
+    }
+    for (const supply of REGION_SUPPLIES)
+        if (supply.board === board) addNode(state, supply.x, supply.y, supply.parts);
+    for (const [id, patrol] of CAMPS)
+        if (patrol.board === board) defensiveCamp(state, id, patrol);
+}
+
+function unlockWorld(state) {
+    if (state.unlockedBoard > 0 || !campaignTrainingReady(state)) return;
+    state.unlockedBoard = CONFIG.boards.length - 1;
+    event(state, 'unlock', '기초 원정 완료 · 이제 포털로 여러 세계를 탐험하세요.', { worldOpened: true });
+}
+
+function refillWorldPatrols(state) {
+    const board = getCampaignBoard(state);
+    if (!board || !periodDue(state, PORTAL.respawnMs)) return;
+    const allies = state.units.filter((u) => owned(state, u) && u.hp > 0);
+    for (const [id, camp] of CAMPS) {
+        if (camp.board !== board || state.units.some((u) => u.campId === id && u.hp > 0)) continue;
+        const safeDistance = camp.leashRadius + CAMP_POST_REACH.get(camp) + 250;
+        if (DISTANCE(state.base, camp) < safeDistance || allies.some((u) => DISTANCE(u, camp) < safeDistance)) continue;
+        defensiveCamp(state, id, camp);
     }
 }
 function workforceFloor(state) {
@@ -1049,8 +1096,11 @@ export function getChallengePreview(state, rank) {
         rank <= 1e9;
     const form = FORMATIONS[(valid ? rank - 1 : 0) % FORMATIONS.length];
     const site = challenge.sites[challenge.completed % challenge.sites.length];
+    const local = state.mode === 'campaign' && getCampaignBoard(state) === 5;
     const reason = !challenge.unlocked
         ? '전원부 거대 IC 격파 필요'
+        : !local
+          ? '전원부 공업지대에서 도전할 수 있습니다.'
         : challenge.active
           ? '이미 진행 중인 도전이 있습니다.'
           : !valid
@@ -1064,7 +1114,7 @@ export function getChallengePreview(state, rank) {
         reward: 250 + 100 * (valid ? rank : 1),
         site,
         reason,
-        ok: challenge.unlocked && !challenge.active && valid,
+        ok: local && challenge.unlocked && !challenge.active && valid,
     };
 }
 function startChallenge(state, rank) {
@@ -1464,7 +1514,8 @@ function refillDeposits(state) {
 }
 function campaignWorld(state, rng) {
     camp(state, rng, 760, 850, 1, 45);
-    for (const [id, patrol] of CAMPS) defensiveCamp(state, id, patrol);
+    for (const [id, patrol] of CAMPS)
+        if (patrol.board < 3) defensiveCamp(state, id, patrol);
     [
         [480, 1050, 250],
         [590, 610, 250],
@@ -1536,6 +1587,7 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
         specialWarningRemaining: 0,
     };
     initializeWorld(state);
+    if (mode === 'campaign') state.portalWorld = true;
     if (mode === 'duel') return initializeDuel(state);
     state.buildings.push(makeBuilding(state, 'core', 2, 1), makeBuilding(state, 'factory', 0, 0));
     const rng = new SeededPRNG(state.seed);
@@ -1707,7 +1759,7 @@ export function duelVisible(state, playerIndex, point) {
 function applyDuelCommand(state, command) {
     if (!Number.isInteger(command?.playerIndex) || state.mode !== 'duel') return;
     const v = duelPlayer(state, command.playerIndex);
-    if (!v || v.base.hp <= 0 || ['rebuild', 'challenge'].includes(command.type)) return;
+    if (!v || v.base.hp <= 0 || ['rebuild', 'challenge', 'portal'].includes(command.type)) return;
     if (['merge', 'merge-hold'].includes(command.type) && !Object.hasOwn(RECIPES, command.unitType)) return;
     if (command.type === 'attack' && command.targetId != null) {
         const target = state.units.find((u) => u.id === command.targetId)
@@ -1757,7 +1809,7 @@ function runtime(state) {
     const map = getWorldMap(state);
     const blockedRects = [];
     for (const bridge of map.bridges) {
-        if (bridge.id >= state.unlockedBoard)
+        if (state.mode === 'campaign' || bridge.id >= state.unlockedBoard)
             blockedRects.push({ x: bridge.x, y: 0, w: bridge.w, h: map.height });
         else
             blockedRects.push(
@@ -1915,6 +1967,29 @@ function boardAt(state, x) {
     for (const board of getWorldMap(state).boards) if (x >= board.x && x <= board.x + board.w) return board.id;
     return -1;
 }
+export function getCampaignBoard(state, x = state.base.x) {
+    if (worldOf(state).mode !== 'campaign') return 0;
+    const id = boardAt(state, x);
+    return id >= 0 ? id : clamp(Math.floor((x + 150) / 2100), 0, CONFIG.boards.length - 1);
+}
+
+export function getWorldPortals(state) {
+    if (worldOf(state).mode !== 'campaign') return [];
+    const from = getCampaignBoard(state);
+    return WORLD_LINKS.flatMap(([a, b, pointA, pointB]) => {
+        if (from !== a && from !== b) return [];
+        const [to, local, remote] = from === a ? [b, pointA, pointB] : [a, pointB, pointA];
+        return [{
+            from,
+            to,
+            x: CONFIG.boards[from].x + local[0],
+            y: local[1],
+            exit: { x: CONFIG.boards[to].x + remote[0], y: remote[1] },
+            locked: state.unlockedBoard < to,
+        }];
+    });
+}
+
 function containsPoint(rect, x, y) {
     return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
 }
@@ -1950,6 +2025,8 @@ function commandDestination(state, { type, x, y }) {
     const invalid = { warning: '이곳으로 갈 수 없어요. 기판이나 연결 버스 안쪽을 선택하세요.' };
     if (!Number.isFinite(x) || !Number.isFinite(y)) return invalid;
     const map = getWorldMap(state);
+    if (worldOf(state).mode === 'campaign' && boardAt(state, x) !== boardAt(state, state.base.x))
+        return { warning: '다른 세계로 이동하려면 포털을 이용하세요.' };
     const bridge = map.bridges.find((item) => containsPoint(item, x, y));
     const lockedBoard = map.boards.some(
         (board) => board.id > state.unlockedBoard && containsPoint(board, x, y),
@@ -1957,9 +2034,9 @@ function commandDestination(state, { type, x, y }) {
     if (lockedBoard || (bridge && bridge.id >= state.unlockedBoard))
         return {
             warning:
-                state.unlockedBoard < 3
-                    ? '이곳으로 갈 수 없어요. 수호자를 처치하면 연결 버스가 열립니다.'
-                    : '현재 지역의 거대 IC를 격파하면 연결 버스가 열립니다.',
+                state.mode === 'campaign'
+                    ? '다른 세계로 이동하려면 포털을 이용하세요.'
+                    : '이곳은 아직 열리지 않았습니다.',
         };
 
     const rt = runtime(state);
@@ -2214,7 +2291,7 @@ function researchGate(state, id, cost) {
             reason: `${CONFIG.buildings[def.building].name}를 먼저 건설하세요.`,
         };
     if (state.mode !== 'duel' && def.board != null && !state.clearedRegions.includes(def.board))
-        return { ok: false, code: 'board', reason: '메모리 정원의 수호자를 처치하세요.' };
+        return { ok: false, code: 'board', reason: '메모리 정원의 관문 마을을 격파하세요.' };
     if (!costAvailable(state, cost))
         return {
             ok: false,
@@ -2313,11 +2390,151 @@ function setBaseDestination(base, target = null, route = null) {
     base.route = route;
     if (!target) base.moving = false;
 }
+function requestPortal(state, to) {
+    const portal = getWorldPortals(state).find((p) => p.to === to);
+    if (!portal || portal.locked) {
+        event(state, 'warning', '기초 원정을 완료하면 포털이 열립니다.');
+        return;
+    }
+    const terrain = villageNavigation(runtime(state), state.base).terrain;
+    const approach = portalPositions(portal, PORTAL.radius).find(
+        (point) => boardAt(state, point.x) === portal.from && terrain.pointClear(point.x, point.y),
+    );
+    if (!approach) {
+        event(state, 'warning', '포털 입구에 마을이 들어갈 공간이 없습니다.');
+        return;
+    }
+    PORTAL_TRAVEL.set(state, { ...portal, approach });
+    setBaseDestination(state.base, approach);
+    state.order = { type: 'follow', ...approach, targetId: null };
+    state.recallRemaining = TIME.start(TIMING.recallDurationMs);
+    effect(state, 'command', portal.x, portal.y, { durationMs: 1000, side: 0, command: 'move' });
+    event(state, 'command', CONFIG.boards[to].name + ' 포털로 이동합니다.', { command: 'move' });
+}
+
+function portalPositions(origin, maxRadius) {
+    const points = [{ x: origin.x, y: origin.y }];
+    for (let radius = 24; radius <= maxRadius; radius += 24)
+        for (let index = 0; index < 16; index++) {
+            const angle = index * Math.PI / 8;
+            points.push({
+                x: Math.round(origin.x + radius * Math.cos(angle)),
+                y: Math.round(origin.y + radius * Math.sin(angle)),
+            });
+        }
+    return points;
+}
+
+// 이동 전에 모든 목적 위치를 계산한다. 실패해도 플레이어의 상태는 바뀌지 않는다.
+function portalPlacement(state, portal, army) {
+    const rt = runtime(state);
+    const board = CONFIG.boards[portal.to];
+    const enemies = state.units.filter((u) => !owned(state, u) && u.hp > 0 && boardAt(state, u.x) === portal.to);
+    const villages = state.villages.filter((v) => v.id !== 0 && v.base.hp > 0 && boardAt(state, v.base.x) === portal.to);
+    const terrain = villageNavigation(rt, state.base).terrain;
+    const shape = villageShape(state.base);
+    const exits = portalPositions(portal.exit, 240);
+    const base = exits.map((exit) => ({ ...state.base, ...exit })).find((point) =>
+        boardAt(state, point.x) === portal.to &&
+        terrain.pointClear(point.x, point.y) &&
+        villages.every((v) => hullDistance(v.base, point) >= Math.hypot(shape.halfWidth, shape.halfHeight)) &&
+        enemies.every((u) => hullDistance(point, u) >= u.radius)
+    );
+    if (!base) return null;
+
+    const spacing = Math.max(24, 2 * army.reduce((r, u) => Math.max(r, u.radius), 0) + 4);
+    const candidates = [];
+    for (let x = board.x + spacing; x <= board.x + board.w - spacing; x += spacing)
+        for (let y = board.y + spacing; y <= board.y + board.h - spacing; y += spacing)
+            candidates.push({ x, y, distance: (x - base.x) ** 2 + (y - base.y) ** 2 });
+    candidates.sort((a, b) => a.distance - b.distance || a.x - b.x || a.y - b.y);
+    const positions = [];
+    let index = 0;
+    for (const unit of army) {
+        let placed = null;
+        while (index < candidates.length) {
+            const point = candidates[index++];
+            if (!rt.field.pointClear(point.x, point.y, unit.radius) || hullDistance(base, point) < unit.radius) continue;
+            if (villages.some((v) => hullDistance(v.base, point) < unit.radius)) continue;
+            if (enemies.some((u) => DISTANCE(u, point) < u.radius + unit.radius)) continue;
+            placed = { x: point.x, y: point.y };
+            break;
+        }
+        if (!placed) return null;
+        positions.push(placed);
+    }
+    return { base, positions };
+}
+
+function updatePortalTravel(state) {
+    const portal = PORTAL_TRAVEL.get(state);
+    if (!portal) return;
+    if (state.status !== 'playing' || getCampaignBoard(state) !== portal.from) {
+        PORTAL_TRAVEL.delete(state);
+        return;
+    }
+    if (DISTANCE(state.base, portal.approach) > PORTAL.arrivalRadius) {
+        if (!state.base.target) {
+            PORTAL_TRAVEL.delete(state);
+            state.recallRemaining = 0;
+            event(state, 'warning', '포털까지 이동할 수 없습니다. 입구를 다시 선택하세요.');
+        } else {
+            state.recallRemaining = TIME.start(TIMING.recallDurationMs);
+        }
+        return;
+    }
+    PORTAL_TRAVEL.delete(state);
+    state.recallRemaining = 0;
+    openRegions(state, portal.to);
+    const army = state.units.filter((u) => owned(state, u) && u.hp > 0);
+    const plan = portalPlacement(state, portal, army);
+    if (!plan) {
+        setBaseDestination(state.base);
+        event(state, 'warning', '도착 포털 주변이 막혀 있습니다. 잠시 뒤 다시 시도하세요.');
+        return;
+    }
+    relocatePortalArmy(state, army, plan);
+    event(state, 'portal', CONFIG.boards[portal.to].name + ' 도착', { board: portal.to });
+}
+
+function relocatePortalArmy(state, army, plan) {
+    HELD.delete(state.villages[0]);
+    const travelers = new Set([0, ...army.map((u) => u.id)]);
+    for (let i = 0; i < army.length; i++) {
+        const unit = army[i];
+        if (unit.type === 'worker') assignWorkerNode(state, unit);
+        Object.assign(unit, plan.positions[i], {
+            homeX: plan.positions[i].x,
+            homeY: plan.positions[i].y,
+            targetId: null,
+            action: 'return',
+            hitMs: 0,
+            attackMs: 0,
+        });
+        delete unit.special;
+        delete unit.impact;
+        delete unit.fuseQueued;
+    }
+    state.projectiles = state.projectiles.filter((p) => p.side !== 0 && !travelers.has(p.targetId));
+    Object.assign(state.base, { x: plan.base.x, y: plan.base.y, hitMs: 0 });
+    setBaseDestination(state.base);
+    state.order = { type: 'follow', x: state.base.x, y: state.base.y, targetId: null };
+    state.recallRemaining = 0;
+    RUNTIMES.delete(state);
+}
+
 export function applyCommand(state, command) {
     if (!command || typeof command.type !== 'string') return;
     const world = worldOf(state),
         v = state.world ? state : state.villages[0];
     world.revision++;
+    if (state.mode === 'campaign' && !state.world) {
+        if (command.type === 'portal') {
+            if (state.status === 'playing') requestPortal(state, command.to);
+            return;
+        }
+        if (['move', 'attack', 'recall', 'rebuild'].includes(command.type)) PORTAL_TRAVEL.delete(state);
+    }
     if (command.type === 'merge-release') {
         HELD.delete(v);
         return;
@@ -2937,6 +3154,7 @@ function siteAccess(state, rt, node) {
         node.parts <= 0 ||
         node.delivered ||
         boardAt(state, node.x) > state.unlockedBoard ||
+        (worldOf(state).mode === 'campaign' && boardAt(state, node.x) !== boardAt(state, state.base.x)) ||
         DISTANCE(node, state.base) > SALVAGE.villageRadius ||
         nearestEnemy(
             state,
@@ -3205,7 +3423,9 @@ function formationStep(state, rt, unit, goal, baseDesired, speed, dtMs) {
     const minDistance =
         hullExtent(state.base, goal.x - state.base.x, goal.y - state.base.y) + margin;
     const outsideBase = hullDistance(state.base, goal) >= margin;
-    const onUnlockedBoard = boardAt(state, goal.x) <= state.unlockedBoard;
+    const onUnlockedBoard = worldOf(state).mode === 'campaign'
+        ? boardAt(state, goal.x) === boardAt(state, state.base.x)
+        : boardAt(state, goal.x) <= state.unlockedBoard;
     const rawTargetAllowed = outsideBase && onUnlockedBoard;
     if (
         !rawTargetAllowed ||
@@ -4438,14 +4658,13 @@ function cleanDeaths(state) {
             if ((gate || v.giant) && !state.clearedRegions.includes(v.board)) {
                 state.clearedRegions.push(v.board);
                 if (v.board === 5) state.challenge.unlocked = true;
-                else state.unlockedBoard = Math.max(state.unlockedBoard, v.board + 1);
                 state.base.route = null;
                 event(
                     state,
                     'unlock',
                     v.name +
                         ' 격파 · ' +
-                        (v.board === 5 ? '외곽 도전 개방' : '다음 연결 버스 개방'),
+                        (v.board === 5 ? '외곽 도전 개방' : '지역 거점 격파'),
                 );
             }
         }
@@ -4507,6 +4726,11 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
     updateCombat(state, rt, dtMs);
     if (state.mode === 'duel') updateDuelZone(state);
     cleanDeaths(state);
+    if (state.mode === 'campaign' && state.status === 'playing') {
+        unlockWorld(state);
+        updatePortalTravel(state);
+        refillWorldPatrols(state);
+    }
     return state;
 }
 
@@ -4634,13 +4858,12 @@ export function getView(state) {
         : null;
     let objective;
     if (state.mode === 'duel') objective = '상대 마을의 코어를 파괴하세요.';
-    else if (state.challenge.active)
+    else if (state.challenge.active && getCampaignBoard(state) === 5)
         objective = state.challenge.active.rank + '등급 외곽 IC를 격파하세요.';
-    else if (state.challenge.unlocked)
+    else if (state.challenge.unlocked && getCampaignBoard(state) === 5)
         objective = '외곽 도전에서 다음 등급이나 이전 등급을 선택하세요.';
-    else if (state.unlockedBoard >= 3)
-        objective =
-            CONFIG.boards[state.unlockedBoard].name + ' · 병종 칩을 모으고 거대 IC를 공략하세요.';
+    else if (state.mode === 'campaign' && state.unlockedBoard > 0)
+        objective = CONFIG.boards[getCampaignBoard(state)].name + ' · 포털로 이동하고 지역 병종 칩을 모으세요.';
     else if (state.mode === 'showcase')
         objective = '대규모 전투 체험 · 공격 위치를 바꾸며 전선을 지휘하세요';
     else if (state.stats.kills === 0)
@@ -4649,11 +4872,7 @@ export function getView(state) {
         objective = '부품 100으로 마을을 증축해 병력 상한을 늘리세요.';
     else if (centralCamp && !state.clearedRegions.includes(0))
         objective = '중앙 방어대를 정찰하세요. 부품으로 병력과 연구를 키운 뒤 다시 공격하세요.';
-    else if (!state.clearedRegions.includes(0))
-        objective = '동쪽 관문 마을의 코어를 부숴 다음 기판을 여세요.';
-    else if (!state.clearedRegions.includes(1))
-        objective = '연결 버스를 건너 메모리 정원의 관문 마을을 공략하세요.';
-    else objective = '유닛 500기를 모아 황금 프로세서의 관문 마을을 공략하세요.';
+    else objective = '원거리 병사를 생산하고 기초 원정을 완료하세요.';
     const workers = state.units.filter(
         (unit) => owned(state, unit) && unit.type === 'worker' && unit.hp > 0,
     );
@@ -4709,7 +4928,7 @@ export function getView(state) {
         economy,
         enemyCount: state.units.filter((unit) => unit.hp > 0 && (state.mode === 'duel'
             ? hostile(state, unit) && visibleInDuel(unit, state.world ? state : state.villages[0], state.units)
-            : unit.side === 1)).length,
+            : unit.side === 1 && (state.mode !== 'campaign' || getCampaignBoard(state, unit.x) === getCampaignBoard(state)))).length,
         merges: Object.keys(RECIPES).map((type) => {
             const { chosen, ...p } = mergePlan(state, type);
             return p;
@@ -4725,7 +4944,14 @@ export function getView(state) {
 
 export function snapshotGame(state) {
     const { effects, events, ...authoritative } = state;
-    return JSON.parse(JSON.stringify(authoritative));
+    const snapshot = JSON.parse(JSON.stringify(authoritative));
+    if (PORTAL_TRAVEL.has(state)) {
+        const player = snapshot.villages[0];
+        setBaseDestination(player.base);
+        player.order = { type: 'follow', x: player.base.x, y: player.base.y, targetId: null };
+        player.recallRemaining = 0;
+    }
+    return snapshot;
 }
 function assertFinite(value, name, min = -Infinity, max = Infinity) {
     if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max)
@@ -5466,6 +5692,42 @@ function migrateClock(state) {
     state.schema = SAVE_FORMAT;
 }
 
+// 기존 버스에서 저장했거나 마을과 병력이 서로 다른 기판에 있던 기록을 이관한다.
+function migratePortalWorld(state) {
+    if (state.unlockedBoard > 0) state.unlockedBoard = CONFIG.boards.length - 1;
+    const board = getCampaignBoard(state);
+    const terrain = villageNavigation(runtime(state), state.base).terrain;
+    const army = state.units.filter((unit) => owned(state, unit) && unit.hp > 0);
+    const needsPlacement = boardAt(state, state.base.x) !== board ||
+        !terrain.pointClear(state.base.x, state.base.y) ||
+        army.some((unit) => boardAt(state, unit.x) !== board);
+    if (needsPlacement) {
+        const area = CONFIG.boards[board];
+        const shape = villageShape(state.base);
+        const exit = {
+            x: clamp(state.base.x, area.x + shape.halfWidth + 24, area.x + area.w - shape.halfWidth - 24),
+            y: clamp(state.base.y, shape.halfHeight + 24, area.h - shape.halfHeight - 24),
+        };
+        const candidates = [exit, { x: area.x + 400, y: 850 }, { x: area.x + 900, y: 300 }];
+        let plan = null;
+        for (const point of candidates) {
+            plan = portalPlacement(state, { to: board, exit: point }, army);
+            if (plan) break;
+        }
+        if (!plan) throw new Error('이전 원정의 마을과 병력을 한 기판에 안전하게 배치할 수 없습니다.');
+        relocatePortalArmy(state, army, plan);
+    }
+    if (
+        (state.base.target && boardAt(state, state.base.target.x) !== board) ||
+        boardAt(state, state.order.x) !== board
+    ) {
+        setBaseDestination(state.base);
+        state.order = { type: 'follow', x: state.base.x, y: state.base.y, targetId: null };
+        state.recallRemaining = 0;
+    }
+    state.portalWorld = true;
+}
+
 export function restoreGame(snapshot) {
     if (![3, 4, SAVE_FORMAT].includes(snapshot?.schema)) throw new Error(OUTDATED_SAVE);
     const state = JSON.parse(JSON.stringify(snapshot));
@@ -5478,9 +5740,12 @@ export function restoreGame(snapshot) {
     for (const village of state.villages) attachVillage(state, village);
     attachPlayerFields(state);
     roundParts(state);
-    if (state.mode === 'campaign') placeDeposits(state);
     state.effects = [];
     state.events = [];
+    if (state.mode === 'campaign') {
+        if (state.portalWorld !== true) migratePortalWorld(state);
+        placeDeposits(state);
+    }
     restoreWorkerAssignments(state);
     recoverSavedPositions(state);
     return state;

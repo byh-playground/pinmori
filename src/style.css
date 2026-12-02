@@ -3208,3 +3208,11 @@ body:has(#home:not([hidden])) #brandbar .brand > span:last-child {
 .connection-failed .duel-status-card { border-color: var(--danger); }
 @media (max-width: 460px) { .duel-dialog { padding: 16px; gap: 10px; } }
 @media (prefers-reduced-motion: reduce) { .duel-spinner { animation: none; } }
+
+/* Campaign portal navigation. */
+.world-label.portal { color: #d7f4ff; border-color: #9ce3f1; background: #243e4b; }
+.portal-list { display: grid; gap: 8px; margin-top: 10px; }
+.portal-route { display: grid; gap: 4px; text-align: left; padding: 12px; min-height: 48px; border: 1px solid var(--line, #71929b); border-radius: 10px; color: inherit; background: rgba(100, 160, 180, .12); }
+.portal-route small { opacity: .76; font-size: 12px; }
+.portal-route:disabled { opacity: .45; }
+#expedition-tab { overflow-y: auto; }

@@ -17,12 +17,14 @@ import {
     restoreGame,
     OUTDATED_SAVE,
     getWorldMap,
+    getCampaignBoard,
+    getWorldPortals,
     duelVisible,
 } from '@game/sim';
 import { duelZone, outsideDuelZone } from '@game/duel-rules';
 import { openDuelRoom, duelConnectionError, DUEL_NETWORK_VERSION, DUEL_CONNECTION } from '@game/duel-net';
 import { villageShape } from '@game/village-footprint';
-import { BASIC_TYPES, FORMATIONS, RECIPES, TECH_FOR } from '@game/content';
+import { BASIC_TYPES, FORMATIONS, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS } from '@game/content';
 import { unitTrainingId, trainingDescription } from '@game/unit-growth';
 import { GameRenderer } from '@game/renderer';
 import { menuPictures } from '@game/art';
@@ -449,7 +451,9 @@ let duelRoom = null, duelActive = null, duelAbort = null, duelExit = null;
 let duelStatus = null, duelRequest = null, duelStartedAt = 0;
 const duelLog = [];
 const duelMode = () => state?.mode === 'duel';
-const sees = (point) => !duelMode() || (!!duelActive && duelVisible(state, duelActive.index, point));
+const sees = (point) => duelMode()
+    ? !!duelActive && duelVisible(state, duelActive.index, point)
+    : state?.mode !== 'campaign' || getCampaignBoard(state, point.x) === getCampaignBoard(state);
 const clockText = (ms) => {
     const sec = Math.max(0, Math.ceil(ms / 1000));
     return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
@@ -1195,6 +1199,7 @@ function handleEvents(current) {
                     demolish: 'produce',
                     repair: 'produce',
                     unlock: 'unlock',
+                    portal: 'unlock',
                     chip: 'produce',
                     'chip-unlock': 'unlock',
                     'chip-level': 'unlock',
@@ -1206,6 +1211,12 @@ function handleEvents(current) {
         if (activeScreen !== 'main' && event.type === 'deposit') pulseResource('parts');
         if (activeScreen !== 'main' && event.type === 'energy') pulseResource('energy');
         if (activeScreen === 'main') continue;
+        if (event.type === 'portal' || event.type === 'rebuild') {
+            renderer.setWorld(current);
+            renderer.focus(current.base.x, current.base.y, true);
+            follow = true;
+            hoverWorld = null;
+        }
         if (event.type === 'build' && facilityPlanning()) {
             hoveredCell = null;
             hoverWorld = null;
@@ -1229,6 +1240,7 @@ function handleEvents(current) {
                 'build',
                 'demolish',
                 'unlock',
+                'portal',
                 'repair',
                 'merge',
                 'chip',
@@ -1283,6 +1295,8 @@ function eventEnglish(event) {
         return nameFor(event.buildingType, CONFIG.buildings[event.buildingType]) +
             ' demolished · +' + event.refund.parts + ' parts';
     if (event.type === 'repair') return 'Core repaired: +500 HP.';
+    if (event.type === 'portal') return 'Arrived in ' + boardName(CONFIG.boards[event.board]);
+    if (event.type === 'unlock' && event.worldOpened) return 'Training complete. Explore the world through portals!';
     if (event.type === 'unlock')
         return state.challenge.unlocked
             ? 'Frontier challenges unlocked.'
@@ -1337,11 +1351,17 @@ function pointCommand(x, y, selectDeck = false) {
     if (selectDeck && selectedCommand === 'attack' && openConstructionCell(x, y)) return;
     const point = renderer.screenToWorld(x, y);
     hoverWorld = point;
+    const portal = getWorldPortals(state).find((p) => Math.hypot(point.x - p.x, point.y - p.y) <= PORTAL.radius);
+    if (portal) {
+        issue({ type: 'portal', to: portal.to });
+        follow = true;
+        return;
+    }
     if (selectedCommand === 'attack') {
         let nearest = null,
             best = Infinity;
         const enemies = [
-            ...state.units.filter((unit) => unit.hp > 0 && (duelMode() ? unit.factionId !== state.factionId && sees(unit) : unit.side === 1)),
+            ...state.units.filter((unit) => unit.hp > 0 && (duelMode() ? unit.factionId !== state.factionId && sees(unit) : unit.side === 1 && sees(unit))),
             ...state.villages
                 .filter((village) => village.id !== (state.id ?? 0) && village.base.hp > 0 && sees(village.base))
                 .map((village) => village.base),
@@ -1553,7 +1573,7 @@ function boardName(board) {
     return tr(board.name, EN_BOARD_NAMES[board.id]);
 }
 function updateMission(view) {
-    $('route-dots').hidden = duelMode();
+    $('route-dots').hidden = duelMode() || state.mode === 'campaign';
     if (duelMode()) {
         const zone = duelZone(state.elapsedMs);
         setText($('region'), '1 VS 1');
@@ -1581,7 +1601,7 @@ function updateMission(view) {
     const expandFirst = state.unlockedBoard === 0 && state.stats.kills > 0 && !state.research.expansion;
     const scoutCamp =
         !expandFirst && state.unlockedBoard === 0 && state.stats.kills > 0 && campRemaining > 0;
-    const stage = state.unlockedBoard;
+    const stage = state.mode === 'campaign' ? getCampaignBoard(state) : state.unlockedBoard;
     const headings = [
         tr('첫 전리품을 회수하세요', 'Recover your first salvage'),
         tr('기본 유닛을 생산하고 합성하세요', 'Produce and fuse your first units'),
@@ -1594,7 +1614,9 @@ function updateMission(view) {
     const heading =
         state.mode === 'showcase'
             ? tr('100기와 500기의 대규모 전투', 'Large battles with 100 or 500 units')
-            : challenge.active
+            : state.mode === 'campaign' && state.unlockedBoard > 0 && (stage !== 5 || !challenge.unlocked)
+              ? tr(`${boardName(board)} 탐험`, `Explore ${boardName(board)}`)
+              : challenge.active
               ? tr(
                     `외곽 도전 ${challenge.active.rank}등급 진행 중`,
                     `Frontier challenge rank ${challenge.active.rank} underway`,
@@ -1618,9 +1640,11 @@ function updateMission(view) {
               view.objective,
               challenge.unlocked
                   ? 'Explore the circuits, collect unit chips, and choose a challenge rank.'
-                  : `Secure ${EN_BOARD_NAMES[stage]} to open the next circuit.`,
+                  : state.mode === 'campaign' && state.unlockedBoard > 0
+                    ? 'Select a portal on the field or in Explore to travel.'
+                    : 'Complete the six-step training to unlock the portals.',
           );
-    setText($('region'), `0${board.id + 1} / ${boardName(board)}`);
+    setText($('region'), boardName(board));
     setText($('objective'), heading);
     setText($('objective-detail'), detail);
     const dots = $('route-dots');
@@ -1635,7 +1659,7 @@ function updateMission(view) {
         if (i === stage) setAttribute(el, 'aria-current', 'step');
         else el.removeAttribute('aria-current');
     });
-    setText($('map-region'), `${board.id + 1} / ${CONFIG.boards.length}`);
+    setText($('map-region'), boardName(board));
     if (activeScreen === 'expedition') updateExpedition(view, heading, detail);
 }
 function focusExpedition(point) {
@@ -1646,8 +1670,33 @@ function focusExpedition(point) {
 function updateExpedition(view, heading, detail) {
     setText($('expedition-goal'), heading);
     setText($('expedition-goal-detail'), detail);
+    const worldPanel = $('world-portals');
+    worldPanel.hidden = state.mode !== 'campaign';
+    if (!worldPanel.hidden) {
+        const portals = getWorldPortals(state);
+        const key = [getCampaignBoard(state), state.unlockedBoard, settings.language].join('/');
+        if (worldPanel.dataset.key !== key) {
+            worldPanel.dataset.key = key;
+            setText($('portal-heading'), tr('연결된 세계', 'Connected worlds'));
+            $('portal-list').replaceChildren(...portals.map((portal) => {
+                const button = document.createElement('button');
+                button.className = 'portal-route';
+                button.disabled = portal.locked;
+                button.dataset.worldTo = portal.to;
+                const name = document.createElement('b');
+                name.textContent = boardName(CONFIG.boards[portal.to]);
+                const roster = document.createElement('small');
+                roster.textContent = portal.locked
+                    ? tr('6단계 기초 원정 완료 필요', 'Complete training to unlock')
+                    : WORLD_ROSTERS[portal.to].map(unitName).join(' · ');
+                button.append(name, roster);
+                return button;
+            }));
+        }
+    }
+    $('challenge-card').hidden = state.mode === 'campaign' && getCampaignBoard(state) !== 5;
     const { challenge } = view;
-    const available = state.mode === 'campaign' && challenge.unlocked;
+    const available = state.mode === 'campaign' && getCampaignBoard(state) === 5 && challenge.unlocked;
     $('challenge-selector').hidden = !available;
     setText(
         $('challenge-progress'),
@@ -2175,6 +2224,7 @@ function renderGuide() {
     const active =
         state?.mode === 'campaign' &&
         state.status === 'playing' &&
+        state.unlockedBoard === 0 &&
         fieldRoutes.includes(activeScreen) &&
         !modalOpen &&
         !resourceFocus &&
@@ -2220,7 +2270,7 @@ function updateWorldLabels() {
         if (!label) {
             const element = document.createElement('span');
             element.className = `world-label ${marker.kind}`;
-            element.innerHTML = icon(marker.kind === 'energy' ? 'energy' : 'parts') + '<b></b>';
+            element.innerHTML = icon(marker.kind === 'portal' ? 'focus' : marker.kind === 'energy' ? 'energy' : 'parts') + '<b></b>';
             label = { element, text: element.lastElementChild };
             worldLabels.elements.set(marker.id, label);
             root.append(element);
@@ -2231,8 +2281,9 @@ function updateWorldLabels() {
             label.y = marker.y;
             label.element.style.transform = `translate(${marker.x}px,${marker.y}px) translate(-50%,-100%)`;
         }
-        const text =
-            marker.kind === 'energy'
+        const text = marker.kind === 'portal'
+            ? `${boardName(CONFIG.boards[marker.to])}${marker.locked ? tr(' · 잠김', ' · Locked') : ''}`
+            : marker.kind === 'energy'
                 ? marker.full
                     ? tr('완충', 'Full')
                     : `+${marker.rate}/${tr('초', 's')}`
@@ -2290,19 +2341,25 @@ function pulseResource(kind) {
 function buildMinimap(map) {
     let terrain = '';
     const worldMap = getWorldMap(state);
-    const width = worldMap.width / 20 + 6;
-    setAttribute(map, 'viewBox', `0 0 ${width} ${worldMap.height / 20 + 25}`);
-    for (const board of worldMap.boards) {
+    const local = state.mode === 'campaign' ? CONFIG.boards[getCampaignBoard(state)] : null;
+    const width = (local?.w ?? worldMap.width) / 20 + 6;
+    const left = local ? local.x / 20 - 3 : 0;
+    setAttribute(map, 'viewBox', `${left} 0 ${width} ${worldMap.height / 20 + 25}`);
+    for (const board of local ? [local] : worldMap.boards) {
         const open = board.id <= state.unlockedBoard;
-        terrain += `<rect x="${board.x / 20 + 3}" y="12" width="${board.w / 20 - 2}" height="${board.h / 20}" rx="5" fill="${open ? '#416b50' : '#2b4d42'}" stroke="${open ? '#9cbf79' : '#56735a'}" stroke-width=".8"/>`;
+        terrain += `<rect x="${board.x / 20 + 3}" y="12" width="${board.w / 20 - 2}" height="${board.h / 20}" rx="5" fill="${open ? board.palette ?? '#416b50' : '#2b4d42'}" stroke="${open ? '#9cbf79' : '#56735a'}" stroke-width=".8"/>`;
         terrain += `<text x="${(board.x + board.w / 2) / 20}" y="22" fill="#c2d4a8" opacity=".45" font-size="6" text-anchor="middle" font-family="sans-serif">0${board.id + 1}</text>`;
     }
-    for (const bridge of worldMap.bridges)
+    for (const bridge of local ? [] : worldMap.bridges)
         terrain += `<rect x="${bridge.x / 20}" y="${12 + bridge.y / 20}" width="${bridge.w / 20 + 3}" height="${bridge.h / 20}" rx="1.5" fill="${bridge.id < state.unlockedBoard ? '#d6b465' : '#68775a'}"/>`;
+    for (const portal of getWorldPortals(state)) {
+        terrain += `<circle cx="${portal.x / 20}" cy="${portal.y / 20 + 12}" r="3.4" fill="${portal.locked ? '#7b8c91' : '#b0ecff'}" stroke="#edfaff" stroke-width=".8"/>`;
+    }
     map.innerHTML = `${terrain}<g data-map-zone></g><g data-map-resources></g><g data-map-enemies></g>
         <g data-map-village><circle r="5" fill="#d8f8b6" opacity=".22"/><circle r="2.5" fill="#e7f8c9"/></g>
         <rect data-map-camera width="22" height="16" fill="none" stroke="#ebeedb" stroke-opacity=".65" stroke-width=".7" rx="2"/>`;
-    minimap.board = state.unlockedBoard;
+    minimap.board = state.mode === 'campaign' ? getCampaignBoard(state) : state.unlockedBoard;
+    minimap.unlock = state.unlockedBoard;
     minimap.mode = state.mode;
     minimap.zone = map.querySelector('[data-map-zone]');
     minimap.language = settings.language;
@@ -2338,7 +2395,7 @@ function drawMinimapResources() {
     for (const node of state.nodes) {
         if (index === MAX_RESOURCE_MARKS) break;
         const deposit = node.deposit !== undefined;
-        if (!known?.has(node.id) || (node.parts <= 0 && !deposit) || node.delivered) continue;
+        if (!known?.has(node.id) || (node.parts <= 0 && !deposit) || node.delivered || !sees(node)) continue;
         let mark = group.children[index++];
         if (!mark) {
             mark = document.createElementNS(SVG_NS, 'rect');
@@ -2355,7 +2412,7 @@ function drawMinimapResources() {
 }
 function updateMinimap() {
     if (!minimap.visible || !state || activeScreen === 'main') return;
-    if (minimap.board !== state.unlockedBoard || minimap.mode !== state.mode || minimap.language !== settings.language)
+    if (minimap.board !== (state.mode === 'campaign' ? getCampaignBoard(state) : state.unlockedBoard) || minimap.unlock !== state.unlockedBoard || minimap.mode !== state.mode || minimap.language !== settings.language)
         buildMinimap($('minimap'));
     drawMinimapResources();
     if (duelMode()) {
@@ -2381,10 +2438,10 @@ function updateMinimap() {
         if (unit.hp <= 0 || unit.board > state.unlockedBoard) continue;
         if (duelMode()) {
             if (sees(unit)) markEnemy(unit.x, unit.y, 1, unit.factionId === state.factionId ? '#a7dcf5' : '#dd8f85', 0.8);
-        } else if (unit.side === 1) markEnemy(unit.x, unit.y, 1, '#dd8f85', 0.8);
+        } else if (unit.side === 1 && sees(unit)) markEnemy(unit.x, unit.y, 1, '#dd8f85', 0.8);
     }
     for (const village of state.villages) {
-        if (village.id === (state.id ?? 0) || village.base.hp <= 0 || (duelMode() ? !sees(village.base) : !village.discovered)) continue;
+        if (village.id === (state.id ?? 0) || village.base.hp <= 0 || (duelMode() ? !sees(village.base) : !village.discovered || !sees(village.base))) continue;
         markEnemy(village.base.x, village.base.y, 4, '#f0a279', 1);
     }
     while (group.children.length > index) group.lastElementChild.remove();
@@ -3813,6 +3870,13 @@ function bindButtons() {
     $('map-close').onclick = () => {
         setMapOpen(false);
         $('minimap-toggle').focus();
+    };
+    $('portal-list').onclick = (event) => {
+        const button = event.target.closest('button[data-world-to]');
+        if (!button || button.disabled) return;
+        closeToPlay();
+        follow = true;
+        issue({ type: 'portal', to: Number(button.dataset.worldTo) });
     };
     $('guide-skip').onclick = () => {
         settings.guideOff = true;
