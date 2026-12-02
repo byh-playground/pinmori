@@ -4,7 +4,7 @@ import { createSession, profiles } from '@gamekit/rollback';
 import { createNostrRoom } from '@gamekit/transport';
 
 const time = tickTime({ tickRate: CONFIG.tickRate });
-export const DUEL_NETWORK_VERSION = 'pinmori-duel7';
+export const DUEL_NETWORK_VERSION = 'pinmori-duel8';
 export const DUEL_CONNECTION = Object.freeze({
     hostWaitMs: 3600000,
     guestFindMs: 30000,
@@ -45,7 +45,7 @@ const encode = (value) => encoder.encode(JSON.stringify(value));
 const decode = (bytes) => JSON.parse(decoder.decode(bytes));
 const commandTypes = new Set([
     'move', 'attack', 'recall', 'ratios', 'production', 'build',
-    'demolish', 'upgrade-generator', 'research', 'repair', 'merge', 'merge-hold', 'merge-release',
+    'demolish', 'upgrade-generator', 'research', 'repair', 'merge',
 ]);
 
 export function createDuelSession({ seed, sessionId, localPlayerId, transport, clock, onEvent }) {
@@ -75,7 +75,7 @@ export function createDuelSession({ seed, sessionId, localPlayerId, transport, c
                     let command;
                     try { command = decode(item.payload); } catch { continue; }
                     if (!command || !commandTypes.has(command.type)) continue;
-                    if (['merge', 'merge-hold'].includes(command.type)
+                    if (command.type === 'merge'
                         && typeof command.unitType !== 'string') continue;
                     commands.push({ ...command, playerIndex });
                 }
