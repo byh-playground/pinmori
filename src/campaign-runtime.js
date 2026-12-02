@@ -81,16 +81,17 @@ export function campaignDiscovered(state, x, y) {
     const record = boardRecord(state, playerBoardId(state));
     return !!record && discoveredAt(record.ecology, x, y);
 }
-export function fieldBusy(state, unit) {
+function fieldEngaged(state, unit) {
     const alert = state.combatAlerts['spawn:' + unit.spawnOrigin?.groupId];
     return unit.targetId != null || unit.special || unit.fuseQueued || unit.impact ||
         unit.hitStopMs > 0 || unit.hitMs > 0 || unit.attackMs > 0 || unit.slowRemaining > 0 ||
-        unit.action === 'return' || unit.roamTarget || (alert && alert.expiresMs > state.elapsedMs);
+        unit.action === 'return' || unit.fieldReturning || (alert && alert.expiresMs > state.elapsedMs);
 }
+export const fieldBusy = (state,unit) => fieldEngaged(state,unit) || !!unit.roamTarget;
 export function simulationChunks(state) {
     const sources = state.villages.filter(v => v.base.hp > 0).map(v => v.base);
     for (const unit of state.units) {
-        if (unit.villageId != null || fieldBusy(state, unit)) sources.push(unit);
+        if (unit.villageId != null || fieldEngaged(state, unit)) sources.push(unit);
     }
     for (const shot of state.projectiles) {
         sources.push(shot, { x: shot.tx, y: shot.ty });
