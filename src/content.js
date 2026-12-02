@@ -20,14 +20,15 @@ export const WORLD_ROSTERS = [
     ['artillery', 'electric', 'repair'],
     ['piercer', 'electric', 'shield', 'repair'],
 ];
+// One tap consumes an entire squad recipe and creates all of its independent units.
 export const RECIPES = {
-    shield: { melee: 3 },
-    artillery: { melee: 2, ranged: 2 },
-    piercer: { melee: 1, ranged: 3 },
-    charger: { melee: 4 },
-    electric: { melee: 1, ranged: 3 },
-    repair: { worker: 2, ranged: 1 },
-    bomber: { melee: 2 },
+    shield: { materials: { melee: 15 }, count: 5 },
+    artillery: { materials: { melee: 10, ranged: 10 }, count: 5 },
+    piercer: { materials: { melee: 5, ranged: 15 }, count: 5 },
+    charger: { materials: { melee: 6 }, count: 4 },
+    electric: { materials: { melee: 5, ranged: 10 }, count: 5 },
+    repair: { materials: { worker: 5, ranged: 5 }, count: 5 },
+    bomber: { materials: { melee: 5 }, count: 10 },
 };
 export const TECH_FOR = {
     shield: 'shields',
@@ -183,7 +184,7 @@ export function extendContent(config) {
     config.recipes = RECIPES;
     config.mergeRadius = 250;
     config.buildings.core.description = '마을의 중심이며 파괴되면 안전 지점에서 재건합니다.';
-    config.techs.shields.description = '근거리 3기를 방패병 1기로 합성합니다.';
+    config.techs.shields.description = '전면 피해를 줄이는 방패병 부대를 합성합니다.';
     Object.assign(config.units.shield, {
         name: '방패병',
         description: '전면 피해를 줄이고 충격을 버팁니다.',
@@ -238,7 +239,7 @@ export function extendContent(config) {
             '적 무리 앞에서 도화선에 불을 붙이고 터집니다. 폭발은 양쪽 병력을 밀어내고 가까운 자폭병을 점화합니다.',
             55,
             0,
-            65,
+            120,
             5,
             '#f4c274',
         ],

@@ -147,8 +147,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.9.7',
-    mergeInput: { holdMs: 500, repeatMs: 100 },
+    version: '0.9.8',
     units: {
         worker: {
             name: '일꾼',
@@ -508,7 +507,6 @@ export const CONFIG = {
         powerAssault: themedPatrol(5, 11050, 1260, [['charger', 18], ['shield', 8], ['ranged', 20]], 1750),
     },
     repair: { intervalMs: 1000, radius: 250, hpPerHub: 25, energyPerHub: 1 },
-    enemyWarnings: { max: 3, gapMs: 200 },
     // One contact/impulse policy for every unit and attack. World units and milliseconds.
     impact: {
         durationMs: 350, halfLifeMs: 175, contactMs: 200, maxSpeed: 320, settleSpeed: 5,
@@ -718,7 +716,6 @@ const VILLAGE_FIELDS = [
     'repairAcc',
     'stats',
 ];
-const HELD = new WeakMap();
 const PORTAL_TRAVEL = new WeakMap();
 const worldOf = (state) => state.world ?? state;
 
@@ -924,10 +921,16 @@ function makeSettlement(state, site) {
 // A newly discovered village has a finite, authored preparation budget. Reconstruct its opening
 // roster by advancing the actual sockets, generation and merge commands before entering the map.
 const PREPARING = new WeakSet();
+function settlementRosterGoal(v, type, desired, counts) {
+    const batch = RECIPES[type];
+    if (!batch || counts[type] >= batch.count) return desired;
+    return Math.min(capacity(v), desired + Math.max(0, recipeSize(batch) - batch.count));
+}
 function prepareSettlement(v) {
     PREPARING.add(v);
     const formation = formationOf(v);
     const normal = { ...v.ratios };
+    const repairTarget = workforceTarget(v) + (RECIPES.repair.materials.worker);
     if (formation.units.includes('repair')) normalizeRatios(v, { worker: 100 });
     const durationMs =
         formation.prepareMs ??
@@ -937,14 +940,16 @@ function prepareSettlement(v) {
         mergeIndex = 0;
     while (!TIME.done(remainingUnits)) {
         if (formation.army) {
-            const roster = Object.values(unitCounts(v)).reduce((sum, n) => sum + n, 0);
-            v.productionPaused = roster + v.queue.length >= formation.army;
+            const counts = unitCounts(v);
+            const type = formation.units[mergeIndex % formation.units.length];
+            const goal = settlementRosterGoal(v, type, formation.army, counts);
+            v.productionPaused = populationOf(counts) + v.queue.length >= goal;
         }
         updateEconomy(v);
         commandAcc = TIME.every(commandAcc, TIMING.preparationMergeMs, () => {
-            if (v.ratios.worker === 100 && unitCounts(v).worker >= 12) normalizeRatios(v, normal);
+            if (v.ratios.worker === 100 && unitCounts(v).worker >= repairTarget) normalizeRatios(v, normal);
             const type = formation.units[mergeIndex % formation.units.length];
-            if (type && mergePlan(v, type).ok && mergeOnce(v, type, true)) mergeIndex++;
+            if (type && mergePlan(v, type).ok && mergeBatch(v, type, true)) mergeIndex++;
         });
         remainingUnits = TIME.advance(remainingUnits);
     }
@@ -1007,8 +1012,12 @@ function eligibleMaterial(state, unit) {
         DISTANCE(unit, state.base) <= CONFIG.mergeRadius
     );
 }
+const populationOf = (counts) => Object.values(counts).reduce((sum, count) => sum + count, 0);
+const recipeSize = (recipe) => populationOf(recipe.materials);
+
 function mergePlan(state, type) {
-    const recipe = RECIPES[type],
+    const batch = RECIPES[type],
+        recipe = batch.materials,
         counts = unitCounts(state),
         ready = {},
         chosen = [];
@@ -1035,44 +1044,44 @@ function mergePlan(state, type) {
                       (quantity - available) +
                       '기 부족 · 마을 근처 비전투 재료 필요';
     }
+    const growth = batch.count - recipeSize(batch);
+    const population = populationOf(counts);
+    // A whole batch may cross the cap once. At over-cap, only non-growing conversions are legal.
+    if (growth > 0) {
+        const room = capacity(state) - population;
+        const batches = room < 0 ? 0 : Math.floor(room / growth) + 1;
+        possible = Math.min(possible, batches);
+        if (!batches) reason = '정원 초과 · 인구가 늘어나는 합성은 대기합니다.';
+    }
     if (!unlocked) {
         possible = 0;
         reason = '적 처치 보상으로 병종 칩을 발견하세요.';
-    }
-    const remaining =
-        capacity(state) -
-        workforceTarget(state) -
-        Object.keys(RECIPES).reduce((sum, k) => sum + counts[k], 0);
-    possible = Math.max(0, Math.min(possible, remaining));
-    if (remaining <= 0) {
-        possible = 0;
-        reason = '생활 일꾼 정원 확보 필요';
     }
     return {
         type,
         name: CONFIG.units[type].name,
         recipe,
+        count: batch.count,
         ready,
         possible,
         owned: counts[type],
-        holding: HELD.get(state.world ? state : state.villages[0])?.type === type,
         unlocked,
         ok: possible > 0,
         reason: reason || '합성 가능',
         chosen,
     };
 }
-function birthPosition(state, type) {
+function birthPosition(state, type, consumed = null, reserved = []) {
     const rt = runtime(state),
         base = state.base,
         radius = CONFIG.units[type].radius;
 
-    const start = worldOf(state).nextId * FOLLOW.goldenAngle;
+    const start = (worldOf(state).nextId + reserved.length) * FOLLOW.goldenAngle;
     // Try multiple perimeter exits; production reservations survive a blocked perimeter.
-    for (let k = 0; k < 16; k++) {
+    for (let k = 0; k < (consumed ? 48 : 16); k++) {
         const angle = start + k * FOLLOW.goldenAngle;
         const extent = hullExtent(base, Math.cos(angle), Math.sin(angle));
-        const distance = extent + SPAWN_PADDING;
+        const distance = extent + SPAWN_PADDING + (consumed ? Math.floor(k / 24) * (radius * 2 + 4) : 0);
         if (
             !positionFromAnchor(
                 rt,
@@ -1086,7 +1095,8 @@ function birthPosition(state, type) {
             continue;
         const { x, y } = rt.motion;
         if (
-            state.units.some((u) => u.hp > 0 && Math.hypot(u.x - x, u.y - y) < u.radius + radius) ||
+            state.units.some((u) => !consumed?.has(u) && u.hp > 0 && Math.hypot(u.x - x, u.y - y) < u.radius + radius) ||
+            reserved.some((point) => Math.hypot(point.x - x, point.y - y) < 2 * radius) ||
             state.villages.some((v) => hullDistance(v.base, { x, y }) < radius)
         )
             continue;
@@ -1094,59 +1104,42 @@ function birthPosition(state, type) {
     }
     return null;
 }
-function mergeOnce(state, type, quiet = false) {
+function mergeBatch(state, type, quiet = false) {
     if (!Object.hasOwn(RECIPES, type)) return false;
     const p = mergePlan(state, type);
     if (!p.ok) {
         if (!quiet) event(state, 'warning', p.reason);
         return false;
     }
-    const exit = birthPosition(state, type);
-    if (!exit) {
-        if (!quiet) event(state, 'warning', '합성 유닛의 출구가 막혀 있습니다.');
-        return false;
-    }
-    let hp = 0,
-        maxHp = 0;
     const consumed = new Set(p.chosen);
-    for (const u of consumed) {
-        hp += u.hp;
-        maxHp += u.maxHp;
-    }
-    const world = worldOf(state);
-    world.units = world.units.filter((u) => !consumed.has(u));
-    const unit = addUnit(state, type, 0, exit.x, exit.y);
-    unit.hp = (unit.maxHp * hp) / maxHp;
-    effect(state, 'merge', exit.x, exit.y, {
-        side: unit.side,
-        unitType: type,
-        radius: 45,
-        durationMs: 500,
-    });
-    event(state, 'merge', p.name + ' 합성 완료', { unitType: type, x: exit.x, y: exit.y });
-    return true;
-}
-function updateHeld(state) {
-    const v = state.world ? state : state.villages[0],
-        held = HELD.get(v);
-    if (!held) return;
-    const p = mergePlan(v, held.type);
-    held.ids = new Set(p.chosen.map((u) => u.id));
-    if (!p.unlocked) {
-        HELD.delete(v);
-        return;
-    }
-    held.remaining = TIME.advance(held.remaining);
-    if (!TIME.done(held.remaining)) return;
-    if (p.ok) {
-        if (!mergeOnce(v, held.type, true)) {
-            HELD.delete(v);
-            event(v, 'warning', '합성 유닛의 출구가 막혀 있습니다.');
-            return;
+    const exits = [];
+    // Plan the entire squad without mutating the world; a blocked exit cannot eat materials.
+    for (let i = 0; i < p.count; i++) {
+        const exit = birthPosition(state, type, consumed, exits);
+        if (!exit) {
+            if (!quiet) event(state, 'warning', '합성 부대의 출구가 막혀 있습니다.');
+            return false;
         }
-        held.ids.clear();
-        held.remaining = TIME.start(CONFIG.mergeInput.repeatMs);
+        exits.push(exit);
     }
+    const hp = [...consumed].reduce((sum, unit) => sum + unit.hp, 0);
+    const maxHp = [...consumed].reduce((sum, unit) => sum + unit.maxHp, 0);
+    const world = worldOf(state);
+    world.units = world.units.filter((unit) => !consumed.has(unit));
+    for (const exit of exits) {
+        const unit = addUnit(state, type, 0, exit.x, exit.y);
+        unit.hp = (unit.maxHp * hp) / maxHp;
+        effect(state, 'merge', exit.x, exit.y, {
+            side: unit.side,
+            unitType: type,
+            radius: 45,
+            durationMs: 500,
+        });
+    }
+    event(state, 'merge', p.name + ' ' + p.count + '기 합성 완료', {
+        unitType: type, count: p.count, x: exits[0].x, y: exits[0].y,
+    });
+    return true;
 }
 function queueBasic(state, type, emergency = false) {
     const def = CONFIG.units[type],
@@ -1258,13 +1251,15 @@ function settlementPolicy(v) {
     }
     const pop = unitCounts(v);
     const desired = formationOf(v).army ?? (v.giant ? 85 : 35);
-    const population = Object.values(pop).reduce((sum, n) => sum + n, 0);
-    if (v.productionPaused !== population + v.queue.length >= desired)
-        applyCommand(v, { type: 'production', paused: population + v.queue.length >= desired });
+    const population = populationOf(pop);
+    const type = units[v.policyPhase % units.length];
+    const goal = settlementRosterGoal(v, type, desired, pop);
+    if (v.productionPaused !== (population + v.queue.length >= goal))
+        applyCommand(v, { type: 'production', paused: population + v.queue.length >= goal });
     if (units.includes('repair')) {
-        const target = workforceFloor(v) + 2;
+        const target = workforceFloor(v) + RECIPES.repair.materials.worker;
         const workerRatio = Math.ceil((target / capacity(v)) * 100);
-        const needReserve = pop.repair < 3 && pop.worker < target;
+        const needReserve = pop.repair < RECIPES.repair.count && pop.worker < target;
         const next = needReserve ? workerRatio : Math.ceil((workforceFloor(v) * 100) / capacity(v));
         if (v.ratios.worker !== next) {
             const melee = FORMATIONS[v.formation].melee;
@@ -1640,7 +1635,6 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
         productionAcc: 0,
         powerAcc: 0,
         repairAcc: 0,
-        specialWarningRemaining: 0,
     };
     initializeWorld(state);
     if (mode === 'campaign') state.portalWorld = true;
@@ -1765,13 +1759,7 @@ export function snapshotDuel(state) {
     if (state.mode !== 'duel') throw new Error('대전 스냅샷만 지원합니다.');
     const world = worldOf(state);
     const { events, ...authoritative } = world;
-    return JSON.parse(JSON.stringify({
-        ...authoritative,
-        held: world.villages.flatMap((v) => {
-            const value = HELD.get(v);
-            return value ? [{ id: v.id, type: value.type, remaining: value.remaining, ids: [...value.ids] }] : [];
-        }),
-    }));
+    return JSON.parse(JSON.stringify(authoritative));
 }
 
 export function restoreDuel(snapshot) {
@@ -1781,10 +1769,10 @@ export function restoreDuel(snapshot) {
         || !Array.isArray(snapshot.duel?.playerIds) || snapshot.duel.playerIds.length !== 2
         || !Array.isArray(snapshot.villages) || !Array.isArray(snapshot.units)
         || !Array.isArray(snapshot.nodes) || !Array.isArray(snapshot.projectiles)
-        || !Array.isArray(snapshot.effects) || !Array.isArray(snapshot.held)
+        || !Array.isArray(snapshot.effects)
         || !['playing', 'finished'].includes(snapshot.status))
         throw new Error('대전 스냅샷 형식이 잘못되었습니다.');
-    const { held, ...state } = JSON.parse(JSON.stringify(snapshot));
+    const state = JSON.parse(JSON.stringify(snapshot));
     const owners = new Set(state.villages.map((v) => v.id));
     if (owners.size !== state.villages.length || state.duel.playerIds.some((id) => !owners.has(id))
         || state.villages[0]?.id !== state.duel.playerIds[0]
@@ -1800,13 +1788,6 @@ export function restoreDuel(snapshot) {
     for (const v of state.villages) attachVillage(state, v);
     attachPlayerFields(state);
     state.events = [];
-    for (const value of held) {
-        const v = state.villages.find((owner) => owner.id === value.id);
-        if (!v || !Object.hasOwn(RECIPES, value.type) || !Array.isArray(value.ids)
-            || !Number.isSafeInteger(value.remaining) || value.remaining < 0)
-            throw new Error('대전 합성 상태가 잘못되었습니다.');
-        HELD.set(v, { type: value.type, remaining: value.remaining, ids: new Set(value.ids) });
-    }
     return state;
 }
 
@@ -1819,7 +1800,7 @@ function applyDuelCommand(state, command) {
     if (!Number.isInteger(command?.playerIndex) || state.mode !== 'duel') return;
     const v = duelPlayer(state, command.playerIndex);
     if (!v || v.base.hp <= 0 || ['rebuild', 'challenge', 'portal'].includes(command.type)) return;
-    if (['merge', 'merge-hold'].includes(command.type) && !Object.hasOwn(RECIPES, command.unitType)) return;
+    if (command.type === 'merge' && !Object.hasOwn(RECIPES, command.unitType)) return;
     if (command.type === 'attack' && command.targetId != null) {
         const target = state.units.find((u) => u.id === command.targetId)
             ?? state.villages.find((other) => other.id === command.targetId)?.base;
@@ -2558,7 +2539,6 @@ function updatePortalTravel(state) {
 }
 
 function relocatePortalArmy(state, army, plan) {
-    HELD.delete(state.villages[0]);
     const travelers = new Set([0, ...army.map((u) => u.id)]);
     for (let i = 0; i < army.length; i++) {
         const unit = army[i];
@@ -2597,28 +2577,13 @@ export function applyCommand(state, command) {
         }
         if (['move', 'attack', 'recall', 'rebuild'].includes(command.type)) PORTAL_TRAVEL.delete(state);
     }
-    if (command.type === 'merge-release') {
-        HELD.delete(v);
-        return;
-    }
     if (command.type === 'rebuild') {
         if (!state.world) rebuild(state);
         return;
     }
     if (state.status !== 'playing') return;
     if (command.type === 'merge') {
-        mergeOnce(v, command.unitType);
-        return;
-    }
-    if (command.type === 'merge-hold') {
-        if (!Object.hasOwn(RECIPES, command.unitType) || HELD.has(v)) return;
-        const plan = mergePlan(v, command.unitType);
-        if (!plan.unlocked) {
-            event(v, 'warning', plan.reason);
-            return;
-        }
-        if (plan.ok && !mergeOnce(v, command.unitType)) return;
-        HELD.set(v, { type: command.unitType, ids: new Set(), remaining: TIME.start(CONFIG.mergeInput.repeatMs) });
+        mergeBatch(v, command.unitType);
         return;
     }
     if (command.type === 'challenge') {
@@ -2797,13 +2762,16 @@ function updateEconomy(state) {
             });
         }
     });
+    let population = populationOf(unitCounts(state));
+    const cap = capacity(state);
     state.queue = state.queue.filter((queue) => {
         queue.time = TIME.advance(queue.time);
         queue.remainingMs = TIME.remainingMs(queue.time);
-        if (!TIME.done(queue.time)) return true;
+        if (!TIME.done(queue.time) || population >= cap) return true;
         const exit = birthPosition(state, queue.type);
         if (!exit) return true;
         const unit = addUnit(state, queue.type, 0, exit.x, exit.y);
+        population++;
         state.stats.produced++;
         effect(state, 'produce', unit.x, unit.y, { side: 0, durationMs: 500 });
         event(state, 'produce', `${CONFIG.units[queue.type].name} 합류`, {
@@ -2869,7 +2837,7 @@ function productionTargets(state) {
     const combatCap = Math.max(0, cap - workerTarget - special);
     const weights = types.map((type) => (type === 'worker' ? 0 : state.ratios[type] || 0));
     const total = weights.reduce((a, b) => a + b, 0);
-    if (!total) return [{ type: 'worker', count: cap - special, index: 0 }];
+    if (!total) return [{ type: 'worker', count: Math.max(0, cap - special), index: 0 }];
     const targets = types.map((type, i) => ({
         type,
         index: PLAYER_TYPES.indexOf(type),
@@ -2893,7 +2861,7 @@ function queuedCounts(state) {
 function productionPlan(state, counts, queued, targets) {
     const factories = countBuilt(state, 'factory');
     const freeSlots = Math.max(0, factories - state.queue.length);
-    const population = Object.values(counts).reduce((a, b) => a + b, 0);
+    const population = populationOf(counts);
     const openCapacity = Math.max(0, capacity(state) - population - state.queue.length);
     const offers = [];
     const needs = targets
@@ -2921,10 +2889,11 @@ function productionDuration(state, type) {
     return state.research.industry ? productionMs / 2 : productionMs;
 }
 
-// 일꾼이 한 명도 없으면 부품이 들어오지 않아 교착된다. 생산 중지·정원·소켓 수와 무관하게 한 명을 예약하고,
-// 부품이나 전류가 모자라면 값을 받지 않는다. 관문 마을은 원래 일꾼을 두지 않는다.
+// Recover a missing workforce when there is capacity. Never create another unit at or above cap.
+// The emergency request can bypass the pause and socket checks, not the population check.
 function ensureWorker(state) {
     if (!['campaign', 'duel'].includes(state.mode) || state.gate !== undefined || state.base.hp <= 0) return;
+    if (populationOf(unitCounts(state)) + state.queue.length >= capacity(state)) return;
     if (state.queue.some((q) => q.type === 'worker')) return;
     if (state.units.some((u) => u.type === 'worker' && u.hp > 0 && owned(state, u))) return;
     const free = !costAvailable(state, CONFIG.units.worker.cost);
@@ -3301,7 +3270,6 @@ function assignWorkers(state, rt) {
     const ready = workers.filter((unit) => {
         const available =
             !unit.carry &&
-            !HELD.get(state)?.ids.has(unit.id) &&
             !nearestEnemy(state, rt, unit, SALVAGE.dangerRadius);
         if (unit.nodeId != null) {
             const site = sites.get(unit.nodeId);
@@ -3806,10 +3774,6 @@ function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
     }
     if (unit.special || staggered(unit)) {
         unit.action = unit.special?.phase === 'warning' ? 'attack' : 'idle';
-        return unit;
-    }
-    if (HELD.get(state)?.ids.has(unit.id) && eligibleMaterial(state, unit)) {
-        unit.action = 'idle';
         return unit;
     }
     const goal = unit.type === 'worker' ? workerGoal(state, rt, unit) : combatGoal(state, rt, unit);
@@ -4486,7 +4450,6 @@ function beginSpecial(state, rt, unit, profile, target) {
     delete unit.fuseQueued;
     unit.dir = angle;
     specialPhase(unit, 'warning', tellMs);
-    state.specialWarningRemaining = TIME.start(CONFIG.enemyWarnings.gapMs);
     return true;
 }
 
@@ -4633,8 +4596,6 @@ function ramHits(state, rt, unit, profile) {
 }
 
 function updateSpecialAttacks(state, rt) {
-    state.specialWarningRemaining = TIME.advance(state.specialWarningRemaining ?? 0);
-    let warnings = 0;
     for (const unit of state.units) {
         if (unit.specialCooldown) unit.specialCooldown = TIME.advance(unit.specialCooldown);
         const attack = unit.special;
@@ -4646,17 +4607,13 @@ function updateSpecialAttacks(state, rt) {
             attack.originY = attack.targetY = unit.y;
         }
         if (unit.hitStopMs > 0 && attack.kind !== 'fuse') {
-            if (attack.phase === 'warning') warnings++;
             if (attack.phase === 'charge') { attack.lastX = unit.x; attack.lastY = unit.y; }
             continue;
         }
         attack.remaining = TIME.advance(attack.remaining);
         attack.remainingMs = TIME.remainingMs(attack.remaining);
         if (attack.phase === 'charge') ramHits(state, rt, unit, profile);
-        if (!TIME.done(attack.remaining)) {
-            if (attack.phase === 'warning') warnings++;
-            continue;
-        }
+        if (!TIME.done(attack.remaining)) continue;
         if (attack.phase === 'warning') {
             releaseSpecial(state, rt, unit, profile);
         } else if (attack.phase === 'charge') {
@@ -4668,12 +4625,9 @@ function updateSpecialAttacks(state, rt) {
             delete unit.special;
         }
     }
-    if (warnings >= CONFIG.enemyWarnings.max || !TIME.done(state.specialWarningRemaining)) return;
-    const queuedFuse = state.units.find((unit) => unit.fuseQueued);
-    if (queuedFuse) {
-        beginSpecial(state, rt, queuedFuse, CONFIG.units[queuedFuse.type].special, null);
-        return;
-    }
+    // Every queued fuse and every eligible unit advances independently.
+    for (const unit of state.units)
+        if (unit.fuseQueued) beginSpecial(state, rt, unit, CONFIG.units[unit.type].special, null);
     for (const unit of rt.live) {
         const profile = shapedAttack(unit.type, abilityTier(state, unit));
         if (!profile || unit.hp <= 0 || unit.special || unit.specialCooldown || staggered(unit) || unit.hitStopMs > 0 ||
@@ -4684,7 +4638,7 @@ function updateSpecialAttacks(state, rt) {
         const reach = profile.range;
         if (!target || (profile.minRange && DISTANCE(unit, target) < profile.minRange)) continue;
         if (!canStrike(rt, unit, target, reach)) continue;
-        if (beginSpecial(state, rt, unit, profile, fuse ? null : target)) return;
+        beginSpecial(state, rt, unit, profile, fuse ? null : target);
     }
 }
 
@@ -4877,13 +4831,10 @@ function cleanDeaths(state) {
             state.duel.result = a.base.hp <= 0 && b.base.hp <= 0 ? 'draw' : a.base.hp <= 0 ? 1 : 0;
             state.status = 'finished';
             state.duel.finishedTick = state.tick;
-            HELD.delete(a);
-            HELD.delete(b);
             return;
         }
     } else if (state.base.hp <= 0) {
         state.base.hp = 0;
-        HELD.delete(state.villages[0]);
         state.status = 'defeat';
         event(
             state,
@@ -4987,7 +4938,6 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
     }
     for (const v of state.villages) {
         updateEconomy(v);
-        updateHeld(v);
         if (v.id && !playerOwned(v)) v.policyAcc = TIME.every(v.policyAcc, TIMING.settlementPolicyMs, () => settlementPolicy(v));
     }
     const rt = runtime(state);
@@ -5026,7 +4976,10 @@ function productionEconomy(state, counts, queued, targets) {
     const energyShort = canStart ? Math.max(0, nextCost.energy - state.resources.energy) : 0;
     let waitingCode = 'ready';
     let waitingReason = '병종 비율에 맞춰 자동 생산';
-    if (state.productionPaused) {
+    if (populationOf(counts) >= capacity(state)) {
+        waitingCode = 'full';
+        waitingReason = '정원 도달 또는 초과 · 추가 생산 대기';
+    } else if (state.productionPaused) {
         waitingCode = 'paused';
         waitingReason = state.queue.length
             ? '자동 생산 일시정지 · 예약된 병력은 완성됩니다'
@@ -5051,7 +5004,7 @@ function productionEconomy(state, counts, queued, targets) {
         if (energyShort) shortages.push(`전류 ${energyShort}`);
         waitingReason = `${CONFIG.units[nextUnit].name} 대기 · ${shortages.join(' · ')} 부족`;
     }
-    if (state.queue.some((q) => TIME.done(q.time))) {
+    if (populationOf(counts) < capacity(state) && state.queue.some((q) => TIME.done(q.time))) {
         waitingCode = 'exit';
         waitingReason = '출구가 막혀 완성 유닛 대기';
     }
@@ -5121,7 +5074,7 @@ export function getTurretStatus(state, buildingId) {
 
 export function getView(state) {
     const counts = unitCounts(state);
-    const population = Object.values(counts).reduce((a, b) => a + b, 0);
+    const population = populationOf(counts);
     const cap = capacity(state);
     const reserved = state.queue.length;
     const queued = queuedCounts(state);
@@ -5283,7 +5236,6 @@ function validateEnemyAction(unit, nextId) {
             assertFinite(action.lastY, 'special.lastY', 0, 1500);
             if (
                 !Array.isArray(action.hitIds) ||
-                action.hitIds.length > 501 ||
                 new Set(action.hitIds).size !== action.hitIds.length ||
                 action.hitIds.some((id) => !Number.isSafeInteger(id) || id < 0 || id > nextId)
             )
@@ -5351,7 +5303,7 @@ function validateSnapshot(snapshot, depth = 0) {
     )
         throw new Error('저장된 기판 진행이 잘못되었습니다.');
     for (const [key, max] of [
-        ['units', 2500],
+        ['units', Infinity],
         ['nodes', Infinity],
         ['buildings', 60],
         ['queue', 60],
@@ -5376,7 +5328,6 @@ function validateSnapshot(snapshot, depth = 0) {
             throw new Error('저장된 개체 번호가 겹칩니다.');
         ids.add(entity.id);
     }
-    let specialistWarnings = 0;
     for (const unit of snapshot.units) {
         if (
             !Object.hasOwn(CONFIG.units, unit.type) ||
@@ -5395,7 +5346,7 @@ function validateSnapshot(snapshot, depth = 0) {
             unit.formationSlot !== undefined &&
             (!Number.isInteger(unit.formationSlot) ||
                 unit.formationSlot < 0 ||
-                unit.formationSlot >= 2500)
+                unit.formationSlot > snapshot.nextId)
         )
             throw new Error('저장된 유닛 배치가 잘못되었습니다.');
         if (unit.campId !== undefined) {
@@ -5421,7 +5372,6 @@ function validateSnapshot(snapshot, depth = 0) {
                 throw new Error('저장된 감속 시간이 잘못되었습니다.');
         }
         validateEnemyAction(unit, snapshot.nextId);
-        if (unit.special?.phase === 'warning') specialistWarnings++;
         if (
             (unit.side === 0 || unit.villageId != null) &&
             unit.hp > 0 &&
@@ -5432,14 +5382,6 @@ function validateSnapshot(snapshot, depth = 0) {
             formationSlots.add((unit.villageId ?? 0) + '/' + unit.formationSlot);
         }
     }
-    if (specialistWarnings > CONFIG.enemyWarnings.max)
-        throw new Error('저장된 특수 공격 예고가 너무 많습니다.');
-    if (snapshot.specialWarningRemaining !== undefined)
-        assertRemaining(
-            snapshot.specialWarningRemaining,
-            'specialWarningRemaining',
-            CONFIG.enemyWarnings.gapMs,
-        );
     for (const unit of snapshot.units) {
         if (!Number.isInteger(unit.fireAcc)) throw new Error('저장된 공격 주기가 잘못되었습니다.');
         for (const key of ['dir', 'homeX', 'homeY', 'hitMs', 'attackMs', 'carry'])
@@ -5562,7 +5504,6 @@ function validateSnapshot(snapshot, depth = 0) {
             throw new Error('저장된 연구 기록이 잘못되었습니다.');
     for (const key of ['kills', 'losses', 'partsCollected', 'produced'])
         assertFinite(snapshot.stats[key], `stats.${key}`, 0, 1000000000);
-    let lobShells = 0;
     const lob = CONFIG.units.artillery.special;
     for (const projectile of snapshot.projectiles) {
         for (const key of [
@@ -5591,7 +5532,6 @@ function validateSnapshot(snapshot, depth = 0) {
                 throw new Error('저장된 포탑 발사 자세가 잘못되었습니다.');
         }
         if (projectile.special !== undefined) {
-            lobShells++;
             if (
                 projectile.special !== 'artillery' ||
                 projectile.targetId !== null ||
@@ -5619,8 +5559,6 @@ function validateSnapshot(snapshot, depth = 0) {
                 throw new Error('저장된 곡사탄 시간이 잘못되었습니다.');
         }
     }
-    if (lobShells > Math.ceil(lob.flightMs / CONFIG.enemyWarnings.gapMs))
-        throw new Error('저장된 곡사탄이 너무 많습니다.');
     for (const type of BASIC_TYPES)
         assertFinite(snapshot.ratios[type], `ratios.${type}`, 0, 100);
     if (Math.abs(Object.values(snapshot.ratios).reduce((a, b) => a + b, 0) - 100) > 0.001)
@@ -5975,7 +5913,6 @@ function migrateClock(state) {
     state.tick = Math.floor(state.elapsedMs / TIME.stepMs);
     state.elapsedMs = TIME.tickToMs(state.tick);
     convert(state, 'aiAcc');
-    countdown(state, 'specialWarningRemaining');
     for (const village of state.villages ?? [state]) migrateVillage(village);
     for (const unit of state.units ?? []) {
         convert(unit, 'fireAcc');
@@ -6034,6 +5971,8 @@ export function restoreGame(snapshot) {
     const state = JSON.parse(JSON.stringify(snapshot));
     migrateChipGrowth(state);
     migrateClock(state);
+    delete state.specialWarningRemaining;
+    if (state.checkpoint) delete state.checkpoint.specialWarningRemaining;
     // 기존에 지급된 칩·연구는 그대로 유지하고 폐지된 거점 상태만 버린다.
     delete state.outposts;
     validateWorld(state);

@@ -524,7 +524,6 @@ let lastHUDMs = 0,
     lastFrame = 0,
     armyKey = '',
     resourceDetailsKey = null;
-let mergeGesture = null;
 const pending = [];
 const techIds = Object.keys(CONFIG.techs);
 const placeable = (type) => type !== 'core' && Object.hasOwn(CONFIG.buildings, type);
@@ -923,7 +922,6 @@ function scenePaused() {
     return paused || modalOpen || document.hidden || state?.status !== 'playing';
 }
 function releaseControls() {
-    cancelMergeGesture();
     hoveredCell = null;
     hoverWorld = null;
     device.releaseAll();
@@ -958,7 +956,6 @@ function closeToPlay() {
 }
 function setRoute(route) {
     const old = activeScreen;
-    if (old === 'army' && route.screen !== 'army') cancelMergeGesture();
     const wasPlanning = facilityPlanning();
     activeScreen = route.screen;
     if (activeScreen === 'main' && duelActive) closeDuel();
@@ -1048,7 +1045,6 @@ function setRoute(route) {
     if (growth) scheduleVillageFrame();
 }
 function beginPreview(playable = false, size = 100) {
-    cancelMergeGesture();
     buildReturnView = null;
     inspectedBuildingId = null;
     previewSize = size;
@@ -1094,7 +1090,6 @@ function beginPreview(playable = false, size = 100) {
     updateHUD();
 }
 function beginCampaign(next) {
-    cancelMergeGesture();
     preview?.scenario.dispose();
     preview = null;
     buildReturnView = null;
@@ -1165,9 +1160,7 @@ function issue(command) {
         if (!scenePaused()) duelActive?.command(command);
         return;
     }
-    // Start a hold at the input boundary. A slow frame must not make release erase its first attempt.
-    // The simulator advances later attempts on its own ticks until the matching release.
-    if (paused || command.type === 'merge-hold') {
+    if (paused) {
         if (paused && !managementCommands.has(command.type)) return;
         applyCommand(state, command);
         handleEvents(state);
@@ -1332,7 +1325,7 @@ function eventEnglish(event) {
         return state.challenge.unlocked
             ? 'Frontier challenges unlocked.'
             : 'A new circuit is open!';
-    if (event.type === 'merge') return 'Special unit fused.';
+    if (event.type === 'merge') return `${unitName(event.unitType)} ×${event.count} fused.`;
     if (event.type === 'chip') return unitName(event.unitType) + ' chip +1';
     if (event.type === 'chip-unlock') return 'New unit discovered · ' + unitName(event.unitType);
     if (event.type === 'chip-level') return unitName(event.unitType) + ' Lv.' + event.level + '!';
@@ -1866,7 +1859,6 @@ function closeResourceDetails() {
     $('energy-info').setAttribute('aria-expanded', 'false');
 }
 function toggleResourceDetails(kind) {
-    cancelMergeGesture();
     if (resourceFocus === kind) {
         closeResourceDetails();
         return;
@@ -1909,8 +1901,8 @@ function productionMessage(view) {
             );
         case 'full':
             return tr(
-                '정원 도달 · 생산 예약 포함',
-                'Population at capacity, including queued units',
+                view.population > view.cap ? '정원 초과 · 추가 생산 대기' : '정원 도달 · 생산 예약 포함',
+                view.population > view.cap ? 'Over capacity · production waiting' : 'Population at capacity, including queued units',
             );
         case 'no-request':
             return tr(
@@ -2502,7 +2494,6 @@ const UNIT_TYPES = [...BASIC_TYPES].sort();
 
 function buildArmyUI() {
     if (armyKey === settings.language) return;
-    cancelMergeGesture();
     armyKey = settings.language;
     $('ratio-rows').innerHTML = UNIT_TYPES.map(
         (type) => `<div class="unit-row" id="unit-${type}">
@@ -2519,14 +2510,14 @@ function buildArmyUI() {
             <b class="merge-owned" id="owned-${type}"></b>
             <span class="merge-level" id="progress-${type}"></span>
             <img data-art="units:${type}" alt="">
-            <span class="merge-name">${unitName(type)}</span>
+            <span class="merge-name">${unitName(type)} <b class="merge-batch">+${RECIPES[type].count}</b></span>
             <small id="materials-${type}"></small>
         </button>`,
         )
         .join('');
     setText(
         $('merge-hint'),
-        tr('적 처치로 병종 발견 · 탭 1기, 길게 반복 합성', 'Defeat enemies to discover units · tap or hold to fuse'),
+        tr('병종 발견 · 한 번 눌러 부대 합성', 'Discover units · tap once to fuse a squad'),
     );
     fillPictures();
 }
@@ -2575,18 +2566,18 @@ function unitProgressText(type) {
 }
 function updateMergeCards(merges) {
     for (const merge of merges) {
-        const { type, recipe, ready, unlocked, owned, possible, holding, ok } = merge;
+        const { type, recipe, count, ready, unlocked, owned, possible, ok } = merge;
         const tile = $('merge-' + type);
         tile.classList.toggle('locked', !unlocked);
-        tile.classList.toggle('holding', holding);
         tile.classList.toggle('ready', unlocked && ok && possible > 0);
         tile.dataset.unlocked = String(unlocked);
+        tile.dataset.ready = String(ok);
         setText($('owned-' + type), String(owned));
         setText($('progress-' + type), unitProgressText(type));
         const materials = Object.entries(recipe)
             .map(
                 ([material, required]) =>
-                    `${unitName(material)} ${ready[material] ?? 0}/${required}`,
+                    `${tr({ melee: '근', ranged: '원', worker: '일' }[material], { melee: 'M', ranged: 'R', worker: 'W' }[material])} ${ready[material] ?? 0}/${required}`,
             )
             .join(' ');
         const state_ = unlocked ? materials : tr('처치 보상', 'Kill reward');
@@ -2595,46 +2586,9 @@ function updateMergeCards(merges) {
             tile,
             'aria-label',
             unlocked
-                ? tr(`${unitName(type)} 합성 · ${unitProgressText(type)} · ${materials} · 보유 ${owned}`, `Fuse ${unitName(type)} · ${unitProgressText(type)}`)
+                ? tr(`${unitName(type)} ${count}기 합성 · ${unitProgressText(type)} · ${materials} · 보유 ${owned}`, `Fuse ${count} ${unitName(type)} · ${materials} · owned ${owned}`)
                 : tr(`${unitName(type)} 합성 조건 보기`, `View ${unitName(type)} requirements`),
         );
-    }
-}
-function startMergeGesture(event) {
-    const button = event.target.closest('button[data-merge][data-unlocked="true"]');
-    if (!button || mergeGesture || !event.isPrimary || event.button !== 0) return;
-    const gesture = {
-        pointerId: event.pointerId,
-        button,
-        startX: event.clientX,
-        startY: event.clientY,
-        held: false,
-        timer: null,
-    };
-    gesture.timer = setTimeout(() => {
-        if (activeScreen !== 'army' || resourceFocus || scenePaused()) return;
-        gesture.held = true;
-        issue({ type: 'merge-hold', unitType: button.dataset.merge });
-    }, CONFIG.mergeInput.holdMs);
-    mergeGesture = gesture;
-    button.setPointerCapture(event.pointerId);
-}
-function cancelMergeGesture() {
-    if (!mergeGesture) return;
-    const { held, timer } = mergeGesture;
-    mergeGesture = null;
-    clearTimeout(timer);
-    if (!held) return;
-    if (duelMode()) duelActive?.command({ type: 'merge-release' });
-    else applyCommand(state, { type: 'merge-release' });
-    lastHUDMs = 0;
-}
-function endMergeGesture(event) {
-    const gesture = mergeGesture;
-    if (gesture?.pointerId !== event.pointerId) return;
-    cancelMergeGesture();
-    if (event.type === 'pointerup' && !gesture.held && !resourceFocus) {
-        issue({ type: 'merge', unitType: gesture.button.dataset.merge });
     }
 }
 function updateArmy(view) {
@@ -3268,8 +3222,8 @@ function updateHelp() {
             'sprout',
             tr('기본 유닛을 모아 특수 유닛으로', 'Fuse basic units into special units'),
             tr(
-                '근거리·원거리·일꾼만 비율에 따라 생산해요. 마을 가까이에서 싸우지 않는 재료 유닛을 합성할 수 있어요. 한 번 누르면 1기, 누르고 있는 동안만 반복합니다.',
-                'Only melee, ranged and worker units use production ratios. Fuse idle units near your village. Tap once for one unit, or hold to repeat until you let go.',
+                '근거리·원거리·일꾼만 비율에 따라 생산해요. 마을 가까이에서 싸우지 않는 재료 유닛을 합성할 수 있어요. 한 번 누르면 표시된 부대 수만큼 합성합니다.',
+                'Only melee, ranged and worker units use production ratios. Fuse idle units near your village. Tap once to fuse the displayed squad.',
             ),
         ],
         [
@@ -3627,7 +3581,6 @@ function leaveDuelMatch() {
 }
 
 function beginDuelRound(active) {
-    cancelMergeGesture();
     preview?.scenario.dispose();
     preview = null;
     loop?.stop();
@@ -3824,25 +3777,12 @@ function bindButtons() {
         const type = event.target.closest('[data-merge]')?.dataset.merge;
         if (type) setText($('merge-hint'), `${unitName(type)} · ${unitDescription(type)}`);
     });
-    mergeCards.addEventListener('pointerdown', startMergeGesture);
-    mergeCards.addEventListener('pointerup', endMergeGesture);
-    mergeCards.addEventListener('pointercancel', endMergeGesture);
-    mergeCards.addEventListener('lostpointercapture', endMergeGesture);
-    mergeCards.addEventListener('pointermove', (event) => {
-        if (event.pointerId !== mergeGesture?.pointerId) return;
-        if (
-            Math.hypot(event.clientX - mergeGesture.startX, event.clientY - mergeGesture.startY) >
-            10
-        )
-            cancelMergeGesture();
-    });
-    mergeCards.addEventListener('contextmenu', (event) => event.preventDefault());
     mergeCards.onclick = (event) => {
         const button = event.target.closest('[data-merge]');
         if (!button) return;
         const unitType = button.dataset.merge;
         if (button.dataset.unlocked !== 'true') navigate('tech', TECH_FOR[unitType]);
-        else if (event.detail === 0) issue({ type: 'merge', unitType });
+        else if (!resourceFocus) issue({ type: 'merge', unitType });
     };
     $('world-progress').onclick = () => navigate('expedition');
     $('challenge-rank').oninput = ({ target }) => {
