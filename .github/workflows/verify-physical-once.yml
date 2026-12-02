@@ -1,0 +1,61 @@
+name: One-off physical combat review
+on:
+  push:
+    branches: [verify/physical-combat-093]
+permissions:
+  contents: read
+jobs:
+  scenarios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: byh-playground/bloom-gamekit
+          ref: 3538dc46a909c4d785464423041b72c9b797246c
+          path: _verify/gamekit
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify syntax and HTML snapshot bytes
+        run: |
+          for file in src/*.js; do node --check "$file" || exit; done
+          python3 build.py
+          cmp index.html dist/index.html
+      - name: Physical combat scenarios
+        run: |
+          git worktree add --detach _verify/baseline 6cf6bed240d41bde946898d79f20aff923f1d571
+          set -o pipefail
+          timeout 180s node --experimental-loader ./_verify/loader.mjs ./_verify/physics.mjs 2>&1 | tee /tmp/physical-result.log
+          grep -q 'PASS: physics scenario suite complete' /tmp/physical-result.log
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: byh-playground/bloom-gamekit
+          ref: 3538dc46a909c4d785464423041b72c9b797246c
+          path: _verify/gamekit
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Same debug scene before and after
+        run: |
+          git worktree add --detach _verify/baseline 6cf6bed240d41bde946898d79f20aff923f1d571
+          npm install --no-save --ignore-scripts playwright@1.51.1
+          timeout 180s node _verify/browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: physical-combat-comparison
+          path: _verify/captures/
+          retention-days: 7
