@@ -109,12 +109,16 @@ const spawnPoint = (z, rng, margin) => ({
 });
 const away = (p, points, radius) => points.every(q => distance2(p, q) >= radius ** 2);
 
-export function makeBoardDefinition(seed, boardId, boards, links, rosters) {
+export function makeBoardDefinition(seed, boardId, boards, links, rosters, fixedSites = []) {
     if (!Number.isInteger(boardId) || !boards[boardId]) throw new RangeError('Invalid board ID');
     const portals = localPortals(boardId, links);
     const entry = portals[0] ?? { x: 2500, y: 2500 };
     const start = { x: clamp(entry.x + 1200, 1200, C.boardSize - 1200), y: entry.y };
+    const strongholds = fixedSites.filter(s => s.board === boardId).map(site => ({
+        ...site, ...portalPoint([site.x - boards[boardId].x, site.y]),
+    }));
     const reserved = [...portals, start];
+    const noLandmarks = [...reserved, ...strongholds];
     const safeZones = new Set(reserved.map(p => zoneAt(p.x, p.y)));
     // A seed-defined connected-looking ordering, with required entry zones first.
     const anchor = zoneCenter([...safeZones][0]);
@@ -129,7 +133,7 @@ export function makeBoardDefinition(seed, boardId, boards, links, rosters) {
     const fixed = [
         { x: 10000, y: 10000 }, { x: 30000, y: 10000 },
         { x: 10000, y: 30000 }, { x: 30000, y: 30000 },
-    ].filter(p => away(p, reserved, C.portalClearance));
+    ].filter(p => away(p, noLandmarks, C.portalClearance));
     const assets = ['fixedChip', 'resistor', 'spool', 'capBlue', 'capTeal'];
     const landmarks = fixed.map((p, i) => ({ ...p, asset: assets[(i + boardId) % assets.length], r: C.landmarkRadius, scale: 1.5 }));
     // Isolated obstacles inside distinct simulation chunks: spacing leaves more than the
@@ -142,7 +146,7 @@ export function makeBoardDefinition(seed, boardId, boards, links, rosters) {
             x: cx * C.simulationChunk + int(rng, C.terrainChunkMargin, C.simulationChunk - C.terrainChunkMargin),
             y: cy * C.simulationChunk + int(rng, C.terrainChunkMargin, C.simulationChunk - C.terrainChunkMargin),
         };
-        if (!away(p, reserved, C.portalClearance) || !away(p, fixed, C.simulationChunk)) continue;
+        if (!away(p, noLandmarks, C.portalClearance) || !away(p, fixed, C.simulationChunk)) continue;
         landmarks.push({ ...p, asset: assets[rng.nextInt(assets.length)], r: C.landmarkRadius, scale: 1.5 });
     }
     landmarks.forEach((p, id) => { p.id = id; p.boardId = boardId; });
@@ -171,23 +175,24 @@ export function makeBoardDefinition(seed, boardId, boards, links, rosters) {
         id: slot, zoneId: z.id, classId: classes[slot++],
     })));
     // The 16 clusters are spread among the four difficulty classes; reserves do not follow a moving village.
+    const forbiddenZones = new Set([...safeZones, ...strongholds.map(p => zoneAt(p.x,p.y))]);
     const chosenZones = [];
     for (let tier = 0; tier < 4; tier++) {
-        const candidates = shuffle(zones.filter(z => z.tier === tier && !safeZones.has(z.id)), rand(seed, boardId, 303, tier));
+        const candidates = shuffle(zones.filter(z => z.tier === tier && !forbiddenZones.has(z.id)), rand(seed, boardId, 303, tier));
         chosenZones.push(...candidates.slice(0, C.villageCount / 4));
     }
-    const remaining = shuffle(zones.filter(z => !chosenZones.includes(z) && !safeZones.has(z.id)), rand(seed, boardId, 304));
+    const remaining = shuffle(zones.filter(z => !chosenZones.includes(z) && !forbiddenZones.has(z.id)), rand(seed, boardId, 304));
     while (chosenZones.length < C.villageCount) chosenZones.push(remaining.shift());
     const villages = chosenZones.map((z, id) => {
         const rng = rand(seed, boardId, 305, id);
         let home;
         for (let attempt = 0; attempt < C.attempts; attempt++) {
             const p = spawnPoint(z, rng, 1400);
-            if (away(p, reserved, C.portalClearance + 1000) && field.pointClear(p.x, p.y, 250)) { home = p; break; }
+            if (away(p, noLandmarks, C.portalClearance + 1000) && field.pointClear(p.x, p.y, 250)) { home = p; break; }
         }
         if (!home) {
             const p = zoneCenter(z.id);
-            if (!away(p, reserved, C.portalClearance + 1000) || !field.pointClear(p.x, p.y, 250))
+            if (!away(p, noLandmarks, C.portalClearance + 1000) || !field.pointClear(p.x, p.y, 250))
                 throw new Error('World cluster has no safe placement');
             home = p;
         }
@@ -228,7 +233,7 @@ export function makeBoardDefinition(seed, boardId, boards, links, rosters) {
     }
     return {
         boardId, seed: seed >>> 0, generationVersion: C.generationVersion, start, portals, reserved,
-        zones, groups, villages, deposits, allocation,
+        zones, groups, villages, deposits, allocation, strongholds,
         map: { width: C.boardSize, height: C.boardSize, boards: [{ ...boards[boardId], x: 0, y: 0, w: C.boardSize, h: C.boardSize }], bridges: [], landmarks },
     };
 }
@@ -329,6 +334,10 @@ export function fieldDeath(def, ecology, origin, entityId, nowMs) {
     refreshPending(ecology, group);
     return true;
 }
+export function hasDueFields(ecology, nowMs) {
+    for (const due of pending(ecology).values()) if (due <= nowMs) return true;
+    return false;
+}
 export function serviceFields(def, ecology, nowMs, adapter) {
     const index = pending(ecology);
     const due = [...index].filter(([, at]) => at <= nowMs).map(([id]) => id).sort((a,b) => a-b);
@@ -371,6 +380,7 @@ export function villageDeath(def, ecology, slotId, entityId, nowMs) {
     slot.dueMs = nowMs + int(rand(def.seed, def.boardId, 501, slot.id, slot.sequence), ...C.villageRespawnMs);
     return true;
 }
+export const hasDueVillages = (ecology, nowMs) => ecology.villageSlots.some(s => s.entityId === null && s.dueMs <= nowMs);
 export function serviceVillages(def, ecology, nowMs, adapter) {
     for (const slot of ecology.villageSlots) {
         if (slot.entityId !== null || slot.dueMs > nowMs) continue;
@@ -428,8 +438,15 @@ export function sleepIdleFields(ecology, active, chunks, nowMs, busy) {
 export function createPlacementIndex(active, ecology, cellSize = 80) {
     const grid = new UniformGrid({ width: C.boardSize, height: C.boardSize, cellSize, outside: 'clamp', track: 'identity' });
     for (const u of active) grid.insert(u, u.x, u.y);
-    for (const bucket of Object.values(ecology.sleeping)) for (const u of bucket) grid.insert(u, u.x, u.y);
     return grid;
+}
+export function sleepingNear(ecology, point, radius) {
+    const result = [];
+    for (const key of activeChunks([point], radius)) {
+        const bucket = ecology.sleeping[key];
+        if (bucket) result.push(...bucket);
+    }
+    return result;
 }
 export function reveal(ecology, observers) {
     for (const { x, y, radius } of observers) {
