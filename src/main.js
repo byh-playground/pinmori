@@ -40,9 +40,15 @@ import { createTechTree } from '@gamekit/tech-tree';
 import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
 
-// Pinmori. Game-specific rules and art are in this document.
+// Pinmori entry module. Game-specific rules and art are loaded from source modules.
 // External SDK is pinned to BLOOM GameKit 0.67.4 / dist 294c20f8444d40a8271b4fe9a30beae4eb20f79c.
 const SDK_VERSION = '0.67.4';
+for (const element of document.querySelectorAll('[data-product-version]')) {
+    element.textContent = 'v' + CONFIG.version;
+}
+for (const element of document.querySelectorAll('[data-version-note]')) {
+    element.textContent = 'Pinmori ' + CONFIG.version + ' · BLOOM GameKit ' + SDK_VERSION;
+}
 const $ = (id) => document.getElementById(id);
 function setText(element, value) {
     const text = String(value);

@@ -3,7 +3,6 @@
     "private": true,
     "scripts": {
         "pwa:build": "node scripts/pwa.mjs",
-        "pwa:publish": "node scripts/pwa.mjs --publish",
         "pwa:check": "node scripts/pwa.mjs --check"
     },
     "devDependencies": {

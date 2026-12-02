@@ -1103,11 +1103,11 @@ export class GameRenderer {
         ctx.save();
         ctx.translate(point.x, point.y);
         ctx.scale(1, PITCH_SIN);
-        ctx.fillStyle = [1, 0.16, 0.2, 0.12 + fraction * 0.09 + beat * 0.025];
+        ctx.fillStyle = [1, 0.16, 0.2, 0.2 + fraction * 0.14 + beat * 0.04];
         ctx.beginPath();
         ctx.arc(0, 0, radius, 0, TAU);
         ctx.fill();
-        ctx.fillStyle = [1, 0.3, 0.16, 0.1 + fraction * 0.09];
+        ctx.fillStyle = [1, 0.3, 0.16, 0.18 + fraction * 0.16];
         ctx.beginPath();
         ctx.arc(0, 0, Math.max(1, radius * fraction), 0, TAU);
         ctx.fill();
@@ -1262,9 +1262,9 @@ export class GameRenderer {
             ...cap(targetX, targetY, -Math.PI / 2),
             ...cap(originX, originY, Math.PI / 2),
         ];
-        this.ctx.globalAlpha = 0.1;
+        this.ctx.globalAlpha = 0.21;
         this.polyWorld(lane, accent);
-        this.ctx.globalAlpha = 0.14;
+        this.ctx.globalAlpha = 0.24;
         this.polyWorld([at(0, -1), at(progress, -1), at(progress, 1), at(0, 1)], accent);
         this.ctx.globalAlpha = 0.92;
         const stroke = 2 / this.camera.zoom;
@@ -1290,7 +1290,7 @@ export class GameRenderer {
         ctx.translate(point.x, point.y);
         ctx.scale(1, PITCH_SIN);
         ctx.fillStyle = accent;
-        ctx.globalAlpha = airborne ? 0.08 : 0.07 + progress * 0.06;
+        ctx.globalAlpha = airborne ? 0.17 : 0.14 + progress * 0.13;
         ctx.beginPath();
         ctx.arc(0, 0, radius, 0, TAU);
         ctx.fill();
