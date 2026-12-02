@@ -2,7 +2,7 @@
 
 작업 전에 [BLOOM 공통 개발 규칙](https://github.com/byh-playground/bloom-reference/blob/main/AGENTS.md)을 전체 읽고, [GameKit 모듈 색인](https://github.com/byh-playground/bloom-gamekit#하려는-일--모듈)을 확인한다. 이 문서는 핀모리 고유 사항만 기록한다.
 
-- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.9.9`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
+- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.9.10`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
 - 권위 상태와 게임 규칙은 `src/sim.js`, 콘텐츠 수치 및 병종 기준/역할 배율(`UNIT_BASE`/`UNIT_STATS`)은 `src/content.js`, 마을 외곽 계산은 `src/village-footprint.js`가 각각 소유한다. AI-008에 따라 확정된 수치와 내부 물리 정밀도를 보존하고, 사용자 표시 반올림을 시뮬레이션에 적용하지 않는다. 입력과 렌더는 판정을 중복하지 않는다.
 - 실행 원본은 루트 `index.html`, `src/`, `assets/`다. GitHub Pages는 `main /` 원본을 직접 공개한다. 게임 번들·HTML 재생성·배포용 빌드는 없다. [PWA.md](PWA.md)의 `npm run pwa:build` 및 `npm run pwa:check`는 PWA 메타·아이콘·worker만 생성·대조한다.
 - 외부 GameKit은 루트 `index.html` import map의 **고정 배포 SHA**를 사용한다. CDN 의존성을 임의로 최신 브랜치 주소로 바꾸지 않는다.
@@ -20,4 +20,4 @@
 
 - 대전의 제품 UI 버전과 네트워크 호환성 버전은 구분한다. 게임 규칙·명령/스냅샷/네트워크 호환이 깨지면 `src/duel-net.js`의 `DUEL_NETWORK_VERSION`을 갱신한다. 연결 상태는 GameKit의 실제 이벤트를 표시하며 실패 원인을 기록한다.
 
-- 캠페인 포털 연결 및 설정은 src/content.js, 이동 판정과 지역 개방은 src/sim.js를 단일 기준으로 유지한다. 렌더러와 UI는 해당 상태를 표시한다.
+- 캠페인은 기초 원정 이후 연결된 기판의 자유 탐험과 실제 필드 전투를 사용한다. 별도 등급 선택·외곽 도전 생성 시스템을 재도입하지 않는다. 포털 연결 및 설정은 src/content.js, 이동 판정과 지역 개방은 src/sim.js를 단일 기준으로 유지한다. 같은 포털 재선택은 진행 경로를 초기화하지 않으며, 실제 지형과 접촉을 유지하면서 막힌 접근/도착을 재검토한다. 렌더러와 UI는 해당 상태를 표시한다.
