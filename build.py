@@ -2,7 +2,7 @@ from pathlib import Path
 import base64, hashlib, json, re
 root=Path(__file__).resolve().parent
 source=root/'src'
-commit='3538dc46a909c4d785464423041b72c9b797246c'
+commit='294c20f8444d40a8271b4fe9a30beae4eb20f79c'
 # 병종 파츠 PNG는 단일 HTML에 담기도록 data URL 모듈로 묶는다.
 units=root/'assets'/'units'
 parts={path.relative_to(units).with_suffix('').as_posix():'data:image/png;base64,'+base64.b64encode(path.read_bytes()).decode() for path in sorted(units.rglob('*.png'))}

@@ -2,7 +2,7 @@
 
 ## 원본과 실행
 
-GameKit 0.67.3 / dist `3538dc46a909c4d785464423041b72c9b797246c`의 `registerPwa`와 `buildPwa`를 재사용한다. vendor 생성기는 해당 배포의 원본과 동일하다. 저장 스키마 5, 대전 호환 버전 pinmori-duel5, 수동 저장과 게임 규칙은 유지한다.
+GameKit 0.67.4 / dist `294c20f8444d40a8271b4fe9a30beae4eb20f79c`의 `registerPwa`와 `buildPwa`를 재사용한다. vendor 생성기는 해당 배포의 원본과 동일하다. 저장 스키마 5, 대전 호환 버전은 게임 실행 계약을 따르며 수동 저장 정책은 유지한다.
 
 - `assets/pwa/icon.svg`: 승인된 B안 IC 마을, 정사각형 전체 배경. 미리 둥글게 자르지 않는다.
 - `assets/pwa/maskable.svg`: 동일한 마을을 중앙 안전 영역에 넣고 배경을 사방으로 연장한 별도 원본. 생성기는 자체 패딩을 추가하지 않는다.
