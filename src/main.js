@@ -374,14 +374,26 @@ const diagnosticsEnabled = debugMode || query.get('diagnostics') === '1';
 // Numeric, fixed-capacity SDK rings. Formatting and copying happen only on request.
 const frameMetrics = new FrameMetrics({
     capacity: 360,
-    stages: ['input', 'simulation', 'capture', 'draw', 'labels', 'hud', 'minimap'],
-    counters: ['ticks', 'drawCalls', 'visibleUnits', 'sceneStarts', 'manualSave', 'droppedMs'],
+    stages: [
+        'input', 'simulation', 'capture', 'draw', 'labels', 'hud', 'minimap',
+        'simWake', 'simTimers', 'simEconomy', 'simSpatial', 'simAI', 'simMovement', 'simCombat', 'simCleanup',
+    ],
+    counters: ['ticks', 'renderedFrames', 'drawCalls', 'visibleUnits', 'sceneStarts', 'manualSave', 'droppedMs'],
 });
+const simulationProfile = {
+    now: () => performance.now(),
+    stage: (name, ms) => frameMetrics.stage(name, ms),
+};
+let resetPerformanceWindow = false;
 let manualSaveRequests = 0;
 let manualSaveCommits = 0;
 
 function requestGameFrame(callback) {
     return requestAnimationFrame((timestamp) => {
+        if (resetPerformanceWindow) {
+            frameMetrics.clear();
+            resetPerformanceWindow = false;
+        }
         frameMetrics.beginFrame(timestamp);
         try {
             callback(timestamp);
@@ -392,6 +404,21 @@ function requestGameFrame(callback) {
 }
 
 function performanceReport() {
+    const timing = frameMetrics.snapshot({ limit: frameMetrics.capacity });
+    const completed = timing.frames.filter((frame) => frame.intervalMs > 0);
+    const total = (name) => completed.reduce((sum, frame) => sum + (frame.counts[name] ?? 0), 0);
+    const ticks = total('ticks');
+    const renderedFrames = total('renderedFrames');
+    const rate = (count) => timing.windowMs > 0 ? count * 1000 / timing.windowMs : null;
+    const simulationMs = completed.reduce((sum, frame) => sum + frame.stagesMs.simulation, 0);
+    const boards = state?.openWorld?.boards?.flatMap((record, boardId) => record ? [{
+        boardId,
+        activeUnits: record.units.length,
+        sleepingUnits: Object.values(record.ecology.sleeping).reduce((sum, units) => sum + units.length, 0),
+        villages: record.villages.length,
+        projectiles: record.projectiles.length,
+    }] : []) ?? [];
+    timing.frames = [];
     return {
         game: 'Pinmori',
         version: CONFIG.version,
@@ -400,12 +427,24 @@ function performanceReport() {
         mode: state?.mode,
         tick: state?.tick,
         entities: state?.units.length,
+        campaignBoard: state?.openWorld?.currentBoardId,
+        boards,
+        speed,
+        paused: scenePaused(),
+        rates: {
+            rafFPS: timing.fps,
+            renderedFPS: rate(renderedFrames),
+            TPS: rate(ticks),
+            ticks,
+            renderedFrames,
+            simulationMsPerTick: ticks > 0 && !duelMode() ? simulationMs / ticks : null,
+        },
         viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
         drawCountersAvailable: Number.isFinite(renderer?.stats?.drawCalls),
         storage: { policy: 'manual-only', manualSaveRequests, manualSaveCommits },
-        timing: frameMetrics.snapshot({ limit: 0 }),
+        timing,
         meaning:
-            'intervalMs = RAF gap; cpuMs = callback wall time; draw = CPU submission, not GPU time; simulation includes gameplay events and demo restart. DOM event callbacks and ResizeObserver work are outside measured stages. No heap-leak verdict.',
+            'FPS/TPS use completed RAF intervals only. renderedFPS counts successful draw submissions, not GPU completion. sim* stages are inside simulation (not additive with it) and local campaign only. simulation includes gameplay events and demo restart. DOM event callbacks and ResizeObserver work are outside measured stages. No heap-leak verdict.',
     };
 }
 
@@ -1077,6 +1116,7 @@ function beginPreview(playable = false, size = 100) {
     updateHUD();
 }
 function beginCampaign(next) {
+    resetPerformanceWindow = true;
     preview?.scenario.dispose();
     preview = null;
     buildReturnView = null;
@@ -3869,13 +3909,15 @@ const session = {
     },
     advance() {
         const started = performance.now();
+        const previousTick = state?.tick;
         if (state?.mode === 'showcase' && preview) preview.scenario.step();
         else if (state) {
-            stepGame(state, pending.splice(0));
+            stepGame(state, pending.splice(0), CONFIG.timing.simulationStepMs,
+                state.openWorld ? simulationProfile : null);
             handleEvents(state);
         }
         frameMetrics.stage('simulation', performance.now() - started);
-        frameMetrics.count('ticks');
+        if (state?.tick !== previousTick) frameMetrics.count('ticks');
         return { status: 'advanced' };
     },
 };
@@ -3911,6 +3953,7 @@ function render(frameTimeMs) {
         updateMinimapPose(renderer.displayState);
     }
     if (renderer.stats !== previousStats) {
+        frameMetrics.count('renderedFrames');
         if (Number.isFinite(renderer.stats?.drawCalls))
             frameMetrics.count('drawCalls', renderer.stats.drawCalls);
         if (Number.isFinite(renderer.stats?.visibleUnits))
@@ -3989,6 +4032,7 @@ function createGameLoop(online = null) {
             if (result.status !== 'advanced') return;
             if (online) {
                 state = online.player;
+                frameMetrics.count('ticks');
                 handleEvents(state);
             }
             const started = performance.now();
