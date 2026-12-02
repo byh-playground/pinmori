@@ -7,7 +7,6 @@ import {
     RECIPES,
     TECH_FOR,
     REGION_SUPPLIES,
-    SITES,
     FORMATIONS,
     SETTLEMENTS,
     GATES,
@@ -151,7 +150,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.9.9',
+    version: '0.9.10',
     units: {
         worker: {
             name: '일꾼',
@@ -801,13 +800,6 @@ function initializeWorld(state) {
     }
     state.villages = [attachVillage(state, player)];
     attachPlayerFields(state);
-    state.challenge = {
-        highestCleared: 0,
-        unlocked: false,
-        active: null,
-        completed: 0,
-        sites: SITES.map((s) => ({ ...s })),
-    };
     state.openedRegions = [];
     state.clearedRegions = [];
     state.combatAlerts = {};
@@ -1152,56 +1144,6 @@ function queueBasic(state, type, emergency = false) {
         time: TIME.start(durationMs),
         ...(emergency && { emergency: true }),
     });
-}
-export function getChallengePreview(state, rank) {
-    const challenge = state.challenge;
-    const valid =
-        Number.isSafeInteger(rank) &&
-        rank >= 1 &&
-        rank <= challenge.highestCleared + 1 &&
-        rank <= 1e9;
-    const form = FORMATIONS[(valid ? rank - 1 : 0) % FORMATIONS.length];
-    const site = challenge.sites[challenge.completed % challenge.sites.length];
-    const local = state.mode === 'campaign' && getCampaignBoard(state) === 5;
-    const reason = !challenge.unlocked
-        ? '전원부 거대 IC 격파 필요'
-        : !local
-          ? '전원부 공업지대에서 도전할 수 있습니다.'
-        : challenge.active
-          ? '이미 진행 중인 도전이 있습니다.'
-          : !valid
-            ? '도달한 등급 또는 다음 등급을 선택하세요.'
-            : '외곽에서 도전 가능';
-    return {
-        rank,
-        name: form.name,
-        unitTypes: form.units,
-        composition: form.units.map((k) => CONFIG.units[k].name).join(' · '),
-        reward: 250 + 100 * (valid ? rank : 1),
-        site,
-        reason,
-        ok: local && challenge.unlocked && !challenge.active && valid,
-    };
-}
-function startChallenge(state, rank) {
-    const p = getChallengePreview(state, rank);
-    if (!p.ok) {
-        event(state, 'warning', p.reason);
-        return;
-    }
-    const formation = (rank - 1) % FORMATIONS.length;
-    const v = makeSettlement(state, {
-        ...p.site,
-        key: 'challenge',
-        name: p.name + ' IC',
-        board: 5,
-        factionId: 2 + (formation % 3),
-        formation,
-        giant: true,
-        rank,
-    });
-    state.challenge.active = { rank, villageId: v.id, reward: p.reward };
-    event(state, 'challenge', rank + '등급 ' + p.name + ' 진입');
 }
 function rebuild(state) {
     if (state.status !== 'defeat' || state.mode !== 'campaign') return;
@@ -1788,7 +1730,7 @@ export function duelVisible(state, playerIndex, point) {
 function applyDuelCommand(state, command) {
     if (!Number.isInteger(command?.playerIndex) || state.mode !== 'duel') return;
     const v = duelPlayer(state, command.playerIndex);
-    if (!v || v.base.hp <= 0 || ['rebuild', 'challenge', 'portal'].includes(command.type)) return;
+    if (!v || v.base.hp <= 0 || ['rebuild', 'portal'].includes(command.type)) return;
     if (command.type === 'merge' && !Object.hasOwn(RECIPES, command.unitType)) return;
     if (command.type === 'attack' && command.targetId != null) {
         const target = state.units.find((u) => u.id === command.targetId)
@@ -2573,10 +2515,6 @@ export function applyCommand(state, command) {
     if (state.status !== 'playing') return;
     if (command.type === 'merge') {
         mergeBatch(v, command.unitType);
-        return;
-    }
-    if (command.type === 'challenge') {
-        if (!state.world) startChallenge(state, command.rank);
         return;
     }
     if (command.type === 'move' || command.type === 'attack') {
@@ -4847,36 +4785,19 @@ function cleanDeaths(state) {
     for (const v of state.villages.slice(1)) {
         if (v.base.hp > 0) continue;
         if (state.mode === 'duel' && playerOwned(v)) continue;
-        const active = state.challenge.active;
-        if (active?.villageId === v.id) {
-            const siteIndex = state.challenge.completed % SITES.length;
-            const site = SITES[siteIndex];
-            const cache = state.nodes.find((n) => n.challengeSite === siteIndex && n.parts > 0);
-            if (cache) {
-                cache.parts += active.reward;
-                cache.originalParts += active.reward;
-            } else {
-                addNode(state, site.x, site.y, active.reward, 1, { challengeSite: siteIndex });
-            }
-            state.challenge.highestCleared = Math.max(state.challenge.highestCleared, active.rank);
-            state.challenge.completed++;
-            state.challenge.active = null;
-            event(state, 'challenge', active.rank + '등급 격파 · 외곽에 전리품이 남았습니다.');
-        } else if (state.mode === 'duel') {
+        if (state.mode === 'duel') {
             if (!v.base.zoneDeath) addNode(state, v.base.x, v.base.y, GATES[v.duelProfile]?.loot ?? 150);
         } else {
             const gate = GATES[v.gate];
             addNode(state, v.base.x, v.base.y, gate?.loot ?? (v.giant ? 500 : 150));
             if ((gate || v.giant) && !state.clearedRegions.includes(v.board)) {
                 state.clearedRegions.push(v.board);
-                if (v.board === 5) state.challenge.unlocked = true;
                 state.base.route = null;
                 event(
                     state,
                     'unlock',
-                    v.name +
-                        ' 격파 · ' +
-                        (v.board === 5 ? '외곽 도전 개방' : '지역 거점 격파'),
+                    v.name + ' 격파 · 지역 거점 격파',
+                    { regionCleared: true },
                 );
             }
         }
@@ -5091,12 +5012,8 @@ export function getView(state) {
         : null;
     let objective;
     if (state.mode === 'duel') objective = '상대 마을의 코어를 파괴하세요.';
-    else if (state.challenge.active && getCampaignBoard(state) === 5)
-        objective = state.challenge.active.rank + '등급 외곽 IC를 격파하세요.';
-    else if (state.challenge.unlocked && getCampaignBoard(state) === 5)
-        objective = '외곽 도전에서 다음 등급이나 이전 등급을 선택하세요.';
     else if (state.mode === 'campaign' && state.unlockedBoard > 0)
-        objective = CONFIG.boards[getCampaignBoard(state)].name + ' · 포털로 이동하고 지역 병종 칩을 모으세요.';
+        objective = CONFIG.boards[getCampaignBoard(state)].name + ' · 자유롭게 탐험하고 부품과 병종 칩을 모으세요.';
     else if (state.mode === 'showcase')
         objective = '대규모 전투 체험 · 공격 위치를 바꾸며 전선을 지휘하세요';
     else if (state.stats.kills === 0)
@@ -5169,7 +5086,6 @@ export function getView(state) {
         workforceFloor: workforceFloor(state),
         workforceTarget: workforceTarget(state),
         workforceMinRatio: Math.ceil((workforceFloor(state) * 100) / capacity(state)),
-        challenge: { ...state.challenge, nextRank: state.challenge.highestCleared + 1 },
         canCheckpoint: false,
         completed: false,
     };
@@ -5640,14 +5556,14 @@ function validateCombatAlerts(world) {
 
 function validateWorld(world) {
     const fail = () => {
-        throw new Error('저장된 마을·세력·도전 정보가 잘못되었습니다.');
+        throw new Error('저장된 마을·세력 정보가 잘못되었습니다.');
     };
     if (
         world.schema !== SAVE_FORMAT ||
         !['playing', 'defeat'].includes(world.status) ||
         !Array.isArray(world.villages) ||
         world.villages.length < 1 ||
-        world.villages.length > SETTLEMENTS.length + GATES.length + 2 ||
+        world.villages.length > SETTLEMENTS.length + GATES.length + 1 ||
         !Array.isArray(world.units) ||
         !Array.isArray(world.projectiles) ||
         !Array.isArray(world.nodes) ||
@@ -5749,21 +5665,6 @@ function validateWorld(world) {
     }
     for (const entity of [...world.units, ...world.nodes, ...world.projectiles])
         register(entity.id);
-    const caches = new Set();
-    for (const n of world.nodes)
-        if (n.challengeSite !== undefined) {
-            const i = n.challengeSite;
-            if (
-                !Number.isInteger(i) ||
-                !SITES[i] ||
-                caches.has(i) ||
-                n.force !== 1 ||
-                n.x !== SITES[i].x ||
-                n.y !== SITES[i].y
-            )
-                fail();
-            caches.add(i);
-        }
     for (const u of world.units) {
         const v = owners.get(u.villageId);
         if (
@@ -5789,31 +5690,6 @@ function validateWorld(world) {
             nodes: shared ? world.nodes : [],
             projectiles: shared ? world.projectiles : [],
         });
-    }
-    const c = world.challenge;
-    if (
-        !c ||
-        typeof c.unlocked !== 'boolean' ||
-        !Number.isSafeInteger(c.highestCleared) ||
-        c.highestCleared < 0 ||
-        c.highestCleared > 1e9 ||
-        !Number.isSafeInteger(c.completed) ||
-        c.completed < c.highestCleared ||
-        !Array.isArray(c.sites) ||
-        c.sites.length !== SITES.length ||
-        c.sites.some((p, i) => p.x !== SITES[i].x || p.y !== SITES[i].y)
-    )
-        fail();
-    if (c.active !== null) {
-        const v = owners.get(c.active?.villageId);
-        if (
-            !c.unlocked ||
-            v?.key !== 'challenge' ||
-            v.rank !== c.active.rank ||
-            v.rank > c.highestCleared + 1 ||
-            c.active.reward !== 250 + 100 * v.rank
-        )
-            fail();
     }
 }
 // 0.3.0은 방어대 전리품을 소수로 나눠, 그때 저장한 원정에는 부품에 소수점이 남아 있다.
@@ -5968,6 +5844,50 @@ function migratePortalWorld(state) {
     state.portalWorld = true;
 }
 
+// Only the campaign import boundary knows the removed frontier feature.
+// Earned loot remains an ordinary salvage node; an unfinished spawned village is not rewarded.
+function removeLegacyFrontier(state) {
+    delete state.challenge;
+    for (const node of state.nodes ?? []) delete node.challengeSite;
+    if (!Array.isArray(state.villages) || !Array.isArray(state.units) ||
+        !Array.isArray(state.projectiles)) return;
+    const removed = new Set();
+    const entities = new Set();
+    for (const village of state.villages) {
+        if (village.id === 0 || village.key !== 'challenge') continue;
+        removed.add(village.id);
+        entities.add(village.id);
+        for (const building of village.buildings) entities.add(building.id);
+    }
+    if (removed.size) {
+        for (const unit of state.units)
+            if (removed.has(unit.villageId)) entities.add(unit.id);
+        state.villages = state.villages.filter((village) => !removed.has(village.id));
+        state.units = state.units.filter((unit) => !removed.has(unit.villageId));
+        state.projectiles = state.projectiles.filter((projectile) =>
+            !entities.has(projectile.sourceId) && !entities.has(projectile.targetId) &&
+            !entities.has(projectile.buildingId),
+        );
+        for (const unit of state.units) {
+            if (!entities.has(unit.targetId)) continue;
+            unit.targetId = null;
+            if (unit.action === 'attack') unit.action = 'idle';
+        }
+        for (const village of state.villages) {
+            if (entities.has(village.order?.targetId))
+                village.order = { type: 'follow', x: village.base.x, y: village.base.y, targetId: null };
+        }
+        for (const node of state.nodes ?? [])
+            if (Array.isArray(node.carriers))
+                node.carriers = node.carriers.filter((id) => !entities.has(id));
+        for (const [key, alert] of Object.entries(state.combatAlerts ?? {}))
+            if (removed.has(Number(key.slice('village:'.length))) && key.startsWith('village:') ||
+                entities.has(alert?.sourceId))
+                delete state.combatAlerts[key];
+    }
+    if (state.checkpoint) removeLegacyFrontier(state.checkpoint);
+}
+
 function restoreUnitHealth(state) {
     const villages = new Map(state.villages.map((village) => [village.id, village]));
     for (const unit of state.units) {
@@ -5990,6 +5910,7 @@ export function restoreGame(snapshot) {
     if (state.checkpoint) delete state.checkpoint.specialWarningRemaining;
     // 기존에 지급된 칩·연구는 그대로 유지하고 폐지된 거점 상태만 버린다.
     delete state.outposts;
+    removeLegacyFrontier(state);
     validateWorld(state);
     migrateBuildingInvestment(state);
     for (const village of state.villages) attachVillage(state, village);

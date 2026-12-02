@@ -45,7 +45,7 @@ export function retainVisible(items, sees) {
     items.length = count;
 }
 
-const LAYER_TIE = { scenery: 0, base: 1, village: 1, challenge: 2, loot: 3, unit: 4 };
+const LAYER_TIE = { scenery: 0, base: 1, village: 1, loot: 2, unit: 3 };
 export function compareWorldEntries(a, b) {
     return a.p.depth - b.p.depth ||
         LAYER_TIE[a.kind] - LAYER_TIE[b.kind] ||

@@ -762,19 +762,6 @@ const SPRITES = {
     glow: [-24, -24, 48, 48, oval(0, 0, 24, 24, fill('amber-glow'))],
     mintGlow: [-24, -24, 48, 48, oval(0, 0, 24, 24, fill('mint-glow'))],
     dangerGlow: [-24, -24, 48, 48, oval(0, 0, 24, 24, fill('red-glow'))],
-    challengeBeacon: [
-        -43,
-        -81,
-        86,
-        92,
-        fixedChip() +
-            path(
-                'M0 -79l20 12v24L0 -32-20-43v-24z',
-                '#38304d',
-                'stroke="#eab993" stroke-width="3"',
-            ) +
-            line('M-9 -64l18 20m0-20-18 20', '#ffe0aa', 4),
-    ],
     core: facilitySprite('core'),
     factory: facilitySprite('factory'),
     generator: facilitySprite('generator'),

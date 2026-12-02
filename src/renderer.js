@@ -2226,15 +2226,6 @@ export class GameRenderer {
         }
     }
 
-    drawChallengeSite(site, point, now) {
-        this.ring(site.x, site.y, 55, '#ffd2a2', 1.8, true);
-        this.sprite('challengeBeacon', point.x, point.y, 0.88);
-        const bob = this.reducedMotion ? 0 : Math.sin(now / 500) * 2.5;
-        this.ctx.globalAlpha = 0.5;
-        this.sprite('glow', point.x, point.y - 56 + bob, 0.55);
-        this.ctx.globalAlpha = 1;
-    }
-
     drawSpecialEffect(effect, progress) {
         const { type, attackKind, x, y, dir, radius } = effect;
         const { accent, hot, glow, muzzleHeight } =
@@ -2397,11 +2388,6 @@ export class GameRenderer {
             const p = project(village.base.x, village.base.y + 34);
             if (this.visible(p.x, p.y, 330)) list.push({ kind: 'village', p, item: village });
         }
-        if (state.challenge?.unlocked && this.campaignBoard === 5)
-            for (const site of state.challenge?.sites ?? []) {
-                const p = project(site.x, site.y);
-                if (this.visible(p.x, p.y, 110)) list.push({ kind: 'challenge', p, item: site });
-            }
         for (const entry of this.duelMode ? [] : sceneryItems) {
             if (this.campaignBoard != null && !this.sees(state, entry.item)) continue;
             if (this.visible(entry.p.x, entry.p.y, 95)) list.push(entry);
@@ -2419,7 +2405,6 @@ export class GameRenderer {
             if (kind === 'loot') this.drawLoot(item, p, now);
             if (kind === 'base') this.drawBase(state, options, now);
             if (kind === 'village') this.drawBase(item, {}, now);
-            if (kind === 'challenge') this.drawChallengeSite(item, p, now);
             if (kind === 'unit') this.drawUnit(item, p, now);
         }
         // Gameplay warnings always use one overlay pass.
