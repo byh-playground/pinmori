@@ -18,9 +18,9 @@ GitHub 저장소 [Settings → Pages](https://github.com/byh-playground/pinmori/
 ## 소스·버전 정책
 
 - 제품 버전은 현재 실행 계약을 따른다. PWA 도입 시 게임 로직·저장 스키마·GameKit 불변 SHA는 유지했다.
-- 개발 원본은 `src/` 및 `build.py`. 루트 `index.html`은 개발자가 생성하여 함께 커밋하는 **정적 실행 스냅샷**입니다.
-- 소스 코드를 바꾼 경우 로컬에서 [PWA 생성·게시](../PWA.md)의 `npm run pwa:publish` 및 `npm run pwa:check`를 실행하고 루트 정적 산출물을 커밋합니다. `dist/`를 커밋하지 않고, CI 및 Pages에서는 빌드를 실행하지 않습니다.
-- 기존 `.github/workflows/ci.yml`은 JavaScript/Python 정적 문법 검사용으로만 유지합니다.
+- 개발 원본은 루트 index.html, src/, assets/이며 HTML·ESM·CSS·PNG를 그대로 제공한다. 게임 번들·패키징·생성 HTML은 없다.
+- PWA 아이콘·메타데이터가 바뀔 때만 [PWA 생성·검사](../PWA.md)를 실행하고 해당 PWA 산출물을 커밋한다. 일반 게임 코드 변경에는 별도 생성 명령이 필요하지 않다.
+- 기존 `.github/workflows/ci.yml`은 JavaScript 문법·직접 진입점 정적 검사용으로만 유지합니다.
 - Stable/Nightly 불변 태그 운영은 BLOOM [공통 프로젝트 관리 규칙](https://github.com/byh-playground/bloom-reference/blob/main/rules/project-management.md#tag-preview)에 별도로 따릅니다.
 
 ## 검증 범위
