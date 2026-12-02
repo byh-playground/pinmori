@@ -25,8 +25,8 @@ import { duelZone, outsideDuelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { openDuelRoom, duelConnectionError, DUEL_NETWORK_VERSION, DUEL_CONNECTION } from '@game/duel-net';
 import { villageShape } from '@game/village-footprint';
-import { BASIC_TYPES, FORMATIONS, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS } from '@game/content';
-import { unitTrainingId, trainingDescription } from '@game/unit-growth';
+import { BASIC_TYPES, FORMATIONS, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS, TUNING_STEP } from '@game/content';
+import { unitTrainingId, trainingDescription, chipChanceLabel } from '@game/unit-growth';
 import { GameRenderer } from '@game/renderer';
 import { menuPictures } from '@game/art';
 import { GUIDE_STEPS, advanceGuide, createGuide, observeGuideCommand } from '@game/guide';
@@ -261,10 +261,10 @@ const englishDescriptions = {
     megacity: '10×6 grid · 500 base population · +2,000 core HP',
     shields: 'Unlock the shield unit recipe.',
     rangedTech: 'Improve ranged combat and open combat research.',
-    attackTuning: 'Base damage +10%.',
-    hullTuning: 'Base durability +10%.',
-    gridTuning: 'Power generation +10%.',
-    serviceTuning: 'Carrying and repair capacity +10%.',
+    attackTuning: `Base damage +${Math.round(TUNING_STEP * 100)}%.`,
+    hullTuning: `Base durability +${Math.round(TUNING_STEP * 100)}%.`,
+    gridTuning: `Power generation +${Math.round(TUNING_STEP * 100)}%.`,
+    serviceTuning: `Carrying and repair capacity +${Math.round(TUNING_STEP * 100)}%.`,
 };
 const tr = (ko, en) => (settings.language === 'en' ? en : ko);
 function unitName(type) {
@@ -1871,7 +1871,14 @@ function toggleResourceDetails(kind) {
     updateResourceUI(getView(state));
 }
 function powerRate(rate) {
-    return `${Math.round(rate * 10) / 10}/${tr('초', 's')}`;
+    // Retain the exact internal rate. Fractional per-second values are easier to read per minute.
+    const rounded = Math.round(rate);
+    if (Math.abs(rate - rounded) < 1e-9) return `${rounded}/${tr('초', 's')}`;
+    const perMinute = rate * 60;
+    const magnitude = Math.abs(perMinute);
+    const value = Math.round(magnitude);
+    const text = value === 0 ? '<1' : Math.abs(magnitude - value) < 1e-9 ? String(value) : '≈' + value;
+    return `${rate < 0 ? '−' : ''}${text}/${tr('분', 'min')}`;
 }
 function productionMessage(view) {
     if (paused) return tr('원정 일시정지', 'Expedition paused');
@@ -2295,7 +2302,7 @@ function updateWorldLabels() {
             : marker.kind === 'energy'
                 ? marker.full
                     ? tr('완충', 'Full')
-                    : `+${marker.rate}/${tr('초', 's')}`
+                    : `+${powerRate(marker.rate)}`
                 : marker.kind === 'deposit'
                   ? `+${marker.amount}`
                   : marker.kind === 'carry'
@@ -2858,10 +2865,12 @@ function updateGeneratorDetails(building, upgrade) {
 }
 function turretStatsText(weapon) {
     const range = weapon.minRange ? `${weapon.minRange}–${weapon.range}` : weapon.range;
-    const seconds = weapon.intervalMs / 1000;
+    const interval = weapon.intervalMs % 1000 === 0
+        ? `${weapon.intervalMs / 1000}${tr('초', 's')}`
+        : `${weapon.intervalMs}ms`;
     return tr(
-        `사거리 ${range} · 피해 ${weapon.damage} · ${seconds}초 간격 · 발당 전류 ${weapon.energy}`,
-        `Range ${range} · ${weapon.damage} dmg · ${seconds}s · ${weapon.energy} power/shot`,
+        `사거리 ${range} · 피해 ${weapon.damage} · ${interval} 간격 · 발당 전류 ${weapon.energy}`,
+        `Range ${range} · ${weapon.damage} dmg · ${interval} · ${weapon.energy} power/shot`,
     );
 }
 function updateTurretDetails(building) {
@@ -3191,7 +3200,7 @@ function renderResearchDetail(node) {
         gates.push(
             progress.unlocked
                 ? tr(`Lv.${progress.level} · 칩 ${progress.xp}/${progress.next} · 기본 +${bonus}%`, `Lv.${progress.level} · chips ${progress.xp}/${progress.next} · base +${bonus}%`)
-                : tr(`적 처치당 ${progress.chance * 100}% · 첫 칩 즉시 발견`, `${progress.chance * 100}% per kill · first chip unlocks`),
+                : tr(`적 처치당 ${chipChanceLabel(type)} 확률 · 첫 칩 즉시 발견`, `${chipChanceLabel(type)} chance per kill · first chip unlocks`),
         );
         if (node.unitTraining && progress.level < level + 2)
             gates.push(tr(`다음 연구: 병종 Lv.${level + 2}`, `Next research: unit Lv.${level + 2}`));

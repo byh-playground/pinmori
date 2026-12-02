@@ -1,5 +1,9 @@
 import {
     BASIC_TYPES,
+    BASIC_PRODUCTION,
+    UNIT_BASE,
+    UNIT_STATS,
+    TUNING_STEP,
     RECIPES,
     TECH_FOR,
     REGION_SUPPLIES,
@@ -147,45 +151,33 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.9.8',
+    version: '0.9.9',
     units: {
         worker: {
             name: '일꾼',
             description: '부품을 찾아 마을까지 운반합니다.',
-            hp: 80,
-            damage: 0,
-            speed: 90,
-            range: 0,
+            ...UNIT_STATS.worker,
             radius: 8,
-            attackIntervalMs: 1000,
-            cost: { parts: 10, energy: 5 },
-            productionMs: 2000,
+            cost: { parts: BASIC_PRODUCTION.parts, energy: BASIC_PRODUCTION.energy },
+            productionMs: BASIC_PRODUCTION.durationMs,
             color: '#efbd54',
         },
         melee: {
             name: '돌격봇',
             description: '적에게 달라붙어 전선을 만듭니다.',
-            hp: 110,
-            damage: 25,
-            speed: 100,
-            range: 5,
+            ...UNIT_STATS.melee,
             radius: 9,
-            attackIntervalMs: 800,
-            cost: { parts: 10, energy: 5 },
-            productionMs: 2000,
+            cost: { parts: BASIC_PRODUCTION.parts, energy: BASIC_PRODUCTION.energy },
+            productionMs: BASIC_PRODUCTION.durationMs,
             color: '#409aca',
         },
         ranged: {
             name: '펄스봇',
             description: '전선 뒤에서 에너지 탄을 발사합니다.',
-            hp: 70,
-            damage: 22,
-            speed: 90,
-            range: 190,
+            ...UNIT_STATS.ranged,
             radius: 8,
-            attackIntervalMs: 1000,
-            cost: { parts: 15, energy: 10 },
-            productionMs: 2500,
+            cost: { parts: BASIC_PRODUCTION.parts * 1.5, energy: BASIC_PRODUCTION.energy * 2 },
+            productionMs: BASIC_PRODUCTION.durationMs * 1.25,
             color: '#a68bce',
             tech: 'ranged',
             building: 'lab',
@@ -194,20 +186,14 @@ export const CONFIG = {
         shield: {
             name: '방패봇',
             description: '높은 체력과 방패로 앞줄을 지킵니다.',
-            hp: 300,
-            damage: 18,
-            speed: 75,
-            range: 5,
+            ...UNIT_STATS.shield,
             radius: 11,
             mass: 4,
-            attackIntervalMs: 1000,
-            cost: { parts: 20, energy: 10 },
-            productionMs: 3000,
             color: '#5db2ad',
             tech: 'shields',
             building: 'lab',
             frontOffset: 55,
-            assaultSpeed: 105,
+            assaultSpeed: UNIT_BASE.speed,
         },
     },
     buildings: {
@@ -281,7 +267,7 @@ export const CONFIG = {
             cost: { parts: 100, energy: 0 },
             buildMs: 4000,
             color: '#f3aa68',
-            weapon: { kind: 'rapid', range: 800, damage: 25, intervalMs: 500, energy: 1 },
+            weapon: { kind: 'rapid', range: 800, damage: UNIT_BASE.damage, intervalMs: 500, energy: 1 },
         },
         capacitorTurret: {
             name: '축전 포격포',
@@ -296,7 +282,7 @@ export const CONFIG = {
                 kind: 'capacitor',
                 range: 1000,
                 minRange: 100,
-                damage: 50,
+                damage: UNIT_BASE.damage * 2,
                 intervalMs: 2000,
                 energy: 5,
                 splashRadius: 50,
@@ -314,7 +300,7 @@ export const CONFIG = {
             weapon: {
                 kind: 'coil',
                 range: 750,
-                damage: 25,
+                damage: UNIT_BASE.damage,
                 intervalMs: 1500,
                 energy: 3,
                 chainRadius: 75,
@@ -341,8 +327,8 @@ export const CONFIG = {
                 tellMs: 2000,
                 slamMs: 300,
                 blastRadius: 125,
-                damage: 50,
-                baseDamage: 150,
+                damage: UNIT_BASE.damage * 2,
+                baseDamage: UNIT_BASE.damage * 6,
                 energy: 0,
             },
         },
@@ -511,7 +497,7 @@ export const CONFIG = {
     impact: {
         durationMs: 350, halfLifeMs: 175, contactMs: 200, maxSpeed: 320, settleSpeed: 5,
         restitution: 0.5, staggerSpeed: 45, hitStopMs: 100, hitStopCooldownMs: 300,
-        referenceDamage: 25, maxStrength: 2.5, edgeStrength: 0.25, recoilFraction: 0.2,
+        referenceDamage: UNIT_BASE.damage, maxStrength: 2.5, edgeStrength: 0.25, recoilFraction: 0.2,
         profiles: {
             melee: { mass: 1, speed: 120 },
             projectile: { mass: 0.5, speed: 160 },
@@ -632,6 +618,7 @@ export function getBuildingPowerPerSecond(building) {
     const def = CONFIG.buildings[building.type];
     return def?.levels?.[(building.level ?? 1) - 1]?.powerPerSecond ?? def?.powerPerSecond ?? 0;
 }
+const tuningMultiplier = (state, id) => 1 + TUNING_STEP * (state.upgrades?.[id] ?? 0);
 const powerSources = (state) => {
     let corePowerPerSecond = 0;
     let generatorCount = 0;
@@ -643,7 +630,7 @@ const powerSources = (state) => {
             generatorPowerPerSecond += getBuildingPowerPerSecond(building);
         }
     }
-    const scale = 1 + 0.1 * (state.upgrades?.gridTuning ?? 0);
+    const scale = tuningMultiplier(state, 'gridTuning');
     corePowerPerSecond *= scale;
     generatorPowerPerSecond *= scale;
     return {
@@ -1316,7 +1303,7 @@ function combatMultiplier(state, stat) {
     return COMBAT_TECHS.reduce(
         (multiplier, [id, tech]) =>
             multiplier + (state.research[id] ? (tech.combatBonus[stat] ?? 0) : 0),
-        1 + 0.1 * (state.upgrades?.[stat === 'hp' ? 'hullTuning' : 'attackTuning'] ?? 0),
+        tuningMultiplier(state, stat === 'hp' ? 'hullTuning' : 'attackTuning'),
     );
 }
 
@@ -2817,7 +2804,7 @@ function repairVillage(state) {
     );
     if (!hubs) return;
     spend(state, { parts: 0, energy: hubs * energyPerHub }, 'repair');
-    let budget = hubs * hpPerHub * (1 + 0.1 * (state.upgrades.serviceTuning ?? 0));
+    let budget = hubs * hpPerHub * tuningMultiplier(state, 'serviceTuning');
     const coreRepair = Math.min(budget, state.base.maxHp - state.base.hp);
     state.base.hp += coreRepair;
     budget -= coreRepair;
@@ -3207,7 +3194,7 @@ function think(state, rt) {
 function workerLoad(state) {
     return Math.round(
         (state.research.logistics ? 20 : 10) *
-            (1 + 0.1 * (state.upgrades.serviceTuning ?? 0)) *
+            tuningMultiplier(state, 'serviceTuning') *
             unitLevelMultiplier(state, 'worker') *
             trainingBonus('worker', unitTrainingRank(state, 'worker')).service,
     );
@@ -4126,7 +4113,7 @@ function fireTurret(state, rt, building, origin, target, weapon) {
         factionId: origin.factionId,
         launchDeck: launchDeckPose(state),
     };
-    weapon = { ...weapon, damage: weapon.damage * (1 + 0.1 * (state.upgrades.attackTuning ?? 0)) };
+    weapon = { ...weapon, damage: weapon.damage * tuningMultiplier(state, 'attackTuning') };
     recordCombatAlert(state, target, origin);
     effect(state, 'turret-fire', origin.x, origin.y, {
         ...details,
@@ -4406,7 +4393,7 @@ function shapedAttack(type, tier) {
     if (type === 'artillery') return { ...base, blastRadius: base.blastRadius + 5 * tier };
     if (type === 'charger')
         return { ...base, width: base.width + 4 * tier, impulse: base.impulse + 10 * tier };
-    if (type === 'piercer') return { ...base, penetrations: 5 + tier };
+    if (type === 'piercer') return { ...base, penetrations: base.penetrations + tier };
     return base;
 }
 function specialPhase(unit, phase, durationMs) {
@@ -4514,7 +4501,7 @@ function releaseSpecial(state, rt, unit, profile) {
                     rt.field.segmentClear(unit.x, unit.y, t.x, t.y, 0, null, true, 0),
             )
             .sort((a, b) => DISTANCE(a, unit) - DISTANCE(b, unit) || a.id - b.id);
-        for (const t of targets.slice(0, profile.penetrations ?? 5))
+        for (const t of targets.slice(0, profile.penetrations))
             damage(
                 state,
                 t,
@@ -4703,15 +4690,15 @@ function updateCombat(state, rt, dtMs) {
                 t &&
                 !hostile(unit, t) &&
                 t.hp < t.maxHp &&
-                v.resources.energy >= 1 &&
+                v.resources.energy >= def.heal.energy &&
                 TIME.done(v.recallRemaining) &&
                 TIME.charged(unit.fireAcc, def.attackIntervalMs) &&
                 canStrike(rt, unit, t, def.range + (t.isCore ? 0 : t.radius) + unit.radius)
             ) {
-                spend(v, { parts: 0, energy: 1 }, 'repair');
+                spend(v, { parts: 0, energy: def.heal.energy }, 'repair');
                 const healing =
-                    25 *
-                    (1 + 0.1 * (v.upgrades.serviceTuning ?? 0)) *
+                    def.heal.amount *
+                    tuningMultiplier(v, 'serviceTuning') *
                     unitLevelMultiplier(v, unit.type) *
                     trainingBonus(unit.type, unitTrainingRank(v, unit.type)).service;
                 t.hp = Math.min(t.maxHp, t.hp + healing);
@@ -5981,6 +5968,19 @@ function migratePortalWorld(state) {
     state.portalWorld = true;
 }
 
+function restoreUnitHealth(state) {
+    const villages = new Map(state.villages.map((village) => [village.id, village]));
+    for (const unit of state.units) {
+        const resident = unit.villageId != null;
+        const owner = resident ? villages.get(unit.villageId) : state;
+        const maxHp = unitMaxHp(owner, unit.type, resident);
+        if (unit.maxHp === maxHp) continue;
+        const health = unit.maxHp > 0 ? clamp(unit.hp / unit.maxHp, 0, 1) : 0;
+        unit.maxHp = maxHp;
+        unit.hp = maxHp * health;
+    }
+}
+
 export function restoreGame(snapshot) {
     if (![3, 4, SAVE_FORMAT].includes(snapshot?.schema)) throw new Error(OUTDATED_SAVE);
     const state = JSON.parse(JSON.stringify(snapshot));
@@ -5994,6 +5994,7 @@ export function restoreGame(snapshot) {
     migrateBuildingInvestment(state);
     for (const village of state.villages) attachVillage(state, village);
     attachPlayerFields(state);
+    restoreUnitHealth(state);
     migrateProjectileLaunches(state);
     roundParts(state);
     state.effects = [];
