@@ -146,7 +146,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.9.2',
+    version: '0.9.3',
     mergeInput: { holdMs: 500, repeatMs: 100 },
     units: {
         worker: {
@@ -508,7 +508,21 @@ export const CONFIG = {
     },
     repair: { intervalMs: 1000, radius: 250, hpPerHub: 25, energyPerHub: 1 },
     enemyWarnings: { max: 3, gapMs: 200 },
-    impact: { durationMs: 350, halfLifeMs: 175, contactMs: 200, maxSpeed: 320, settleSpeed: 5 },
+    // One contact/impulse policy for every unit and attack. World units and milliseconds.
+    impact: {
+        durationMs: 350, halfLifeMs: 175, contactMs: 200, maxSpeed: 320, settleSpeed: 5,
+        restitution: 0.5, staggerSpeed: 45, hitStopMs: 100, hitStopCooldownMs: 300,
+        referenceDamage: 25, maxStrength: 2.5, edgeStrength: 0.25, recoilFraction: 0.2,
+        profiles: {
+            melee: { mass: 1, speed: 120 },
+            projectile: { mass: 0.5, speed: 160 },
+            electric: { mass: 0.25, speed: 120 },
+            pierce: { mass: 1, speed: 220 },
+            area: { mass: 2, speed: 180 },
+            burst: { mass: 2, speed: 255 },
+            charge: { mass: 2, speed: 255 },
+        },
+    },
     economy: { energySampleMs: 1000, energyWindowMs: 5000 },
     boards: [
         {
@@ -569,7 +583,7 @@ const MAX_TURRET_RANGE = Math.max(
 const COIL = CONFIG.buildings.coilTurret.weapon;
 const PROJECTILE = { speed: 450, radius: 4, durationMs: 1400 };
 const TURRET_PROJECTILE = { rapidSpeed: 1100, capacitorSpeed: 850, radius: 4, flightSlackMs: 600 };
-const FP = 100;
+export const FP = 100;
 const IMPACT_REMAINDER_SCALE = 10000;
 const FOLLOW = { arrivalMs: 200, settleDistance: 1, spacing: 12, goldenAngle: 2.399963229728653 };
 const ATTACK_ADVANCE = { clearance: 100, startMargin: 25 };
@@ -1861,16 +1875,17 @@ function runtime(state) {
         remainderScale: IMPACT_REMAINDER_SCALE,
         pairBudget: 128,
         maxZeroTimeRepeats: 32,
+        restitution: CONFIG.impact.restitution,
         cellSize: 64,
     });
-    solver.setRelations(
-        FACTIONS.length,
-        Uint8Array.from(
-            FACTIONS.flatMap((a) =>
-                FACTIONS.map((b) => (a.hostiles.includes(b.id) ? SOLID : SOFT)),
-            ),
-        ),
-    );
+    // Ordinary friendly movement stays soft. A body already carrying an impulse is
+    // solid against every faction, so it can transfer momentum to its own ranks.
+    const groups = FACTIONS.length * 2;
+    solver.setRelations(groups, Uint8Array.from({ length: groups * groups }, (_, index) => {
+        const a = Math.floor(index / groups), b = index % groups;
+        return a >= FACTIONS.length || b >= FACTIONS.length ||
+            FACTIONS[a].hostiles.includes(b) ? SOLID : SOFT;
+    }));
     rt = {
         unlockedBoard: state.unlockedBoard,
         map,
@@ -2526,6 +2541,8 @@ function relocatePortalArmy(state, army, plan) {
         });
         delete unit.special;
         delete unit.impact;
+        delete unit.hitStopMs;
+        delete unit.hitStopCooldownMs;
         delete unit.fuseQueued;
     }
     state.projectiles = state.projectiles.filter((p) => p.side !== 0 && !travelers.has(p.targetId));
@@ -3740,8 +3757,14 @@ function baseGoal(state, rt, dtMs) {
     base.moving = true;
     return directStep(base, goal.x, goal.y, 60, dtMs, attacking ? 1 / FP : undefined);
 }
+function staggered(unit) {
+    const impact = unit.impact;
+    return !!impact && Math.hypot(impact.vxFP, impact.vyFP) >= CONFIG.impact.staggerSpeed * FP;
+}
 function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
     const def = CONFIG.units[unit.type];
+    // Local hit stop suspends this unit's own action, never the world or passive contacts.
+    if (unit.hitStopMs > 0) return unit;
     if (unit.special?.phase === 'charge') {
         const { targetX, targetY, angle } = unit.special;
         const chargeSpeed = (def.special.distance * 1000) / def.special.chargeMs;
@@ -3750,7 +3773,7 @@ function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
         unit.action = 'attack';
         return desired;
     }
-    if (unit.special || unit.impact) {
+    if (unit.special || staggered(unit)) {
         unit.action = unit.special?.phase === 'warning' ? 'attack' : 'idle';
         return unit;
     }
@@ -3885,6 +3908,7 @@ function moveBodies(state, rt, dtMs) {
     separateVillagePositions(bases, motions, rt);
     const bodies = rt.solver.begin(live.length, dtMs / 1000);
     const decay = Math.pow(0.5, dtMs / CONFIG.impact.halfLifeMs);
+    const hasImpulse = live.some((unit) => unit.impact);
     for (let i = 0; i < live.length; i++) {
         const unit = live[i];
         const v = villageOf(state, unit);
@@ -3907,11 +3931,11 @@ function moveBodies(state, rt, dtMs) {
         bodies.radius[i] = unit.radius;
         bodies.mass[i] = CONFIG.units[unit.type].mass ?? 1;
         bodies.key[i] = unit.id;
-        bodies.group[i] = unit.factionId;
+        bodies.group[i] = unit.factionId + (impact ? FACTIONS.length : 0);
         bodies.softCap[i] = 100;
-        // Only SOLID hostile relations use swept body-pair contacts. Friendly SOFT separation
-        // and terrain contacts remain active when this faction has no hostile body in the world.
-        const pairs = rt.bodyFactions & HOSTILE_MASKS[unit.factionId] ? PAIRS : 0;
+        // The existing spatial/contact solver handles both hostile contacts and friendly impulse transfers.
+        // Do not turn peaceful formation movement into solid-body combat.
+        const pairs = hasImpulse || (rt.bodyFactions & HOSTILE_MASKS[unit.factionId]) ? PAIRS : 0;
         bodies.flags[i] = ACTIVE | pairs | SEPARATE | (impact ? DYNAMIC : 0);
         bodies.z[i] = 0;
     }
@@ -3942,12 +3966,13 @@ function moveBodies(state, rt, dtMs) {
         bases[i].base.y = motions[i].y;
     }
 }
-function damage(state, target, amount, source) {
+function damage(state, target, amount, source, contact = null) {
     if (!target || target.hp <= 0) return;
+    const hitOrigin = contact?.origin ?? source;
     if (
         target.type === 'shield' &&
         source &&
-        Math.cos(Math.atan2(source.y - target.y, source.x - target.x) - target.dir) > 0
+        Math.cos(Math.atan2(hitOrigin.y - target.y, hitOrigin.x - target.x) - target.dir) > 0
     ) {
         amount *=
             target.villageId != null && playerOwned(villageOf(state, target))
@@ -3962,6 +3987,7 @@ function damage(state, target, amount, source) {
     }
     const actual = Math.min(target.hp, amount);
     if (actual > 0) recordCombatAlert(state, target, source);
+    const impactStrength = actual > 0 ? applyStrikeImpact(target, amount, source, contact) : 0;
     target.hp -= actual;
     target.lastHitFaction = source?.factionId ?? source?.side ?? 0;
     if (target.hp <= 0 && CONFIG.units[target.type]?.special?.kind === 'fuse' && !target.special)
@@ -3971,6 +3997,7 @@ function damage(state, target, amount, source) {
     effect(state, 'hit', target.x, target.y, {
         side: source?.side || 0,
         value: Math.round(actual),
+        impactStrength,
         radius: target.radius || 15,
         durationMs: 180,
     });
@@ -4005,6 +4032,7 @@ function fire(state, unit, target) {
     const attackDamage = def.damage * unitDamageMultiplier(state, unit);
     unit.attackMs = 180;
     unit.dir = Math.atan2(target.y - unit.y, target.x - unit.x);
+    if (def.range > 50) recoilUnit(unit, attackDamage, 'projectile');
     if (unit.type === 'electric') {
         const v = villageOf(state, unit);
         chainTurretShot(
@@ -4020,7 +4048,7 @@ function fire(state, unit, target) {
             { side: unit.side, factionId: unit.factionId },
         );
     } else if (def.range > 50) launchProjectile(state, unit, target, attackDamage, PROJECTILE);
-    else damage(state, target, attackDamage, unit);
+    else damage(state, target, attackDamage, unit, { kind: 'melee', recoil: true });
 }
 
 function turretEnemy(state, rt, origin, range, minRange = 0, visited = null, attacker = state) {
@@ -4064,7 +4092,7 @@ function chainTurretShot(state, rt, origin, first, weapon, details) {
     let target = first;
     let hit = weapon.damage;
     for (let hop = 0; target && hop <= weapon.chainJumps; hop++) {
-        damage(state, target, hit, origin);
+        damage(state, target, hit, origin, { kind: 'electric', origin: source });
         if (!target.isCore && target.hp > 0) target.slowRemaining = TIME.start(weapon.slowMs);
         effect(state, 'turret-arc', source.x, source.y, {
             ...details,
@@ -4128,7 +4156,7 @@ function slamPulse(state, rt, source, weapon, spot) {
             hostile(source, target) &&
             DISTANCE(target, spot) <= weapon.blastRadius + target.radius
         )
-            damage(state, target, weapon.damage, source);
+            damage(state, target, weapon.damage, source, { kind: 'area', origin: spot, radius: weapon.blastRadius });
     }
     for (const v of state.villages)
         if (
@@ -4212,8 +4240,7 @@ function projectileImpact(state, rt, shot, target) {
             const enemy = state.units[index];
             if (!hostile(shot, enemy) || enemy.hp <= 0 || !canStrike(rt, impact, enemy, radius))
                 continue;
-            damage(state, enemy, shot.damage, shot);
-            if (enemy.hp > 0) kick(enemy, Math.atan2(enemy.y - impact.y, enemy.x - impact.x), 180);
+            damage(state, enemy, shot.damage, shot, { kind: 'area', origin: impact, radius });
         }
         for (const v of state.villages)
             if (hostile(shot, v) && canStrike(rt, impact, v.base, radius))
@@ -4225,7 +4252,7 @@ function projectileImpact(state, rt, shot, target) {
             durationMs: 420,
         });
     } else if (target && target.hp > 0) {
-        damage(state, target, shot.damage, shot);
+        damage(state, target, shot.damage, shot, { kind: 'projectile' });
         if (shot.turret)
             effect(state, 'turret-impact', target.x, target.y, {
                 turret: shot.turret,
@@ -4236,8 +4263,61 @@ function projectileImpact(state, rt, shot, target) {
     }
 }
 
+function hitStopUnit(unit) {
+    if (unit.isCore || !Object.hasOwn(CONFIG.units, unit.type) || unit.hitStopCooldownMs > 0) return;
+    unit.hitStopMs = CONFIG.impact.hitStopMs;
+    unit.hitStopCooldownMs = CONFIG.impact.hitStopCooldownMs;
+}
+
+function impactMass(unit) {
+    return CONFIG.units[unit?.type]?.mass ?? 1;
+}
+function impactStrength(amount) {
+    const config = CONFIG.impact;
+    return Math.min(config.maxStrength, Math.sqrt(Math.max(0, amount) / config.referenceDamage));
+}
+function collisionImpulse(mass, speed, targetMass, strength) {
+    // Same reduced-mass impulse equation as Rally Frontier KnockbackRules.
+    return (1 + CONFIG.impact.restitution) * speed * mass * targetMass / (mass + targetMass) * strength;
+}
+function recoilUnit(unit, amount, kind) {
+    const profile = CONFIG.impact.profiles[kind];
+    const mass = impactMass(unit);
+    const impulse = collisionImpulse(profile.mass * mass, profile.speed, 1, impactStrength(amount));
+    kick(unit, unit.dir + Math.PI, impulse * CONFIG.impact.recoilFraction);
+    hitStopUnit(unit);
+}
+function applyStrikeImpact(target, amount, source, contact) {
+    const strength = impactStrength(amount);
+    if (!source || target.isCore || !Object.hasOwn(CONFIG.units, target.type)) return strength;
+    const kind = contact?.kind ?? 'projectile';
+    const profile = CONFIG.impact.profiles[kind];
+    const origin = contact?.origin ?? source;
+    let dx = target.x - origin.x, dy = target.y - origin.y;
+    const distance = Math.hypot(dx, dy);
+    // Centered area hits use the approach direction, otherwise a stable per-ID direction.
+    if (distance < 1 / FP) {
+        dx = target.x - (source.originX ?? source.x);
+        dy = target.y - (source.originY ?? source.y);
+    }
+    const angle = Math.hypot(dx, dy) < 1 / FP ? (target.id * FOLLOW.goldenAngle) % (Math.PI * 2) : Math.atan2(dy, dx);
+    const falloff = contact?.radius
+        ? Math.max(CONFIG.impact.edgeStrength, 1 - distance / (contact.radius + target.radius))
+        : 1;
+    const mass = profile.mass * (kind === 'melee' || kind === 'charge' ? impactMass(source) : 1);
+    const impulse = collisionImpulse(mass, contact?.speed ?? profile.speed, impactMass(target), strength * falloff);
+    if (impulse > 0) {
+        kick(target, angle, impulse);
+        hitStopUnit(target);
+        if (contact?.recoil && !source.isCore && Object.hasOwn(CONFIG.units, source.type)) {
+            kick(source, angle + Math.PI, impulse * CONFIG.impact.recoilFraction);
+            hitStopUnit(source);
+        }
+    }
+    return strength;
+}
+
 function kick(unit, angle, impulse) {
-    if (unit.type === 'shield') impulse *= 0.25;
     const previous = unit.impact;
     const durationMs = previous?.durationMs ?? CONFIG.impact.durationMs;
     const remaining = previous?.remaining ?? TIME.start(durationMs);
@@ -4276,14 +4356,9 @@ function blastAt(state, rt, origin, profile, source, sourceId) {
             continue;
         if (fuse && CONFIG.units[target.type].special?.kind === 'fuse' && !target.special)
             target.fuseQueued = true;
-        damage(state, target, amount, source);
-        if (target.hp > 0) {
-            const angle =
-                target.x === origin.x && target.y === origin.y
-                    ? (target.id * FOLLOW.goldenAngle) % (Math.PI * 2)
-                    : Math.atan2(target.y - origin.y, target.x - origin.x);
-            kick(target, angle, impulse);
-        }
+        damage(state, target, amount, source, {
+            kind: fuse ? 'burst' : 'area', origin, radius, speed: impulse,
+        });
     }
     for (const v of state.villages)
         if (hostile(source, v) && canStrike(rt, origin, v.base, radius))
@@ -4432,7 +4507,9 @@ function releaseSpecial(state, rt, unit, profile) {
                 t,
                 profile.damage * unitDamageMultiplier(state, unit),
                 unit,
+                { kind: 'pierce' },
             );
+        recoilUnit(unit, profile.damage, 'pierce');
         effect(state, 'pierce', unit.x, unit.y, {
             side: unit.side,
             tx: targetX,
@@ -4451,6 +4528,7 @@ function releaseSpecial(state, rt, unit, profile) {
         return;
     }
     const target = { id: null, x: targetX, y: targetY };
+    recoilUnit(unit, profile.damage, 'area');
     launchProjectile(
         state,
         unit,
@@ -4504,8 +4582,8 @@ function ramHits(state, rt, unit, profile) {
             target,
             profile.damage * unitDamageMultiplier(state, unit),
             unit,
+            { kind: 'charge', origin: { x: target.x - Math.cos(angle), y: target.y - Math.sin(angle) }, speed: profile.impulse },
         );
-        if (!isBase && target.hp > 0) kick(target, angle, profile.impulse);
         hit ??= target;
     }
     unit.special.lastX = unit.x;
@@ -4531,6 +4609,11 @@ function updateSpecialAttacks(state, rt) {
             // The attached fuse follows the body when an earlier blast shoves it.
             attack.originX = attack.targetX = unit.x;
             attack.originY = attack.targetY = unit.y;
+        }
+        if (unit.hitStopMs > 0 && attack.kind !== 'fuse') {
+            if (attack.phase === 'warning') warnings++;
+            if (attack.phase === 'charge') { attack.lastX = unit.x; attack.lastY = unit.y; }
+            continue;
         }
         attack.remaining = TIME.advance(attack.remaining);
         attack.remainingMs = TIME.remainingMs(attack.remaining);
@@ -4558,7 +4641,7 @@ function updateSpecialAttacks(state, rt) {
     }
     for (const unit of rt.live) {
         const profile = shapedAttack(unit.type, abilityTier(state, unit));
-        if (!profile || unit.hp <= 0 || unit.special || unit.specialCooldown || unit.impact ||
+        if (!profile || unit.hp <= 0 || unit.special || unit.specialCooldown || staggered(unit) || unit.hitStopMs > 0 ||
             (unit.villageId != null && !TIME.done(villageOf(state, unit).recallRemaining)))
             continue;
         const target = combatTarget(state, rt, unit);
@@ -4592,7 +4675,7 @@ function updateCombat(state, rt, dtMs) {
     for (const unit of rt.live) {
         if (unit.type === 'worker' || unit.hp <= 0) continue;
         const def = CONFIG.units[unit.type];
-        if (unit.type === 'repair') {
+        if (unit.type === 'repair' && !(unit.hitStopMs > 0) && !staggered(unit)) {
             unit.fireAcc = TIME.charge(unit.fireAcc, def.attackIntervalMs);
             const t = combatTarget(state, rt, unit),
                 v = villageOf(state, unit);
@@ -4622,8 +4705,10 @@ function updateCombat(state, rt, dtMs) {
                 });
             }
         }
-        if (!unit.special && def.damage && !unit.impact) {
-            unit.fireAcc = TIME.charge(unit.fireAcc, def.attackIntervalMs);
+        if (!unit.special && def.damage) {
+            // Recover cooldown while moving or being knocked back. Only the local hit stop pauses it.
+            if (!(unit.hitStopMs > 0)) unit.fireAcc = TIME.charge(unit.fireAcc, def.attackIntervalMs);
+            if (unit.hitStopMs > 0 || staggered(unit)) continue;
             const target = combatTarget(state, rt, unit);
             if (
                 target &&
@@ -4798,9 +4883,14 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
     state.elapsedMs = TIME.tickToMs(state.tick);
     state.revision++;
     for (const v of state.villages) v.recallRemaining = TIME.advance(v.recallRemaining);
+    const stopped = [];
     for (const unit of state.units) {
-        unit.hitMs = Math.max(0, unit.hitMs - dtMs);
-        unit.attackMs = Math.max(0, unit.attackMs - dtMs);
+        if (unit.hitStopMs > 0) stopped.push(unit);
+        else {
+            unit.hitMs = Math.max(0, unit.hitMs - dtMs);
+            unit.attackMs = Math.max(0, unit.attackMs - dtMs);
+        }
+        if (unit.hitStopCooldownMs > 0) unit.hitStopCooldownMs = Math.max(0, unit.hitStopCooldownMs - dtMs);
         if (unit.slowRemaining) unit.slowRemaining = TIME.advance(unit.slowRemaining);
     }
     state.base.hitMs = Math.max(0, (state.base.hitMs || 0) - dtMs);
@@ -4825,6 +4915,8 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
     heavyCargo(state, rt, dtMs);
     moveBodies(state, rt, dtMs);
     updateCombat(state, rt, dtMs);
+    // Newly hit units retain the full stop into the next step.
+    for (const unit of stopped) unit.hitStopMs = Math.max(0, unit.hitStopMs - dtMs);
     if (state.mode === 'duel') updateDuelZone(state);
     cleanDeaths(state);
     if (state.mode === 'campaign' && state.status === 'playing') {
@@ -5113,6 +5205,9 @@ function validateEnemyAction(unit, nextId) {
                 throw new Error('저장된 돌진 충돌 기록이 잘못되었습니다.');
         }
     }
+    for (const key of ['hitStopMs', 'hitStopCooldownMs'])
+        if (unit[key] !== undefined)
+            assertFinite(unit[key], key, 0, CONFIG.impact[key]);
     const impact = unit.impact;
     if (impact !== undefined) {
         if (
