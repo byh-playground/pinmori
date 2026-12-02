@@ -146,7 +146,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.9.1',
+    version: '0.9.2',
     mergeInput: { holdMs: 500, repeatMs: 100 },
     units: {
         worker: {
@@ -573,6 +573,16 @@ const FP = 100;
 const IMPACT_REMAINDER_SCALE = 10000;
 const FOLLOW = { arrivalMs: 200, settleDistance: 1, spacing: 12, goldenAngle: 2.399963229728653 };
 const ATTACK_ADVANCE = { clearance: 100, startMargin: 25 };
+const COMBAT_AI = Object.freeze({
+    responseMs: 20000,
+    scanRadius: 350,
+    looseLeash: 550,
+    pursuitMargin: 250,
+    targetStickiness: 25,
+    retreatFraction: 0.45,
+    retreatMargin: 25,
+    retreatStep: 100,
+});
 const BASE_ARRIVAL_DISTANCE = 6;
 const NAVIGATION = {
     cellSize: 40,
@@ -755,6 +765,7 @@ function initializeWorld(state) {
     };
     state.openedRegions = [];
     state.clearedRegions = [];
+    state.combatAlerts = {};
 }
 const formationOf = (v) => v.duelProfile != null
     ? GATES[v.duelProfile]
@@ -906,6 +917,7 @@ function refillWorldPatrols(state) {
         if (camp.board !== board || state.units.some((u) => u.campId === id && u.hp > 0)) continue;
         const safeDistance = camp.leashRadius + CAMP_POST_REACH.get(camp) + 250;
         if (DISTANCE(state.base, camp) < safeDistance || allies.some((u) => DISTANCE(u, camp) < safeDistance)) continue;
+        if (state.combatAlerts) delete state.combatAlerts['camp:' + id];
         defensiveCamp(state, id, camp);
     }
 }
@@ -1738,6 +1750,8 @@ export function restoreDuel(snapshot) {
             || !Number.isFinite(v.base?.hp) || v.base.x < 0 || v.base.x > DUEL.width
             || v.base.y < 0 || v.base.y > DUEL.height))
         throw new Error('대전 스냅샷의 소유권 또는 위치가 잘못되었습니다.');
+    validateCombatAlerts(state);
+    state.combatAlerts ??= {};
     for (const v of state.villages) attachVillage(state, v);
     attachPlayerFields(state);
     state.events = [];
@@ -1889,7 +1903,6 @@ function runtime(state) {
         flowKeys: new Map(),
         campAlerts: new Map(),
         campGuards: new Map(CAMPS.map(([id]) => [id, []])),
-        campRetaliations: new Set(),
         turretTargets: new Map(),
         turretMount: { x: 0, y: 0 },
         firedTurrets: new Set(),
@@ -2915,7 +2928,6 @@ function buildSpatial(state, rt) {
         rt.bodyFactions |= 1 << v.factionId;
     }
     for (const guards of rt.campGuards.values()) guards.length = 0;
-    rt.campRetaliations.clear();
     for (let i = 0; i < state.units.length; i++) {
         const unit = state.units[i];
         if (unit.hp <= 0) continue;
@@ -2929,7 +2941,6 @@ function buildSpatial(state, rt) {
             rt.playerCombat.push(unit);
         if (unit.campId) {
             rt.campGuards.get(unit.campId).push(unit);
-            if (unit.turretProvoked) rt.campRetaliations.add(unit.campId);
         }
     }
     rt.bodyFactions |= rt.unitFactions;
@@ -3011,48 +3022,115 @@ function playerTarget(state, rt, unit) {
     return target;
 }
 
-function counterBatteryLeash(base, post) {
-    const mountReach =
-        Math.hypot((base.cols - 1) * VILLAGE_CELL.width, (base.rows - 1) * VILLAGE_CELL.height) / 2;
-    return Math.max(
-        post.leashRadius,
-        (CAMP_POST_REACH.get(post) ?? 0) + mountReach + MAX_TURRET_RANGE,
-    );
+// Combat awareness is authoritative and shared by a patrol or village, not a runtime cache.
+// Projectiles retain their actual shooter so a distant hit doesn't look like a nearby attacker.
+function responseKey(state, unit) {
+    if (unit.villageId == null)
+        return unit.campId ? 'camp:' + unit.campId : 'loose:' + (unit.board ?? boardAt(state, unit.homeX));
+    const village = villageOf(state, unit);
+    return playerOwned(village) ? null : 'village:' + village.id;
 }
-
+function sameCombatBoard(state, a, b) {
+    return state.mode !== 'campaign' || (boardAt(state, a.x) >= 0 && boardAt(state, a.x) === boardAt(state, b.x));
+}
+function combatAnchor(state, unit) {
+    if (unit.villageId != null) return villageOf(state, unit).base;
+    return CONFIG.camps[unit.campId] ?? { x: unit.homeX, y: unit.homeY };
+}
+function responseLeash(post) {
+    const maxMountReach = Math.hypot(9 * VILLAGE_CELL.width, 5 * VILLAGE_CELL.height) / 2;
+    return MAX_TURRET_RANGE + maxMountReach + (CAMP_POST_REACH.get(post) ?? 0) + COMBAT_AI.pursuitMargin;
+}
+function recordCombatAlert(state, target, source) {
+    const world = worldOf(state);
+    if (!source || !hostile(target, source)) return;
+    const key = responseKey(world, target);
+    if (key == null) return;
+    let sourceId = source.sourceId ?? ((source.isCore || Object.hasOwn(CONFIG.units, source.type)) ? source.id : null);
+    if (sourceId == null && source.buildingId != null)
+        sourceId = world.villages.find((v) => v.buildings.some((b) => b.id === source.buildingId))?.id ?? null;
+    const attacker = sourceId == null ? null : RUNTIMES.get(world)?.idMap.get(sourceId);
+    const point = attacker ?? {
+        x: source.originX ?? source.x,
+        y: source.originY ?? source.y,
+    };
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !sameCombatBoard(world, target, point)) return;
+    (world.combatAlerts ??= {})[key] = {
+        sourceId, factionId: source.factionId ?? source.side ?? 0,
+        x: point.x, y: point.y, expiresMs: world.elapsedMs + COMBAT_AI.responseMs,
+    };
+}
+function combatResponse(state, rt, unit) {
+    const world = worldOf(state);
+    const key = responseKey(world, unit);
+    const alert = key == null ? null : world.combatAlerts?.[key];
+    if (!alert || alert.expiresMs <= world.elapsedMs) return null;
+    const target = alert.sourceId == null ? null : rt.idMap.get(alert.sourceId);
+    // A dead or departed shooter is not an excuse to pursue across the world.
+    if (alert.sourceId != null && (!target || target.hp <= 0 || !hostile(unit, target))) return null;
+    const point = target ?? alert;
+    const post = combatAnchor(world, unit);
+    const leash = Math.max(post.leashRadius ?? COMBAT_AI.looseLeash, responseLeash(post));
+    if (!sameCombatBoard(world, unit, point) || DISTANCE(post, point) > leash || DISTANCE(post, unit) > leash)
+        return null;
+    return { target, point, leash };
+}
+function withinCombatArea(state, unit, point, response = null) {
+    if (!sameCombatBoard(worldOf(state), unit, point)) return false;
+    if (unit.villageId != null) return true;
+    const post = combatAnchor(worldOf(state), unit);
+    const leash = response?.leash ?? post.leashRadius ?? COMBAT_AI.looseLeash;
+    return DISTANCE(post, point) <= leash && DISTANCE(post, unit) <= leash;
+}
 function campAlert(state, rt, campId, camp) {
     const guards = rt.campGuards.get(campId);
     if (!guards.length) return null;
-    const baseDistance = DISTANCE(state.base, camp);
-    if (rt.campRetaliations.has(campId)) {
-        if (baseDistance <= counterBatteryLeash(state.base, camp)) return state.base;
-        for (const guard of guards) delete guard.turretProvoked;
-        rt.campRetaliations.delete(campId);
-    }
+    const guard = guards[0];
     const alerted = guards.some((unit) => unit.targetId != null);
     const radius = alerted ? camp.leashRadius : camp.aggroRadius;
-    rt.spatial.queryCircle(camp.x, camp.y, camp.leashRadius, rt.nearby, 0);
+    queryHostileUnits(rt, guard, camp.x, camp.y, camp.leashRadius);
     let target = null;
-    let best = camp.leashRadius;
-    for (const index of rt.nearby) {
-        const candidate = state.units[index];
+    let best = Infinity;
+    const consider = (candidate) => {
+        if (candidate.hp <= 0 || !hostile(guard, candidate) || !sameCombatBoard(state, guard, candidate)) return;
         const distance = DISTANCE(candidate, camp);
-        if (distance > best) continue;
-        if (
-            distance > radius &&
-            !guards.some(
-                (guard) =>
-                    Math.hypot(guard.homeX - candidate.x, guard.homeY - candidate.y) <=
-                    camp.guardScanRadius,
-            )
-        )
-            continue;
+        if (distance > camp.leashRadius || distance > best) return;
+        if (distance > radius && !guards.some((u) => Math.hypot(u.homeX - candidate.x, u.homeY - candidate.y) <= camp.guardScanRadius)) return;
         if (distance < best || !target || candidate.id < target.id) {
             target = candidate;
             best = distance;
         }
-    }
-    return target ?? (baseDistance <= radius ? state.base : null);
+    };
+    for (const index of rt.nearby) consider(state.units[index]);
+    for (const village of state.villages) consider(village.base);
+    return target;
+}
+function opponentTarget(state, rt, unit, response, groupTarget) {
+    const def = CONFIG.units[unit.type];
+    const reach = Math.max(unitRange(state, unit), def.special?.range ?? 0);
+    const scan = Math.max(COMBAT_AI.scanRadius, reach + MAX_ACTOR_RADIUS);
+    let chosen = null;
+    let best = Infinity;
+    const consider = (target, remote = false) => {
+        if (!target || target.hp <= 0 || !hostile(unit, target) || !withinCombatArea(state, unit, target, response)) return;
+        const distance = target.isCore ? hullDistance(target, unit) : DISTANCE(target, unit);
+        if (!remote && distance > scan) return;
+        const inRange = distance <= reach + unit.radius + (target.isCore ? 0 : target.radius);
+        const line = canStrike(rt, unit, target, Infinity);
+        // Prefer an enemy that can actually be engaged, then a nearby unit rather than a distant core.
+        const score = distance + (line ? 0 : scan * 2) + (inRange ? 0 : scan) +
+            (target.isCore ? scan * 0.25 : 0) - (target.id === unit.targetId ? COMBAT_AI.targetStickiness : 0);
+        if (score < best || (score === best && target.id < chosen.id)) {
+            chosen = target;
+            best = score;
+        }
+    };
+    queryHostileUnits(rt, unit, unit.x, unit.y, scan);
+    for (const index of rt.nearby) consider(state.units[index]);
+    for (const village of state.villages) consider(village.base);
+    if (!chosen) consider(response?.target, true);
+    if (!chosen) consider(groupTarget, true);
+    return chosen;
 }
 
 function repairTarget(state, rt, unit, village) {
@@ -3070,37 +3148,23 @@ function repairTarget(state, rt, unit, village) {
     return target;
 }
 function think(state, rt) {
+    for (const [key, alert] of Object.entries(state.combatAlerts ?? {}))
+        if (alert.expiresMs <= state.elapsedMs) delete state.combatAlerts[key];
     for (const [id, camp] of CAMPS) rt.campAlerts.set(id, campAlert(state, rt, id, camp));
     for (const unit of state.units) {
         if (unit.hp <= 0 || unit.type === 'worker') continue;
-        if (unit.villageId != null) {
-            const v = villageOf(state, unit);
-            if (unit.type === 'repair') {
-                unit.targetId = TIME.done(v.recallRemaining)
-                    ? (repairTarget(state, rt, unit, v)?.id ?? null)
-                    : null;
-            } else
-                unit.targetId = !TIME.done(v.recallRemaining)
-                    ? null
-                    : (playerTarget(v, rt, unit)?.id ?? null);
-            continue;
+        const village = villageOf(state, unit);
+        if (unit.villageId != null && !TIME.done(village.recallRemaining)) {
+            unit.targetId = null;
+        } else if (unit.type === 'repair' && unit.villageId != null) {
+            unit.targetId = repairTarget(state, rt, unit, village)?.id ?? null;
+        } else if (unit.villageId != null && playerOwned(village)) {
+            unit.targetId = playerTarget(village, rt, unit)?.id ?? null;
+        } else {
+            const response = combatResponse(state, rt, unit);
+            const groupTarget = rt.campAlerts.get(unit.campId);
+            unit.targetId = opponentTarget(village, rt, unit, response, groupTarget)?.id ?? null;
         }
-        const scan = Math.max(270, CONFIG.units[unit.type].special?.range ?? 0);
-        const camp = CONFIG.camps[unit.campId];
-        if (camp) {
-            const alert = rt.campAlerts.get(unit.campId);
-            const leash = rt.campRetaliations.has(unit.campId)
-                ? counterBatteryLeash(state.base, camp)
-                : camp.leashRadius;
-            const target =
-                alert && DISTANCE(unit, camp) <= leash
-                    ? (nearestEnemy(state, rt, unit, scan, camp, leash) ?? alert)
-                    : null;
-            unit.targetId = target === state.base ? 0 : (target?.id ?? null);
-            continue;
-        }
-        const target = nearestEnemy(state, rt, unit, scan);
-        unit.targetId = target?.id ?? (DISTANCE(unit, state.base) < 250 ? 0 : null);
     }
     for (const v of state.villages) assignWorkers(v, rt);
 }
@@ -3465,14 +3529,32 @@ function formationStep(state, rt, unit, goal, baseDesired, speed, dtMs) {
 }
 function combatTarget(state, rt, unit) {
     const target = rt.idMap.get(unit.targetId);
-    if (!target || target.hp <= 0) return null;
-    const post = CONFIG.camps[unit.campId];
-    if (post) {
-        const provoked = unit.turretProvoked || rt.campRetaliations.has(unit.campId);
-        const leash = provoked ? counterBatteryLeash(state.base, post) : post.leashRadius;
-        if (DISTANCE(unit, post) > leash || DISTANCE(target, post) > leash) return null;
-    }
+    if (!target || target.hp <= 0 || !sameCombatBoard(worldOf(state), unit, target)) return null;
+    if (unit.villageId == null && !withinCombatArea(state, unit, target, combatResponse(state, rt, unit)))
+        return null;
     return target;
+}
+function rangedRetreat(state, rt, unit, target, reach) {
+    const def = CONFIG.units[unit.type];
+    if (!def.damage || def.range <= 50 || !hostile(unit, target) ||
+        (unit.villageId != null && playerOwned(state))) return null;
+    const minimum = Math.max(reach * COMBAT_AI.retreatFraction,
+        (def.special?.minRange ?? 0) + COMBAT_AI.retreatMargin);
+    const gap = target.isCore ? hullDistance(target, unit) : DISTANCE(unit, target);
+    if (gap >= minimum) return null;
+    const away = Math.atan2(unit.y - target.y, unit.x - target.x);
+    const response = combatResponse(state, rt, unit);
+    for (const offset of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2]) {
+        const goal = {
+            x: unit.x + Math.cos(away + offset) * COMBAT_AI.retreatStep,
+            y: unit.y + Math.sin(away + offset) * COMBAT_AI.retreatStep,
+        };
+        if (!withinCombatArea(state, unit, goal, response) || DISTANCE(goal, target) <= DISTANCE(unit, target)) continue;
+        if (!rt.field.segmentClear(unit.x, unit.y, goal.x, goal.y, unit.radius, null, true, 0)) continue;
+        if (worldOf(state).villages.some((v) => hullDistance(v.base, goal) < unit.radius)) continue;
+        return goal;
+    }
+    return null;
 }
 
 function attackObjective(state, rt) {
@@ -3494,6 +3576,11 @@ function combatGoal(state, rt, unit) {
         const targetRadius = target.isCore ? 0 : target.radius;
         const reach = unitRange(state, unit) + unit.radius + targetRadius;
         unit.dir = Math.atan2(target.y - unit.y, target.x - unit.x);
+        const retreat = rangedRetreat(state, rt, unit, target, reach);
+        if (retreat) {
+            unit.action = 'walk';
+            return retreat;
+        }
         if (canStrike(rt, unit, target, reach + 2)) {
             unit.action = 'attack';
             return null;
@@ -3509,6 +3596,11 @@ function combatGoal(state, rt, unit) {
             y: target.y + Math.sin(angle + spread) * (targetRadius + unit.radius + 1),
             anchor: target,
         };
+    }
+    const response = combatResponse(state, rt, unit);
+    if (response && unit.type !== 'repair' && DISTANCE(unit, response.point) > COMBAT_AI.retreatMargin) {
+        unit.action = 'walk';
+        return response.point.isCore ? hullExterior(response.point, unit, unit.radius + 1) : response.point;
     }
     if (unit.villageId == null) {
         unit.action = DISTANCE(unit, { x: unit.homeX, y: unit.homeY }) > 10 ? 'walk' : 'idle';
@@ -3664,7 +3756,8 @@ function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
         return unit;
     }
     const goal = unit.type === 'worker' ? workerGoal(state, rt, unit) : combatGoal(state, rt, unit);
-    let speed = state.order.type === 'attack' ? (def.assaultSpeed ?? def.speed) : def.speed;
+    const assault = unit.villageId == null ? unit.targetId != null : state.order.type === 'attack';
+    let speed = assault ? (def.assaultSpeed ?? def.speed) : def.speed;
     if (unit.type === 'worker' && state.research.logistics) speed *= 1.5;
     if (unit.slowRemaining) speed *= COIL.slowMultiplier;
     if (!goal) return unit;
@@ -3865,6 +3958,7 @@ function damage(state, target, amount, source) {
         });
     }
     const actual = Math.min(target.hp, amount);
+    if (actual > 0) recordCombatAlert(state, target, source);
     target.hp -= actual;
     target.lastHitFaction = source?.factionId ?? source?.side ?? 0;
     if (target.hp <= 0 && CONFIG.units[target.type]?.special?.kind === 'fuse' && !target.special)
@@ -3891,6 +3985,9 @@ function launchProjectile(state, source, target, amount, profile, details = {}) 
         side: source.side ?? 0,
         factionId: source.factionId ?? source.side ?? 0,
         targetId: target.id,
+        sourceId: source.sourceId ?? source.id ?? null,
+        originX: source.x,
+        originY: source.y,
         speed: profile.speed,
         damage: amount,
         radius: profile.radius,
@@ -3904,6 +4001,7 @@ function fire(state, unit, target) {
     const def = CONFIG.units[unit.type];
     const attackDamage = def.damage * unitDamageMultiplier(state, unit);
     unit.attackMs = 180;
+    unit.dir = Math.atan2(target.y - unit.y, target.x - unit.x);
     if (unit.type === 'electric') {
         const v = villageOf(state, unit);
         chainTurretShot(
@@ -3922,14 +4020,14 @@ function fire(state, unit, target) {
     else damage(state, target, attackDamage, unit);
 }
 
-function turretEnemy(state, rt, origin, range, minRange = 0, visited = null) {
-    queryHostileUnits(rt, state, origin.x, origin.y, range);
+function turretEnemy(state, rt, origin, range, minRange = 0, visited = null, attacker = state) {
+    queryHostileUnits(rt, attacker, origin.x, origin.y, range);
     const needsSight = state.mode === 'duel';
     let nearest = null;
     let best = range;
     for (const index of rt.nearby) {
         const enemy = state.units[index];
-        if (!hostile(state, enemy) || enemy.hp <= 0 || visited?.includes(enemy)) continue;
+        if (!hostile(attacker, enemy) || enemy.hp <= 0 || visited?.includes(enemy)) continue;
         const distance = DISTANCE(origin, enemy);
         if (distance < minRange || distance > best || (distance === best && nearest?.id < enemy.id))
             continue;
@@ -3943,7 +4041,7 @@ function turretEnemy(state, rt, origin, range, minRange = 0, visited = null) {
             d = hullDistance(core, origin);
         if (
             core.hp > 0 &&
-            hostile(state, core) &&
+            hostile(attacker, core) &&
             !visited?.includes(core) &&
             d >= minRange &&
             d <= best &&
@@ -3957,23 +4055,12 @@ function turretEnemy(state, rt, origin, range, minRange = 0, visited = null) {
     return nearest;
 }
 
-function provokeGuard(state, rt, enemy) {
-    if (!enemy.campId || rt.campRetaliations.has(enemy.campId)) return;
-    const camp = CONFIG.camps[enemy.campId];
-    if (DISTANCE(state.base, camp) > counterBatteryLeash(state.base, camp)) return;
-    for (const guard of rt.campGuards.get(enemy.campId)) {
-        if (guard.hp > 0) guard.turretProvoked = true;
-    }
-    rt.campRetaliations.add(enemy.campId);
-}
-
 function chainTurretShot(state, rt, origin, first, weapon, details) {
     const visited = [];
     let source = origin;
     let target = first;
     let hit = weapon.damage;
     for (let hop = 0; target && hop <= weapon.chainJumps; hop++) {
-        provokeGuard(state, rt, target);
         damage(state, target, hit, origin);
         if (!target.isCore && target.hp > 0) target.slowRemaining = TIME.start(weapon.slowMs);
         effect(state, 'turret-arc', source.x, source.y, {
@@ -3987,7 +4074,7 @@ function chainTurretShot(state, rt, origin, first, weapon, details) {
         source = target;
         hit *= weapon.chainDamageMultiplier;
         if (hop < weapon.chainJumps)
-            target = turretEnemy(state, rt, source, weapon.chainRadius, 0, visited);
+            target = turretEnemy(state, rt, source, weapon.chainRadius, 0, visited, origin);
     }
 }
 
@@ -3999,7 +4086,7 @@ function fireTurret(state, rt, building, origin, target, weapon) {
         factionId: origin.factionId,
     };
     weapon = { ...weapon, damage: weapon.damage * (1 + 0.1 * (state.upgrades.attackTuning ?? 0)) };
-    provokeGuard(state, rt, target);
+    recordCombatAlert(state, target, origin);
     effect(state, 'turret-fire', origin.x, origin.y, {
         ...details,
         tx: target.x,
@@ -4093,6 +4180,7 @@ function updateTurrets(state, rt) {
         const mount = getBuildingPosition(state.base, building, rt.turretMount);
         mount.side = state.factionId === 0 ? 0 : 1;
         mount.factionId = state.factionId ?? 0;
+        mount.sourceId = ownerId(state);
         if (weapon.kind === 'pulse') {
             updatePulseTurret(state, rt, building, mount, weapon);
             continue;
@@ -4121,7 +4209,6 @@ function projectileImpact(state, rt, shot, target) {
             const enemy = state.units[index];
             if (!hostile(shot, enemy) || enemy.hp <= 0 || !canStrike(rt, impact, enemy, radius))
                 continue;
-            provokeGuard(state, rt, enemy);
             damage(state, enemy, shot.damage, shot);
             if (enemy.hp > 0) kick(enemy, Math.atan2(enemy.y - impact.y, enemy.x - impact.x), 180);
         }
@@ -4468,7 +4555,8 @@ function updateSpecialAttacks(state, rt) {
     }
     for (const unit of rt.live) {
         const profile = shapedAttack(unit.type, abilityTier(state, unit));
-        if (!profile || unit.hp <= 0 || unit.special || unit.specialCooldown || unit.impact)
+        if (!profile || unit.hp <= 0 || unit.special || unit.specialCooldown || unit.impact ||
+            (unit.villageId != null && !TIME.done(villageOf(state, unit).recallRemaining)))
             continue;
         const target = combatTarget(state, rt, unit);
         const fuse = profile.kind === 'fuse';
@@ -4683,6 +4771,7 @@ function cleanDeaths(state) {
         const guns = new Set(v.buildings.map((b) => b.id));
         state.projectiles = state.projectiles.filter((p) => !guns.has(p.buildingId));
         state.villages = state.villages.filter((other) => other !== v);
+        if (state.combatAlerts) delete state.combatAlerts['village:' + v.id];
     }
     if (state.mode === 'campaign') openRegions(state);
 }
@@ -5407,6 +5496,23 @@ function recoverSavedPositions(state) {
         unit.y = rt.motion.y;
     }
 }
+function validateCombatAlerts(world) {
+    const alerts = world.combatAlerts;
+    if (alerts === undefined) return;
+    if (!alerts || typeof alerts !== 'object' || Array.isArray(alerts)) throw new Error('저장된 전투 경계 상태가 잘못되었습니다.');
+    for (const [key, alert] of Object.entries(alerts)) {
+        const known = key.startsWith('camp:') ? Object.hasOwn(CONFIG.camps, key.slice(5))
+            : /^loose:[0-5]$/.test(key) || (key.startsWith('village:') && world.villages.some(v => 'village:' + v.id === key));
+        if (!known || !alert || !FACTIONS[alert.factionId] ||
+            (alert.sourceId !== null && (!Number.isSafeInteger(alert.sourceId) || alert.sourceId < 0 || alert.sourceId > world.nextId)) ||
+            !Number.isSafeInteger(alert.expiresMs) || alert.expiresMs < 0 ||
+            alert.expiresMs > world.elapsedMs + COMBAT_AI.responseMs)
+            throw new Error('저장된 전투 경계 상태가 잘못되었습니다.');
+        assertFinite(alert.x, 'combatAlert.x', 0, world.mode === 'duel' ? DUEL.width : CONFIG.worldWidth);
+        assertFinite(alert.y, 'combatAlert.y', 0, world.mode === 'duel' ? DUEL.height : 1500);
+    }
+}
+
 function validateWorld(world) {
     const fail = () => {
         throw new Error('저장된 마을·세력·도전 정보가 잘못되었습니다.');
@@ -5446,6 +5552,7 @@ function validateWorld(world) {
             list.some((b) => !boards.includes(b) || b > world.unlockedBoard)
         )
             fail();
+    validateCombatAlerts(world);
     const xp = world.unitExperience;
     if (
         !xp ||
@@ -5751,6 +5858,14 @@ export function restoreGame(snapshot) {
     roundParts(state);
     state.effects = [];
     state.events = [];
+    state.combatAlerts ??= {};
+    for (const unit of state.units) {
+        if (unit.turretProvoked) {
+            // Carry over the old counter-battery flag once, then use the shared alert model.
+            recordCombatAlert(state, unit, state.base);
+            delete unit.turretProvoked;
+        }
+    }
     if (state.mode === 'campaign') {
         if (state.portalWorld !== true) migratePortalWorld(state);
         placeDeposits(state);
