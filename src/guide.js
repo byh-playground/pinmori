@@ -11,14 +11,9 @@ export const GUIDE_STEPS = [
     {
         id: 'camp',
         done: (state) =>
-            state.clearedRegions.includes(0) ||
-            !state.units.some((u) => u.campId === 'central' && u.hp > 0),
+            state.stats.kills > 0,
     },
 ];
-
-// 조작 연습은 안내에서만 판단한다. 네 가지 실질 목표는 포털 해금과 공유한다.
-export const campaignTrainingReady = (state) =>
-    GUIDE_STEPS.slice(2).every((step) => step.done(state));
 
 export const createGuide = () => ({ step: -1, practice: 0 });
 
