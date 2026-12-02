@@ -1,5 +1,8 @@
 # 핀모리 (Pinmori) PRD
 
+## 0.9.7 전리품 표시·원본 배포
+전리품과 전투 효과는 개별 수명·위치를 보존하며 밀도에 따라 병합·생략하지 않는다. 루트 index.html과 원본 ESM·CSS·PNG를 빌드 없이 직접 배포한다. 세부 계약은 CONTRACT.md 0.9.7을 따른다.
+
 ## 0.9.3 물리 전투 반응
 전투의 타격은 실제 충격량으로 유닛을 밀고, 밀려난 몸은 뒤 병력에 운동량을 전달한다. 강한 공격은 더 큰 반응을 내며 개별 히트스톱과 회복으로 박자를 만든다. 자세한 수치 및 판정은 CONTRACT.md 0.9.3을 따른다.
 
@@ -608,9 +611,9 @@ flowchart TD
 | 표현        | RAF 렌더 + `PresentationRuntime` 보간, 기본 지연 1논리 틱        |
 | 카메라      | yaw 45° / pitch 45°, 논리 XY 평면과 표시 높이 Z 분리             |
 | 저장        | GameKit save + IndexedDB, 사용자의 명시적 저장만 실행            |
-| 전달 형식   | 게임 코드·스타일을 포함한 단일 HTML. SDK는 고정 CDN에서 로드     |
+| 전달 형식   | 루트 index.html + 원본 CSS·ESM·PNG. SDK는 고정 CDN에서 로드 |
 
-현재 기준의 소스 근거는 `ic-game/build.py`, `src/sim.js`의 CONFIG/stepGame, `src/main.js`의 SDK_VERSION/createLoop/saveGame, `src/renderer.js`의 PresentationRuntime, `src/art.js`의 YAW/PITCH다. 이는 코드 확인이며 이번 PRD 작성으로 성능이나 새 콘텐츠의 실행을 검증한 것은 아니다.
+현재 기준의 소스 근거는 루트 `index.html`, `src/sim.js`의 CONFIG/stepGame, `src/main.js`의 SDK_VERSION/createLoop/saveGame, `src/renderer.js`의 PresentationRuntime, `src/art.js`의 YAW/PITCH다. 이는 코드 확인이며 이번 PRD 작성으로 성능이나 새 콘텐츠의 실행을 검증한 것은 아니다.
 
 ```mermaid
 flowchart TD
@@ -623,7 +626,7 @@ flowchart TD
     SIM --> SNAP[명시적 저장 요청 시 스냅샷]
 ```
 
-- 원본 HTML/CSS/ESM을 직접 실행하는 웹 구조. 개발 도구는 런타임과 분리한다. 현재 단일 HTML 전달에서는 `build.py`가 게임 고유 ESM과 CSS를 HTML에 포함하고 SDK import map을 고정 CDN으로 연결한다. 이 패키징은 사용자의 단일 파일 전달 요청을 위한 작업이며, 게임을 실행하는 사용자가 빌드 도구를 설치하지 않는다. 저장소/Pages 운영으로 옮길 때의 원본 배포 방식은 10.4를 따른다.
+- 원본 HTML/CSS/ESM 및 PNG를 직접 실행·제공하는 웹 구조. 개발 도구는 런타임과 분리한다. 루트 index.html의 import map이 원본 모듈과 고정 SDK CDN을 연결한다. 게임 번들·배포 빌드 없이 Pages main 루트를 공개한다(10.4).
 - 플레이어 입력과 AI 판단은 같은 시뮬레이션 명령을 사용하고, 향후 협동도 이 경계를 재사용한다. 초기 네트워크 구현은 없다. 2.5D WebGL2 렌더와 논리적 2D 지면 좌표를 분리한다. 협동은 싱글의 지속 성장 흐름이 검증된 이후 같은 도메인 규칙에 명령 전송을 연결하는 방향이며 동기화·충돌 해결 검증은 별도 단계다.
 - 고정 틱/시드 난수/정렬된 갱신 순서. 현재 논리 틱은 30 Hz이고 루프 catch-up 상한은 5단계다. 타이머는 ms이며 `tickTime`으로 누적·이월한다. 경제·생성·사망은 논리 틱의 단일 경로에서 처리하고, 유닛 AI와 생산 예약 판단은 각각 200ms, 적 마을 정책 판단은 2000ms 주기다. 이동·충돌만 필요한 만큼 세분화한다. 여러 마을로 확장할 때도 물리 하위 단계마다 AI·생산·전체 인덱스를 반복하지 않는다. 결정론은 해당 확장 시나리오를 실행해 확인한다.
 - 근접 충돌 및 목표 탐색에는 현재의 공간 격자·지역 경로를 재사용한다. `PortalGraph`의 공용 목표 흐름과 `RouteFinder`를 활용하고, 개체별 전역 경로탐색을 매 프레임 하지 않는다. 확장 전에 기존 알고리즘 레퍼런스와 구현의 반경·연결점 계약을 확인한다.
@@ -662,7 +665,7 @@ flowchart TD
 | 저장        | GameKit save + IndexedDB, 수동 저장만; 디버그/시연 저장 경로는 memoryAdapter 또는 명시적 격리                           |
 | 오디오      | 현재 GameKit audio; presentation-events는 사건 표현 경계 확장 시 후보                                                   |
 | 도구        | Node.js/npm, Playwright, Prettier/ESLint(devDependencies)                                                               |
-| 배포        | 현재 고정 CDN import를 포함한 단일 HTML 전달. GitHub Pages의 원본 HTML/ESM/CSS 직접 실행은 저장소 운영 단계의 배포 기준 |
+| 배포        | GitHub Pages main 루트의 원본 HTML/ESM/CSS/PNG 직접 실행. 고정 CDN SDK. 게임 빌드 없음 |
 | 서버        | 최초 싱글 없음; 협동 도입 시 transport/rollback을 검토                                                                  |
 
 ### 10.3 GameKit 재사용 계약
@@ -782,7 +785,7 @@ GameKit의 [하려는 일 → 모듈](https://github.com/byh-playground/bloom-ga
 - **현재 호환:** 0.3.0은 schema 3만 읽는다. 이전 원정 기록은 이어 하지 않고 새 원정을 안내하며, 새 원정을 저장하면 덮어쓴다.
 - **이름 변경 호환성:** IndexedDB `pin-village-01` / `records` / `player`, 파일 payload의 `game: 'pin-village'`, 진단 핸들 `__pinVillage`를 유지한다. 정식 실행 파일은 `pinmori.html`, 내보내기 파일은 `pinmori-save.json`이다. 기존 `pin-village.html`은 같은 바이트의 호환 별칭이다. 저장을 읽는 코드·진단 도구·기존 파일 경로 이용자가 이관되기 전에는 이러한 식별자를 이름만 보고 바꾸지 않는다.
 - 보간 객체는 안정적인 ID와 생명주기를 사용한다. 유닛 합성으로 소비된 개체, 사망 개체, 종료된 도전, 버려진 시연의 트랙·타이머·구독·경로 캐시가 소유자 종료 때 해제되어야 한다.
-- 현재 `WeakMap` 런타임, 5개 슬롯 전류 수급 표본, 360개 슬롯 진단, 효과 상한 140, SDK의 제한된 보간 이력 재사용을 계승한다. 새 기능도 목록·풀·캐시별 상한과 정리 시점을 둔다. `WeakMap` 사용 사실만으로 누수 검증을 대신하지 않는다.
+- 현재 `WeakMap` 런타임, 5개 슬롯 전류 수급 표본, 360개 슬롯 진단, SDK의 제한된 보간 이력 재사용을 계승한다. 전리품과 탄환 및 효과는 개수나 밀도로 생략·병합하지 않고 실제 수명 종료 시 정리한다. 캐시 및 진단 이력의 제한은 유지한다. `WeakMap` 사용 사실만으로 누수 검증을 대신하지 않는다.
 - 프레임 함수에서 전체 월드 직렬화·전체 복원·큰 문자열 진단을 수행하지 않는다. 저장 비용은 수동 저장 동작에서 별도로 확인하고, 일상 전투와 합성에서 같은 비용이 반복되지 않게 한다.
 - 앱 종료·새 게임·기록 가져오기·다른 탭 충돌은 사용자에게 실제 저장 상태를 보여준다. 시연과 실험 장면은 본 플레이 기록을 변경하지 않는다.
 

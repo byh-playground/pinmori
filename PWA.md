@@ -9,13 +9,12 @@ GameKit 0.67.4 / dist `294c20f8444d40a8271b4fe9a30beae4eb20f79c`의 `registerPwa
 - `assets/pwa/share.svg`: 승인된 가로 시안 1200:630. 세 SVG의 이미지 데이터는 자체 포함한다.
 - GameKit은 192·512·maskable 512·Apple 180 PNG와 1200×630 공유 이미지, manifest, sw.js, HTML 메타 태그를 생성한다.
 
-## 로컬 생성 및 정적 배포
+## 로컬 PWA 생성 및 직접 배포
 
-1. `npm ci`, `npx playwright install chromium` (Playwright 1.63.0).
-2. `npm run pwa:build` — dist에 게임 HTML 및 PWA 산출물 생성. 기존 3개 HTML 이름은 같은 내용.
-3. `npm run pwa:publish` — 생성된 정적 파일을 루트에 복사. `npm run pwa:check` — 루트와 새 생성본의 일치 검사. PNG는 Chromium/OS에 따라 달라질 수 있으므로 동일한 실행 환경을 사용한다. 시스템 Chromium을 명시적으로 사용할 때만 `PINMORI_CHROMIUM_PATH`를 지정한다.
-4. 루트 index.html, manifest.webmanifest, sw.js, pwa/*.png를 커밋한다. CI/Pages에서 빌드하지 않는다.
-5. `python build.py`만 실행하면 기존 비설치형 단일 HTML도 생성할 수 있다. PWA 게시에는 위 명령을 사용한다.
+1. 게임 실행·Pages 게시에는 빌드가 없다. 루트 index.html이 src/ 및 assets/ 원본을 직접 읽는다.
+2. PWA 아이콘·메타데이터를 수정할 때만 npm ci 및 npx playwright install chromium (Playwright 1.63.0)을 실행한다.
+3. npm run pwa:build — 루트 index.html의 bloom-pwa head 블록과 manifest, sw.js 및 PNG만 갱신한다. npm run pwa:check — 원본과 PWA 생성물 일치 검사. PNG는 동일 Chromium/OS에서 대조한다. 시스템 Chromium을 지정할 때만 PINMORI_CHROMIUM_PATH를 사용한다.
+4. 변경한 원본 및 PWA 산출물을 커밋한다. Pages와 CI에서 게임을 빌드하지 않는다.
 
 ## 동작 계약
 

@@ -18,10 +18,28 @@ jobs:
           for file in src/*.js; do
             node --check "$file"
           done
-      - name: Python packaging script syntax
+      - name: Entry point and PWA generator syntax
         run: |
+          node --check scripts/pwa.mjs
           python3 - <<'PY'
-          import ast
+          import json, re
           from pathlib import Path
-          ast.parse(Path('build.py').read_text(encoding='utf-8'))
+          root = Path('.')
+          html = (root / 'index.html').read_text(encoding='utf-8')
+          imports = json.loads(re.search(r'<script type="importmap">\s*(.*?)\s*</script>', html, re.S).group(1))['imports']
+          assert 'src="./src/main.js"' in html
+          assert 'href="./src/style.css"' in html
+          assert not re.search(r'data:text/javascript|__IMPORTMAP__|__MAIN__|__CSS__|GAME_VERSION', html)
+          pins = set()
+          for key, target in imports.items():
+              if key.startswith('@game/'):
+                  assert target.startswith('./src/') and (root / target).is_file(), (key, target)
+              else:
+                  pin = re.fullmatch(r'https://cdn\.jsdelivr\.net/gh/byh-playground/bloom-gamekit@([0-9a-f]{40})/[a-z0-9-]+\.js', target)
+                  assert pin, (key, target)
+                  pins.add(pin.group(1))
+          assert len(pins) == 1
+          for file in (root / 'src').glob('*.js'):
+              for name in re.findall(r"from ['\"](@game(?:kit)?/[^'\"]+)['\"]", file.read_text(encoding='utf-8')):
+                  assert name in imports, (file, name)
           PY

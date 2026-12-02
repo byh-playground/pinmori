@@ -1,8 +1,16 @@
 import { CONFIG } from '@game/sim';
 import { drawUnitPose, frameTimes, MOTIONS, RIG_WORLD, UNIT_RIGS } from '@game/unit-rig';
-// build.py가 assets/units의 PNG를 data URL로 묶어 만든다.
-import { UNIT_PARTS } from '@game/unit-parts';
 import { VILLAGE_CELL } from '@game/village-footprint';
+
+// Rig parts load from their original PNGs relative to this module.
+const UNIT_PARTS = Object.fromEntries(
+    Object.entries(UNIT_RIGS).flatMap(([type, { parts }]) =>
+        Object.keys(parts).map((part) => {
+            const key = type + '/' + part;
+            return [key, new URL('../assets/units/' + key + '.png', import.meta.url).href];
+        }),
+    ),
+);
 
 export const CELL = VILLAGE_CELL;
 export const ART_ATLAS = Object.freeze({ width: 1664, height: 3072, layers: 3 });
