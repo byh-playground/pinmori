@@ -28,7 +28,17 @@ function scene(api=sim, targetType='melee', rear=false, both=false) {
   s.units=[a,b,watcher,...(c?[c]:[])];
   return {s,a,b,c,watcher};
 }
-const before=scene(old),after=scene(sim,'melee',true);
+// Separate free knockback from a rear-body collision: a reflected front body
+// need not continue moving forward once it has transferred momentum.
+const freeOld=scene(old),freeNew=scene(sim);
+tick(freeOld.s,old);tick(freeNew.s);
+const freeX=freeNew.b.x;
+freeOld.s.aiAcc=0;freeNew.s.aiAcc=0;
+tick(freeOld.s,old);tick(freeNew.s);
+assert.ok(freeNew.b.x>freeX+5,'unobstructed hit travels forward');
+assert.equal(freeOld.b.x,freeX);
+log('unobstructed melee knockback compared on equal fixture',{oldX:freeOld.b.x,newX:freeNew.b.x,initialX:freeX});
+const before=scene(old,'melee',true),after=scene(sim,'melee',true);
 const start={a:after.a.x,b:after.b.x,c:after.c.x,watcher:after.watcher.x,watcherY:after.watcher.y};
 tick(before.s,old);tick(after.s);
 console.log('TRACE single',JSON.stringify({oldDamage:2000-before.b.hp,newDamage:2000-after.b.hp,oldImpact:speed(before.b),target:dx(after.b),recoil:dx(after.a),stops:[after.a.hitStopMs,after.b.hitStopMs],oldPos:before.b.x,newPos:after.b.x}));
@@ -41,7 +51,7 @@ const watcher={x:after.watcher.x,y:after.watcher.y};
 const hitAt=after.b.x;
 after.s.aiAcc=0;tick(after.s);
 console.log('TRACE chain',JSON.stringify({a:after.a.x,b:after.b.x,c:after.c.x,rearV:dx(after.c),rearHP:after.c.hp,watcher:[after.watcher.x,after.watcher.y],stops:[after.a.hitStopMs,after.b.hitStopMs]}));
-assert.ok(after.b.x>hitAt,'hit body really moves');
+assert.ok(Math.abs(after.b.x-hitAt)>1,'hit body moves or reflects after rear-body contact');
 assert.ok(after.a.x<start.a,'attacker recoils');
 assert.ok(after.c.x>start.c&&dx(after.c)>0,'rear ally receives physical impulse');
 assert.equal(after.c.hp,2000,'collision does not invent damage');
