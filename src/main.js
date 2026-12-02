@@ -10,7 +10,6 @@ import {
     getGeneratorUpgrade,
     getDemolitionPreview,
     getTurretStatus,
-    getChallengePreview,
     canResearch,
     getUnitProgress,
     snapshotGame,
@@ -25,7 +24,7 @@ import { duelZone, outsideDuelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { openDuelRoom, duelConnectionError, DUEL_NETWORK_VERSION, DUEL_CONNECTION } from '@game/duel-net';
 import { villageShape } from '@game/village-footprint';
-import { BASIC_TYPES, FORMATIONS, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS, TUNING_STEP } from '@game/content';
+import { BASIC_TYPES, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS, TUNING_STEP } from '@game/content';
 import { unitTrainingId, trainingDescription, chipChanceLabel } from '@game/unit-growth';
 import { GameRenderer } from '@game/renderer';
 import { menuPictures } from '@game/art';
@@ -152,10 +151,6 @@ const EN = {
     build: 'Build',
     research: 'Research',
     exploration: 'Explore',
-    challengeHeading: 'Frontier challenges',
-    challengeRank: 'Rank',
-    challengeLocation: 'Find challenge site',
-    challengeStart: 'Start challenge',
     enterPlacement: 'Place facility',
     facilityMap: 'Facility map',
     showVillage: 'Find village',
@@ -313,13 +308,6 @@ function translate() {
     setMapOpen(document.body.classList.contains('map-open'));
     syncMissionToggle();
     $('demo-badge').textContent = tr('전투 체험 · 저장 안 함', 'Battle demo · not saved');
-    for (const [id, label] of [
-        ['challenge-lower', tr('이전 등급', 'Previous rank')],
-        ['challenge-higher', tr('다음 등급', 'Next rank')],
-    ]) {
-        setAttribute($(id), 'aria-label', label);
-        setAttribute($(id), 'title', label);
-    }
     $('parts-info').setAttribute('aria-label', tr('부품 획득 경로 보기', 'Show parts sources'));
     $('energy-info').setAttribute('aria-label', tr('전류 수급 보기', 'Show power balance'));
     setAttribute($('cmd-attack'), 'aria-label', tr('진격', 'Advance'));
@@ -499,7 +487,6 @@ const managementCommands = new Set([
     'repair',
     'production',
     'merge',
-    'challenge',
 ]);
 const worldLabels = { elements: new Map(), frame: 0 };
 const minimap = {
@@ -513,7 +500,6 @@ const minimap = {
     camera: null,
 };
 const research = { item: null, language: null, view: null };
-const expedition = { rank: null, preview: null };
 const HUD_INTERVAL_MS = CONFIG.timing.hudIntervalMs;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 let saveIssue = null;
@@ -1097,7 +1083,6 @@ function beginCampaign(next) {
     state = next;
     renderer?.setWorld(state);
     campaign = next;
-    expedition.rank = null;
     syncContinueButton();
     resultShown = false;
     paused = false;
@@ -1205,7 +1190,6 @@ function handleEvents(current) {
                     chip: 'produce',
                     'chip-unlock': 'unlock',
                     'chip-level': 'unlock',
-                    challenge: 'unlock',
                     rebuild: 'produce',
                 }[event.type] ?? event.type,
                 0.7,
@@ -1249,7 +1233,6 @@ function handleEvents(current) {
                 'chip',
                 'chip-unlock',
                 'chip-level',
-                'challenge',
                 'rebuild',
             ].includes(event.type)
         )
@@ -1322,18 +1305,12 @@ function eventEnglish(event) {
     if (event.type === 'portal') return 'Arrived in ' + boardName(CONFIG.boards[event.board]);
     if (event.type === 'unlock' && event.worldOpened) return 'Training complete. Explore the world through portals!';
     if (event.type === 'unlock')
-        return state.challenge.unlocked
-            ? 'Frontier challenges unlocked.'
-            : 'A new circuit is open!';
+        return event.regionCleared ? 'Regional stronghold defeated.' : 'A new circuit is open!';
     if (event.type === 'merge') return `${unitName(event.unitType)} ×${event.count} fused.`;
     if (event.type === 'chip') return unitName(event.unitType) + ' chip +1';
     if (event.type === 'chip-unlock') return 'New unit discovered · ' + unitName(event.unitType);
     if (event.type === 'chip-level') return unitName(event.unitType) + ' Lv.' + event.level + '!';
     if (event.type === 'rebuild') return 'Village rebuilt.';
-    if (event.type === 'challenge')
-        return state.challenge.active
-            ? `Frontier rank ${state.challenge.active.rank} underway.`
-            : 'Frontier challenge cleared. Collect the loot at the site.';
     if (event.type === 'warning' && event.text?.startsWith('충격 압착기'))
         return 'Stamp tower is about to strike. Pull your units back!';
     if (event.type === 'warning' && event.text?.startsWith('일꾼이 없어'))
@@ -1569,14 +1546,6 @@ const EN_BOARD_NAMES = [
     'Capacitor field',
     'Power district',
 ];
-const EN_FORMATION_NAMES = [
-    'Armored vanguard',
-    'Mortar battery',
-    'Piercing line',
-    'Coil repair crew',
-    'Armored supply crew',
-    'Capacitor gunline',
-];
 function boardName(board) {
     return tr(board.name, EN_BOARD_NAMES[board.id]);
 }
@@ -1618,27 +1587,16 @@ function updateMission(view) {
         tr('축전 거대 IC를 공략하세요', 'Defeat the giant Capacitor IC'),
         tr('전원부 공업지대에 진격하세요', 'Advance into the Power district'),
     ];
-    const { challenge } = view;
     const heading =
         state.mode === 'showcase'
             ? tr('100기와 500기의 대규모 전투', 'Large battles with 100 or 500 units')
-            : state.mode === 'campaign' && state.unlockedBoard > 0 && (stage !== 5 || !challenge.unlocked)
+            : state.mode === 'campaign' && state.unlockedBoard > 0
               ? tr(`${boardName(board)} 탐험`, `Explore ${boardName(board)}`)
-              : challenge.active
-              ? tr(
-                    `외곽 도전 ${challenge.active.rank}등급 진행 중`,
-                    `Frontier challenge rank ${challenge.active.rank} underway`,
-                )
-              : challenge.unlocked
-                ? tr(
-                      `외곽 ${challenge.nextRank}등급에 도전하세요`,
-                      `Try frontier rank ${challenge.nextRank}`,
-                  )
-                : expandFirst
-                  ? tr('마을을 증축하세요', 'Expand your village')
-                  : scoutCamp
-                    ? tr('중앙 방어대를 정찰하세요', 'Scout the central guard')
-                    : headings[stage];
+              : expandFirst
+                ? tr('마을을 증축하세요', 'Expand your village')
+                : scoutCamp
+                  ? tr('중앙 방어대를 정찰하세요', 'Scout the central guard')
+                  : headings[stage];
     const detail = scoutCamp
         ? tr(
               `방어 병력 ${campRemaining}기 · 벅차면 집결한 뒤 병력과 연구를 갖춰 돌아오세요.`,
@@ -1646,11 +1604,9 @@ function updateMission(view) {
           )
         : tr(
               view.objective,
-              challenge.unlocked
-                  ? 'Explore the circuits, collect unit chips, and choose a challenge rank.'
-                  : state.mode === 'campaign' && state.unlockedBoard > 0
-                    ? 'Select a portal on the field or in Explore to travel.'
-                    : 'Complete the six-step training to unlock the portals.',
+              state.mode === 'campaign' && state.unlockedBoard > 0
+                  ? 'Explore freely, collect parts and unit chips, and travel through portals.'
+                  : 'Complete the six-step training to unlock the portals.',
           );
     setText($('region'), boardName(board));
     setText($('objective'), heading);
@@ -1668,14 +1624,9 @@ function updateMission(view) {
         else el.removeAttribute('aria-current');
     });
     setText($('map-region'), boardName(board));
-    if (activeScreen === 'expedition') updateExpedition(view, heading, detail);
+    if (activeScreen === 'expedition') updateExpedition(heading, detail);
 }
-function focusExpedition(point) {
-    closeToPlay();
-    follow = false;
-    renderer.focus(point.x, point.y, true);
-}
-function updateExpedition(view, heading, detail) {
+function updateExpedition(heading, detail) {
     setText($('expedition-goal'), heading);
     setText($('expedition-goal-detail'), detail);
     const worldPanel = $('world-portals');
@@ -1702,64 +1653,6 @@ function updateExpedition(view, heading, detail) {
             }));
         }
     }
-    $('challenge-card').hidden = state.mode === 'campaign' && getCampaignBoard(state) !== 5;
-    const { challenge } = view;
-    const available = state.mode === 'campaign' && getCampaignBoard(state) === 5 && challenge.unlocked;
-    $('challenge-selector').hidden = !available;
-    setText(
-        $('challenge-progress'),
-        available
-            ? tr(
-                  `최고 격파 ${challenge.highestCleared}등급 · 다음 ${challenge.nextRank}등급`,
-                  `Best clear ${challenge.highestCleared} · next rank ${challenge.nextRank}`,
-              )
-            : tr(
-                  '전원부 공업지대의 거대 IC를 격파하면 열려요.',
-                  'Defeat the giant IC in the Power district.',
-              ),
-    );
-    if (!available) return;
-    const rank = Math.min(challenge.nextRank, Math.max(1, expedition.rank ?? challenge.nextRank));
-    const input = $('challenge-rank');
-    input.max = challenge.nextRank;
-    if (document.activeElement !== input) input.value = rank;
-    $('challenge-lower').disabled = rank <= 1;
-    $('challenge-higher').disabled = rank >= challenge.nextRank;
-    const preview = getChallengePreview(state, rank);
-    expedition.preview = preview;
-    const formation = FORMATIONS.findIndex((item) => item.name === preview.name);
-    setText(
-        $('challenge-enemy'),
-        `${tr(preview.name, EN_FORMATION_NAMES[formation])} · ${preview.unitTypes.map(unitName).join(' / ')}`,
-    );
-    setText(
-        $('challenge-reward'),
-        tr(
-            `전리품 부품 ${preview.reward.toLocaleString()}개`,
-            `Loot ${preview.reward.toLocaleString()} parts`,
-        ),
-    );
-    setText(
-        $('challenge-reason'),
-        challenge.active
-            ? tr(
-                  `${challenge.active.rank}등급 도전 중입니다.`,
-                  `Rank ${challenge.active.rank} is underway.`,
-              )
-            : tr(
-                  preview.reason,
-                  preview.ok ? 'Ready to challenge at the frontier.' : 'Choose an available rank.',
-              ),
-    );
-    $('challenge-start').disabled = !preview.ok;
-    $('challenge-location').disabled = !preview.site;
-}
-function chooseChallengeRank(value) {
-    const max = Number($('challenge-rank').max);
-    if (!Number.isFinite(value)) return;
-    expedition.rank = Math.max(1, Math.min(max, Math.trunc(value)));
-    $('challenge-rank').value = expedition.rank;
-    updateHUD();
 }
 function updateVillageStatus() {
     const hp = Math.max(0, state.base.hp / state.base.maxHp),
@@ -3236,10 +3129,10 @@ function updateHelp() {
         ],
         [
             'flag',
-            tr('새 기판과 등급에 도전하세요', 'Explore new circuits and challenge ranks'),
+            tr('새 기판을 자유롭게 탐험하세요', 'Explore connected circuits freely'),
             tr(
-                '거대 IC를 격파하면 다음 기판에 갈 수 있어요. 적을 처치하면 어느 지역에서든 병종 칩을 얻을 수 있고, 첫 칩은 병종을 열고 중복 칩은 레벨을 올려요. 외곽에서는 낮은 등급에도 다시 도전할 수 있어요.',
-                'Defeat giant ICs to open the next circuit. Unit chips can drop from enemies anywhere: discover units, level them up and unlock training. Replay reached frontier ranks.',
+                '거대 IC를 격파하면 다음 기판에 갈 수 있어요. 적을 처치하면 어느 지역에서든 병종 칩을 얻을 수 있고, 첫 칩은 병종을 열고 중복 칩은 레벨을 올려요. 포털로 이전 기판에도 돌아갈 수 있어요.',
+                'Defeat giant ICs to open the next circuit. Unit chips can drop from enemies anywhere: discover units, level them up and unlock training. Return to earlier circuits through portals.',
             ),
         ],
         [
@@ -3793,25 +3686,6 @@ function bindButtons() {
         else if (!resourceFocus) issue({ type: 'merge', unitType });
     };
     $('world-progress').onclick = () => navigate('expedition');
-    $('challenge-rank').oninput = ({ target }) => {
-        const rank = target.valueAsNumber;
-        if (Number.isInteger(rank) && rank >= 1 && rank <= Number(target.max))
-            chooseChallengeRank(rank);
-    };
-    $('challenge-rank').onchange = ({ target }) =>
-        chooseChallengeRank(
-            Number.isFinite(target.valueAsNumber) ? target.valueAsNumber : expedition.preview.rank,
-        );
-    $('challenge-lower').onclick = () => chooseChallengeRank(expedition.preview.rank - 1);
-    $('challenge-higher').onclick = () => chooseChallengeRank(expedition.preview.rank + 1);
-    $('challenge-location').onclick = () => focusExpedition(expedition.preview.site);
-    $('challenge-start').onclick = () => {
-        const preview = getChallengePreview(state, expedition.preview.rank);
-        if (!preview.ok) return;
-        issue({ type: 'challenge', rank: preview.rank });
-        expedition.rank = null;
-        focusExpedition(preview.site);
-    };
     $('production-toggle').onclick = () => {
         const current = pending.findLast((command) => command.type === 'production');
         issue({ type: 'production', paused: !(current?.paused ?? state.productionPaused) });

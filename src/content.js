@@ -52,7 +52,13 @@ export const WORLD_LINKS = [
     [3, 4, [1510, 1260], [420, 1150]],
     [4, 5, [1500, 210], [430, 300]],
 ];
-export const PORTAL = Object.freeze({ radius: 86, arrivalRadius: 28, respawnMs: 15000 });
+export const PORTAL = Object.freeze({
+    radius: 86,
+    arrivalRadius: 28,
+    exitSearchRadius: 240,
+    retryMs: 1000,
+    respawnMs: 15000,
+});
 export const WORLD_ROSTERS = [
     ['melee', 'ranged', 'shield'],
     ['melee', 'shield', 'bomber'],
@@ -107,10 +113,6 @@ export const DEPOSITS = [
     { x: 9650, y: 1250, perSecond: 6, max: 500 },
     { x: 10650, y: 1000, perSecond: 6, max: 500 },
     { x: 11150, y: 1200, perSecond: 6, max: 500 },
-];
-export const SITES = [
-    { x: 12050, y: 450 },
-    { x: 11900, y: 1100 },
 ];
 export const FORMATIONS = [
     { name: '압축 전열', units: ['shield', 'charger', 'bomber'], turret: 'rapidTurret', melee: 70 },
@@ -350,7 +352,7 @@ export function extendContent(config) {
     for (const [i, name, palette, subtitle] of [
         [3, '구리 배선 평원', '#ae8260', '돌파병과 자폭병의 돌진 전장'],
         [4, '커패시터 지대', '#527f91', '곡사포와 전격의 교차 사선'],
-        [5, '전원부 공업지대', '#667078', '관통포와 장갑 전열의 외곽 도전'],
+        [5, '전원부 공업지대', '#667078', '관통포와 장갑 전열이 교전하는 기판'],
     ]) {
         config.boards.push({ id: i, x: i * 2100, y: 0, w: 1800, h: 1500, name, palette, subtitle });
     }
