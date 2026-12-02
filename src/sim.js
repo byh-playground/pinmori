@@ -1870,19 +1870,22 @@ function runtime(state) {
     return rt;
 }
 
-function villageNavigation(rt, base) {
+function createVillageNavigation(rt, base, blockers = []) {
     const { map } = rt;
+    const terrain = createVillageTerrain({
+        width: map.width,
+        height: map.height,
+        fixedPoint: FP,
+        base,
+        blockedRects: [...rt.blockedRects, ...blockers],
+        landmarks: map.landmarks,
+    });
+    return { terrain, map, stage: base.stage, grid: null, finder: null };
+}
+function villageNavigation(rt, base) {
     let nav = rt.villageNavigation.get(base.stage);
     if (!nav) {
-        const terrain = createVillageTerrain({
-            width: map.width,
-            height: map.height,
-            fixedPoint: FP,
-            base,
-            blockedRects: rt.blockedRects,
-            landmarks: map.landmarks,
-        });
-        nav = { terrain, map, grid: null, finder: null };
+        nav = createVillageNavigation(rt, base);
         rt.villageNavigation.set(base.stage, nav);
     }
     return nav;
@@ -2362,24 +2365,51 @@ function setBaseDestination(base, target = null, route = null) {
     base.route = route;
     if (!target) base.moving = false;
 }
+function portalRoute(state, portal) {
+    const rt = runtime(state);
+    const blockers = state.villages
+        .filter((v) => v.id !== 0 && v.base.hp > 0 && boardAt(state, v.base.x) === portal.from &&
+            !hullSeparation(state.base, v.base))
+        .map(({ base }) => {
+            const { x, y, halfWidth, halfHeight } = villageShape(base);
+            return { x: x - halfWidth, y: y - halfHeight, w: halfWidth * 2, h: halfHeight * 2 };
+        });
+    const nav = blockers.length ? createVillageNavigation(rt, state.base, blockers) : villageNavigation(rt, state.base);
+    for (const approach of portalPositions(portal, PORTAL.radius)) {
+        if (boardAt(state, approach.x) !== portal.from || !nav.terrain.pointClear(approach.x, approach.y)) continue;
+        const direct = nav.terrain.segmentClear(state.base.x, state.base.y, approach.x, approach.y);
+        const route = direct ? null : villageRoute(nav, state.base, approach);
+        if (direct || route) return { approach, route, nav };
+    }
+    return null;
+}
+function setPortalRoute(state, travel, plan) {
+    travel.approach = plan.approach;
+    travel.nav = plan.nav;
+    travel.sample = { x: state.base.x, y: state.base.y };
+    travel.retryAtMs = state.elapsedMs + PORTAL.retryMs;
+    setBaseDestination(state.base, plan.approach, plan.route);
+    state.order = { type: 'follow', ...plan.approach, targetId: null };
+    state.recallRemaining = TIME.start(TIMING.recallDurationMs);
+}
 function requestPortal(state, to) {
+    if (getCampaignBoard(state) === to) return;
+    const current = PORTAL_TRAVEL.get(state);
+    // Repeated taps must not reset a route or its retry clock.
+    if (current?.to === to) return;
     const portal = getWorldPortals(state).find((p) => p.to === to);
     if (!portal || portal.locked) {
         event(state, 'warning', '기초 원정을 완료하면 포털이 열립니다.');
         return;
     }
-    const terrain = villageNavigation(runtime(state), state.base).terrain;
-    const approach = portalPositions(portal, PORTAL.radius).find(
-        (point) => boardAt(state, point.x) === portal.from && terrain.pointClear(point.x, point.y),
-    );
-    if (!approach) {
-        event(state, 'warning', '포털 입구에 마을이 들어갈 공간이 없습니다.');
+    const plan = portalRoute(state, portal);
+    if (!plan) {
+        event(state, 'warning', '포털 입구까지 이동할 수 있는 길이 없습니다.');
         return;
     }
-    PORTAL_TRAVEL.set(state, { ...portal, approach });
-    setBaseDestination(state.base, approach);
-    state.order = { type: 'follow', ...approach, targetId: null };
-    state.recallRemaining = TIME.start(TIMING.recallDurationMs);
+    const travel = { ...portal, yielding: new Set(), waiting: false };
+    PORTAL_TRAVEL.set(state, travel);
+    setPortalRoute(state, travel, plan);
     effect(state, 'command', portal.x, portal.y, { durationMs: 1000, side: 0, command: 'move' });
     event(state, 'command', CONFIG.boards[to].name + ' 포털로 이동합니다.', { command: 'move' });
 }
@@ -2404,12 +2434,11 @@ function portalPlacement(state, portal, army) {
     const enemies = state.units.filter((u) => !owned(state, u) && u.hp > 0 && boardAt(state, u.x) === portal.to);
     const villages = state.villages.filter((v) => v.id !== 0 && v.base.hp > 0 && boardAt(state, v.base.x) === portal.to);
     const terrain = villageNavigation(rt, state.base).terrain;
-    const shape = villageShape(state.base);
-    const exits = portalPositions(portal.exit, 240);
+    const exits = portalPositions(portal.exit, PORTAL.exitSearchRadius);
     const base = exits.map((exit) => ({ ...state.base, ...exit })).find((point) =>
         boardAt(state, point.x) === portal.to &&
         terrain.pointClear(point.x, point.y) &&
-        villages.every((v) => hullDistance(v.base, point) >= Math.hypot(shape.halfWidth, shape.halfHeight)) &&
+        villages.every((v) => !hullSeparation(v.base, point)) &&
         enemies.every((u) => hullDistance(point, u) >= u.radius)
     );
     if (!base) return null;
@@ -2445,26 +2474,37 @@ function updatePortalTravel(state) {
         PORTAL_TRAVEL.delete(state);
         return;
     }
-    if (DISTANCE(state.base, portal.approach) > PORTAL.arrivalRadius) {
-        if (!state.base.target) {
-            PORTAL_TRAVEL.delete(state);
-            state.recallRemaining = 0;
-            event(state, 'warning', '포털까지 이동할 수 없습니다. 입구를 다시 선택하세요.');
+    state.recallRemaining = TIME.start(TIMING.recallDurationMs);
+    if (DISTANCE(state.base, portal.approach) > PORTAL.arrivalRadius ||
+        portal.nav.stage !== state.base.stage) {
+        if (state.elapsedMs < portal.retryAtMs && portal.nav.stage === state.base.stage) return;
+        const progressed = DISTANCE(state.base, portal.sample) > BASE_ARRIVAL_DISTANCE;
+        portal.sample = { x: state.base.x, y: state.base.y };
+        portal.retryAtMs = state.elapsedMs + PORTAL.retryMs;
+        if (progressed && state.base.target && portal.nav.stage === state.base.stage) return;
+        const plan = portalRoute(state, portal);
+        if (plan) {
+            setPortalRoute(state, portal, plan);
+            portal.waiting = false;
         } else {
-            state.recallRemaining = TIME.start(TIMING.recallDurationMs);
+            setBaseDestination(state.base);
+            if (!portal.waiting) event(state, 'warning', '포털 길이 막혀 있습니다. 길이 열리면 이동을 재개합니다.');
+            portal.waiting = true;
         }
         return;
     }
-    PORTAL_TRAVEL.delete(state);
-    state.recallRemaining = 0;
+    setBaseDestination(state.base);
+    if (state.elapsedMs < portal.retryAtMs && portal.waiting) return;
     openRegions(state, portal.to);
     const army = state.units.filter((u) => owned(state, u) && u.hp > 0);
     const plan = portalPlacement(state, portal, army);
     if (!plan) {
-        setBaseDestination(state.base);
-        event(state, 'warning', '도착 포털 주변이 막혀 있습니다. 잠시 뒤 다시 시도하세요.');
+        if (!portal.waiting) event(state, 'warning', '도착 포털 주변이 막혀 있습니다. 공간이 열리면 이동합니다.');
+        portal.waiting = true;
+        portal.retryAtMs = state.elapsedMs + PORTAL.retryMs;
         return;
     }
+    PORTAL_TRAVEL.delete(state);
     relocatePortalArmy(state, army, plan);
     event(state, 'portal', CONFIG.boards[portal.to].name + ' 도착', { board: portal.to });
 }
@@ -2506,7 +2546,7 @@ export function applyCommand(state, command) {
             if (state.status === 'playing') requestPortal(state, command.to);
             return;
         }
-        if (['move', 'attack', 'recall', 'rebuild'].includes(command.type)) PORTAL_TRAVEL.delete(state);
+        if (command.type === 'rebuild') PORTAL_TRAVEL.delete(state);
     }
     if (command.type === 'rebuild') {
         if (!state.world) rebuild(state);
@@ -2523,6 +2563,7 @@ export function applyCommand(state, command) {
             event(state, 'warning', warning);
             return;
         }
+        if (state.mode === 'campaign' && !state.world) PORTAL_TRAVEL.delete(state);
         if (command.type === 'move') {
             setBaseDestination(state.base, { x, y });
             state.order = { type: 'follow', x, y, targetId: null };
@@ -2548,6 +2589,7 @@ export function applyCommand(state, command) {
             { command: command.type },
         );
     } else if (command.type === 'recall') {
+        if (state.mode === 'campaign' && !state.world) PORTAL_TRAVEL.delete(state);
         state.order = { type: 'follow', x: state.base.x, y: state.base.y, targetId: null };
         setBaseDestination(state.base);
         state.recallRemaining = TIME.start(TIMING.recallDurationMs);
@@ -3463,7 +3505,7 @@ function formationStep(state, rt, unit, goal, baseDesired, speed, dtMs) {
             return { x: unit.x, y: unit.y };
         }
         unit.action = unit.action === 'return' ? 'return' : 'walk';
-        return desiredStep(rt, unit, validGoal, speed, dtMs);
+        return desiredStep(rt, unit, approachAroundVillages(state, rt, unit, validGoal), speed, dtMs);
     }
     // Feed forward the moving slot, then smoothly close the remaining formation error.
     // A hard arrival radius on a moving target made followers alternate walk/idle every tick.
@@ -3670,14 +3712,15 @@ function baseGoal(state, rt, dtMs) {
         return { x: base.x, y: base.y };
     }
     let goal = base.target;
-    const nav = villageNavigation(rt, base);
+    const portal = ownerId(state) === 0 ? PORTAL_TRAVEL.get(worldOf(state)) : null;
+    const nav = portal?.nav.stage === base.stage ? portal.nav : villageNavigation(rt, base);
     const clear = (x, y, tx, ty) => nav.terrain.segmentClear(x, y, tx, ty);
     if (!clear(base.x, base.y, goal.x, goal.y)) {
         if (!base.route || base.route.stage !== base.stage) {
             base.route = villageRoute(nav, base, goal);
             if (!base.route) {
                 setBaseDestination(base);
-                if (!attacking) event(state, 'warning', '마을이 지나갈 만큼 넓은 길이 없습니다.');
+                if (!attacking && !portal) event(state, 'warning', '마을이 지나갈 만큼 넓은 길이 없습니다.');
                 return { x: base.x, y: base.y };
             }
         }
@@ -3687,18 +3730,46 @@ function baseGoal(state, rt, dtMs) {
             base.route.index,
             base.x,
             base.y,
-            attacking ? 1 / FP : 10,
+            1 / FP,
             clear,
         );
         const cell = base.route.cells[base.route.index];
         goal = { x: nav.grid.centerX(cell), y: nav.grid.centerY(cell) };
+        if (!clear(base.x, base.y, goal.x, goal.y)) {
+            base.route = null;
+            return { x: base.x, y: base.y };
+        }
     }
     base.moving = true;
-    return directStep(base, goal.x, goal.y, 60, dtMs, attacking ? 1 / FP : undefined);
+    return directStep(base, goal.x, goal.y, 60, dtMs, 1 / FP);
 }
 function staggered(unit) {
     const impact = unit.impact;
     return !!impact && Math.hypot(impact.vxFP, impact.vyFP) >= CONFIG.impact.staggerSpeed * FP;
+}
+function portalYieldGoal(state, rt, unit, baseDesired) {
+    const base = state.base;
+    const next = { ...base, ...baseDesired };
+    const { halfWidth, halfHeight } = villageShape(base);
+    const clearance = unit.radius + NAVIGATION.smallRadius;
+    const x = halfWidth + clearance, y = halfHeight + clearance;
+    const currentGap = hullDistance(base, unit);
+    const candidates = [
+        [-x, -y], [x, -y], [-x, y], [x, y],
+        [-x, unit.y - base.y], [x, unit.y - base.y],
+        [unit.x - base.x, -y], [unit.x - base.x, y],
+    ].map(([dx, dy]) => ({ x: base.x + dx, y: base.y + dy }));
+    const clear = (ax, ay, bx, by) => rt.field.segmentClear(ax, ay, bx, by, unit.radius, null, true, 0);
+    let best = null, distance = Infinity;
+    for (const point of candidates) {
+        if (hullDistance(next, point) < unit.radius ||
+            !clear(unit.x, unit.y, point.x, point.y) ||
+            hullSegmentDistance(base, unit.x, unit.y, point.x, point.y) < Math.min(currentGap, unit.radius) - 1 / FP)
+            continue;
+        const d = DISTANCE(unit, point);
+        if (d < distance && d > 1 / FP) { best = point; distance = d; }
+    }
+    return best;
 }
 function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
     const def = CONFIG.units[unit.type];
@@ -3722,6 +3793,14 @@ function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
     if (unit.type === 'worker' && state.research.logistics) speed *= 1.5;
     if (unit.slowRemaining) speed *= COIL.slowMultiplier;
     if (!goal) return unit;
+    const portal = ownerId(state) === 0 ? PORTAL_TRAVEL.get(worldOf(state)) : null;
+    if (portal?.yielding.has(unit.id)) {
+        const yieldGoal = portalYieldGoal(state, rt, unit, baseDesired);
+        if (yieldGoal) {
+            unit.action = 'return';
+            return desiredStep(rt, unit, yieldGoal, speed, dtMs);
+        }
+    }
     const navigationGoal = approachAroundVillages(state, rt, unit, goal);
     return navigationGoal.followBase
         ? formationStep(state, rt, unit, navigationGoal, baseDesired, speed, dtMs)
@@ -3790,7 +3869,9 @@ function unitHullContact(rt, base, next, unit, endpoint, bodies, index) {
     rt.surface.advance(unit.x, unit.y, x, y, unit.radius, null, false, rt.motion);
     return { x: rt.motion.x, y: rt.motion.y };
 }
-function limitVillagePush(bases, motions, rt, bodies) {
+function limitVillagePush(state, bases, motions, rt, bodies) {
+    const portal = PORTAL_TRAVEL.get(state);
+    if (portal) portal.yielding.clear();
     for (let j = 0; j < bases.length; j++) {
         const base = bases[j].base;
         let next = motions[j];
@@ -3802,11 +3883,15 @@ function limitVillagePush(bases, motions, rt, bodies) {
             const reach = unit.radius + DISTANCE(unit, endpoint) + travel;
             if (hullDistance(base, unit) > reach || rt.field.pointClear(unit.x, unit.y, reach))
                 continue;
+            // Existing contact overlap must not freeze a deck that is moving away.
+            // A valid starting contact still cannot become a new overlap.
+            const minimumGap = Math.min(unit.radius, hullDistance(base, unit)) - 1 / FP;
             const fits = (position) => {
                 const contact = unitHullContact(rt, base, position, unit, endpoint);
-                return hullDistance({ ...base, ...position }, contact) >= unit.radius - 1 / FP;
+                return hullDistance({ ...base, ...position }, contact) >= minimumGap;
             };
             if (fits(next)) continue;
+            if (portal && bases[j].id === 0 && unit.villageId === 0) portal.yielding.add(unit.id);
             // The map stops the unit sliding outward. Clip the hull's translation to the
             // last reachable contact, using the same sweep as the final unit placement.
             let low = 0,
@@ -3877,7 +3962,7 @@ function moveBodies(state, rt, dtMs) {
     while (rt.solver.next(rt.contact)) rt.solver.resolve(rt.contact);
     rt.solver.end();
     rt.solver.separate();
-    limitVillagePush(bases, motions, rt, bodies);
+    limitVillagePush(state, bases, motions, rt, bodies);
     for (let i = 0; i < live.length; i++) {
         const unit = live[i];
         let endpoint = { x: bodies.x[i] / FP, y: bodies.y[i] / FP };
@@ -4776,6 +4861,7 @@ function cleanDeaths(state) {
     } else if (state.base.hp <= 0) {
         state.base.hp = 0;
         state.status = 'defeat';
+        PORTAL_TRAVEL.delete(state);
         event(
             state,
             'defeat',

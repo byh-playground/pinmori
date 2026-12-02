@@ -52,7 +52,13 @@ export const WORLD_LINKS = [
     [3, 4, [1510, 1260], [420, 1150]],
     [4, 5, [1500, 210], [430, 300]],
 ];
-export const PORTAL = Object.freeze({ radius: 86, arrivalRadius: 28, respawnMs: 15000 });
+export const PORTAL = Object.freeze({
+    radius: 86,
+    arrivalRadius: 28,
+    exitSearchRadius: 240,
+    retryMs: 1000,
+    respawnMs: 15000,
+});
 export const WORLD_ROSTERS = [
     ['melee', 'ranged', 'shield'],
     ['melee', 'shield', 'bomber'],
