@@ -1,7 +1,7 @@
 import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
 import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering';
 import { PresentationRuntime, RenderObject } from '@gamekit/interpolation';
-import { CONFIG, FP, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, duelVisible } from '@game/sim';
+import { CONFIG, FP, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, duelVisible, getPresentationEnds } from '@game/sim';
 import { DUEL, duelZone } from '@game/duel-rules';
 import { DEPOSITS, PORTAL } from '@game/content';
 import { villageShape } from '@game/village-footprint';
@@ -45,6 +45,11 @@ const presentUnit = (unit) =>
 // remain untouched. Stable IDs let the SDK keep spawn/despawn and movement together.
 class VillagePose extends RenderObject {
     static renderSchema = {
+        id: this.STEP,
+        villageId: this.STEP,
+        factionId: this.STEP,
+        radius: this.STEP,
+        isCore: this.STEP,
         x: this.POSITION_X,
         y: this.POSITION_Y,
         hp: this.STEP,
@@ -54,6 +59,25 @@ class VillagePose extends RenderObject {
         rows: this.STEP,
         moving: this.STEP,
         target: this.STEP,
+    };
+}
+class BuildingPose extends RenderObject {
+    static renderSchema = {
+        id: this.STEP,
+        type: this.STEP,
+        col: this.STEP,
+        row: this.STEP,
+        w: this.STEP,
+        h: this.STEP,
+        progress: this.LINEAR,
+        level: this.STEP,
+        'weapon.dir': this.ANGLE,
+        'weapon.slam': this.STEP,
+        'weapon.telegraph.x': this.STEP,
+        'weapon.telegraph.y': this.STEP,
+        'weapon.telegraph.radius': this.STEP,
+        'weapon.telegraph.durationMs': this.STEP,
+        'weapon.telegraph.remainingMs': this.COUNTDOWN_MS,
     };
 }
 class UnitPose extends RenderObject {
@@ -101,6 +125,7 @@ class LootPose extends RenderObject {
         parts: this.STEP,
         force: this.STEP,
         carriers: this.STEP,
+        delivered: this.STEP,
         deposit: this.STEP,
     };
 }
@@ -114,6 +139,9 @@ class ShotPose extends RenderObject {
         factionId: this.STEP,
         villageId: this.STEP,
         turret: this.STEP,
+        'launchDeck.stage': this.STEP,
+        'launchDeck.moving': this.STEP,
+        'launchDeck.timeMs': this.STEP,
         ageMs: this.LINEAR,
         speed: this.STEP,
         startDistance: this.STEP,
@@ -140,6 +168,9 @@ class EffectPose extends RenderObject {
         command: this.STEP,
         radius: this.STEP,
         turret: this.STEP,
+        'launchDeck.stage': this.STEP,
+        'launchDeck.moving': this.STEP,
+        'launchDeck.timeMs': this.STEP,
         tx: this.STEP,
         ty: this.STEP,
         buildingId: this.STEP,
@@ -297,14 +328,12 @@ export class GameRenderer {
             stepMs,
             delayMs: stepMs,
             clock: 'bounded',
-            snapDistance: 250,
         });
         this.presentationState = null;
         this.presentationEpoch = 0;
         this.presentationTick = -1;
         this.presentationRevision = -1;
         this.presentationRate = 1;
-        this.presentationPaused = false;
         this.displayState = null;
         this.displaySource = null;
         this.villageFrameOffset = null;
@@ -315,6 +344,8 @@ export class GameRenderer {
         this.displayEffects = [];
         this.displayVillages = [];
         this.villagePoses = new Map();
+        this.buildingPoses = [];
+        this.displayVillageById = new Map();
         this.villageViews = new WeakMap();
         this.lastFrameNowMs = null;
         this.resourceFocus = null;
@@ -328,7 +359,7 @@ export class GameRenderer {
         this.resize();
     }
 
-    queuePose(source, type, prefix, identity) {
+    queuePose(source, type, prefix, identity, interval) {
         let record = this.poseRecords.get(source);
         if (!record) {
             record = {
@@ -339,7 +370,15 @@ export class GameRenderer {
             };
             this.poseRecords.set(source, record);
         }
+        record.initialSource = interval?.initialSource;
+        record.initialTimeMs = interval?.initialTimeMs;
+        record.endTimeMs = interval?.endTimeMs;
         this.captureEntities.push(record);
+    }
+
+    invalidatePresentation() {
+        this.presentationState = null;
+        this.displaySource = null;
     }
 
     setWorld(state) {
@@ -361,26 +400,58 @@ export class GameRenderer {
         if (!state || !Number.isFinite(tickTimeMs)) return;
         this.setWorld(state);
         const discontinuity =
-            reset || state !== this.presentationState || state.tick < this.presentationTick || this.campaignBoard !== this.presentationBoard;
+            reset || state !== this.presentationState || state.tick < this.presentationTick ||
+            state.tick > this.presentationTick + 1 || this.campaignBoard !== this.presentationBoard;
         if (!discontinuity && state.tick === this.presentationTick) return;
         if (discontinuity) this.presentationEpoch += 1;
         // The SDK captures field values synchronously. Stable entity descriptors carry no snapshot data.
         const entities = this.captureEntities;
         entities.length = 0;
         const localId = state.id ?? 0;
-        this.queuePose(state.base, VillagePose, '', 'village');
-        for (const village of state.villages ?? []) {
-            if (village.id !== localId && village.base.hp > 0 && this.sees(state, village.base))
-                this.queuePose(village.base, VillagePose, 'village:', `village:${village.id}`);
+        const stepMs = CONFIG.timing.simulationStepMs;
+        for (const village of state.villages) {
+            if (village.id !== localId && (village.base.hp <= 0 || !this.sees(state, village.base))) continue;
+            this.queuePose(village.base, VillagePose, 'village:', `village:${village.id}`);
+            for (const building of village.buildings) {
+                const buildMs = CONFIG.buildings[building.type].buildMs;
+                const initial = !discontinuity && building.progress > 0 && building.progress < 1 &&
+                    building.progress <= stepMs / buildMs + 1e-9
+                    ? { initialSource: { ...building, progress: 0 }, initialTimeMs: state.elapsedMs - stepMs }
+                    : undefined;
+                this.queuePose(building, BuildingPose, '', `building:${village.id}:${building.id}`, initial);
+            }
         }
         for (const unit of state.units)
             if (presentUnit(unit) && this.sees(state, unit)) this.queuePose(unit, UnitPose, 'unit:');
         for (const node of state.nodes)
-            if (node.parts > 0 && this.sees(state, node)) this.queuePose(node, LootPose, 'loot:');
-        for (const shot of state.projectiles)
-            if (this.sees(state, shot)) this.queuePose(shot, ShotPose, 'shot:');
-        for (const fx of state.effects)
-            if (this.sees(state, fx)) this.queuePose(fx, EffectPose, 'effect:');
+            if ((node.parts > 0 || node.deposit !== undefined) && this.sees(state, node))
+                this.queuePose(node, LootPose, 'loot:');
+        for (const shot of state.projectiles) {
+            if (!this.sees(state, shot)) continue;
+            // Straight shots advance once on their launch tick. Lobbed shots launch at the
+            // completed tick boundary (age 0); they must not be backdated by a generic spawn seed.
+            const initial = !discontinuity && shot.special !== 'artillery' && shot.ageMs === stepMs
+                ? {
+                    initialSource: { ...shot, x: shot.originX, y: shot.originY, ageMs: 0 },
+                    initialTimeMs: state.elapsedMs - stepMs,
+                }
+                : undefined;
+            this.queuePose(shot, ShotPose, 'shot:', undefined, initial);
+        }
+        for (const fx of state.effects) {
+            if (!this.sees(state, fx)) continue;
+            const initial = !discontinuity && fx.ageMs > 0 && fx.ageMs <= stepMs
+                ? { initialSource: { ...fx, ageMs: 0 }, initialTimeMs: state.elapsedMs - fx.ageMs }
+                : undefined;
+            this.queuePose(fx, EffectPose, 'effect:', undefined, initial);
+        }
+        if (!discontinuity) {
+            for (const sample of getPresentationEnds(state)) {
+                if (!this.sees(state, sample.source)) continue;
+                const type = sample.kind === 'shot' ? ShotPose : EffectPose;
+                this.queuePose(sample.source, type, sample.kind + ':', undefined, sample);
+            }
+        }
         this.fogCells.length = 0;
         if (this.duelMode)
             for (let y = 0; y < this.map.height; y += FOG_CELL)
@@ -407,11 +478,13 @@ export class GameRenderer {
         const frameNowMs = Number.isFinite(options.frameNowMs)
             ? options.frameNowMs
             : state.elapsedMs || 0;
-        const paused = Boolean(options.paused);
+        // Pausing freezes the visible playhead; only an explicit edit at the same tick
+        // replaces the paused presentation. A final gameplay tick may still finish displaying.
+        const paused = Boolean(options.paused) && state.status === 'playing';
         const reset =
             state !== this.presentationState ||
             state.tick < this.presentationTick ||
-            (paused && (!this.presentationPaused || state.revision !== this.presentationRevision));
+            (paused && state.tick === this.presentationTick && state.revision !== this.presentationRevision);
         if (reset || this.presentationTick < 0) this.capture(state, frameNowMs, true);
         // Standalone deterministic scene capture may not own a simloop callback.
         else if (state.tick !== this.presentationTick) this.capture(state, frameNowMs);
@@ -420,8 +493,8 @@ export class GameRenderer {
             this.presentation.setRate(rate, frameNowMs);
             this.presentationRate = rate;
         }
-        this.presentationPaused = paused;
         const frame = this.presentation.frame(frameNowMs);
+        this.presentedFrame = frame;
         this.lastFrameNowMs = frameNowMs;
         this.displayUnits.length =
             this.displayNodes.length =
@@ -431,7 +504,8 @@ export class GameRenderer {
         this.displayCarriers.length = 0;
         this.displayVillages.length = 0;
         this.villagePoses.clear();
-        let base = null;
+        this.buildingPoses.length = 0;
+        this.displayVillageById.clear();
         const localId = state.id ?? 0;
         const localFaction = state.factionId ?? 0;
         const colorModel = (model) => {
@@ -440,8 +514,8 @@ export class GameRenderer {
             return { ...model, side: friendly ? 0 : 1, factionId: friendly ? 0 : model.factionId === 2 ? 2 : 1 };
         };
         frame.forEach((model, id) => {
-            if (id === 'village') base = model;
-            else if (id.startsWith('village:')) this.villagePoses.set(id, model);
+            if (id.startsWith('village:')) this.villagePoses.set(model.id, model);
+            else if (id.startsWith('building:')) this.buildingPoses.push([Number(id.split(':')[1]), model]);
             else if (id.startsWith('unit:') && this.sees(state, model)) {
                 const shown = colorModel(model);
                 this.displayUnits.push(shown);
@@ -450,23 +524,30 @@ export class GameRenderer {
             else if (id.startsWith('shot:') && this.sees(state, model)) this.displayShots.push(colorModel(model));
             else if (id.startsWith('effect:') && this.sees(state, model)) this.displayEffects.push(colorModel(model));
         });
-        for (const village of state.villages ?? []) {
-            if (village.id !== localId && !this.sees(state, village.base)) continue;
-            const pose = village.id === localId ? base : this.villagePoses.get(`village:${village.id}`);
-            if (!pose) continue;
-            let view = this.villageViews.get(village);
+        // Assemble villages and their facilities from the same borrowed presentation frame.
+        // A destroyed village remains here until its displayed removal boundary.
+        for (const [id, pose] of this.villagePoses) {
+            if (id !== localId && !this.sees(state, pose)) continue;
+            let view = this.villageViews.get(pose);
             if (!view) {
-                view = {};
-                this.villageViews.set(village, view);
+                view = { buildings: [] };
+                this.villageViews.set(pose, view);
             }
-            Object.assign(view, village, {
+            view.buildings.length = 0;
+            Object.assign(view, {
+                id,
                 base: pose,
-                ...(this.duelMode && { factionId: village.id === localId ? 0 : village.factionId === 2 ? 2 : 1 }),
+                factionId: this.duelMode ? id === localId ? 0 : pose.factionId === 2 ? 2 : 1 : pose.factionId,
                 elapsedMs: frame.timeMs ?? state.elapsedMs,
                 effects: this.displayEffects,
             });
+            this.displayVillageById.set(id, view);
             this.displayVillages.push(view);
         }
+        for (const [id, building] of this.buildingPoses)
+            this.displayVillageById.get(id)?.buildings.push(building);
+        const local = this.displayVillageById.get(localId);
+        const base = local?.base ?? null;
         this.displaySource = state;
         this.displayState = {
             ...(state.world ?? state),
@@ -475,6 +556,7 @@ export class GameRenderer {
             localVillageId: localId,
             ...(this.duelMode && { factionId: 0 }),
             base,
+            buildings: local?.buildings ?? [],
             units: this.displayUnits,
             nodes: this.displayNodes,
             projectiles: this.displayShots,
@@ -587,7 +669,7 @@ export class GameRenderer {
                 markers.push({ id: `carry:${unit.id}`, kind: 'carry', ...p, amount: unit.carry });
         }
         const deck = this.getDeckHeight(shown);
-        for (const building of state.buildings) {
+        for (const building of shown.buildings) {
             // 전류 공급 표시는 전류를 눌러 보거나 시설을 놓을 때만 띄운다.
             if (this.resourceFocus !== 'energy' && !this.planning) break;
             if (building.progress < 1 || !['core', 'generator'].includes(building.type)) continue;
@@ -1077,8 +1159,11 @@ export class GameRenderer {
         }
     }
 
-    drawSpecialWarning(special) {
-        const { kind, originX, originY, targetX, targetY, radius } = special;
+    drawSpecialWarning(unit) {
+        const special = unit.special;
+        const { kind, targetX, targetY, radius } = special;
+        const originX = kind === 'fuse' ? unit.x : special.originX;
+        const originY = kind === 'fuse' ? unit.y : special.originY;
         const progress = phaseProgress(special);
         // The piercing unit has a straight aiming trace, emitted as pierce-tell.
         if (kind === 'piercer') {
@@ -1427,7 +1512,7 @@ export class GameRenderer {
             const col = h.col ?? Math.floor((h.x - gridLeft) / CELL.width);
             const row = h.row ?? Math.floor((h.y - gridTop) / CELL.height);
             if (col >= 0 && row >= 0 && col < base.cols && row < base.rows) {
-                const preview = getBuildPreview(state, options.buildType, col, row);
+                const preview = getBuildPreview(this.displaySource, options.buildType, col, row);
                 this.worldRect(
                     gridLeft + col * CELL.width,
                     gridTop + row * CELL.height,
@@ -1510,7 +1595,7 @@ export class GameRenderer {
             const col = h.col ?? Math.floor((h.x - gridLeft) / CELL.width);
             const row = h.row ?? Math.floor((h.y - gridTop) / CELL.height);
             if (col >= 0 && row >= 0 && col < base.cols && row < base.rows) {
-                const preview = getBuildPreview(state, options.buildType, col, row);
+                const preview = getBuildPreview(this.displaySource, options.buildType, col, row);
                 const left = gridLeft + col * CELL.width,
                     top = gridTop + row * CELL.height;
                 this.lineWorld(
@@ -1933,8 +2018,11 @@ export class GameRenderer {
     }
 
     drawTurretProjectile(shot, art) {
-        const fraction = clamp((shot.ageMs * shot.speed) / (1000 * shot.startDistance || 1), 0, 1);
-        const startZ = this.getDeckHeight(this.villageFrame(shot.villageId)) + art.muzzleHeight + 1;
+        const traveled = shot.ageMs * shot.speed / 1000;
+        const remaining = Math.hypot(shot.tx - shot.x, shot.ty - shot.y);
+        const fraction = clamp(traveled / (traveled + remaining || 1), 0, 1);
+        const startZ = this.getDeckHeight({ base: shot.launchDeck, elapsedMs: shot.launchDeck.timeMs })
+            + art.muzzleHeight + 1;
         const capacitor = shot.turret === 'capacitorTurret';
         const arc = capacitor ? Math.sin(fraction * Math.PI) * 34 : 0;
         const z = startZ + (13 - startZ) * fraction + arc;
@@ -1956,12 +2044,17 @@ export class GameRenderer {
         const building =
             effect.type === 'turret-impact' || effect.hop > 0 || effect.buildingId == null
                 ? null
-                : state.buildings.find((item) => item.id === effect.buildingId);
+                : state?.buildings.find((item) => item.id === effect.buildingId);
         const targetZ = 13;
         const { x, y } = building
             ? getBuildingPosition(state.base, building, this.buildingPoint)
             : effect;
-        const z = building ? this.getDeckHeight(state) + art.muzzleHeight + 1 : targetZ;
+        const launch = effect.launchDeck;
+        const z = building
+            ? this.getDeckHeight(state) + art.muzzleHeight + 1
+            : launch && effect.type !== 'turret-impact' && !(effect.hop > 0)
+                ? this.getDeckHeight({ base: launch, elapsedMs: launch.timeMs }) + art.muzzleHeight + 1
+                : targetZ;
         const from = project(x, y, z);
         if (effect.type === 'turret-fire') {
             this.painter.circle(from.x, from.y, 2.4 + t * 5, art.hot);
@@ -2130,7 +2223,7 @@ export class GameRenderer {
     }
 
     villageFrame(id = 0) {
-        return this.displayVillages.find((village) => village.id === id) ?? this.displayState;
+        return this.displayVillageById.get(id) ?? null;
     }
 
     drawUnitEffect(effect, t) {
@@ -2261,7 +2354,7 @@ export class GameRenderer {
 
     drawThreats(state) {
         for (const unit of state.units)
-            if (unit.special?.phase === 'warning') this.drawSpecialWarning(unit.special);
+            if (unit.special?.phase === 'warning') this.drawSpecialWarning(unit);
         for (const village of state.villages ?? [])
             for (const building of village.buildings ?? [])
                 if (building.weapon?.telegraph) this.drawWarning(building.weapon);
@@ -2396,5 +2489,6 @@ export class GameRenderer {
             deckZ: this.getDeckHeight(state) + 0.2,
         });
         this.stats = { ...deviceStats, visibleUnits, visibleActors: list.length };
+        return this.presentedFrame;
     }
 }
