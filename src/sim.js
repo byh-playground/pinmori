@@ -1350,7 +1350,7 @@ function addUnit(state, type, side, x, y, extra = {}) {
     const maxHp = unitMaxHp(state, type, resident);
     const unit = {
         id: nextId(state),
-        ...(isOpenCampaign(state) && { boardId: processingBoardId(state) }),
+        ...(isOpenCampaign(state) && { boardId: processingBoardId(state), ...(resident&&factionId!==0&&{level:state.ecologyLevel??1}) }),
         side: factionId === 0 ? 0 : 1,
         villageId,
         factionId,
@@ -2139,6 +2139,7 @@ function commandDestination(state, { type, x, y }) {
     const invalid = { warning: '이곳으로 갈 수 없어요. 기판이나 연결 버스 안쪽을 선택하세요.' };
     if (!Number.isFinite(x) || !Number.isFinite(y)) return invalid;
     const map = getWorldMap(state);
+    if (isOpenCampaign(state) && (x<0||x>=OPEN_WORLD.boardSize||y<0||y>=OPEN_WORLD.boardSize)) return invalid;
     if (worldOf(state).mode === 'campaign' && boardAt(state, x) !== boardAt(state, state.base.x))
         return { warning: '다른 세계로 이동하려면 포털을 이용하세요.' };
     const bridge = map.bridges.find((item) => containsPoint(item, x, y));
@@ -3766,6 +3767,7 @@ function attackObjective(state, rt) {
     if (state.mode === 'duel' && playerOwned(state) && target
         && !visibleInDuel(target, state.world ? state : state.villages[0], state.units))
         return state.order;
+    if (isOpenCampaign(state) && playerOwned(state) && target && !campaignVisible(state,target)) return state.order;
     return target?.hp > 0 ? target : state.order;
 }
 
