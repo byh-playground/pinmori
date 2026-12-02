@@ -14,7 +14,7 @@ import {
     PORTAL,
 } from '@game/content';
 import { SeededPRNG, tickTime } from '@gamekit/deterministic';
-import { hasSalvage, presentSalvage, findSalvageMerge } from '@game/salvage';
+import { hasSalvage, presentSalvage } from '@game/salvage';
 import { campaignTrainingReady } from '@game/guide';
 import { DUEL, DUEL_MAP, createDuelLayout, duelZone, outsideDuelZone, visibleInDuel } from '@game/duel-rules';
 import {
@@ -616,8 +616,6 @@ const SALVAGE = {
     pickupRadius: 20,
     crewSpacing: 27,
     crewReach: 55,
-    mergeSoftLimit: 1000,
-    mergeRadius: 48,
 };
 const RUNTIMES = new WeakMap();
 const ENERGY_SPENDING = new WeakMap();
@@ -1430,7 +1428,6 @@ function effect(state, type, x, y, details = {}) {
         }),
         ...details,
     });
-    if (state.effects.length > 140) state.effects.splice(0, state.effects.length - 140);
 }
 function addUnit(state, type, side, x, y, extra = {}) {
     const def = CONFIG.units[type];
@@ -1476,17 +1473,6 @@ function addUnit(state, type, side, x, y, extra = {}) {
 }
 function addNode(state, x, y, parts, force = 1, fixed = null) {
     if (!Number.isFinite(parts) || parts <= 0) return null;
-    if (!fixed && force === 1 && state.nodes.length >= SALVAGE.mergeSoftLimit) {
-        const world = worldOf(state);
-        const board = world.mode === 'campaign' ? getCampaignBoard(world, x) : null;
-        const node = findSalvageMerge(state.nodes, x, y, SALVAGE.mergeRadius,
-            (candidate) => board === null || getCampaignBoard(world, candidate.x) === board);
-        if (node) {
-            node.parts += parts;
-            node.originalParts += parts;
-            return node;
-        }
-    }
     const node = {
         id: nextId(state),
         x,
@@ -4050,7 +4036,6 @@ function damage(state, target, amount, source, contact = null) {
 }
 
 function launchProjectile(state, source, target, amount, profile, details = {}) {
-    if (state.projectiles.length >= 5000) return;
     state.projectiles.push({
         id: nextId(state),
         x: source.x,
@@ -5367,10 +5352,10 @@ function validateSnapshot(snapshot, depth = 0) {
         throw new Error('저장된 기판 진행이 잘못되었습니다.');
     for (const [key, max] of [
         ['units', 2500],
-        ['nodes', 5000],
+        ['nodes', Infinity],
         ['buildings', 60],
         ['queue', 60],
-        ['projectiles', 5000],
+        ['projectiles', Infinity],
     ])
         if (!Array.isArray(snapshot[key]) || snapshot[key].length > max)
             throw new Error(`저장된 ${key} 배열이 잘못되었습니다.`);

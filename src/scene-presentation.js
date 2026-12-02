@@ -45,13 +45,6 @@ export function retainVisible(items, sees) {
     items.length = count;
 }
 
-// Density can reduce ornament cost, never an actor's identity, anchor, scale
-// or depth pass. Hysteresis avoids toggling quality at every viewport crossing.
-export function denseDetail(previous, visibleCount, viewportArea, zoom) {
-    const threshold = Math.max(36, viewportArea / (7200 * zoom * zoom));
-    return previous ? visibleCount >= threshold * 0.75 : visibleCount >= threshold;
-}
-
 const LAYER_TIE = { scenery: 0, base: 1, village: 1, challenge: 2, loot: 3, unit: 4 };
 export function compareWorldEntries(a, b) {
     return a.p.depth - b.p.depth ||

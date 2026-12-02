@@ -22,6 +22,7 @@ import {
     duelVisible,
 } from '@game/sim';
 import { duelZone, outsideDuelZone } from '@game/duel-rules';
+import { hasSalvage, presentSalvage } from '@game/salvage';
 import { openDuelRoom, duelConnectionError, DUEL_NETWORK_VERSION, DUEL_CONNECTION } from '@game/duel-net';
 import { villageShape } from '@game/village-footprint';
 import { BASIC_TYPES, FORMATIONS, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS } from '@game/content';
@@ -2039,7 +2040,7 @@ function locateResource() {
     if (resourceFocus === 'parts') {
         const nodes = state.nodes.filter(
             (n) =>
-                n.parts > 0 &&
+                hasSalvage(n) &&
                 n.x <= getWorldMap(state).boards[state.unlockedBoard].x + getWorldMap(state).boards[state.unlockedBoard].w && sees(n),
         );
         const node = nodes.sort(
@@ -2379,21 +2380,17 @@ function buildMinimap(map) {
     minimap.camera = map.querySelector('[data-map-camera]');
 }
 const RESOURCE_DISCOVERY_RADIUS = 850;
-const MAX_RESOURCE_MARKS = 96;
-function discoverMapResources() {
+function discoverMapResources(shown = displayedWorld()) {
+    if (!shown?.base || duelMode()) return;
     const previous = minimap.knownResources.get(state);
     const known = new Set();
-    const board = getWorldMap(state).boards[state.unlockedBoard];
-    const right = board.x + board.w;
-    for (const node of state.nodes) {
-        if ((node.parts <= 0 && node.deposit === undefined) || node.delivered || node.x > right)
-            continue;
-        if (duelMode()) { if (sees(node)) known.add(node.id); continue; }
-        if (
-            previous?.has(node.id) ||
-            (state.base.x - node.x) ** 2 + (state.base.y - node.y) ** 2 <=
-                RESOURCE_DISCOVERY_RADIUS ** 2
-        )
+    // Preserve exploration across boards; keep delayed removals until their displayed end.
+    for (const node of state.nodes)
+        if (previous?.has(node.id) && presentSalvage(node)) known.add(node.id);
+    for (const node of shown.nodes) {
+        if (!presentSalvage(node)) continue;
+        if (previous?.has(node.id) ||
+            (shown.base.x - node.x) ** 2 + (shown.base.y - node.y) ** 2 <= RESOURCE_DISCOVERY_RADIUS ** 2)
             known.add(node.id);
     }
     minimap.knownResources.set(state, known);
@@ -2403,9 +2400,8 @@ function drawMinimapResources(shown) {
     const group = minimap.resources;
     let index = 0;
     for (const node of shown.nodes) {
-        if (index === MAX_RESOURCE_MARKS) break;
         const deposit = node.deposit !== undefined;
-        if (!known?.has(node.id) || (node.parts <= 0 && !deposit) || node.delivered || !sees(node)) continue;
+        if (!presentSalvage(node) || (!duelMode() && !known?.has(node.id))) continue;
         let mark = group.children[index++];
         if (!mark) {
             mark = document.createElementNS(SVG_NS, 'rect');
@@ -2426,6 +2422,7 @@ function updateMinimap() {
     if (!shown?.base) return;
     if (minimap.board !== (state.mode === 'campaign' ? getCampaignBoard(state) : state.unlockedBoard) || minimap.unlock !== state.unlockedBoard || minimap.mode !== state.mode || minimap.language !== settings.language)
         buildMinimap($('minimap'));
+    discoverMapResources(shown);
     drawMinimapResources(shown);
     if (duelMode()) {
         const zone = duelZone(shown.elapsedMs);
@@ -2449,12 +2446,12 @@ function updateMinimap() {
     for (const unit of shown.units) {
         if (unit.hp <= 0 || unit.board > state.unlockedBoard) continue;
         if (duelMode()) {
-            if (sees(unit)) markEnemy(unit.x, unit.y, 1, unit.side === 0 ? '#a7dcf5' : '#dd8f85', 0.8);
-        } else if (unit.side === 1 && sees(unit)) markEnemy(unit.x, unit.y, 1, '#dd8f85', 0.8);
+            markEnemy(unit.x, unit.y, 1, unit.side === 0 ? '#a7dcf5' : '#dd8f85', 0.8);
+        } else if (unit.side === 1) markEnemy(unit.x, unit.y, 1, '#dd8f85', 0.8);
     }
     const discovered = new Set(state.villages.filter((v) => v.discovered).map((v) => v.id));
     for (const village of shown.villages) {
-        if (village.id === shown.localVillageId || village.base.hp <= 0 || !sees(village.base) ||
+        if (village.id === shown.localVillageId || village.base.hp <= 0 ||
             (!duelMode() && !discovered.has(village.id))) continue;
         markEnemy(village.base.x, village.base.y, 4, '#f0a279', 1);
     }

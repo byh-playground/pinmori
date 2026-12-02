@@ -4,7 +4,7 @@ import { PresentationRuntime, RenderObject } from '@gamekit/interpolation';
 import { CONFIG, FP, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, duelVisible, getPresentationEnds } from '@game/sim';
 import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
-import { DuelFrameVisibility, retainVisible, denseDetail, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
+import { DuelFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
 import { DEPOSITS, PORTAL } from '@game/content';
 import { villageShape } from '@game/village-footprint';
 import {
@@ -313,7 +313,6 @@ export class GameRenderer {
         this.frameVisibility = new DuelFrameVisibility();
         this.lootLabelIds = new Set();
         this.carrierLabelIds = new Set();
-        this.denseCombat = false;
         this.projectedPoint = {};
         this.buildingPoint = {};
         this.polygonFans = [];
@@ -407,7 +406,6 @@ export class GameRenderer {
         if (!discontinuity && state.tick === this.presentationTick) return;
         if (discontinuity) {
             this.presentationEpoch += 1;
-            this.denseCombat = false;
             this.lootLabelIds.clear();
             this.carrierLabelIds.clear();
         }
@@ -1913,23 +1911,20 @@ export class GameRenderer {
         if (!hasSalvage(node)) return;
         const heavy = node.force > 1;
         const scale = heavy ? clamp(0.78 + node.force * 0.042, 0.9, 1.4) : 0.82;
-        const detailed = !this.denseCombat || this.resourceFocus === 'parts';
-        if (detailed) {
-            this.ring(node.x, node.y, heavy ? 25 : 18, '#203c37', 4);
-            this.ring(node.x, node.y, heavy ? 25 : 18, '#ffe9a8', 1.7);
-            this.ctx.globalAlpha = 0.5 + Math.sin(now / 440 + idPhase(node.id)) * 0.16;
-            this.sprite('glow', point.x, point.y, scale * 1.4, scale * 0.75);
-        }
+        this.ring(node.x, node.y, heavy ? 25 : 18, '#203c37', 4);
+        this.ring(node.x, node.y, heavy ? 25 : 18, '#ffe9a8', 1.7);
+        this.ctx.globalAlpha = this.reducedMotion ? 0.5 : 0.5 + Math.sin(now / 440 + idPhase(node.id)) * 0.16;
+        this.sprite('glow', point.x, point.y, scale * 1.4, scale * 0.75);
         if (this.resourceFocus === 'parts')
             this.ring(node.x, node.y, (heavy ? 30 : 23) + Math.sin(now / 250) * 2,
                 '#fff8ce', 1.2, true);
         // Reservation does not move a box. Its sampled ground position and body
-        // scale are identical in every detail mode, including cooperative hauling.
+        // scale are independent of reservation, including cooperative hauling.
         this.ctx.globalAlpha = 1;
         if (heavy) this.sprite('crate', point.x + 9, point.y + 2, scale * 0.67);
         this.sprite(heavy ? 'heavyCrate' : 'crate', point.x, point.y, scale);
         this.sprite('partsMark', point.x, point.y - (heavy ? 36 : 30), 0.65);
-        if (detailed && !this.reducedMotion && !node.carriers?.length) {
+        if (!this.reducedMotion && !node.carriers?.length) {
             const dot = Math.sin(now / 395 + idPhase(node.id));
             this.ctx.globalAlpha = Math.max(0, dot) * 0.78;
             this.painter.circle(point.x + 3, point.y - scale * 20 - dot * 5, 1.75, '#fff3b6');
@@ -1967,8 +1962,7 @@ export class GameRenderer {
             3.5,
         );
         this.painter.circle(p.x, p.y, 2.65, hot);
-        if (!this.denseCombat)
-            this.sprite(projectile.side ? 'dangerGlow' : 'mintGlow', p.x, p.y, 0.42);
+        this.sprite(projectile.side ? 'dangerGlow' : 'mintGlow', p.x, p.y, 0.42);
     }
 
     drawLobbedShell(shot) {
@@ -2129,9 +2123,8 @@ export class GameRenderer {
             const strength = big ? 1 : clamp(effect.impactStrength ?? 1, 0.65, 2.5);
             const size = (big ? 24 : 14) * strength;
             const phase = idPhase(effect.id);
-            if (!this.denseCombat)
-                this.sprite(big ? 'dangerGlow' : 'glow', p.x, p.y - 12, big ? 1.05 : 0.55);
-            const count = this.denseCombat ? (big ? 3 : 1) : big ? 6 : 3;
+            this.sprite(big ? 'dangerGlow' : 'glow', p.x, p.y - 12, big ? 1.05 : 0.55);
+            const count = big ? 6 : 3;
             for (let i = 0; i < count; i += 1) {
                 const angle = phase + i * 2.39;
                 const dx = Math.cos(angle);
@@ -2395,8 +2388,6 @@ export class GameRenderer {
             visibleUnits += 1;
             list.push({ kind: 'unit', p, item: unit });
         }
-        this.denseCombat = denseDetail(this.denseCombat, visibleUnits,
-            this.viewport.width * this.viewport.height, this.camera.zoom);
 
         const base = state.base;
         const p = project(base.x, base.y + 34);
@@ -2431,7 +2422,7 @@ export class GameRenderer {
             if (kind === 'challenge') this.drawChallengeSite(item, p, now);
             if (kind === 'unit') this.drawUnit(item, p, now);
         }
-        // Gameplay warnings always use one overlay pass; density affects only ornament detail.
+        // Gameplay warnings always use one overlay pass.
         this.drawThreats(state);
         for (const projectile of state.projectiles) this.drawProjectile(projectile);
         for (const effect of state.effects) this.drawEffect(effect);
