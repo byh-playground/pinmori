@@ -2,6 +2,48 @@
 import { UNIT_GROWTH, unitTrainingId, trainingDescription } from '@game/unit-growth';
 export const BASIC_TYPES = ['worker', 'melee', 'ranged'];
 
+// AI-008: one combat reference scale; role factors are authored here, not scattered in behavior.
+export const UNIT_BASE = Object.freeze({
+    hp: 100,
+    damage: 25,
+    speed: 100,
+    meleeRange: 5,
+    rangedRange: 200,
+    attackIntervalMs: 1000,
+});
+const scaledStats = ({
+    hpRatio = 1,
+    damageRatio = 1,
+    speedRatio = 1,
+    range = UNIT_BASE.meleeRange,
+    intervalRatio = 1,
+} = {}) => Object.freeze({
+    hp: UNIT_BASE.hp * hpRatio,
+    damage: UNIT_BASE.damage * damageRatio,
+    speed: UNIT_BASE.speed * speedRatio,
+    range,
+    attackIntervalMs: UNIT_BASE.attackIntervalMs * intervalRatio,
+});
+export const UNIT_STATS = Object.freeze({
+    worker: scaledStats({ hpRatio: 0.75, damageRatio: 0, range: 0 }),
+    melee: scaledStats({ intervalRatio: 0.75 }),
+    ranged: scaledStats({ hpRatio: 0.75, range: UNIT_BASE.rangedRange }),
+    shield: scaledStats({ hpRatio: 3, damageRatio: 0.8, speedRatio: 0.75 }),
+    artillery: scaledStats({ hpRatio: 1.25, speedRatio: 0.75, range: UNIT_BASE.rangedRange * 1.25 }),
+    piercer: scaledStats({ damageRatio: 2.4, speedRatio: 0.75, range: UNIT_BASE.rangedRange * 1.25, intervalRatio: 2 }),
+    charger: scaledStats({ hpRatio: 2, damageRatio: 1.2 }),
+    electric: scaledStats({ damageRatio: 2, speedRatio: 0.9, range: UNIT_BASE.rangedRange * 0.75 }),
+    repair: scaledStats({ damageRatio: 0, range: UNIT_BASE.rangedRange * 0.75 }),
+    bomber: scaledStats({ hpRatio: 0.5, damageRatio: 0, speedRatio: 1.2, intervalRatio: 1.2 }),
+});
+export const BASIC_PRODUCTION = Object.freeze({
+    parts: 10,
+    energy: 5,
+    durationMs: 2000,
+});
+export const TUNING_STEP = 0.1;
+
+
 // 양방향 포털. 끝점은 각 기판의 왼쪽 위를 기준으로 한 좌표다.
 export const WORLD_LINKS = [
     [0, 1, [480, 330], [450, 750]],
@@ -189,73 +231,28 @@ export function extendContent(config) {
         name: '방패병',
         description: '전면 피해를 줄이고 충격을 버팁니다.',
     });
-    delete config.units.shield.cost;
-    delete config.units.shield.productionMs;
     const roster = [
-        [
-            'artillery',
-            '곡사포병',
-            '예고한 위치에 곡사탄을 떨어뜨려 적을 밀어냅니다.',
-            120,
-            24,
-            70,
-            240,
-            '#dca979',
-        ],
-        ['piercer', '관통포병', '조준 뒤 일직선의 적들을 관통합니다.', 100, 65, 80, 235, '#8dbbcc'],
-        [
-            'charger',
-            '돌파병',
-            '짧은 돌진으로 접촉한 적 전열을 밀어냅니다.',
-            210,
-            28,
-            105,
-            7,
-            '#dc9470',
-        ],
-        [
-            'electric',
-            '전격병',
-            '가까운 적 사이를 잇는 전격을 방출합니다.',
-            100,
-            48,
-            85,
-            145,
-            '#81c5ce',
-        ],
-        [
-            'repair',
-            '수리병',
-            '다친 아군과 코어에 접근해 전류로 수리합니다.',
-            100,
-            0,
-            95,
-            145,
-            '#9fbb82',
-        ],
+        ['artillery', '곡사포병', '예고한 위치에 곡사탄을 떨어뜨려 적을 밀어냅니다.', '#dca979'],
+        ['piercer', '관통포병', '조준 뒤 일직선의 적들을 관통합니다.', '#8dbbcc'],
+        ['charger', '돌파병', '짧은 돌진으로 접촉한 적 전열을 밀어냅니다.', '#dc9470'],
+        ['electric', '전격병', '가까운 적 사이를 잇는 전격을 방출합니다.', '#81c5ce'],
+        ['repair', '수리병', '다친 아군과 코어에 접근해 전류로 수리합니다.', '#9fbb82'],
         [
             'bomber',
             '자폭병',
             '적 무리 앞에서 도화선에 불을 붙이고 터집니다. 폭발은 양쪽 병력을 밀어내고 가까운 자폭병을 점화합니다.',
-            55,
-            0,
-            120,
-            5,
             '#f4c274',
         ],
     ];
-    for (const [id, name, description, hp, damage, speed, range, color] of roster) {
+    for (const [id, name, description, color] of roster) {
+        const stats = UNIT_STATS[id];
         config.units[id] = {
             name,
             description,
-            hp,
-            damage,
-            speed,
-            range,
+            ...stats,
             radius: 10,
             color,
-            attackIntervalMs: id === 'piercer' ? 1800 : 1100,
-            frontOffset: range < 50 ? 45 : -35,
+            frontOffset: stats.range < 50 ? 45 : -35,
         };
         config.techs[id] = { name: name + ' 발견', description };
     }
@@ -283,7 +280,7 @@ export function extendContent(config) {
         };
     }
     config.units.bomber.radius = 9;
-    config.units.bomber.attackIntervalMs = 1200;
+    config.units.repair.heal = { amount: 25, energy: 1 };
     config.units.artillery.special = {
         kind: 'artillery',
         tellMs: 1000,
@@ -294,19 +291,19 @@ export function extendContent(config) {
         shellRadius: 7,
         recoverMs: 350,
         cooldownMs: 4000,
-        damage: 85,
+        damage: config.units.artillery.damage * 3.2,
         impulse: 255,
     };
     config.units.charger.special = {
         kind: 'charger',
         tellMs: 1000,
-        range: 185,
+        range: UNIT_BASE.rangedRange,
         distance: 180,
         width: 58,
         chargeMs: 500,
         recoverMs: 550,
         cooldownMs: 4200,
-        damage: 60,
+        damage: config.units.charger.damage * 2,
         impulse: 255,
     };
     config.units.bomber.special = {
@@ -315,7 +312,7 @@ export function extendContent(config) {
         chainTellMs: 450,
         range: 60,
         blastRadius: 75,
-        damage: 25,
+        damage: UNIT_BASE.damage,
         impulse: 255,
     };
     config.units.piercer.special = {
@@ -325,18 +322,20 @@ export function extendContent(config) {
         width: 22,
         recoverMs: 300,
         cooldownMs: 2300,
-        damage: 75,
+        damage: config.units.piercer.damage * 1.25,
+        penetrations: 5,
     };
+    const tuningPercent = Math.round(TUNING_STEP * 100) + '%';
     for (const [id, name, req, bonusText] of [
         [
             'attackTuning',
             '신호 증폭',
             'focusedFire',
-            '기본 공격력 +10% · 2등급마다 곡사 범위, 돌파 폭, 관통·전격 대상 강화 (3회)',
+            `기본 공격력 +${tuningPercent} · 2등급마다 곡사 범위, 돌파 폭, 관통·전격 대상 강화 (3회)`,
         ],
-        ['hullTuning', '적층 장갑', 'reinforcedArmor', '기본 내구 +10%'],
-        ['gridTuning', '전력 최적화', 'industry', '발전 출력 +10%'],
-        ['serviceTuning', '정밀 공구', 'logistics', '운반량·수리량 +10%'],
+        ['hullTuning', '적층 장갑', 'reinforcedArmor', `기본 내구 +${tuningPercent}`],
+        ['gridTuning', '전력 최적화', 'industry', `발전 출력 +${tuningPercent}`],
+        ['serviceTuning', '정밀 공구', 'logistics', `운반량·수리량 +${tuningPercent}`],
     ])
         config.techs[id] = {
             name,

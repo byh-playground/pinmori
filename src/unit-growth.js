@@ -66,10 +66,18 @@ export function trainingBonus(type, rank) {
     };
 }
 
+// Fractions keep rare chip odds exact without showing decimal percentages.
+export function chipChanceLabel(type) {
+    const weight = UNIT_CHIP_WEIGHTS[type];
+    const scale = UNIT_GROWTH.rollScale;
+    if ((weight * 100) % scale === 0) return (weight * 100) / scale + '%';
+    return scale % weight === 0 ? '1/' + scale / weight : weight + '/' + scale;
+}
+
 export function trainingDescription(type, rank, language = 'ko') {
     const bonus = trainingBonus(type, rank);
-    const percent = (n) => Math.round(n * 1000) / 10 + '%';
-    const number = (n) => String(Math.round(n * 10) / 10);
+    const percent = (n) => Math.round(n * 100) + '%';
+    const number = (n) => String(Math.round(n));
     const en = language === 'en';
     const kind = UNIT_SPECIALIZATIONS[type];
     if (kind === 'carry') return (en ? 'Carry +' : '운반량 +') + percent(bonus.service - 1);
