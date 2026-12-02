@@ -1,6 +1,17 @@
 // Fixed board, faction and formation data. All production and ability execution lives in sim.
 import { UNIT_GROWTH, unitTrainingId, trainingDescription } from '@game/unit-growth';
 export const BASIC_TYPES = ['worker', 'melee', 'ranged'];
+
+// 양방향 포털. 끝점은 각 기판의 왼쪽 위를 기준으로 한 좌표다.
+export const WORLD_LINKS = [
+    [0, 1, [480, 330], [450, 750]],
+    [1, 2, [1250, 270], [430, 750]],
+    [1, 3, [900, 1200], [420, 750]],
+    [2, 4, [1350, 1200], [400, 300]],
+    [3, 4, [1350, 1150], [420, 1150]],
+    [4, 5, [1350, 750], [430, 300]],
+];
+export const PORTAL = Object.freeze({ radius: 86, arrivalRadius: 28, respawnMs: 15000 });
 export const RECIPES = {
     shield: { melee: 3 },
     artillery: { melee: 2, ranged: 2 },
@@ -330,9 +341,9 @@ export function extendContent(config) {
         };
     config.techs.serviceTuning.requires = ['megacity', 'logistics'];
     for (const [i, name, palette, subtitle] of [
-        [3, '구리 배선 평원', '#4c9972', '동박 연합과 릴레이 원정대의 전장'],
-        [4, '커패시터 지대', '#527f91', '축전기 사이의 교차 사선'],
-        [5, '전원부 공업지대', '#648763', '유도 코일 공단과 외곽 도전'],
+        [3, '구리 배선 평원', '#ae8260', '돌파병과 자폭병의 돌진 전장'],
+        [4, '커패시터 지대', '#527f91', '곡사포와 전격의 교차 사선'],
+        [5, '전원부 공업지대', '#667078', '관통포와 장갑 전열의 외곽 도전'],
     ]) {
         config.boards.push({ id: i, x: i * 2100, y: 0, w: 1800, h: 1500, name, palette, subtitle });
     }
