@@ -146,7 +146,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.9.5',
+    version: '0.9.6',
     mergeInput: { holdMs: 500, repeatMs: 100 },
     units: {
         worker: {
@@ -720,6 +720,52 @@ const VILLAGE_FIELDS = [
 const HELD = new WeakMap();
 const PORTAL_TRAVEL = new WeakMap();
 const worldOf = (state) => state.world ?? state;
+
+// Presentation samples belong to the completed tick, not to gameplay snapshots.
+// An object may finish between two live snapshots; its actual endpoints must survive that tick.
+const PRESENTATION_ENDS = new WeakMap();
+const NO_PRESENTATION_ENDS = Object.freeze([]);
+function beginPresentationTick(state) {
+    const world = worldOf(state);
+    let record = PRESENTATION_ENDS.get(world);
+    if (!record) {
+        record = { tick: world.tick, samples: [] };
+        PRESENTATION_ENDS.set(world, record);
+    }
+    record.tick = world.tick;
+    record.samples.length = 0;
+}
+function recordPresentationEnd(state, kind, source, initialSource, initialTimeMs, endTimeMs) {
+    const world = worldOf(state);
+    const record = PRESENTATION_ENDS.get(world);
+    if (!record || record.tick !== world.tick || initialTimeMs >= endTimeMs)
+        throw new Error('Invalid presentation lifetime');
+    record.samples.push({ kind, source, initialSource, initialTimeMs, endTimeMs });
+}
+export function getPresentationEnds(state) {
+    const record = PRESENTATION_ENDS.get(worldOf(state));
+    return record?.tick === state.tick ? record.samples : NO_PRESENTATION_ENDS;
+}
+
+function launchDeckPose(state, timeMs = state.elapsedMs) {
+    return { stage: state.base.stage, moving: Boolean(state.base.moving), timeMs };
+}
+function validLaunchDeck(deck) {
+    return !!deck && [0, 1, 2].includes(deck.stage) && typeof deck.moving === 'boolean' &&
+        Number.isSafeInteger(deck.timeMs) && deck.timeMs >= 0;
+}
+// Only old campaign saves lack the immutable launch deck observation. Migrate once on load.
+function migrateProjectileLaunches(state) {
+    const owners = new Map();
+    for (const village of state.villages)
+        for (const building of village.buildings) owners.set(building.id, village);
+    for (const shot of state.projectiles) {
+        if (!shot.turret || shot.launchDeck) continue;
+        const owner = owners.get(shot.buildingId);
+        if (!owner) throw new Error('Saved projectile has no launch owner');
+        shot.launchDeck = launchDeckPose(owner, Math.max(0, state.elapsedMs - shot.ageMs + TIME.stepMs));
+    }
+}
 const ownerId = (state) => (state.world ? state.id : 0);
 export const getWorldMap = (state) => worldOf(state).mode === 'duel'
     ? DUEL_MAP
@@ -1760,6 +1806,7 @@ export function restoreDuel(snapshot) {
         || state.villages[0]?.id !== state.duel.playerIds[0]
         || state.duel.playerIds[0] === state.duel.playerIds[1]
         || state.units.some((u) => !owners.has(u.villageId))
+        || state.projectiles.some((p) => p.turret && !validLaunchDeck(p.launchDeck))
         || state.villages.some((v) => !Number.isFinite(v.base?.x) || !Number.isFinite(v.base?.y)
             || !Number.isFinite(v.base?.hp) || v.base.x < 0 || v.base.x > DUEL.width
             || v.base.y < 0 || v.base.y > DUEL.height))
@@ -4116,6 +4163,7 @@ function fireTurret(state, rt, building, origin, target, weapon) {
         turret: building.type,
         side: origin.side,
         factionId: origin.factionId,
+        launchDeck: launchDeckPose(state),
     };
     weapon = { ...weapon, damage: weapon.damage * (1 + 0.1 * (state.upgrades.attackTuning ?? 0)) };
     recordCombatAlert(state, target, origin);
@@ -4665,12 +4713,17 @@ function updateSpecialAttacks(state, rt) {
 
 function advanceLob(state, rt, shell) {
     const profile = shapedAttack('artillery', shell.tier ?? 0);
+    const x = shell.x, y = shell.y, ageMs = shell.ageMs;
     shell.flightRemaining = TIME.advance(shell.flightRemaining);
     shell.ageMs = TIME.elapsedMs(shell.flightRemaining, shell.durationMs);
     const progress = shell.ageMs / shell.durationMs;
     shell.x = shell.originX + (shell.tx - shell.originX) * progress;
     shell.y = shell.originY + (shell.ty - shell.originY) * progress;
-    if (TIME.done(shell.flightRemaining))
+    if (TIME.done(shell.flightRemaining)) {
+        recordPresentationEnd(
+            state, 'shot', { ...shell }, { ...shell, x, y, ageMs },
+            state.elapsedMs - TIME.stepMs, state.elapsedMs,
+        );
         blastAt(
             state,
             rt,
@@ -4679,6 +4732,7 @@ function advanceLob(state, rt, shell) {
             shell,
             shell.sourceId,
         );
+    }
 }
 
 function updateCombat(state, rt, dtMs) {
@@ -4754,6 +4808,7 @@ function updateCombat(state, rt, dtMs) {
             advanceLob(state, rt, projectile);
             continue;
         }
+        const x = projectile.x, y = projectile.y, tx = projectile.tx, ty = projectile.ty, ageMs = projectile.ageMs;
         projectile.ageMs += dtMs;
         const target = projectile.targetId === 0 ? state.base : rt.idMap.get(projectile.targetId);
         if (target && target.hp > 0) {
@@ -4763,12 +4818,23 @@ function updateCombat(state, rt, dtMs) {
         }
         const distance = Math.hypot(projectile.tx - projectile.x, projectile.ty - projectile.y);
         const travel = (projectile.speed * dtMs) / 1000;
-        if (distance <= travel + (target?.isCore ? 0 : target?.radius || 0) + 3) {
-            projectileImpact(state, rt, projectile, target);
-            projectile.ageMs = projectile.durationMs;
-        } else {
+        const hit = distance <= travel + (target?.isCore ? 0 : target?.radius || 0) + 3;
+        if (!hit) {
             projectile.x += ((projectile.tx - projectile.x) / distance) * travel;
             projectile.y += ((projectile.ty - projectile.y) / distance) * travel;
+        }
+        if (hit || projectile.ageMs >= projectile.durationMs) {
+            // The combat rule resolves hits on this tick boundary. The presentation ends at
+            // its resolved aim point (core hull or unit); never mutate the gameplay source before damage.
+            const end = hit ? { ...projectile, x: projectile.tx, y: projectile.ty } : { ...projectile };
+            recordPresentationEnd(
+                state, 'shot', end, { ...projectile, x, y, tx, ty, ageMs },
+                state.elapsedMs - dtMs, state.elapsedMs,
+            );
+        }
+        if (hit) {
+            projectileImpact(state, rt, projectile, target);
+            projectile.ageMs = projectile.durationMs;
         }
     }
     state.projectiles = state.projectiles.filter(
@@ -4892,6 +4958,7 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
     if (state.mode === 'duel' && state.status === 'finished') {
         state.tick++;
         state.elapsedMs = TIME.tickToMs(state.tick);
+        beginPresentationTick(state);
         return state;
     }
     for (const command of commands) {
@@ -4902,6 +4969,7 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
     state.tick++;
     state.elapsedMs = TIME.tickToMs(state.tick);
     state.revision++;
+    beginPresentationTick(state);
     for (const v of state.villages) v.recallRemaining = TIME.advance(v.recallRemaining);
     const stopped = [];
     for (const unit of state.units) {
@@ -4914,7 +4982,16 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs) {
         if (unit.slowRemaining) unit.slowRemaining = TIME.advance(unit.slowRemaining);
     }
     state.base.hitMs = Math.max(0, (state.base.hitMs || 0) - dtMs);
-    for (const fx of state.effects) fx.ageMs += dtMs;
+    for (const fx of state.effects) {
+        const ageMs = fx.ageMs;
+        fx.ageMs += dtMs;
+        if (fx.ageMs >= fx.durationMs && ageMs < fx.durationMs) {
+            recordPresentationEnd(
+                state, 'effect', { ...fx, ageMs: fx.durationMs }, { ...fx, ageMs },
+                state.elapsedMs - dtMs, state.elapsedMs - dtMs + fx.durationMs - ageMs,
+            );
+        }
+    }
     state.effects = state.effects.filter((fx) => fx.ageMs < fx.durationMs);
     if (state.mode === 'campaign') {
         openRegions(state);
@@ -5522,6 +5599,8 @@ function validateSnapshot(snapshot, depth = 0) {
             if (!weapon || weapon.chainJumps || mount?.type !== projectile.turret)
                 throw new Error('저장된 포탑 발사체가 잘못되었습니다.');
             assertFinite(projectile.startDistance, 'projectile.startDistance', 0, weapon.range + 1 / FP);
+            if (projectile.launchDeck !== undefined && !validLaunchDeck(projectile.launchDeck))
+                throw new Error('저장된 포탑 발사 자세가 잘못되었습니다.');
         }
         if (projectile.special !== undefined) {
             lobShells++;
@@ -5973,6 +6052,7 @@ export function restoreGame(snapshot) {
     migrateBuildingInvestment(state);
     for (const village of state.villages) attachVillage(state, village);
     attachPlayerFields(state);
+    migrateProjectileLaunches(state);
     roundParts(state);
     state.effects = [];
     state.events = [];
