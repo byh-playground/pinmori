@@ -36,7 +36,8 @@ try {
     assert.equal(await page.locator('#fatal').isVisible(), false, await page.locator('#fatal-message').textContent());
     await page.locator('#start-button').click();
     await page.waitForFunction(() => window.__pinVillage.snapshot().mode === 'campaign');
-    await page.locator('#world-progress').click();
+    await page.locator('#growth-button').click();
+    await page.locator('[data-tab="expedition"]').click();
     await page.locator('#world-portals').waitFor({ state: 'visible' });
     assert.equal(await page.locator('#portal-list button').count(), 1);
     assert.equal(await page.locator('#portal-list button').isDisabled(), true);
@@ -60,10 +61,12 @@ try {
     await page.locator('#import-file').setInputFiles({ name: 'portal-fixture.json', mimeType: 'application/json', buffer: Buffer.from(save) });
     await page.locator('#confirm-yes').click();
     await page.waitForFunction(() => window.__pinVillage.snapshot().unlockedBoard === 5);
-    await page.locator('#world-progress').click();
+    await page.locator('#growth-button').click();
+    await page.locator('[data-tab="expedition"]').click();
     await page.locator('#portal-list button').first().click();
     await page.waitForFunction(() => window.__pinVillage.snapshot().villages[0].base.x > 2100, undefined, { timeout: 30000 });
-    await page.locator('#world-progress').click();
+    await page.locator('#growth-button').click();
+    await page.locator('[data-tab="expedition"]').click();
     await page.waitForFunction(() => document.querySelectorAll('#portal-list button').length === 3);
     assert.equal(await page.locator('#portal-list button').count(), 3);
     assert.deepEqual(errors, []);
