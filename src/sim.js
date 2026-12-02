@@ -5709,12 +5709,18 @@ function migratePortalWorld(state) {
             y: clamp(state.base.y, shape.halfHeight + 24, area.h - shape.halfHeight - 24),
         };
         const candidates = [exit, { x: area.x + 400, y: 850 }, { x: area.x + 900, y: 300 }];
-        const plan = candidates.map((point) => portalPlacement(state, { to: board, exit: point }, army)).find(Boolean);
+        let plan = null;
+        for (const point of candidates) {
+            plan = portalPlacement(state, { to: board, exit: point }, army);
+            if (plan) break;
+        }
         if (!plan) throw new Error('이전 원정의 마을과 병력을 한 기판에 안전하게 배치할 수 없습니다.');
         relocatePortalArmy(state, army, plan);
     }
-    if (state.base.target && boardAt(state, state.base.target.x) !== board ||
-        boardAt(state, state.order.x) !== board) {
+    if (
+        (state.base.target && boardAt(state, state.base.target.x) !== board) ||
+        boardAt(state, state.order.x) !== board
+    ) {
         setBaseDestination(state.base);
         state.order = { type: 'follow', x: state.base.x, y: state.base.y, targetId: null };
         state.recallRemaining = 0;

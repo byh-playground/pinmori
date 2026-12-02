@@ -978,10 +978,7 @@ async function createUnitFrames(device) {
 const boardPaints = [
     ['#4f9e77', '#28755e', '#1e6b59', '#19504b', '#13363e'],
     ['#48958a', '#26736e', '#235e63', '#1a4a52', '#163947'],
-    ['#a69a58', '#887a3e', '#756b37', '#514b29', '#383b29'],
-    ['#b4876b', '#94694e', '#805941', '#60463a', '#41322e'],
-    ['#7197a8', '#4c788d', '#42667b', '#325064', '#263b50'],
-    ['#7d8e97', '#596d79', '#4c616d', '#354955', '#263743'],
+    ['#b7b4a7', '#89877d', '#706e67', '#514f4b', '#353531'],
 ];
 
 function trace(d, width, vibrant = false) {
@@ -1328,11 +1325,41 @@ export async function menuPictures() {
 }
 
 export async function createArt(device, boards) {
-    // Preload each theme once; the campaign renderer draws only the active board.
+    // Keep the three full-resolution surfaces and the existing three-layer atlas budget.
+    // Per-board color is a vertex tint in the same GameKit atlas batch, not a new texture.
     const [sheet, units, surfaces] = await Promise.all([
         createSpriteSheet(device),
         createUnitFrames(device),
-        Promise.all(boards.map((board, index) => createBoard(device, board, index))),
+        Promise.all(boards.slice(0, 3).map((board, index) => createBoard(device, board, index))),
     ]);
-    return { ...sheet, sprites: { ...sheet.sprites, ...units }, boards: surfaces };
+    const themes = [
+        [0, [1, 1, 1, 1]],
+        [1, [1, 1, 1, 1]],
+        [2, [1, 0.94, 0.62, 1]],
+        [2, [1, 0.73, 0.55, 1]],
+        [1, [0.86, 0.78, 1, 1]],
+        [2, [0.72, 0.84, 0.96, 1]],
+    ];
+    const drawnBoards = boards.map((board, index) => {
+        const [sourceIndex, color] = themes[index];
+        const source = surfaces[sourceIndex];
+        const from = project(boards[sourceIndex].x, boards[sourceIndex].y);
+        const to = project(board.x, board.y);
+        const x = source.x + to.x - from.x;
+        const y = source.y + to.y - from.y;
+        return {
+            ...source,
+            x,
+            y,
+            quad: {
+                layer: source.region.layer,
+                filter: source.region.filter,
+                uvRects: source.region.uvRect,
+                localRects: [x, y, source.width, source.height],
+                color,
+                alpha: 1,
+            },
+        };
+    });
+    return { ...sheet, sprites: { ...sheet.sprites, ...units }, boards: drawnBoards };
 }
