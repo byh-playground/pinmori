@@ -1,0 +1,32 @@
+{
+  "id": "./",
+  "name": "핀모리 · Pinmori",
+  "short_name": "핀모리",
+  "description": "걸어 다니는 반도체 마을을 키우고, 유닛을 합쳐 싸우는 게임.",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#244f43",
+  "theme_color": "#243c58",
+  "icons": [
+    {
+      "src": "pwa/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "pwa/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "pwa/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

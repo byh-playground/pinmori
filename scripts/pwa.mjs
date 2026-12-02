@@ -15,12 +15,15 @@ if (process.argv.slice(2).some((arg) => !['--check', '--publish'].includes(arg))
     throw new Error('Unknown PWA build option');
 }
 const options = {
-    chromium,
+    chromium: process.env.PINMORI_CHROMIUM_PATH
+        ? { launch: () => chromium.launch({ executablePath: process.env.PINMORI_CHROMIUM_PATH }) }
+        : chromium,
     name: '핀모리 · Pinmori',
     shortName: '핀모리',
     description: '걸어 다니는 반도체 마을을 키우고, 유닛을 합쳐 싸우는 게임.',
     lang: 'ko',
     icon: 'assets/pwa/icon.svg',
+    maskableIcon: 'assets/pwa/maskable.svg',
     share: 'assets/pwa/share.svg',
     themeColor: '#243c58',
     backgroundColor: '#244f43',
@@ -33,8 +36,16 @@ await buildPwa({ ...options, html: 'dist/index.html', out: 'dist', check: false 
 for (const alias of ['pinmori.html', 'pin-village.html']) {
     await copyFile('dist/index.html', 'dist/' + alias);
 }
-const files = ['index.html', 'manifest.webmanifest', 'sw.js', 'pwa/icon-192.png',
-    'pwa/icon-512.png', 'pwa/maskable-512.png', 'pwa/apple-touch-icon.png', 'pwa/share.png'];
+const files = [
+    'index.html',
+    'manifest.webmanifest',
+    'sw.js',
+    'pwa/icon-192.png',
+    'pwa/icon-512.png',
+    'pwa/maskable-512.png',
+    'pwa/apple-touch-icon.png',
+    'pwa/share.png',
+];
 if (check) {
     await buildPwa({ ...options, html: 'index.html', out: '.', check: true });
     for (const file of files) {

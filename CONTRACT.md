@@ -1,4 +1,7 @@
-# 핀모리 (Pinmori) 0.9.3 실행 계약
+# 핀모리 (Pinmori) 0.9.4 실행 계약
+
+## 0.9.4 PWA 계약
+- [PWA.md](PWA.md)를 설치·아이콘·캐시·로컬 생성 및 게시의 원본 계약으로 사용한다. 기존 시뮬레이션, 저장 스키마 5와 대전 호환 pinmori-duel5는 유지한다.
 
 ## 0.9.3 물리 전투 타격감 계약
 - 참고: rally-frontier `src/definitions/knockback-rules.js` 및 `src/sim/knockback.js`의 J=(1+e)·v·M·m/(M+m) 공식을 2D 지면 충돌에 적용한다. 새 엔진·3D 강체·공격력 확률 보정 없이 기존 GameKit ContactSolver/SurfaceMotion/PresentationRuntime을 사용한다. 기준본 0.9.2 main `6cf6bed`.

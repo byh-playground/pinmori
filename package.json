@@ -1,13 +1,13 @@
 {
-  "name": "pinmori-pwa-tools",
-  "private": true,
-  "version": "0.0.0",
-  "scripts": {
-    "pwa:build": "node scripts/pwa.mjs",
-    "pwa:publish": "node scripts/pwa.mjs --publish",
-    "pwa:check": "node scripts/pwa.mjs --check"
-  },
-  "devDependencies": {
-    "playwright": "1.63.0"
-  }
+    "name": "pinmori-pwa-tools",
+    "private": true,
+    "scripts": {
+        "pwa:build": "node scripts/pwa.mjs",
+        "pwa:publish": "node scripts/pwa.mjs --publish",
+        "pwa:check": "node scripts/pwa.mjs --check"
+    },
+    "devDependencies": {
+        "playwright": "1.63.0"
+    },
+    "type": "module"
 }
