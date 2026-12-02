@@ -2,7 +2,9 @@ import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
 import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering';
 import { PresentationRuntime, RenderObject } from '@gamekit/interpolation';
 import { CONFIG, FP, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, duelVisible, getPresentationEnds } from '@game/sim';
-import { DUEL, duelZone } from '@game/duel-rules';
+import { duelZone } from '@game/duel-rules';
+import { hasSalvage, presentSalvage } from '@game/salvage';
+import { DuelFrameVisibility, retainVisible, denseDetail, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
 import { DEPOSITS, PORTAL } from '@game/content';
 import { villageShape } from '@game/village-footprint';
 import {
@@ -22,11 +24,6 @@ import {
 const TAU = Math.PI * 2;
 // sim이 공격 순간에 주는 attackMs. 이 동안 타격 전후 장면을 보인다.
 const ATTACK_SHOWN_MS = 180;
-// Anchor salvage groups in fixed board cells. Camera movement does not regroup a battle.
-const LOOT_CELL = 96;
-const LOOT_COLS = Math.ceil(CONFIG.worldWidth / LOOT_CELL);
-const LOOT_ROWS = Math.ceil(Math.max(CONFIG.boards[0].h, DUEL.height) / LOOT_CELL);
-const LOOT_CELLS = LOOT_COLS * LOOT_ROWS;
 const FOG_CELL = 200;
 const initialCenter = { x: 614, y: 835 };
 const danger = '#ff7f8b';
@@ -313,10 +310,9 @@ export class GameRenderer {
         this.map = { width: CONFIG.worldWidth, height: CONFIG.boards[0].h };
         this.duelMode = false;
         this.fogCells = [];
-        this.lootCounts = new Uint16Array(LOOT_CELLS);
-        this.lootAnchors = Array(LOOT_CELLS).fill(null);
-        this.occupiedLootCells = new Uint16Array(LOOT_CELLS);
-        this.lootCellCount = 0;
+        this.frameVisibility = new DuelFrameVisibility();
+        this.lootLabelIds = new Set();
+        this.carrierLabelIds = new Set();
         this.denseCombat = false;
         this.projectedPoint = {};
         this.buildingPoint = {};
@@ -391,9 +387,15 @@ export class GameRenderer {
         return state.mode === 'duel' ? state.duel.playerIds.indexOf(state.id ?? 0) : -1;
     }
 
+    onScene(state, point) {
+        return state.mode !== 'campaign' || getCampaignBoard(state, point.x) === this.campaignBoard;
+    }
+
+    // Authoritative visibility is still used for command validation, not for
+    // deciding whether a delayed presentation track exists.
     sees(state, point) {
-        if (state.mode === 'campaign') return getCampaignBoard(state, point.x) === this.campaignBoard;
-        return state.mode !== 'duel' || duelVisible(state, this.localIndex(state), point);
+        return this.onScene(state, point) &&
+            (state.mode !== 'duel' || duelVisible(state, this.localIndex(state), point));
     }
 
     capture(state, tickTimeMs, reset = false) {
@@ -403,14 +405,19 @@ export class GameRenderer {
             reset || state !== this.presentationState || state.tick < this.presentationTick ||
             state.tick > this.presentationTick + 1 || this.campaignBoard !== this.presentationBoard;
         if (!discontinuity && state.tick === this.presentationTick) return;
-        if (discontinuity) this.presentationEpoch += 1;
+        if (discontinuity) {
+            this.presentationEpoch += 1;
+            this.denseCombat = false;
+            this.lootLabelIds.clear();
+            this.carrierLabelIds.clear();
+        }
         // The SDK captures field values synchronously. Stable entity descriptors carry no snapshot data.
         const entities = this.captureEntities;
         entities.length = 0;
         const localId = state.id ?? 0;
         const stepMs = CONFIG.timing.simulationStepMs;
         for (const village of state.villages) {
-            if (village.id !== localId && (village.base.hp <= 0 || !this.sees(state, village.base))) continue;
+            if (village.id !== localId && (village.base.hp <= 0 || !this.onScene(state, village.base))) continue;
             this.queuePose(village.base, VillagePose, 'village:', `village:${village.id}`);
             for (const building of village.buildings) {
                 const buildMs = CONFIG.buildings[building.type].buildMs;
@@ -422,12 +429,12 @@ export class GameRenderer {
             }
         }
         for (const unit of state.units)
-            if (presentUnit(unit) && this.sees(state, unit)) this.queuePose(unit, UnitPose, 'unit:');
+            if (presentUnit(unit) && this.onScene(state, unit)) this.queuePose(unit, UnitPose, 'unit:');
         for (const node of state.nodes)
-            if ((node.parts > 0 || node.deposit !== undefined) && this.sees(state, node))
+            if (presentSalvage(node) && this.onScene(state, node))
                 this.queuePose(node, LootPose, 'loot:');
         for (const shot of state.projectiles) {
-            if (!this.sees(state, shot)) continue;
+            if (!this.onScene(state, shot)) continue;
             // Straight shots advance once on their launch tick. Lobbed shots launch at the
             // completed tick boundary (age 0); they must not be backdated by a generic spawn seed.
             const initial = !discontinuity && shot.special !== 'artillery' && shot.ageMs === stepMs
@@ -439,7 +446,7 @@ export class GameRenderer {
             this.queuePose(shot, ShotPose, 'shot:', undefined, initial);
         }
         for (const fx of state.effects) {
-            if (!this.sees(state, fx)) continue;
+            if (!this.onScene(state, fx)) continue;
             const initial = !discontinuity && fx.ageMs > 0 && fx.ageMs <= stepMs
                 ? { initialSource: { ...fx, ageMs: 0 }, initialTimeMs: state.elapsedMs - fx.ageMs }
                 : undefined;
@@ -447,17 +454,11 @@ export class GameRenderer {
         }
         if (!discontinuity) {
             for (const sample of getPresentationEnds(state)) {
-                if (!this.sees(state, sample.source)) continue;
+                if (!this.onScene(state, sample.source)) continue;
                 const type = sample.kind === 'shot' ? ShotPose : EffectPose;
                 this.queuePose(sample.source, type, sample.kind + ':', undefined, sample);
             }
         }
-        this.fogCells.length = 0;
-        if (this.duelMode)
-            for (let y = 0; y < this.map.height; y += FOG_CELL)
-                for (let x = 0; x < this.map.width; x += FOG_CELL)
-                    if (!this.sees(state, { x: x + FOG_CELL / 2, y: y + FOG_CELL / 2 }))
-                        this.fogCells.push({ x, y });
         this.presentation.capture(
             {
                 revision: this.presentationEpoch,
@@ -516,18 +517,36 @@ export class GameRenderer {
         frame.forEach((model, id) => {
             if (id.startsWith('village:')) this.villagePoses.set(model.id, model);
             else if (id.startsWith('building:')) this.buildingPoses.push([Number(id.split(':')[1]), model]);
-            else if (id.startsWith('unit:') && this.sees(state, model)) {
-                const shown = colorModel(model);
-                this.displayUnits.push(shown);
-                if (shown.side === 0 && shown.carry > 0) this.displayCarriers.push(shown);
-            } else if (id.startsWith('loot:') && this.sees(state, model)) this.displayNodes.push(model);
-            else if (id.startsWith('shot:') && this.sees(state, model)) this.displayShots.push(colorModel(model));
-            else if (id.startsWith('effect:') && this.sees(state, model)) this.displayEffects.push(colorModel(model));
+            else if (id.startsWith('unit:')) this.displayUnits.push(model);
+            else if (id.startsWith('loot:')) this.displayNodes.push(model);
+            else if (id.startsWith('shot:')) this.displayShots.push(model);
+            else if (id.startsWith('effect:')) this.displayEffects.push(model);
         });
+        // Keep identity/lifetime distinct from fog. Observe and filter with the same
+        // interpolated local village and units, once per frame, before color mapping.
+        this.fogCells.length = 0;
+        const visible = (point) => this.duelMode
+            ? this.frameVisibility.sees(point)
+            : this.onScene(state, point);
+        if (this.duelMode) {
+            this.frameVisibility.begin(localId, this.villagePoses.get(localId), this.displayUnits);
+            const point = this.projectedPoint;
+            for (let y = 0; y < this.map.height; y += FOG_CELL)
+                for (let x = 0; x < this.map.width; x += FOG_CELL) {
+                    point.x = x + FOG_CELL / 2;
+                    point.y = y + FOG_CELL / 2;
+                    if (!visible(point)) this.fogCells.push({ x, y });
+                }
+        }
+        for (const items of [this.displayUnits, this.displayNodes, this.displayShots, this.displayEffects])
+            retainVisible(items, visible);
+        for (const items of [this.displayUnits, this.displayShots, this.displayEffects])
+            for (let i = 0; i < items.length; i++) items[i] = colorModel(items[i]);
+        for (const unit of this.displayUnits)
+            if (unit.side === 0 && unit.carry > 0) this.displayCarriers.push(unit);
         // Assemble villages and their facilities from the same borrowed presentation frame.
-        // A destroyed village remains here until its displayed removal boundary.
         for (const [id, pose] of this.villagePoses) {
-            if (id !== localId && !this.sees(state, pose)) continue;
+            if (id !== localId && !visible(pose)) continue;
             let view = this.villageViews.get(pose);
             if (!view) {
                 view = { buildings: [] };
@@ -629,7 +648,7 @@ export class GameRenderer {
     }
 
     resourceMarkers(state) {
-        const shown = this.displaySource === state && this.displayState ? this.displayState : state;
+        const shown = this.displaySource === state ? this.displayState : null;
         if (!shown?.base || !this.art) return [];
         const markers = [];
         const inside = (p) =>
@@ -644,30 +663,26 @@ export class GameRenderer {
             if (inside(p)) markers.push({ id: `portal:${portal.to}`, kind: 'portal', ...p, to: portal.to, locked: portal.locked });
         }
         for (const node of shown.nodes) {
-            if (node.parts <= 0 || this.groupLooseLoot(node)) continue;
+            if (!hasSalvage(node)) continue;
             this.viewport.worldToScreenInto(node.x, node.y, 48, point);
             if (!inside(point)) continue;
             const dx = node.x - shown.base.x;
             const dy = node.y - shown.base.y;
-            visibleLoot.push({ node, x: point.x, y: point.y, distanceSquared: dx * dx + dy * dy });
+            visibleLoot.push({ id: node.id, node, x: point.x, y: point.y, distanceSquared: dx * dx + dy * dy });
         }
-        visibleLoot.sort((a, b) => a.distanceSquared - b.distanceSquared);
         const limit = this.resourceFocus === 'parts' ? 10 : 4;
-        for (let i = 0; i < Math.min(limit, visibleLoot.length); i++) {
-            const { node, x, y } = visibleLoot[i];
+        for (const { node, x, y } of selectNearestMarkers(visibleLoot, limit, this.lootLabelIds))
             markers.push({ id: `parts:${node.id}`, kind: 'parts', x, y, amount: node.parts });
-        }
-        const carriers =
-            shown === this.displayState
-                ? this.displayCarriers
-                : shown.units.filter((unit) => unit.side === 0 && unit.carry > 0);
-        const carryLimit = Math.min(carriers.length, this.resourceFocus === 'parts' ? 8 : 2);
-        for (let i = 0; i < carryLimit; i++) {
-            const unit = carriers[i];
+        const visibleCarriers = [];
+        for (const unit of this.displayCarriers) {
             const p = this.worldToScreen(unit.x, unit.y, 64);
             if (inside(p))
-                markers.push({ id: `carry:${unit.id}`, kind: 'carry', ...p, amount: unit.carry });
+                visibleCarriers.push({ id: unit.id, unit, x: p.x, y: p.y,
+                    distanceSquared: (unit.x - shown.base.x) ** 2 + (unit.y - shown.base.y) ** 2 });
         }
+        const carryLimit = this.resourceFocus === 'parts' ? 8 : 2;
+        for (const { unit, x, y } of selectNearestMarkers(visibleCarriers, carryLimit, this.carrierLabelIds))
+            markers.push({ id: `carry:${unit.id}`, kind: 'carry', x, y, amount: unit.carry });
         const deck = this.getDeckHeight(shown);
         for (const building of shown.buildings) {
             // 전류 공급 표시는 전류를 눌러 보거나 시설을 놓을 때만 띄운다.
@@ -827,6 +842,17 @@ export class GameRenderer {
             Math.abs(x - camera.x) <= this.viewport.width / (2 * scale) + margin &&
             Math.abs(y - camera.y) <= this.viewport.height / (2 * scale) + margin
         );
+    }
+
+    visibleSegment(from, to, margin = 32) {
+        const camera = this.viewport.camera;
+        const zoom = this.camera.zoom;
+        const halfWidth = this.viewport.width / (2 * zoom) + margin;
+        const halfHeight = this.viewport.height / (2 * zoom) + margin;
+        return Math.min(from.x, to.x) <= camera.x + halfWidth &&
+            Math.max(from.x, to.x) >= camera.x - halfWidth &&
+            Math.min(from.y, to.y) <= camera.y + halfHeight &&
+            Math.max(from.y, to.y) >= camera.y - halfHeight;
     }
 
     sprite(name, x, y, scaleX = 1, scaleY = scaleX, flip = false) {
@@ -1076,15 +1102,14 @@ export class GameRenderer {
         const point = project(x, y);
         const ctx = this.ctx;
         const beat = this.reducedMotion ? 0 : Math.sin(fraction * fraction * TAU * 6);
-        const dense = this.denseCombat ? 0.55 : 1;
         ctx.save();
         ctx.translate(point.x, point.y);
         ctx.scale(1, PITCH_SIN);
-        ctx.fillStyle = [1, 0.16, 0.2, (0.2 + fraction * 0.14 + beat * 0.04) * dense];
+        ctx.fillStyle = [1, 0.16, 0.2, 0.12 + fraction * 0.09 + beat * 0.025];
         ctx.beginPath();
         ctx.arc(0, 0, radius, 0, TAU);
         ctx.fill();
-        ctx.fillStyle = [1, 0.3, 0.16, (0.18 + fraction * 0.16) * dense];
+        ctx.fillStyle = [1, 0.3, 0.16, 0.1 + fraction * 0.09];
         ctx.beginPath();
         ctx.arc(0, 0, Math.max(1, radius * fraction), 0, TAU);
         ctx.fill();
@@ -1191,22 +1216,14 @@ export class GameRenderer {
         const originX = kind === 'fuse' ? unit.x : special.originX;
         const originY = kind === 'fuse' ? unit.y : special.originY;
         const progress = phaseProgress(special);
-        // The piercing unit has a straight aiming trace, emitted as pierce-tell.
+        // The attack state owns the warning for its entire lifetime; no duplicate effect.
         if (kind === 'piercer') {
-            if (this.denseCombat) {
-                const from = project(originX, originY, 15),
-                    to = project(targetX, targetY, 15);
-                this.line(from.x, from.y, to.x, to.y, '#46375c', 3 / this.camera.zoom);
-                this.line(
-                    from.x,
-                    from.y,
-                    to.x,
-                    to.y,
-                    '#dacaff',
-                    (1 + progress * 0.45) / this.camera.zoom,
-                );
-                this.ring(targetX, targetY, 8, '#e5d6ff', 1.6);
-            }
+            const from = project(unit.x, unit.y, 15),
+                to = project(targetX, targetY, 15);
+            if (!this.visibleSegment(from, to, 32)) return;
+            this.line(from.x, from.y, to.x, to.y, '#46375c', 3 / this.camera.zoom);
+            this.line(from.x, from.y, to.x, to.y, '#dacaff', (1 + progress * 0.45) / this.camera.zoom);
+            this.ring(targetX, targetY, 8, '#e5d6ff', 1.6);
             return;
         }
         if (kind === 'charger') this.drawChargeLane(special, progress);
@@ -1247,9 +1264,9 @@ export class GameRenderer {
             ...cap(targetX, targetY, -Math.PI / 2),
             ...cap(originX, originY, Math.PI / 2),
         ];
-        this.ctx.globalAlpha = this.denseCombat ? 0.085 : 0.21;
+        this.ctx.globalAlpha = 0.1;
         this.polyWorld(lane, accent);
-        this.ctx.globalAlpha = this.denseCombat ? 0.11 : 0.24;
+        this.ctx.globalAlpha = 0.14;
         this.polyWorld([at(0, -1), at(progress, -1), at(progress, 1), at(0, 1)], accent);
         this.ctx.globalAlpha = 0.92;
         const stroke = 2 / this.camera.zoom;
@@ -1275,11 +1292,7 @@ export class GameRenderer {
         ctx.translate(point.x, point.y);
         ctx.scale(1, PITCH_SIN);
         ctx.fillStyle = accent;
-        ctx.globalAlpha = this.denseCombat
-            ? 0.05 + progress * 0.04
-            : airborne
-              ? 0.17
-              : 0.14 + progress * 0.13;
+        ctx.globalAlpha = airborne ? 0.08 : 0.07 + progress * 0.06;
         ctx.beginPath();
         ctx.arc(0, 0, radius, 0, TAU);
         ctx.fill();
@@ -1797,10 +1810,7 @@ export class GameRenderer {
         if (
             unit.hp > 0 &&
             unit.hp < unit.maxHp &&
-            (this.denseCombat
-                ? (windup || charging || (unit.type === 'worker' && hit)) &&
-                  unit.hp < unit.maxHp * 0.35
-                : hit || attack || unit.hp < unit.maxHp * 0.65)
+            (hit || attack || unit.hp < unit.maxHp * 0.65)
         ) {
             this.bar(
                 sx,
@@ -1871,45 +1881,6 @@ export class GameRenderer {
         this.ctx.globalAlpha = 1;
     }
 
-    groupLooseLoot(node) {
-        return (
-            this.denseCombat &&
-            this.resourceFocus !== 'parts' &&
-            node.force === 1 &&
-            node.deposit === undefined &&
-            !node.carriers?.length
-        );
-    }
-
-    collectLooseLoot(node) {
-        const col = Math.min(LOOT_COLS - 1, Math.floor(node.x / LOOT_CELL));
-        const row = Math.min(
-            LOOT_ROWS - 1,
-            Math.floor(node.y / LOOT_CELL),
-        );
-        const cell = row * LOOT_COLS + col;
-        if (this.lootCounts[cell] === 0) {
-            this.occupiedLootCells[this.lootCellCount++] = cell;
-            this.lootAnchors[cell] = node;
-        } else if (node.id < this.lootAnchors[cell].id) this.lootAnchors[cell] = node;
-        this.lootCounts[cell]++;
-    }
-
-    drawLooseLoot() {
-        for (let i = 0; i < this.lootCellCount; i++) {
-            const cell = this.occupiedLootCells[i],
-                node = this.lootAnchors[cell];
-            const p = project(node.x, node.y, 0, this.projectedPoint);
-            const count = this.lootCounts[cell];
-            const scale = count > 3 ? 0.48 : 0.36;
-            if (count > 1) this.sprite('crate', p.x - 6, p.y - 2, scale * 0.78);
-            this.sprite('crate', p.x, p.y, scale);
-            this.lootCounts[cell] = 0;
-            this.lootAnchors[cell] = null;
-        }
-        this.lootCellCount = 0;
-    }
-
     // 광맥 자리: 청록 고리와, 찬 만큼 도는 밝은 호.
     drawDeposit(node) {
         const full = clamp(node.parts / DEPOSITS[node.deposit].max, 0, 1);
@@ -1938,32 +1909,27 @@ export class GameRenderer {
     }
 
     drawLoot(node, point, now) {
-        if (node.deposit !== undefined) {
-            this.drawDeposit(node);
-            if (node.parts <= 0) return;
-        }
+        if (node.deposit !== undefined) this.drawDeposit(node);
+        if (!hasSalvage(node)) return;
         const heavy = node.force > 1;
         const scale = heavy ? clamp(0.78 + node.force * 0.042, 0.9, 1.4) : 0.82;
-        const lifted = node.carriers?.length ? 2 : 0;
-        this.ring(node.x, node.y, heavy ? 25 : 18, '#203c37', 4);
-        this.ring(node.x, node.y, heavy ? 25 : 18, '#ffe9a8', 1.7);
-        if (this.resourceFocus === 'parts') {
-            this.ring(
-                node.x,
-                node.y,
-                (heavy ? 30 : 23) + Math.sin(now / 250) * 2,
-                '#fff8ce',
-                1.2,
-                true,
-            );
+        const detailed = !this.denseCombat || this.resourceFocus === 'parts';
+        if (detailed) {
+            this.ring(node.x, node.y, heavy ? 25 : 18, '#203c37', 4);
+            this.ring(node.x, node.y, heavy ? 25 : 18, '#ffe9a8', 1.7);
+            this.ctx.globalAlpha = 0.5 + Math.sin(now / 440 + idPhase(node.id)) * 0.16;
+            this.sprite('glow', point.x, point.y, scale * 1.4, scale * 0.75);
         }
-        this.ctx.globalAlpha = 0.5 + Math.sin(now / 440 + idPhase(node.id)) * 0.16;
-        this.sprite('glow', point.x, point.y, scale * 1.4, scale * 0.75);
+        if (this.resourceFocus === 'parts')
+            this.ring(node.x, node.y, (heavy ? 30 : 23) + Math.sin(now / 250) * 2,
+                '#fff8ce', 1.2, true);
+        // Reservation does not move a box. Its sampled ground position and body
+        // scale are identical in every detail mode, including cooperative hauling.
         this.ctx.globalAlpha = 1;
-        if (heavy) this.sprite('crate', point.x + 9, point.y + 2 - lifted, scale * 0.67);
-        this.sprite(heavy ? 'heavyCrate' : 'crate', point.x, point.y - lifted, scale);
-        this.sprite('partsMark', point.x, point.y - (heavy ? 36 : 30) - lifted, 0.65);
-        if (!lifted) {
+        if (heavy) this.sprite('crate', point.x + 9, point.y + 2, scale * 0.67);
+        this.sprite(heavy ? 'heavyCrate' : 'crate', point.x, point.y, scale);
+        this.sprite('partsMark', point.x, point.y - (heavy ? 36 : 30), 0.65);
+        if (detailed && !this.reducedMotion && !node.carriers?.length) {
             const dot = Math.sin(now / 395 + idPhase(node.id));
             this.ctx.globalAlpha = Math.max(0, dot) * 0.78;
             this.painter.circle(point.x + 3, point.y - scale * 20 - dot * 5, 1.75, '#fff3b6');
@@ -1991,16 +1957,16 @@ export class GameRenderer {
         const angle = Math.atan2(target.y - p.y, target.x - p.x);
         const hot = projectile.side ? '#ffc09b' : '#d5fff8';
         const trail = projectile.side ? '#f46e91' : '#6cdbe8';
-        const length = this.denseCombat ? 8 : 11;
+        const length = 11;
         this.line(
             p.x - Math.cos(angle) * length,
             p.y - Math.sin(angle) * length,
             p.x,
             p.y,
             trail,
-            this.denseCombat ? 2 : 3.5,
+            3.5,
         );
-        this.painter.circle(p.x, p.y, this.denseCombat ? 1.8 : 2.65, hot);
+        this.painter.circle(p.x, p.y, 2.65, hot);
         if (!this.denseCombat)
             this.sprite(projectile.side ? 'dangerGlow' : 'mintGlow', p.x, p.y, 0.42);
     }
@@ -2124,24 +2090,16 @@ export class GameRenderer {
         const turret =
             TURRET_ART[effect.turret] ??
             (effect.type === 'turret-arc' ? TURRET_ART.coilTurret : null);
-        if (
-            this.denseCombat &&
-            ((effect.type === 'hit' && (effect.impactStrength ?? 1) < 1.5 && effect.id % 3 !== 0) || effect.type === 'pierce-tell')
-        )
-            return;
         if (!this.visible(p.x, p.y, turret ? 320 : 190)) {
-            if (effect.type !== 'turret-arc') return;
-            // A long support arc can cross the visible front while its tower is offscreen.
-            const to = project(effect.tx, effect.ty);
-            const radius = Math.hypot(to.x - p.x, to.y - p.y) / 2 + 32;
-            if (!this.visible((p.x + to.x) / 2, (p.y + to.y) / 2, radius)) return;
+            const beam = ['turret-arc', 'pierce', 'repair-beam'].includes(effect.type);
+            if (!beam || !this.visibleSegment(p, project(effect.tx, effect.ty), 40)) return;
         }
         const t = clamp(effect.ageMs / effect.durationMs, 0, 1);
         const fades = 1 - t;
         const sideColor = effect.side ? '#ff918e' : '#ffe298';
         this.ctx.globalAlpha = fades;
         if (
-            ['pierce-tell', 'pierce', 'repair-beam', 'shield-block', 'merge'].includes(effect.type)
+            ['pierce', 'repair-beam', 'shield-block', 'merge'].includes(effect.type)
         ) {
             this.drawUnitEffect(effect, t);
         } else if (effect.attackKind) {
@@ -2169,7 +2127,7 @@ export class GameRenderer {
         } else if (effect.type === 'hit' || effect.type === 'kill') {
             const big = effect.type === 'kill';
             const strength = big ? 1 : clamp(effect.impactStrength ?? 1, 0.65, 2.5);
-            const size = (big ? (this.denseCombat ? 18 : 24) : this.denseCombat ? 8 : 14) * strength;
+            const size = (big ? 24 : 14) * strength;
             const phase = idPhase(effect.id);
             if (!this.denseCombat)
                 this.sprite(big ? 'dangerGlow' : 'glow', p.x, p.y - 12, big ? 1.05 : 0.55);
@@ -2184,14 +2142,8 @@ export class GameRenderer {
                     p.y - 11 + dy * distance,
                     p.x + dx * (distance + 6 * fades),
                     p.y - 11 + dy * (distance + 6 * fades),
-                    this.denseCombat && big
-                        ? i % 2
-                            ? sideColor
-                            : '#756653'
-                        : i % 2
-                          ? sideColor
-                          : '#fff5c4',
-                    this.denseCombat ? (big ? 2.2 + fades : 1.4) : 1.7 + fades,
+                    i % 2 ? sideColor : '#fff5c4',
+                    1.7 + fades,
                 );
             }
         } else if (effect.type === 'command') {
@@ -2245,15 +2197,12 @@ export class GameRenderer {
     drawUnitEffect(effect, t) {
         const from = project(effect.x, effect.y, 15);
         const glow = effect.side ? factionColor(effect.factionId ?? 1) : '#d9c2ff';
-        if (effect.type === 'pierce-tell' || effect.type === 'pierce') {
+        if (effect.type === 'pierce') {
             const to = project(effect.tx, effect.ty, 15);
-            const firing = effect.type === 'pierce';
-            this.ctx.globalAlpha = firing ? 1 - t : 0.24 + t * 0.52;
-            this.line(from.x, from.y, to.x, to.y, glow, firing ? 7 * (1 - t) + 1 : 1.5);
-            if (firing) {
-                this.line(from.x, from.y, to.x, to.y, '#fbf7ff', 2.2 * (1 - t));
-                this.sprite('mintGlow', to.x, to.y, 0.8 * (1 - t));
-            } else this.ring(effect.tx, effect.ty, 8, glow, 1.3, true);
+            this.ctx.globalAlpha = 1 - t;
+            this.line(from.x, from.y, to.x, to.y, glow, 7 * (1 - t) + 1);
+            this.line(from.x, from.y, to.x, to.y, '#fbf7ff', 2.2 * (1 - t));
+            this.sprite('mintGlow', to.x, to.y, 0.8 * (1 - t));
         } else if (effect.type === 'repair-beam') {
             const to = project(effect.tx, effect.ty, 17);
             this.line(from.x, from.y, to.x, to.y, '#7bdfba', 3.1);
@@ -2379,28 +2328,26 @@ export class GameRenderer {
         }
     }
 
-    // 마을은 넓은 판이라 중심점 하나의 깊이로는 병사의 앞뒤를 가릴 수 없다. 시점이 (-x, +y)에 있으므로
-    // 마을 서쪽이나 남쪽에 선 병사는 앞, 동쪽이나 북쪽에 선 병사는 뒤에 그린다.
+    // Ground actors share one occlusion rule near wide moving decks.
     orderAroundVillages(list, state) {
         const reach = 90;
-        const villages = list.filter((entry) => entry.kind === 'base' || entry.kind === 'village');
+        const villages = list.filter((entry) => entry.kind === 'base' || entry.kind === 'village')
+            .map((entry) => ({
+                depth: entry.p.depth,
+                shape: villageShape(entry.kind === 'base' ? state.base : entry.item.base),
+            }));
         if (!villages.length) return;
         for (const entry of list) {
-            if (entry.kind !== 'unit') continue;
-            const unit = entry.item;
-            for (const village of villages) {
-                const base = village.kind === 'base' ? state.base : village.item.base;
-                const { halfWidth, halfHeight } = villageShape(base);
-                if (
-                    Math.abs(unit.x - base.x) > halfWidth + reach ||
-                    Math.abs(unit.y - base.y) > halfHeight + reach
-                )
-                    continue;
-                const front = unit.x < base.x - halfWidth || unit.y > base.y + halfHeight;
-                const gap = entry.p.depth - village.p.depth;
-                // 옮긴 병사끼리의 앞뒤는 원래 깊이 차를 아주 작게 남겨 유지한다.
+            if (entry.kind !== 'unit' && entry.kind !== 'loot') continue;
+            const actor = entry.item;
+            for (const { depth, shape } of villages) {
+                const { x, y, halfWidth, halfHeight } = shape;
+                if (Math.abs(actor.x - x) > halfWidth + reach ||
+                    Math.abs(actor.y - y) > halfHeight + reach) continue;
+                const front = actor.x < x - halfWidth || actor.y > y + halfHeight;
+                const gap = entry.p.depth - depth;
                 if (front ? gap <= 0 : gap >= 0)
-                    entry.p.depth = village.p.depth + (front ? 0.001 : -0.001) + gap * 1e-6;
+                    entry.p.depth = depth + (front ? 0.001 : -0.001) + gap * 1e-6;
             }
         }
     }
@@ -2448,11 +2395,8 @@ export class GameRenderer {
             visibleUnits += 1;
             list.push({ kind: 'unit', p, item: unit });
         }
-        const viewArea = this.viewport.width * this.viewport.height;
-        const zoom = this.camera.zoom;
-        const threshold = Math.max(36, viewArea / (7200 * zoom * zoom));
-        this.denseCombat = visibleUnits >= threshold;
-        if (!this.denseCombat) this.drawThreats(state);
+        this.denseCombat = denseDetail(this.denseCombat, visibleUnits,
+            this.viewport.width * this.viewport.height, this.camera.zoom);
 
         const base = state.base;
         const p = project(base.x, base.y + 34);
@@ -2472,15 +2416,13 @@ export class GameRenderer {
             if (this.visible(entry.p.x, entry.p.y, 95)) list.push(entry);
         }
         for (const node of state.nodes) {
-            if (node.parts <= 0 && node.deposit === undefined) continue;
+            if (!presentSalvage(node)) continue;
             const p = project(node.x, node.y);
-            if (!this.visible(p.x, p.y, 52)) continue;
-            if (this.groupLooseLoot(node)) this.collectLooseLoot(node);
-            else list.push({ kind: 'loot', p, item: node });
+            if (!this.visible(p.x, p.y, 80)) continue;
+            list.push({ kind: 'loot', p, item: node });
         }
-        this.drawLooseLoot();
         this.orderAroundVillages(list, state);
-        list.sort((a, b) => a.p.depth - b.p.depth);
+        list.sort(compareWorldEntries);
         for (const { kind, p, item } of list) {
             if (kind === 'scenery') this.sprite(item.asset, p.x, p.y, item.scale);
             if (kind === 'loot') this.drawLoot(item, p, now);
@@ -2489,8 +2431,8 @@ export class GameRenderer {
             if (kind === 'challenge') this.drawChallengeSite(item, p, now);
             if (kind === 'unit') this.drawUnit(item, p, now);
         }
-        // Keep actual impact footprints visible above an opaque formation without covering its colors.
-        if (this.denseCombat) this.drawThreats(state);
+        // Gameplay warnings always use one overlay pass; density affects only ornament detail.
+        this.drawThreats(state);
         for (const projectile of state.projectiles) this.drawProjectile(projectile);
         for (const effect of state.effects) this.drawEffect(effect);
         const deviceStats = this.ctx.endFrame();
