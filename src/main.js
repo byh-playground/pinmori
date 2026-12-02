@@ -87,6 +87,7 @@ const ICONS = {
     volume: '<path d="M3 9h4l5-5v16l-5-5H3V9Zm13-2a7 7 0 0 1 0 10m3-13a11 11 0 0 1 0 16"/>',
     mute: '<path d="M3 9h4l5-5v16l-5-5H3V9Zm13-1 6 8m0-8-6 8"/>',
     home: '<path d="m3 11 9-8 9 8M5 9v12h14V9M9 21v-7h6v7"/>',
+    download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
     flag: '<path d="M5 22V3c5-4 9 4 14 0v12c-5 4-9-4-14 0"/>',
     lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4m-4 5v2"/>',
 };
@@ -103,7 +104,6 @@ function setIcon(id, name) {
 }
 const EN = {
     battlefield: 'Circuit board battlefield',
-    gameMenu: 'Game menu',
     battleSize: 'Change battle size',
     controlsHelp: 'How to play',
     populationSummary: 'Living units / maximum capacity',
@@ -3707,9 +3707,6 @@ function bindButtons() {
     };
     $('start-button').onclick = startNew;
     $('continue-button').onclick = continueGame;
-    $('home-button').onclick = () => {
-        if (activeScreen !== 'main') navigate('settings');
-    };
     const returnToPriorRoute = () => navigation.navigate(priorRoute);
     $('settings-button').onclick = () =>
         activeScreen === 'settings' ? returnToPriorRoute() : navigate('settings');
