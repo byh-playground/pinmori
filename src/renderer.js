@@ -2014,7 +2014,13 @@ export class GameRenderer {
             ((effect.type === 'hit' && effect.id % 3 !== 0) || effect.type === 'pierce-tell')
         )
             return;
-        if (!this.visible(p.x, p.y, turret ? 320 : 190)) return;
+        if (!this.visible(p.x, p.y, turret ? 320 : 190)) {
+            if (effect.type !== 'turret-arc') return;
+            // A long support arc can cross the visible front while its tower is offscreen.
+            const to = project(effect.tx, effect.ty);
+            const radius = Math.hypot(to.x - p.x, to.y - p.y) / 2 + 32;
+            if (!this.visible((p.x + to.x) / 2, (p.y + to.y) / 2, radius)) return;
+        }
         const t = clamp(effect.ageMs / effect.durationMs, 0, 1);
         const fades = 1 - t;
         const sideColor = effect.side ? '#ff918e' : '#ffe298';

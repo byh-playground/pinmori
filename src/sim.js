@@ -146,7 +146,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.9.0',
+    version: '0.9.1',
     mergeInput: { holdMs: 500, repeatMs: 100 },
     units: {
         worker: {
@@ -281,7 +281,7 @@ export const CONFIG = {
             cost: { parts: 100, energy: 0 },
             buildMs: 4000,
             color: '#f3aa68',
-            weapon: { kind: 'rapid', range: 225, damage: 25, intervalMs: 500, energy: 1 },
+            weapon: { kind: 'rapid', range: 800, damage: 25, intervalMs: 500, energy: 1 },
         },
         capacitorTurret: {
             name: '축전 포격포',
@@ -294,7 +294,7 @@ export const CONFIG = {
             color: '#e58d95',
             weapon: {
                 kind: 'capacitor',
-                range: 300,
+                range: 1000,
                 minRange: 100,
                 damage: 50,
                 intervalMs: 2000,
@@ -313,7 +313,7 @@ export const CONFIG = {
             color: '#91c8f1',
             weapon: {
                 kind: 'coil',
-                range: 200,
+                range: 750,
                 damage: 25,
                 intervalMs: 1500,
                 energy: 3,
@@ -568,7 +568,7 @@ const MAX_TURRET_RANGE = Math.max(
 );
 const COIL = CONFIG.buildings.coilTurret.weapon;
 const PROJECTILE = { speed: 450, radius: 4, durationMs: 1400 };
-const TURRET_PROJECTILE = { rapidSpeed: 750, capacitorSpeed: 480, radius: 4, durationMs: 1200 };
+const TURRET_PROJECTILE = { rapidSpeed: 1100, capacitorSpeed: 850, radius: 4, flightSlackMs: 600 };
 const FP = 100;
 const IMPACT_REMAINDER_SCALE = 10000;
 const FOLLOW = { arrivalMs: 200, settleDistance: 1, spacing: 12, goldenAngle: 2.399963229728653 };
@@ -3923,7 +3923,8 @@ function fire(state, unit, target) {
 }
 
 function turretEnemy(state, rt, origin, range, minRange = 0, visited = null) {
-    rt.spatial.queryCircle(origin.x, origin.y, range, rt.nearby, -1);
+    queryHostileUnits(rt, state, origin.x, origin.y, range);
+    const needsSight = state.mode === 'duel';
     let nearest = null;
     let best = range;
     for (const index of rt.nearby) {
@@ -3932,6 +3933,7 @@ function turretEnemy(state, rt, origin, range, minRange = 0, visited = null) {
         const distance = DISTANCE(origin, enemy);
         if (distance < minRange || distance > best || (distance === best && nearest?.id < enemy.id))
             continue;
+        if (needsSight && !visibleInDuel(enemy, state, state.units)) continue;
         if (!canStrike(rt, origin, enemy, range)) continue;
         nearest = enemy;
         best = distance;
@@ -3945,6 +3947,7 @@ function turretEnemy(state, rt, origin, range, minRange = 0, visited = null) {
             !visited?.includes(core) &&
             d >= minRange &&
             d <= best &&
+            (!needsSight || visibleInDuel(core, state, state.units)) &&
             canStrike(rt, origin, core, range)
         ) {
             nearest = core;
@@ -4006,16 +4009,22 @@ function fireTurret(state, rt, building, origin, target, weapon) {
     if (weapon.chainJumps) {
         chainTurretShot(state, rt, origin, target, weapon, details);
     } else {
+        const speed = weapon.splashRadius
+            ? TURRET_PROJECTILE.capacitorSpeed
+            : TURRET_PROJECTILE.rapidSpeed;
+        // Full-range shots must survive the entire flight, including a retreating target.
         const profile = {
-            speed: weapon.splashRadius
-                ? TURRET_PROJECTILE.capacitorSpeed
-                : TURRET_PROJECTILE.rapidSpeed,
+            speed,
             radius: TURRET_PROJECTILE.radius,
-            durationMs: TURRET_PROJECTILE.durationMs,
+            durationMs: Math.ceil((weapon.range / speed) * 1000) + TURRET_PROJECTILE.flightSlackMs,
         };
+        // Core targeting uses the hull, not its center; preserve that distance in saved shots.
+        const aim = target.isCore ? hullExterior(target, origin) : target;
         launchProjectile(state, origin, target, weapon.damage, profile, {
             ...details,
-            startDistance: DISTANCE(origin, target),
+            tx: aim.x,
+            ty: aim.y,
+            startDistance: DISTANCE(origin, aim),
         });
     }
 }
@@ -5305,7 +5314,7 @@ function validateSnapshot(snapshot, depth = 0) {
             );
             if (!weapon || weapon.chainJumps || mount?.type !== projectile.turret)
                 throw new Error('저장된 포탑 발사체가 잘못되었습니다.');
-            assertFinite(projectile.startDistance, 'projectile.startDistance', 0, weapon.range);
+            assertFinite(projectile.startDistance, 'projectile.startDistance', 0, weapon.range + 1 / FP);
         }
         if (projectile.special !== undefined) {
             lobShells++;
