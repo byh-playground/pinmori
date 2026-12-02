@@ -12,6 +12,14 @@ export const WORLD_LINKS = [
     [4, 5, [1350, 750], [430, 300]],
 ];
 export const PORTAL = Object.freeze({ radius: 86, arrivalRadius: 28, respawnMs: 15000 });
+export const WORLD_ROSTERS = [
+    ['melee', 'ranged', 'shield'],
+    ['melee', 'shield', 'bomber'],
+    ['ranged', 'artillery', 'charger'],
+    ['charger', 'bomber', 'shield'],
+    ['artillery', 'electric', 'repair'],
+    ['piercer', 'electric', 'shield', 'repair'],
+];
 export const RECIPES = {
     shield: { melee: 3 },
     artillery: { melee: 2, ranged: 2 },

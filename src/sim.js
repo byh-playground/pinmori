@@ -4833,9 +4833,9 @@ export function getView(state) {
         : null;
     let objective;
     if (state.mode === 'duel') objective = '상대 마을의 코어를 파괴하세요.';
-    else if (state.challenge.active)
+    else if (state.challenge.active && getCampaignBoard(state) === 5)
         objective = state.challenge.active.rank + '등급 외곽 IC를 격파하세요.';
-    else if (state.challenge.unlocked)
+    else if (state.challenge.unlocked && getCampaignBoard(state) === 5)
         objective = '외곽 도전에서 다음 등급이나 이전 등급을 선택하세요.';
     else if (state.mode === 'campaign' && state.unlockedBoard > 0)
         objective = CONFIG.boards[getCampaignBoard(state)].name + ' · 포털로 이동하고 지역 병종 칩을 모으세요.';

@@ -1,9 +1,9 @@
 import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
 import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering';
 import { PresentationRuntime, RenderObject } from '@gamekit/interpolation';
-import { CONFIG, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, duelVisible } from '@game/sim';
+import { CONFIG, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, duelVisible } from '@game/sim';
 import { DUEL, duelZone } from '@game/duel-rules';
-import { DEPOSITS } from '@game/content';
+import { DEPOSITS, PORTAL } from '@game/content';
 import { villageShape } from '@game/village-footprint';
 import {
     ART_ATLAS,
@@ -343,6 +343,7 @@ export class GameRenderer {
     setWorld(state) {
         this.map = getWorldMap(state);
         this.duelMode = state.mode === 'duel';
+        this.campaignBoard = state.mode === 'campaign' ? getCampaignBoard(state) : null;
     }
 
     localIndex(state) {
@@ -350,6 +351,7 @@ export class GameRenderer {
     }
 
     sees(state, point) {
+        if (state.mode === 'campaign') return getCampaignBoard(state, point.x) === this.campaignBoard;
         return state.mode !== 'duel' || duelVisible(state, this.localIndex(state), point);
     }
 
@@ -357,7 +359,7 @@ export class GameRenderer {
         if (!state || !Number.isFinite(tickTimeMs)) return;
         this.setWorld(state);
         const discontinuity =
-            reset || state !== this.presentationState || state.tick < this.presentationTick;
+            reset || state !== this.presentationState || state.tick < this.presentationTick || this.campaignBoard !== this.presentationBoard;
         if (!discontinuity && state.tick === this.presentationTick) return;
         if (discontinuity) this.presentationEpoch += 1;
         // The SDK captures field values synchronously. Stable entity descriptors carry no snapshot data.
@@ -394,6 +396,7 @@ export class GameRenderer {
             tickTimeMs,
         );
         this.presentationState = state;
+        this.presentationBoard = this.campaignBoard;
         this.presentationTick = state.tick;
         this.presentationRevision = state.revision;
     }
@@ -552,6 +555,10 @@ export class GameRenderer {
             p.y < this.viewport.height - 20;
         const visibleLoot = [];
         const point = this.projectedPoint;
+        for (const portal of getWorldPortals(state)) {
+            const p = this.worldToScreen(portal.x, portal.y, 40);
+            if (inside(p)) markers.push({ id: `portal:${portal.to}`, kind: 'portal', ...p, to: portal.to, locked: portal.locked });
+        }
         for (const node of shown.nodes) {
             if (node.parts <= 0 || this.groupLooseLoot(node)) continue;
             this.viewport.worldToScreenInto(node.x, node.y, 48, point);
@@ -652,7 +659,8 @@ export class GameRenderer {
     }
 
     focus(x, y, instant = false) {
-        this.focusTarget.x = clamp(x, 0, this.map.width);
+        const board = this.campaignBoard == null ? null : CONFIG.boards[this.campaignBoard];
+        this.focusTarget.x = clamp(x, board?.x ?? 0, board ? board.x + board.w : this.map.width);
         this.focusTarget.y = clamp(y, -130, this.map.height + 60);
         if (instant) {
             Object.assign(this.camera, this.focusTarget);
@@ -816,7 +824,8 @@ export class GameRenderer {
             for (let j = startY; j < y + height; j += pitch) ctx.fillRect(i, j, 2, 2);
         }
         if (this.duelMode) return;
-        for (const board of this.art.boards) {
+        for (const [index, board] of this.art.boards.entries()) {
+            if (this.campaignBoard != null && this.campaignBoard !== index) continue;
             if (
                 board.x + board.width < x ||
                 board.x > x + width ||
@@ -2294,7 +2303,12 @@ export class GameRenderer {
         this.viewport.applyToContext(this.ctx);
         this.layFloor();
         if (this.duelMode) this.drawDuelFloor(now);
-        else CONFIG.bridges.forEach((bridge, i) => this.drawBridge(bridge, state.unlockedBoard > i));
+        else if (this.campaignBoard === null) CONFIG.bridges.forEach((bridge, i) => this.drawBridge(bridge, state.unlockedBoard > i));
+        else for (const portal of getWorldPortals(state)) {
+            const color = portal.locked ? '#89999c' : '#a9e9ff';
+            this.ring(portal.x, portal.y, PORTAL.radius, color, 5);
+            this.ring(portal.x, portal.y, PORTAL.radius * 0.73, color, 2.5, true);
+        }
         this.drawTurretRange(state, options.inspectedBuildingId);
         this.drawOrder(
             state,
@@ -2326,12 +2340,13 @@ export class GameRenderer {
             const p = project(village.base.x, village.base.y + 34);
             if (this.visible(p.x, p.y, 330)) list.push({ kind: 'village', p, item: village });
         }
-        if (state.unlockedBoard >= 5)
+        if (state.challenge?.unlocked && this.campaignBoard === 5)
             for (const site of state.challenge?.sites ?? []) {
                 const p = project(site.x, site.y);
                 if (this.visible(p.x, p.y, 110)) list.push({ kind: 'challenge', p, item: site });
             }
         for (const entry of this.duelMode ? [] : sceneryItems) {
+            if (this.campaignBoard != null && !this.sees(state, entry.item)) continue;
             if (this.visible(entry.p.x, entry.p.y, 95)) list.push(entry);
         }
         for (const node of state.nodes) {

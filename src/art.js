@@ -977,8 +977,11 @@ async function createUnitFrames(device) {
 
 const boardPaints = [
     ['#4f9e77', '#28755e', '#1e6b59', '#19504b', '#13363e'],
-    ['#649b6d', '#407b56', '#36684d', '#27574a', '#1d3c3e'],
     ['#48958a', '#26736e', '#235e63', '#1a4a52', '#163947'],
+    ['#a69a58', '#887a3e', '#756b37', '#514b29', '#383b29'],
+    ['#b4876b', '#94694e', '#805941', '#60463a', '#41322e'],
+    ['#7197a8', '#4c788d', '#42667b', '#325064', '#263b50'],
+    ['#7d8e97', '#596d79', '#4c616d', '#354955', '#263743'],
 ];
 
 function trace(d, width, vibrant = false) {
@@ -1325,19 +1328,11 @@ export async function menuPictures() {
 }
 
 export async function createArt(device, boards) {
-    // Fixed regions reuse the same three authored PCB surfaces. Expanding the
-    // world must not allocate a second set of full-board GPU textures.
+    // Preload each theme once; the campaign renderer draws only the active board.
     const [sheet, units, surfaces] = await Promise.all([
         createSpriteSheet(device),
         createUnitFrames(device),
-        Promise.all(boards.slice(0, 3).map((board, index) => createBoard(device, board, index))),
+        Promise.all(boards.map((board, index) => createBoard(device, board, index))),
     ]);
-    const drawnBoards = boards.map((board, index) => {
-        const sourceIndex = index % surfaces.length;
-        const source = surfaces[sourceIndex];
-        const from = project(boards[sourceIndex].x, boards[sourceIndex].y);
-        const to = project(board.x, board.y);
-        return { ...source, x: source.x + to.x - from.x, y: source.y + to.y - from.y };
-    });
-    return { ...sheet, sprites: { ...sheet.sprites, ...units }, boards: drawnBoards };
+    return { ...sheet, sprites: { ...sheet.sprites, ...units }, boards: surfaces };
 }
