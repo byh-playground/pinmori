@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630"><rect width="1200" height="630" fill="#245447"/><g opacity=".6" fill="none" stroke="#82a890" stroke-width="7"><path d="M0 90h240l80 80h160M0 500h240l80-80h90M1200 135H955l-65 65M1200 510H950l-65-65M600 0v80l-45 45M600 630v-80l55-55"/></g><g fill="#d9b566"><circle cx="240" cy="90" r="11"/><circle cx="240" cy="500" r="11"/><circle cx="955" cy="135" r="11"/><circle cx="950" cy="510" r="11"/></g><g transform="translate(714 102) scale(.93)"><g>
+  <path fill="#172e3d" d="M118 104h276v254H118z"/>
+  <path fill="#f4eddb" d="M126 130h260v214H126z"/>
+  <path fill="#d4d5c3" d="M351 130h35v214h-35z"/>
+  <path fill="#3379c3" d="M118 102h276v82H118z"/>
+  <path fill="#21548d" d="M351 102h43v82h-43z"/>
+  <path fill="#8fc5e7" d="M118 102h276v16H118z"/>
+  <rect x="101" y="175" width="38" height="75" rx="6" fill="#e7b84a"/>
+  <rect x="373" y="175" width="38" height="75" rx="6" fill="#b58a36"/>
+  <circle cx="205" cy="238" r="13" fill="#263d4a"/>
+  <circle cx="306" cy="238" r="13" fill="#263d4a"/>
+  <path d="M239 280q17 13 34 0" fill="none" stroke="#263d4a" stroke-width="9" stroke-linecap="round"/>
+  <rect x="177" y="266" width="29" height="12" rx="6" fill="#dca68c"/>
+  <rect x="307" y="266" width="29" height="12" rx="6" fill="#dca68c"/>
+</g><g fill="#d5d6c8"><rect x="176" y="344" width="160" height="105" rx="9"/><rect x="178" y="433" width="54" height="55" rx="5"/><rect x="280" y="433" width="54" height="55" rx="5"/></g><path fill="#3379c3" d="M176 348h160v44H176z"/><path fill="#e7b84a" d="M242 392h28v20h-28z"/></g><g transform="translate(50 100)"><path fill="#f0d18a" d="M60 310l225-120 270 134-225 126z"/><path fill="#b99551" d="M60 310l270 140v34L60 346z"/><path fill="#887042" d="M330 450l225-126v34L330 484z"/><path fill="#d7d8cc" d="M178 258l120-65 128 63v80l-128 70-120-66z"/><path fill="#f4eddb" d="M178 258l120 61v87l-120-66z"/><path fill="#3379c3" d="M178 258l120-65 128 63-128 65z"/><path fill="#26578f" d="M298 319l128-63v80l-128 70z"/><path fill="#b1d4e6" d="M224 260l76-40 83 39-80 41z"/><path fill="#f4eddb" d="M105 305l42-22 40 20v42l-40 23-42-21z"/><path fill="#3979ba" d="M105 305l42-22 40 20-40 22z"/><path fill="#f4eddb" d="M394 329l43-22 44 23v42l-43 23-44-23z"/><path fill="#3979ba" d="M394 329l43-22 44 23-43 22z"/></g><text x="62" y="116" font-family="sans-serif" font-weight="900" font-size="90" letter-spacing="3" fill="#f5efdc">PINMORI</text></svg>

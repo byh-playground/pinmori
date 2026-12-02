@@ -3,11 +3,13 @@
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+        <!-- bloom-pwa:start -->
         <meta name="theme-color" content="#243c58" />
         <meta
             name="description"
             content="핀모리 — 걸어 다니는 반도체 마을을 키우고, 유닛을 합쳐 싸우는 게임."
         />
+        <!-- bloom-pwa:end -->
         <title>핀모리 · Pinmori</title>
         <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -103,6 +105,7 @@
                         <span data-t="newGame">새 원정 시작</span></button
                     ><button id="duel-button" class="primary">1 VS 1 대전</button>
                 </div>
+                <button id="pwa-install" class="small-button" data-t="installApp" hidden>앱 설치</button>
                 <div id="save-notice" class="notice" hidden></div>
                 <div class="home-footer">
                     <span>v{{GAME_VERSION}}</span

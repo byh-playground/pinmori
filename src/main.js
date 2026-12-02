@@ -125,6 +125,7 @@ const EN = {
     heroDescription: 'Grow a walking chip village and fuse units.',
     continue: 'Continue expedition',
     newGame: 'New expedition',
+    installApp: 'Install app',
     homeHint: 'Desktop · mouse & keyboard / Mobile · touch',
     population: 'Units',
     parts: 'Parts',
@@ -4257,5 +4258,18 @@ function makeDebugScene(mode, seed, size) {
         }),
         dispose: () => scenario.dispose(),
     };
+}
+// PWA is optional: the standalone HTML and isolated debug scenes still start without it.
+if (
+    window.self === window.top &&
+    !query.has('debug') &&
+    !query.has('showcase') &&
+    window.isSecureContext &&
+    /^https?:$/.test(location.protocol) &&
+    document.querySelector('link[rel="manifest"]')
+) {
+    void import('@game/pwa')
+        .then(({ setupPwa }) => setupPwa({ tr, notice: toast }))
+        .catch((error) => console.warn('[Pinmori PWA]', error));
 }
 boot().catch(fail);
