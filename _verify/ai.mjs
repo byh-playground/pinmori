@@ -51,7 +51,7 @@ function villageFight(api) {
     return {...f,defender,gun};
 }
 const a=villageFight(sim),b=villageFight(old);
-for(let i=0;i<15;i++){tick(a.s);tick(b.s,old);}
+for(let i=0;i<15;i++){tick(a.s);tick(b.s,old);if(i%3===2)console.log('TRACE gate',i+1,JSON.stringify({new:{x:a.defender.x,y:a.defender.y,target:a.defender.targetId,action:a.defender.action,impact:a.defender.impact,hp:a.defender.hp},old:{x:b.defender.x,y:b.defender.y,target:b.defender.targetId,action:b.defender.action,impact:b.defender.impact,hp:b.defender.hp},alert:a.s.combatAlerts}));}
 assert.equal(a.defender.targetId,0);
 assert.ok(a.defender.x<1100,'defender advances instead of remaining at gate');
 assert.ok(a.defender.x<b.defender.x-80,'same seed and initial fixture improves reaction');
