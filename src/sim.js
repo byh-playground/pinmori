@@ -14,6 +14,7 @@ import {
     PORTAL,
 } from '@game/content';
 import { SeededPRNG, tickTime } from '@gamekit/deterministic';
+import { hasSalvage, presentSalvage, findSalvageMerge } from '@game/salvage';
 import { campaignTrainingReady } from '@game/guide';
 import { DUEL, DUEL_MAP, createDuelLayout, duelZone, outsideDuelZone, visibleInDuel } from '@game/duel-rules';
 import {
@@ -146,7 +147,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.9.6',
+    version: '0.9.7',
     mergeInput: { holdMs: 500, repeatMs: 100 },
     units: {
         worker: {
@@ -615,6 +616,8 @@ const SALVAGE = {
     pickupRadius: 20,
     crewSpacing: 27,
     crewReach: 55,
+    mergeSoftLimit: 1000,
+    mergeRadius: 48,
 };
 const RUNTIMES = new WeakMap();
 const ENERGY_SPENDING = new WeakMap();
@@ -1471,19 +1474,13 @@ function addUnit(state, type, side, x, y, extra = {}) {
     state.units.push(unit);
     return unit;
 }
-function addNode(state, x, y, parts, force = 1) {
+function addNode(state, x, y, parts, force = 1, fixed = null) {
     if (!Number.isFinite(parts) || parts <= 0) return null;
-    if (state.nodes.length >= 1000 && force === 1 && !SITES.some((s) => s.x === x && s.y === y)) {
-        const node = state.nodes.reduce(
-            (best, n) =>
-                n.force === 1 &&
-                n.parts > 0 &&
-                n.deposit === undefined &&
-                (!best || DISTANCE(n, { x, y }) < DISTANCE(best, { x, y }))
-                    ? n
-                    : best,
-            null,
-        );
+    if (!fixed && force === 1 && state.nodes.length >= SALVAGE.mergeSoftLimit) {
+        const world = worldOf(state);
+        const board = world.mode === 'campaign' ? getCampaignBoard(world, x) : null;
+        const node = findSalvageMerge(state.nodes, x, y, SALVAGE.mergeRadius,
+            (candidate) => board === null || getCampaignBoard(world, candidate.x) === board);
         if (node) {
             node.parts += parts;
             node.originalParts += parts;
@@ -1499,6 +1496,7 @@ function addNode(state, x, y, parts, force = 1) {
         carriers: [],
         originalParts: parts,
         delivered: false,
+        ...fixed,
     };
     state.nodes.push(node);
     return node;
@@ -1574,7 +1572,7 @@ function defensiveCamp(state, campId, camp) {
 function placeDeposits(state) {
     const placed = new Set(state.nodes.map((node) => node.deposit));
     DEPOSITS.forEach(({ x, y, max }, deposit) => {
-        if (!placed.has(deposit)) addNode(state, x, y, max).deposit = deposit;
+        if (!placed.has(deposit)) addNode(state, x, y, max, 1, { deposit });
     });
 }
 function refillDeposits(state) {
@@ -3283,8 +3281,7 @@ function crewPosition(node, index) {
 }
 function siteAccess(state, rt, node) {
     if (
-        node.parts <= 0 ||
-        node.delivered ||
+        !hasSalvage(node) ||
         boardAt(state, node.x) > state.unlockedBoard ||
         (worldOf(state).mode === 'campaign' && boardAt(state, node.x) !== boardAt(state, state.base.x)) ||
         DISTANCE(node, state.base) > SALVAGE.villageRadius ||
@@ -3400,7 +3397,7 @@ function workerGoal(state, rt, unit) {
     }
     if (unit.nodeId == null) return formationGoal(state, unit);
     const node = state.nodes.find((item) => item.id === unit.nodeId);
-    if (node?.parts > 0 && !node.delivered) {
+    if (node && hasSalvage(node)) {
         if (node.force > 1) {
             unit.action = 'haul';
             return crewPosition(node, node.carriers.indexOf(unit.id));
@@ -3432,7 +3429,7 @@ function assembledCrew(node, workerMap) {
 }
 function heavyCargo(state, rt, dtMs) {
     for (const node of state.nodes) {
-        if (node.force <= 1 || node.parts <= 0 || node.delivered) continue;
+        if (node.force <= 1 || !hasSalvage(node)) continue;
         const crew = assembledCrew(node, rt.idMap);
         if (!crew) continue;
         const village = villageOf(state, crew[0]);
@@ -4500,13 +4497,6 @@ function beginSpecial(state, rt, unit, profile, target) {
         );
         unit.special.targetX = rt.motion.x;
         unit.special.targetY = rt.motion.y;
-        effect(state, 'pierce-tell', unit.x, unit.y, {
-            side: unit.side,
-            tx: rt.motion.x,
-            ty: rt.motion.y,
-            durationMs: tellMs,
-            width: profile.width,
-        });
     }
     delete unit.fuseQueued;
     unit.dir = angle;
@@ -4848,6 +4838,20 @@ function awaitingFuseBurst(unit) {
     return unit.fuseQueued || unit.special?.kind === 'fuse';
 }
 
+function pruneSalvage(state) {
+    const exhausted = new Set();
+    state.nodes = state.nodes.filter((node) => {
+        if (!hasSalvage(node)) {
+            exhausted.add(node.id);
+            node.carriers.length = 0;
+        }
+        return presentSalvage(node);
+    });
+    if (exhausted.size)
+        for (const unit of state.units)
+            if (exhausted.has(unit.nodeId)) unit.nodeId = null;
+}
+
 function cleanDeaths(state) {
     for (const unit of state.units) {
         if (unit.hp > 0 || unit.rewarded || awaitingFuseBurst(unit)) continue;
@@ -4881,9 +4885,7 @@ function cleanDeaths(state) {
             event(state, 'kill', '', { x: unit.x, y: unit.y, side: unit.side });
     }
     state.units = state.units.filter((unit) => unit.hp > 0 || awaitingFuseBurst(unit));
-    state.nodes = state.nodes.filter(
-        (node) => (node.parts > 0 || node.deposit !== undefined) && !node.delivered,
-    );
+    pruneSalvage(state);
     if (state.mode === 'duel') {
         const [a, b] = state.duel.playerIds.map((id) => state.villages.find((v) => v.id === id));
         if (a.base.hp <= 0 || b.base.hp <= 0) {
@@ -4916,8 +4918,7 @@ function cleanDeaths(state) {
                 cache.parts += active.reward;
                 cache.originalParts += active.reward;
             } else {
-                const node = addNode(state, site.x, site.y, active.reward);
-                node.challengeSite = siteIndex;
+                addNode(state, site.x, site.y, active.reward, 1, { challengeSite: siteIndex });
             }
             state.challenge.highestCleared = Math.max(state.challenge.highestCleared, active.rank);
             state.challenge.completed++;
@@ -5169,7 +5170,7 @@ export function getView(state) {
         (unit) => owned(state, unit) && unit.type === 'worker' && unit.hp > 0,
     );
     const workerMap = new Map(workers.map((unit) => [unit.id, unit]));
-    const availableNodes = state.nodes.filter((node) => node.parts > 0 && !node.delivered);
+    const availableNodes = state.nodes.filter(hasSalvage);
     const activeNodes = new Set(availableNodes.map((node) => node.id));
     let partsInTransit = workers.reduce((sum, unit) => sum + unit.carry, 0);
     for (const node of availableNodes) {
