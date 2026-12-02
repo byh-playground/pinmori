@@ -1,7 +1,7 @@
 import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
 import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering';
 import { PresentationRuntime, RenderObject } from '@gamekit/interpolation';
-import { CONFIG, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, duelVisible } from '@game/sim';
+import { CONFIG, FP, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, duelVisible } from '@game/sim';
 import { DUEL, duelZone } from '@game/duel-rules';
 import { DEPOSITS, PORTAL } from '@game/content';
 import { villageShape } from '@game/village-footprint';
@@ -74,6 +74,7 @@ class UnitPose extends RenderObject {
         carry: this.STEP,
         attackMs: this.DECAY,
         hitMs: this.DECAY,
+        hitStopMs: this.STEP,
         'special.kind': this.STEP,
         'special.phase': this.STATE_KEY,
         'special.originX': this.STEP,
@@ -132,6 +133,7 @@ class EffectPose extends RenderObject {
         ageMs: this.LINEAR,
         durationMs: this.STEP,
         value: this.STEP,
+        impactStrength: this.STEP,
         side: this.STEP,
         factionId: this.STEP,
         villageId: this.STEP,
@@ -1622,16 +1624,15 @@ export class GameRenderer {
             const { vxFP, vyFP } = unit.impact;
             const impactCurve = Math.sin(Math.PI * phaseProgress(unit.impact));
             const travel = project(vxFP, vyFP);
-            lift = impactCurve * (unit.type === 'shield' ? 5 : 13);
-            tilt =
-                (travel.x / (Math.hypot(vxFP, vyFP) || 1)) *
-                impactCurve *
-                (unit.type === 'shield' ? 0.16 : 0.32);
+            const velocity = Math.hypot(vxFP, vyFP);
+            const strength = clamp(velocity / (FP * CONFIG.impact.staggerSpeed), 0, 3);
+            lift = impactCurve * 5 * strength;
+            tilt = (travel.x / (velocity || 1)) * impactCurve * 0.12 * strength;
         }
         const hit = (unit.hitMs || 0) > 0;
         const attack = (unit.attackMs || 0) > 0;
         const recoil =
-            this.denseCombat && hit && !knocked && !this.reducedMotion
+            hit && !knocked && !this.reducedMotion
                 ? clamp(unit.hitMs / 120, 0, 1)
                 : 0;
         const squash = 1 + 0.085 * recoil;
@@ -1641,7 +1642,7 @@ export class GameRenderer {
             tilt += heading.x * 0.16;
             this.drawChargeTracks(unit, dir, specialArt?.accent ?? factionColor(unit.factionId));
         }
-        const lunge = attack ? Math.min(6, unit.attackMs / 26) : 0;
+        const lunge = attack && !knocked ? Math.min(6, unit.attackMs / 26) : 0;
         const stride = lunge - recoil * 2.5;
         const sx = point.x + heading.x * stride;
         const sy = point.y + heading.y * stride - lift;
@@ -1710,6 +1711,11 @@ export class GameRenderer {
             if (lit) {
                 motion = 'attack';
                 index = Math.floor(clock / 110) % 4;
+            } else if (unit.hitStopMs > 0 && hit) {
+                motion = 'hurt';
+            } else if (unit.hitStopMs > 0 && attack) {
+                motion = 'attack';
+                index = 1;
             } else if (attack) {
                 motion = 'attack';
                 const progress = 1 - clamp(unit.attackMs / ATTACK_SHOWN_MS, 0, 1);
@@ -2011,7 +2017,7 @@ export class GameRenderer {
             (effect.type === 'turret-arc' ? TURRET_ART.coilTurret : null);
         if (
             this.denseCombat &&
-            ((effect.type === 'hit' && effect.id % 3 !== 0) || effect.type === 'pierce-tell')
+            ((effect.type === 'hit' && (effect.impactStrength ?? 1) < 1.5 && effect.id % 3 !== 0) || effect.type === 'pierce-tell')
         )
             return;
         if (!this.visible(p.x, p.y, turret ? 320 : 190)) {
@@ -2053,7 +2059,8 @@ export class GameRenderer {
             );
         } else if (effect.type === 'hit' || effect.type === 'kill') {
             const big = effect.type === 'kill';
-            const size = big ? (this.denseCombat ? 18 : 24) : this.denseCombat ? 8 : 14;
+            const strength = big ? 1 : clamp(effect.impactStrength ?? 1, 0.65, 2.5);
+            const size = (big ? (this.denseCombat ? 18 : 24) : this.denseCombat ? 8 : 14) * strength;
             const phase = idPhase(effect.id);
             if (!this.denseCombat)
                 this.sprite(big ? 'dangerGlow' : 'glow', p.x, p.y - 12, big ? 1.05 : 0.55);
