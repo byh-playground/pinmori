@@ -1921,6 +1921,7 @@ function runtime(state) {
         turretTargets: new Map(),
         turretMount: { x: 0, y: 0 },
         firedTurrets: new Set(),
+        combatLocks: new Map(),
     };
     RUNTIMES.set(state, rt);
     return rt;
@@ -4289,8 +4290,14 @@ function recoilUnit(unit, amount, kind) {
 }
 function applyStrikeImpact(target, amount, source, contact) {
     const strength = impactStrength(amount);
-    if (!source || target.isCore || !Object.hasOwn(CONFIG.units, target.type)) return strength;
+    if (!source) return strength;
     const kind = contact?.kind ?? 'projectile';
+    if (target.isCore) {
+        if (contact?.recoil && Object.hasOwn(CONFIG.units, source.type))
+            recoilUnit(source, amount, kind);
+        return strength;
+    }
+    if (!Object.hasOwn(CONFIG.units, target.type)) return strength;
     const profile = CONFIG.impact.profiles[kind];
     const origin = contact?.origin ?? source;
     let dx = target.x - origin.x, dy = target.y - origin.y;
@@ -4319,9 +4326,12 @@ function applyStrikeImpact(target, amount, source, contact) {
 
 function kick(unit, angle, impulse) {
     const previous = unit.impact;
-    const durationMs = previous?.durationMs ?? CONFIG.impact.durationMs;
-    const remaining = previous?.remaining ?? TIME.start(durationMs);
-    const mass = CONFIG.units[unit.type].mass ?? 1;
+    const durationMs = CONFIG.impact.durationMs;
+    // Repeated contacts retain momentum but do not endlessly restart a full stagger.
+    const remaining = previous
+        ? Math.max(previous.remaining, TIME.start(CONFIG.impact.contactMs))
+        : TIME.start(durationMs);
+    const mass = impactMass(unit);
     const push = (impulse * FP) / mass;
     const vx = (previous?.vxFP ?? 0) + Math.cos(angle) * push;
     const vy = (previous?.vyFP ?? 0) + Math.sin(angle) * push;
@@ -4672,10 +4682,20 @@ function advanceLob(state, rt, shell) {
 }
 
 function updateCombat(state, rt, dtMs) {
+    // Snapshot eligibility before applying hits; a same-tick strike does not unfairly
+    // cancel an already-ready opposing strike just because of array iteration order.
+    const locks = rt.combatLocks;
+    locks.clear();
+    for (const unit of rt.live) {
+        const stopped = unit.hitStopMs > 0;
+        const stagger = staggered(unit);
+        if (stopped || stagger) locks.set(unit.id, stopped ? 1 : 2);
+    }
     for (const unit of rt.live) {
         if (unit.type === 'worker' || unit.hp <= 0) continue;
         const def = CONFIG.units[unit.type];
-        if (unit.type === 'repair' && !(unit.hitStopMs > 0) && !staggered(unit)) {
+        const lock = locks.get(unit.id) ?? 0;
+        if (unit.type === 'repair' && !lock) {
             unit.fireAcc = TIME.charge(unit.fireAcc, def.attackIntervalMs);
             const t = combatTarget(state, rt, unit),
                 v = villageOf(state, unit);
@@ -4707,8 +4727,8 @@ function updateCombat(state, rt, dtMs) {
         }
         if (!unit.special && def.damage) {
             // Recover cooldown while moving or being knocked back. Only the local hit stop pauses it.
-            if (!(unit.hitStopMs > 0)) unit.fireAcc = TIME.charge(unit.fireAcc, def.attackIntervalMs);
-            if (unit.hitStopMs > 0 || staggered(unit)) continue;
+            if (lock !== 1) unit.fireAcc = TIME.charge(unit.fireAcc, def.attackIntervalMs);
+            if (lock) continue;
             const target = combatTarget(state, rt, unit);
             if (
                 target &&
