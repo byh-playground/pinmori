@@ -25,7 +25,7 @@ import { duelZone, outsideDuelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { openDuelRoom, duelConnectionError, DUEL_NETWORK_VERSION, DUEL_CONNECTION } from '@game/duel-net';
 import { villageShape } from '@game/village-footprint';
-import { BASIC_TYPES, FORMATIONS, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS } from '@game/content';
+import { BASIC_TYPES, FORMATIONS, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS, TUNING_STEP } from '@game/content';
 import { unitTrainingId, trainingDescription, chipChanceLabel } from '@game/unit-growth';
 import { GameRenderer } from '@game/renderer';
 import { menuPictures } from '@game/art';
@@ -261,10 +261,10 @@ const englishDescriptions = {
     megacity: '10×6 grid · 500 base population · +2,000 core HP',
     shields: 'Unlock the shield unit recipe.',
     rangedTech: 'Improve ranged combat and open combat research.',
-    attackTuning: 'Base damage +10%.',
-    hullTuning: 'Base durability +10%.',
-    gridTuning: 'Power generation +10%.',
-    serviceTuning: 'Carrying and repair capacity +10%.',
+    attackTuning: `Base damage +${Math.round(TUNING_STEP * 100)}%.`,
+    hullTuning: `Base durability +${Math.round(TUNING_STEP * 100)}%.`,
+    gridTuning: `Power generation +${Math.round(TUNING_STEP * 100)}%.`,
+    serviceTuning: `Carrying and repair capacity +${Math.round(TUNING_STEP * 100)}%.`,
 };
 const tr = (ko, en) => (settings.language === 'en' ? en : ko);
 function unitName(type) {

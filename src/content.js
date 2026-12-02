@@ -43,7 +43,6 @@ export const BASIC_PRODUCTION = Object.freeze({
 });
 export const TUNING_STEP = 0.1;
 
-
 // 양방향 포털. 끝점은 각 기판의 왼쪽 위를 기준으로 한 좌표다.
 export const WORLD_LINKS = [
     [0, 1, [480, 330], [450, 750]],
