@@ -29,4 +29,6 @@ jobs:
       - name: AI scenarios
         run: |
           git worktree add --detach _verify/baseline e3f2030bf53738164f88ce06f38de1ea06d57a08
-          timeout 180s node --experimental-loader ./_verify/ai.mjs
+          set -o pipefail
+          timeout 180s node --experimental-loader ./_verify/loader.mjs ./_verify/ai.mjs 2>&1 | tee /tmp/pinmori-ai-result.log
+          grep -q 'PASS: player recall, unchanged stats and duel deterministic restore' /tmp/pinmori-ai-result.log
