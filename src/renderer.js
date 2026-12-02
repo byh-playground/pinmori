@@ -833,7 +833,7 @@ export class GameRenderer {
                 board.y > y + height
             )
                 continue;
-            ctx.drawRegion(board.region, board.x, board.y, board.width, board.height);
+            ctx.drawQuads(board.quad);
         }
     }
 
