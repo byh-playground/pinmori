@@ -18,8 +18,9 @@ import {
     getWorldMap,
     getCampaignBoard,
     getWorldPortals,
-    duelVisible,
+    duelVisible, campaignVisible, campaignDiscovered,
 } from '@game/sim';
+import { OPEN_WORLD } from '@game/world-ecology';
 import { duelZone, outsideDuelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { openDuelRoom, duelConnectionError, DUEL_NETWORK_VERSION, DUEL_CONNECTION } from '@game/duel-net';
@@ -451,7 +452,7 @@ const duelMode = () => state?.mode === 'duel';
 const displayedWorld = () => renderer?.displaySource === state ? renderer.displayState : null;
 const sees = (point) => duelMode()
     ? !!duelActive && duelVisible(state, duelActive.index, point)
-    : state?.mode !== 'campaign' || getCampaignBoard(state, point.x) === getCampaignBoard(state);
+    : state?.openWorld ? campaignVisible(state,point) : state?.mode !== 'campaign' || getCampaignBoard(state, point.x) === getCampaignBoard(state);
 const clockText = (ms) => {
     const sec = Math.max(0, Math.ceil(ms / 1000));
     return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
@@ -1571,9 +1572,8 @@ function updateMission(view) {
         $('duel-hud').classList.toggle('danger', danger || pausedForConnection);
         return;
     }
-    const board =
-        CONFIG.boards.find((b) => state.base.x >= b.x && state.base.x <= b.x + b.w) ||
-        CONFIG.boards[state.unlockedBoard];
+    const board = state.openWorld ? CONFIG.boards[getCampaignBoard(state)] :
+        CONFIG.boards.find((b) => state.base.x >= b.x && state.base.x <= b.x + b.w) || CONFIG.boards[state.unlockedBoard];
     const campRemaining = view.centralCamp?.remaining;
     const expandFirst = state.unlockedBoard === 0 && state.stats.kills > 0 && !state.research.expansion;
     const scoutCamp =
@@ -1939,7 +1939,7 @@ function locateResource() {
         const nodes = state.nodes.filter(
             (n) =>
                 hasSalvage(n) &&
-                n.x <= getWorldMap(state).boards[state.unlockedBoard].x + getWorldMap(state).boards[state.unlockedBoard].w && sees(n),
+                (state.openWorld || n.x <= getWorldMap(state).boards[state.unlockedBoard].x + getWorldMap(state).boards[state.unlockedBoard].w) && sees(n),
         );
         const node = nodes.sort(
             (a, b) =>
@@ -2118,13 +2118,13 @@ function guideContent(id) {
             };
         return { title: tr('원거리 병사를 기다려요', 'Your first ranged unit is coming'), detail: '' };
     }
-    const camp = CONFIG.camps.central;
+    const camp = displayedWorld()?.units.find(u=>u.side===1&&u.hp>0);
     const closed = !growthRoutes.includes(activeScreen);
     return {
-        title: tr('중앙 방어대를 공격하세요', 'Attack the central guard'),
-        detail: tr('큰 적 무리를 찾아 누르세요 · 벅차면 집결', 'Find the large enemy group · Rally if outmatched'),
+        title: tr('필드의 적을 공격하세요', 'Attack a field enemy'),
+        detail: tr('적을 찾아 누르세요 · 벅차면 집결', 'Find and tap an enemy · Rally if outmatched'),
         target: closed ? null : '#close-growth',
-        point: closed ? screenPoint(camp.x, camp.y) : null,
+        point: closed && camp ? screenPoint(camp.x, camp.y) : null,
     };
 }
 function renderGuide() {
@@ -2133,7 +2133,6 @@ function renderGuide() {
     const active =
         state?.mode === 'campaign' &&
         state.status === 'playing' &&
-        state.unlockedBoard === 0 &&
         fieldRoutes.includes(activeScreen) &&
         !modalOpen &&
         !resourceFocus &&
@@ -2179,7 +2178,7 @@ function updateWorldLabels() {
         if (!label) {
             const element = document.createElement('span');
             element.className = `world-label ${marker.kind}`;
-            element.innerHTML = icon(marker.kind === 'portal' ? 'focus' : marker.kind === 'energy' ? 'energy' : 'parts') + '<b></b>';
+            element.innerHTML = icon(marker.kind === 'portal' ? 'focus' : marker.kind === 'enemy-level' ? 'sword' : marker.kind === 'energy' ? 'energy' : 'parts') + '<b></b>';
             label = { element, text: element.lastElementChild };
             worldLabels.elements.set(marker.id, label);
             root.append(element);
@@ -2190,7 +2189,7 @@ function updateWorldLabels() {
             label.y = marker.y;
             label.element.style.transform = `translate(${marker.x}px,${marker.y}px) translate(-50%,-100%)`;
         }
-        const text = marker.kind === 'portal'
+        const text = marker.kind === 'enemy-level' ? unitName(marker.type)+' · Lv.'+marker.level : marker.kind === 'portal'
             ? `${boardName(CONFIG.boards[marker.to])}${marker.locked ? tr(' · 잠김', ' · Locked') : ''}`
             : marker.kind === 'energy'
                 ? marker.full
@@ -2250,19 +2249,21 @@ function pulseResource(kind) {
 function buildMinimap(map) {
     let terrain = '';
     const worldMap = getWorldMap(state);
-    const local = state.mode === 'campaign' ? CONFIG.boards[getCampaignBoard(state)] : null;
-    const width = (local?.w ?? worldMap.width) / 20 + 6;
-    const left = local ? local.x / 20 - 3 : 0;
-    setAttribute(map, 'viewBox', `${left} 0 ${width} ${worldMap.height / 20 + 25}`);
+    minimap.scale=state.openWorld?OPEN_WORLD.fogCell:20;
+    const local=state.openWorld?worldMap.boards[0]:state.mode==='campaign'?CONFIG.boards[getCampaignBoard(state)]:null;
+    const width = (local?.w ?? worldMap.width) / minimap.scale + 6;
+    const left = local ? local.x / minimap.scale - 3 : 0;
+    setAttribute(map, 'viewBox', `${left} 0 ${width} ${worldMap.height / minimap.scale + 25}`);
     for (const board of local ? [local] : worldMap.boards) {
         const open = board.id <= state.unlockedBoard;
-        terrain += `<rect x="${board.x / 20 + 3}" y="12" width="${board.w / 20 - 2}" height="${board.h / 20}" rx="5" fill="${open ? board.palette ?? '#416b50' : '#2b4d42'}" stroke="${open ? '#9cbf79' : '#56735a'}" stroke-width=".8"/>`;
-        terrain += `<text x="${(board.x + board.w / 2) / 20}" y="22" fill="#c2d4a8" opacity=".45" font-size="6" text-anchor="middle" font-family="sans-serif">0${board.id + 1}</text>`;
+        terrain += `<rect x="${board.x / minimap.scale + 3}" y="12" width="${board.w / minimap.scale - 2}" height="${board.h / minimap.scale}" rx="5" fill="${state.openWorld?'#182f32':open ? board.palette ?? '#416b50' : '#2b4d42'}" stroke="${open ? '#9cbf79' : '#56735a'}" stroke-width=".8"/>`;
+        terrain += `<text x="${(board.x + board.w / 2) / minimap.scale}" y="22" fill="#c2d4a8" opacity=".45" font-size="6" text-anchor="middle" font-family="sans-serif">0${board.id + 1}</text>`;
     }
     for (const bridge of local ? [] : worldMap.bridges)
-        terrain += `<rect x="${bridge.x / 20}" y="${12 + bridge.y / 20}" width="${bridge.w / 20 + 3}" height="${bridge.h / 20}" rx="1.5" fill="${bridge.id < state.unlockedBoard ? '#d6b465' : '#68775a'}"/>`;
+        terrain += `<rect x="${bridge.x / minimap.scale}" y="${12 + bridge.y / minimap.scale}" width="${bridge.w / minimap.scale + 3}" height="${bridge.h / minimap.scale}" rx="1.5" fill="${bridge.id < state.unlockedBoard ? '#d6b465' : '#68775a'}"/>`;
+    if(state.openWorld) terrain+='<path data-map-discovered fill="'+(local.palette??'#416b50')+'"/>';
     for (const portal of getWorldPortals(state)) {
-        terrain += `<circle cx="${portal.x / 20}" cy="${portal.y / 20 + 12}" r="3.4" fill="${portal.locked ? '#7b8c91' : '#b0ecff'}" stroke="#edfaff" stroke-width=".8"/>`;
+        terrain += `<circle cx="${portal.x / minimap.scale}" cy="${portal.y / minimap.scale + 12}" r="3.4" fill="${portal.locked ? '#7b8c91' : '#b0ecff'}" stroke="#edfaff" stroke-width=".8"/>`;
     }
     map.innerHTML = `${terrain}<g data-map-zone></g><g data-map-resources></g><g data-map-enemies></g>
         <g data-map-village><circle r="5" fill="#d8f8b6" opacity=".22"/><circle r="2.5" fill="#e7f8c9"/></g>
@@ -2271,6 +2272,8 @@ function buildMinimap(map) {
     minimap.unlock = state.unlockedBoard;
     minimap.mode = state.mode;
     minimap.zone = map.querySelector('[data-map-zone]');
+    minimap.discovered=map.querySelector('[data-map-discovered]');
+    minimap.discoveryKey=null;
     minimap.language = settings.language;
     minimap.enemyGroup = map.querySelector('[data-map-enemies]');
     minimap.resources = map.querySelector('[data-map-resources]');
@@ -2279,7 +2282,7 @@ function buildMinimap(map) {
 }
 const RESOURCE_DISCOVERY_RADIUS = 850;
 function discoverMapResources(shown = displayedWorld()) {
-    if (!shown?.base || duelMode()) return;
+    if (!shown?.base || duelMode() || state.openWorld) return;
     const previous = minimap.knownResources.get(state);
     const known = new Set();
     // Preserve exploration across boards; keep delayed removals until their displayed end.
@@ -2297,17 +2300,18 @@ function drawMinimapResources(shown) {
     const known = minimap.knownResources.get(state);
     const group = minimap.resources;
     let index = 0;
-    for (const node of shown.nodes) {
+    const nodes=state.openWorld?[...shown.nodes.filter(n=>n.deposit===undefined),...state.nodes.filter(n=>n.deposit!==undefined&&campaignDiscovered(state,n.x,n.y))]:shown.nodes;
+    for (const node of nodes) {
         const deposit = node.deposit !== undefined;
-        if (!presentSalvage(node) || (!duelMode() && !known?.has(node.id))) continue;
+        if (!presentSalvage(node) || (!state.openWorld && !duelMode() && !known?.has(node.id))) continue;
         let mark = group.children[index++];
         if (!mark) {
             mark = document.createElementNS(SVG_NS, 'rect');
             group.append(mark);
         }
         const size = node.force > 1 || deposit ? 4 : 2.5;
-        setAttribute(mark, 'x', node.x / 20 - size / 2);
-        setAttribute(mark, 'y', node.y / 20 + 12 - size / 2);
+        setAttribute(mark, 'x', node.x / minimap.scale - size / 2);
+        setAttribute(mark, 'y', node.y / minimap.scale + 12 - size / 2);
         setAttribute(mark, 'width', size);
         setAttribute(mark, 'height', size);
         setAttribute(mark, 'fill', deposit ? '#7ff0d6' : '#ebdba5');
@@ -2320,12 +2324,29 @@ function updateMinimap() {
     if (!shown?.base) return;
     if (minimap.board !== (state.mode === 'campaign' ? getCampaignBoard(state) : state.unlockedBoard) || minimap.unlock !== state.unlockedBoard || minimap.mode !== state.mode || minimap.language !== settings.language)
         buildMinimap($('minimap'));
+    if(state.openWorld&&minimap.discovered){
+        const words=state.openWorld.boards[state.openWorld.currentBoardId].ecology.discovered;
+        const key=words.join(',');
+        if(key!==minimap.discoveryKey){
+            minimap.discoveryKey=key;
+            const n=OPEN_WORLD.boardSize/OPEN_WORLD.fogCell, segments=[];
+            for(let y=0;y<n;y++){
+                let start=-1;
+                for(let x=0;x<=n;x++){
+                    const bit=y*n+x, visited=x<n&&!!(words[bit>>>5]&(1<<(bit&31)));
+                    if(visited&&start<0)start=x;
+                    if(!visited&&start>=0){segments.push('M'+start+' '+(y+12)+'h'+(x-start)+'v1h-'+(x-start)+'z');start=-1;}
+                }
+            }
+            setAttribute(minimap.discovered,'d',segments.join(''));
+        }
+    }
     discoverMapResources(shown);
     drawMinimapResources(shown);
     if (duelMode()) {
         const zone = duelZone(shown.elapsedMs);
-        minimap.zone.innerHTML = `<circle cx="${zone.x / 20}" cy="${zone.y / 20 + 12}" r="${zone.radius / 20}" fill="none" stroke="#b8a3ee" stroke-width="1.4"/>`
-            + (zone.nextRadius === null ? '' : `<circle cx="${zone.x / 20}" cy="${zone.y / 20 + 12}" r="${zone.nextRadius / 20}" fill="none" stroke="#e5c77f" stroke-dasharray="3 2"/>`);
+        minimap.zone.innerHTML = `<circle cx="${zone.x / minimap.scale}" cy="${zone.y / minimap.scale + 12}" r="${zone.radius / minimap.scale}" fill="none" stroke="#b8a3ee" stroke-width="1.4"/>`
+            + (zone.nextRadius === null ? '' : `<circle cx="${zone.x / minimap.scale}" cy="${zone.y / minimap.scale + 12}" r="${zone.nextRadius / minimap.scale}" fill="none" stroke="#e5c77f" stroke-dasharray="3 2"/>`);
     }
     const group = minimap.enemyGroup;
     let index = 0;
@@ -2335,8 +2356,8 @@ function updateMinimap() {
             dot = document.createElementNS(SVG_NS, 'circle');
             group.append(dot);
         }
-        setAttribute(dot, 'cx', x / 20);
-        setAttribute(dot, 'cy', y / 20 + 12);
+        setAttribute(dot, 'cx', x / minimap.scale);
+        setAttribute(dot, 'cy', y / minimap.scale + 12);
         setAttribute(dot, 'r', radius);
         setAttribute(dot, 'fill', fill);
         setAttribute(dot, 'opacity', opacity);
@@ -2350,7 +2371,7 @@ function updateMinimap() {
     const discovered = new Set(state.villages.filter((v) => v.discovered).map((v) => v.id));
     for (const village of shown.villages) {
         if (village.id === shown.localVillageId || village.base.hp <= 0 ||
-            (!duelMode() && !discovered.has(village.id))) continue;
+            (!state.openWorld && !duelMode() && !discovered.has(village.id))) continue;
         markEnemy(village.base.x, village.base.y, 4, '#f0a279', 1);
     }
     while (group.children.length > index) group.lastElementChild.remove();
@@ -2361,12 +2382,12 @@ function updateMinimapPose(shown) {
     setAttribute(
         minimap.village,
         'transform',
-        `translate(${shown.base.x / 20} ${shown.base.y / 20 + 12})`,
+        `translate(${shown.base.x / minimap.scale} ${shown.base.y / minimap.scale + 12})`,
     );
-    setAttribute(minimap.camera, 'x', renderer.camera.x / 20 - 11);
-    setAttribute(minimap.camera, 'y', renderer.camera.y / 20 + 4);
+    setAttribute(minimap.camera, 'x', renderer.camera.x / minimap.scale - 11);
+    setAttribute(minimap.camera, 'y', renderer.camera.y / minimap.scale + 4);
     const zoneCircle = minimap.zone?.firstElementChild;
-    if (duelMode() && zoneCircle) setAttribute(zoneCircle, 'r', duelZone(shown.elapsedMs).radius / 20);
+    if (duelMode() && zoneCircle) setAttribute(zoneCircle, 'r', duelZone(shown.elapsedMs).radius / minimap.scale);
 }
 function observeMinimap() {
     // The stylesheet controls when the map is visible. The HUD never queries layout.
@@ -3131,8 +3152,8 @@ function updateHelp() {
             'flag',
             tr('새 기판을 자유롭게 탐험하세요', 'Explore connected circuits freely'),
             tr(
-                '거대 IC를 격파하면 다음 기판에 갈 수 있어요. 적을 처치하면 어느 지역에서든 병종 칩을 얻을 수 있고, 첫 칩은 병종을 열고 중복 칩은 레벨을 올려요. 포털로 이전 기판에도 돌아갈 수 있어요.',
-                'Defeat giant ICs to open the next circuit. Unit chips can drop from enemies anywhere: discover units, level them up and unlock training. Return to earlier circuits through portals.',
+                '모든 포털은 처음부터 열려 있어요. 적을 처치하면 어느 지역에서든 병종 칩을 얻을 수 있고, 첫 칩은 병종을 열고 중복 칩은 레벨을 올려요. 포털로 이전 기판에도 돌아갈 수 있어요.',
+                'All portals are open from the start. Unit chips can drop from enemies anywhere: discover units, level them up and unlock training. Return to earlier circuits through portals.',
             ),
         ],
         [
@@ -3734,8 +3755,8 @@ function bindButtons() {
         if (!matrix) return;
         const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
         const map = getWorldMap(state);
-        const x = Math.min(map.width, Math.max(0, point.x * 20));
-        const y = Math.min(map.height, Math.max(0, (point.y - 12) * 20));
+        const x = Math.min(map.width, Math.max(0, point.x * minimap.scale));
+        const y = Math.min(map.height, Math.max(0, (point.y - 12) * minimap.scale));
         renderer.focus(x, y);
         follow = false;
     };

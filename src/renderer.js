@@ -1,10 +1,11 @@
 import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
 import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering';
 import { PresentationRuntime, RenderObject } from '@gamekit/interpolation';
-import { CONFIG, FP, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, duelVisible, getPresentationEnds } from '@game/sim';
+import { CONFIG, FP, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, duelVisible, getPresentationEnds, campaignVisible, campaignDiscovered } from '@game/sim';
+import { OPEN_WORLD } from '@game/world-ecology';
 import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
-import { DuelFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
+import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
 import { DEPOSITS, PORTAL } from '@game/content';
 import { villageShape } from '@game/village-footprint';
 import {
@@ -92,6 +93,8 @@ class UnitPose extends RenderObject {
         radius: this.STEP,
         action: this.STEP,
         board: this.STEP,
+        boardId: this.STEP,
+        level: this.STEP,
         carry: this.STEP,
         attackMs: this.DECAY,
         hitMs: this.DECAY,
@@ -120,6 +123,7 @@ class LootPose extends RenderObject {
         x: this.POSITION_X,
         y: this.POSITION_Y,
         parts: this.STEP,
+        originalParts: this.STEP,
         force: this.STEP,
         carriers: this.STEP,
         delivered: this.STEP,
@@ -311,6 +315,7 @@ export class GameRenderer {
         this.duelMode = false;
         this.fogCells = [];
         this.frameVisibility = new DuelFrameVisibility();
+        this.campaignVisibility = new CampaignFrameVisibility();
         this.lootLabelIds = new Set();
         this.carrierLabelIds = new Set();
         this.projectedPoint = {};
@@ -379,6 +384,11 @@ export class GameRenderer {
     setWorld(state) {
         this.map = getWorldMap(state);
         this.duelMode = state.mode === 'duel';
+        this.openCampaign = !!state.openWorld;
+        if (this.openCampaign && this.sceneryMap !== this.map) {
+            this.sceneryMap = this.map;
+            this.campaignScenery = this.map.landmarks.map(item=>({kind:'scenery',item,p:project(item.x,item.y)}));
+        }
         this.campaignBoard = state.mode === 'campaign' ? getCampaignBoard(state) : null;
     }
 
@@ -387,6 +397,7 @@ export class GameRenderer {
     }
 
     onScene(state, point) {
+        if (this.openCampaign) return point.boardId == null || point.boardId === this.campaignBoard;
         return state.mode !== 'campaign' || getCampaignBoard(state, point.x) === this.campaignBoard;
     }
 
@@ -394,7 +405,8 @@ export class GameRenderer {
     // deciding whether a delayed presentation track exists.
     sees(state, point) {
         return this.onScene(state, point) &&
-            (state.mode !== 'duel' || duelVisible(state, this.localIndex(state), point));
+            (state.mode !== 'duel' || duelVisible(state, this.localIndex(state), point)) &&
+            (!this.openCampaign || campaignVisible(state, point));
     }
 
     capture(state, tickTimeMs, reset = false) {
@@ -525,7 +537,8 @@ export class GameRenderer {
         this.fogCells.length = 0;
         const visible = (point) => this.duelMode
             ? this.frameVisibility.sees(point)
-            : this.onScene(state, point);
+            : this.openCampaign ? this.campaignVisibility.sees(point) : this.onScene(state, point);
+        if (this.openCampaign) this.campaignVisibility.begin(localId,this.villagePoses.get(localId),this.displayUnits);
         if (this.duelMode) {
             this.frameVisibility.begin(localId, this.villagePoses.get(localId), this.displayUnits);
             const point = this.projectedPoint;
@@ -711,6 +724,10 @@ export class GameRenderer {
             else deposits.push({ id: `deposit:${fx.id}`, kind: 'deposit', ...p, amount: fx.value });
         }
         markers.push(...deposits);
+        if (this.openCampaign) {
+            const hostile=shown.units.find(u=>u.side===1&&u.id===state.order.targetId);
+            if(hostile){const p=this.worldToScreen(hostile.x,hostile.y,64);if(inside(p))markers.push({id:'enemy:'+hostile.id,kind:'enemy-level',...p,type:hostile.type,level:hostile.level??1});}
+        }
         return markers;
     }
 
@@ -782,7 +799,7 @@ export class GameRenderer {
     }
 
     focus(x, y, instant = false) {
-        const board = this.campaignBoard == null ? null : CONFIG.boards[this.campaignBoard];
+        const board = this.campaignBoard == null ? null : this.openCampaign ? this.map.boards[0] : CONFIG.boards[this.campaignBoard];
         this.focusTarget.x = clamp(x, board?.x ?? 0, board ? board.x + board.w : this.map.width);
         this.focusTarget.y = clamp(y, -130, this.map.height + 60);
         if (instant) {
@@ -969,6 +986,31 @@ export class GameRenderer {
                 continue;
             ctx.drawQuads(board.quad);
         }
+    }
+
+    // Render only the camera's ground footprint, using the existing vector batch.
+    // Tiles carry no per-cell texture, nor do they scale the old 1,800-unit image.
+    drawCampaignFloor(state) {
+        const view=this.viewport, camera=view.camera, halfX=view.width/(2*camera.zoom), halfY=view.height/(2*camera.zoom);
+        const corners=[[-halfX,-halfY],[-halfX,halfY],[halfX,-halfY],[halfX,halfY]]
+            .map(([x,y])=>view.projection.groundInto(camera.x+x,camera.y+y,{}));
+        const step=OPEN_WORLD.fogCell;
+        const loX=Math.max(0,Math.floor(Math.min(...corners.map(p=>p.x))/step)*step-step);
+        const loY=Math.max(0,Math.floor(Math.min(...corners.map(p=>p.y))/step)*step-step);
+        const hiX=Math.min(this.map.width,Math.ceil(Math.max(...corners.map(p=>p.x))/step)*step+step);
+        const hiY=Math.min(this.map.height,Math.ceil(Math.max(...corners.map(p=>p.y))/step)*step+step);
+        this.worldRect(0,0,this.map.width,this.map.height,0,'#182f32');
+        for(let y=loY;y<hiY;y+=step) for(let x=loX;x<hiX;x+=step) {
+            const center={x:x+step/2,y:y+step/2};
+            if (!campaignDiscovered(state,center.x,center.y)) continue;
+            const seen=this.campaignVisibility.sees(center);
+            this.ctx.globalAlpha=seen?1:.5;
+            this.worldRect(x,y,x+step,y+step,0,this.map.boards[0].palette ?? '#416b50');
+            this.lineWorld([[x,y+step/2,0],[x+step*.5,y+step/2,0],[x+step*.75,y+step*.75,0],[x+step,y+step*.75,0]],'#b99a59',2);
+            this.lineWorld([[x+step/2,y,0],[x+step/2,y+step*.3,0]],'#b99a59',2);
+            this.worldRect(x+step*.5-5,y+step*.3-5,x+step*.5+5,y+step*.3+5,0,'#c4ab70');
+        }
+        this.ctx.globalAlpha=1;
     }
 
     drawDuelFloor(elapsedMs) {
@@ -1881,7 +1923,7 @@ export class GameRenderer {
 
     // 광맥 자리: 청록 고리와, 찬 만큼 도는 밝은 호.
     drawDeposit(node) {
-        const full = clamp(node.parts / DEPOSITS[node.deposit].max, 0, 1);
+        const full = clamp(node.parts / (node.originalParts ?? DEPOSITS[node.deposit]?.max ?? 1), 0, 1);
         const point = project(node.x, node.y);
         const ctx = this.ctx;
         ctx.save();
@@ -2354,7 +2396,8 @@ export class GameRenderer {
         )
             return;
         this.viewport.applyToContext(this.ctx);
-        this.layFloor();
+        if (this.openCampaign) this.drawCampaignFloor(state);
+        else this.layFloor();
         if (this.duelMode) this.drawDuelFloor(now);
         else if (this.campaignBoard === null) CONFIG.bridges.forEach((bridge, i) => this.drawBridge(bridge, state.unlockedBoard > i));
         else for (const portal of getWorldPortals(state)) {
@@ -2388,8 +2431,8 @@ export class GameRenderer {
             const p = project(village.base.x, village.base.y + 34);
             if (this.visible(p.x, p.y, 330)) list.push({ kind: 'village', p, item: village });
         }
-        for (const entry of this.duelMode ? [] : sceneryItems) {
-            if (this.campaignBoard != null && !this.sees(state, entry.item)) continue;
+        for (const entry of this.duelMode ? [] : this.openCampaign ? this.campaignScenery : sceneryItems) {
+            if (this.openCampaign ? !campaignDiscovered(state,entry.item.x,entry.item.y) : this.campaignBoard != null && !this.sees(state, entry.item)) continue;
             if (this.visible(entry.p.x, entry.p.y, 95)) list.push(entry);
         }
         for (const node of state.nodes) {

@@ -1,0 +1,473 @@
+// Campaign ecology is deterministic data, independent of the camera, render rate and combat engine.
+// GameKit provides the PRNG, spatial index and actual collision geometry.
+import { SeededPRNG, statelessRandom } from '@gamekit/deterministic';
+import { ObstacleField } from '@gamekit/geometry';
+import { UniformGrid } from '@gamekit/spatial';
+import { UNIT_GROWTH } from '@game/unit-growth';
+
+export const OPEN_WORLD = Object.freeze({
+    generationVersion: 1,
+    schema: 6,
+    boardSize: 40000,
+    zoneSize: 5000,
+    densityArea: 1500 ** 2,
+    simulationChunk: 1000,
+    pathCell: 40,
+    fogCell: 200,
+    classWeights: Object.freeze([30, 55, 15]),
+    classSize: Object.freeze([[1, 1], [10, 25], [50, 100]]),
+    levelRanges: Object.freeze([[1, 5], [5, 10], [10, 20], [20, 40]]),
+    respawnMs: Object.freeze([30000, 60000]),
+    villageRespawnMs: Object.freeze([180000, 300000]),
+    retryMs: 5000,
+    attempts: 32,
+    exclusion: 1000,
+    portalClearance: 1600,
+    pursuit: 1000,
+    activeRadius: 2000,
+    sleepGraceMs: 5000,
+    villageCount: 16,
+    depositsPerVillage: 3,
+    freeDeposits: 16,
+    villageProfiles: Object.freeze([
+        { stage: 0, parts: 300, energy: 50, factories: 1, max: 200, perSecond: 2 },
+        { stage: 1, parts: 800, energy: 100, factories: 2, max: 300, perSecond: 3 },
+        { stage: 1, parts: 1200, energy: 100, factories: 2, max: 400, perSecond: 4 },
+        { stage: 2, parts: 2500, energy: 200, factories: 3, max: 500, perSecond: 6 },
+    ]),
+    baseLoot: 10,
+    baseSight: 1000,
+    unitSight: 500,
+    fieldRadius: 12,
+    formationSpacing: 28,
+    terrainChunkMargin: 350,
+    landmarkRadius: 50,
+    wanderMs: 5000,
+    wanderRadius: 200,
+});
+const C = OPEN_WORLD;
+const Z = C.boardSize / C.zoneSize;
+const N = C.boardSize / C.simulationChunk;
+const F = C.boardSize / C.fogCell;
+const KEY_LIMIT = 0xffffffff;
+const rand = (seed, ...keys) => new SeededPRNG(keys.reduce(
+    (value, key) => statelessRandom(value, key >>> 0), seed >>> 0));
+const int = (rng, min, max) => min + rng.nextInt(max - min + 1);
+const distance2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+const clamp = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
+const shuffle = (list, rng) => {
+    for (let i = list.length - 1; i > 0; i--) {
+        const j = rng.nextInt(i + 1);
+        [list[i], list[j]] = [list[j], list[i]];
+    }
+    return list;
+};
+export const worldLevelMultiplier = (level) => 1 + UNIT_GROWTH.levelBonus * (level - 1);
+export const worldLoot = (level, base = C.baseLoot) => Math.round(base * worldLevelMultiplier(level));
+export const zoneAt = (x, y) => clamp(Math.floor(y / C.zoneSize), 0, Z - 1) * Z +
+    clamp(Math.floor(x / C.zoneSize), 0, Z - 1);
+export const chunkAt = (x, y) => clamp(Math.floor(y / C.simulationChunk), 0, N - 1) * N +
+    clamp(Math.floor(x / C.simulationChunk), 0, N - 1);
+
+// Largest remainder, stable numeric ID tie. The total and class mix are derived, not hard-coded.
+export function apportion(values, total = Math.round(values.reduce((sum, v) => sum + v, 0))) {
+    const floors = values.map(Math.floor);
+    const rank = values.map((v, i) => ({ i, fraction: v - floors[i] }))
+        .sort((a, b) => b.fraction - a.fraction || a.i - b.i);
+    const left = total - floors.reduce((sum, v) => sum + v, 0);
+    if (left < 0 || left > rank.length) throw new RangeError('Invalid apportionment');
+    for (let i = 0; i < left; i++) floors[rank[i].i]++;
+    return floors;
+}
+export function allocateGroups(passableCells) {
+    const counts = apportion(passableCells.map(n => n * C.pathCell ** 2 / C.densityArea));
+    const total = counts.reduce((sum, n) => sum + n, 0);
+    return { counts, total, classes: apportion(C.classWeights.map(w => total * w / 100), total) };
+}
+
+const portalPoint = ([x, y]) => ({
+    x: Math.round(x / 1800 * C.boardSize),
+    y: Math.round(y / 1500 * C.boardSize),
+});
+export function localPortals(boardId, links) {
+    return links.flatMap(([a, b, pa, pb]) => {
+        if (boardId !== a && boardId !== b) return [];
+        const [to, local, remote] = boardId === a ? [b, pa, pb] : [a, pb, pa];
+        return [{ from: boardId, to, ...portalPoint(local), exit: portalPoint(remote), locked: false }];
+    });
+}
+function zoneBounds(id) {
+    return { id, x: id % Z * C.zoneSize, y: Math.floor(id / Z) * C.zoneSize, w: C.zoneSize, h: C.zoneSize };
+}
+function zoneCenter(id) {
+    const z = zoneBounds(id);
+    return { x: z.x + z.w / 2, y: z.y + z.h / 2 };
+}
+const spawnPoint = (z, rng, margin) => ({
+    x: int(rng, z.x + margin, z.x + z.w - margin - 1),
+    y: int(rng, z.y + margin, z.y + z.h - margin - 1),
+});
+const away = (p, points, radius) => points.every(q => distance2(p, q) >= radius ** 2);
+
+export function makeBoardDefinition(seed, boardId, boards, links, rosters, fixedSites = []) {
+    if (!Number.isInteger(boardId) || !boards[boardId]) throw new RangeError('Invalid board ID');
+    const portals = localPortals(boardId, links);
+    const entry = portals[0] ?? { x: 2500, y: 2500 };
+    const start = { x: clamp(entry.x + 1200, 1200, C.boardSize - 1200), y: entry.y };
+    const strongholds = fixedSites.filter(s => s.board === boardId).map(site => ({
+        ...site, ...portalPoint([site.x - boards[boardId].x, site.y]),
+    }));
+    const reserved = [...portals, start];
+    const noLandmarks = [...reserved, ...strongholds];
+    const safeZones = new Set(reserved.map(p => zoneAt(p.x, p.y)));
+    // A seed-defined connected-looking ordering, with required entry zones first.
+    const anchor = zoneCenter([...safeZones][0]);
+    const order = Array.from({ length: Z * Z }, (_, id) => id)
+        .sort((a, b) => Number(safeZones.has(b)) - Number(safeZones.has(a)) ||
+            distance2(zoneCenter(a), anchor) - distance2(zoneCenter(b), anchor) ||
+            statelessRandom(seed ^ boardId, a) - statelessRandom(seed ^ boardId, b) || a - b);
+    const tiers = new Array(Z * Z);
+    order.forEach((id, i) => { tiers[id] = Math.floor(i / (Z * Z / C.levelRanges.length)); });
+    const pool = rosters[boardId].filter(type => type !== 'worker' && type !== 'repair');
+    const zones = Array.from({ length: Z * Z }, (_, id) => ({ ...zoneBounds(id), tier: tiers[id], pool }));
+    const fixed = [
+        { x: 10000, y: 10000 }, { x: 30000, y: 10000 },
+        { x: 10000, y: 30000 }, { x: 30000, y: 30000 },
+    ].filter(p => away(p, noLandmarks, C.portalClearance));
+    const assets = ['fixedChip', 'resistor', 'spool', 'capBlue', 'capTeal'];
+    const landmarks = fixed.map((p, i) => ({ ...p, asset: assets[(i + boardId) % assets.length], r: C.landmarkRadius, scale: 1.5 }));
+    // Isolated obstacles inside distinct simulation chunks: spacing leaves more than the
+    // largest deck's width between physical obstacles. No blocking wall across an entrance.
+    for (let cy = 0; cy < N; cy++) for (let cx = 0; cx < N; cx++) {
+        const id = cy * N + cx;
+        const rng = rand(seed, C.generationVersion, boardId, 101, id);
+        if (rng.nextInt(16) !== 0) continue;
+        const p = {
+            x: cx * C.simulationChunk + int(rng, C.terrainChunkMargin, C.simulationChunk - C.terrainChunkMargin),
+            y: cy * C.simulationChunk + int(rng, C.terrainChunkMargin, C.simulationChunk - C.terrainChunkMargin),
+        };
+        if (!away(p, noLandmarks, C.portalClearance) || !away(p, fixed, C.simulationChunk)) continue;
+        landmarks.push({ ...p, asset: assets[rng.nextInt(assets.length)], r: C.landmarkRadius, scale: 1.5 });
+    }
+    landmarks.forEach((p, id) => { p.id = id; p.boardId = boardId; });
+    const field = new ObstacleField({ width: C.boardSize, height: C.boardSize, fixedPoint: 100, circles: landmarks });
+    // For circular obstacles only cells in their expanded bounds can be blocked.
+    const cells = C.boardSize / C.pathCell;
+    const perZone = (C.zoneSize / C.pathCell) ** 2;
+    const passableCells = zones.map(() => perZone);
+    const checked = new Set();
+    for (const p of landmarks) {
+        const reach = p.r + C.fieldRadius;
+        for (let y = Math.max(0, Math.floor((p.y - reach) / C.pathCell)); y <= Math.min(cells - 1, Math.floor((p.y + reach) / C.pathCell)); y++)
+            for (let x = Math.max(0, Math.floor((p.x - reach) / C.pathCell)); x <= Math.min(cells - 1, Math.floor((p.x + reach) / C.pathCell)); x++) {
+                const key = y * cells + x;
+                if (checked.has(key)) continue;
+                checked.add(key);
+                const px = (x + 0.5) * C.pathCell, py = (y + 0.5) * C.pathCell;
+                if (!field.pointClear(px, py, C.fieldRadius)) passableCells[zoneAt(px, py)]--;
+            }
+    }
+    const allocation = allocateGroups(passableCells);
+    zones.forEach((z, id) => { z.target = allocation.counts[id]; z.passableCells = passableCells[id]; });
+    const classes = shuffle(allocation.classes.flatMap((n, i) => Array(n).fill(i)), rand(seed, boardId, 202));
+    let slot = 0;
+    const groups = zones.flatMap(z => Array.from({ length: z.target }, () => ({
+        id: slot, zoneId: z.id, classId: classes[slot++],
+    })));
+    // The 16 clusters are spread among the four difficulty classes; reserves do not follow a moving village.
+    const forbiddenZones = new Set([...safeZones, ...strongholds.map(p => zoneAt(p.x,p.y))]);
+    const chosenZones = [];
+    for (let tier = 0; tier < 4; tier++) {
+        const candidates = shuffle(zones.filter(z => z.tier === tier && !forbiddenZones.has(z.id)), rand(seed, boardId, 303, tier));
+        chosenZones.push(...candidates.slice(0, C.villageCount / 4));
+    }
+    const remaining = shuffle(zones.filter(z => !chosenZones.includes(z) && !forbiddenZones.has(z.id)), rand(seed, boardId, 304));
+    while (chosenZones.length < C.villageCount) chosenZones.push(remaining.shift());
+    const villages = chosenZones.map((z, id) => {
+        const rng = rand(seed, boardId, 305, id);
+        let home;
+        for (let attempt = 0; attempt < C.attempts; attempt++) {
+            const p = spawnPoint(z, rng, 1400);
+            if (away(p, noLandmarks, C.portalClearance + 1000) && field.pointClear(p.x, p.y, 250)) { home = p; break; }
+        }
+        if (!home) {
+            const p = zoneCenter(z.id);
+            if (!away(p, noLandmarks, C.portalClearance + 1000) || !field.pointClear(p.x, p.y, 250))
+                throw new Error('World cluster has no safe placement');
+            home = p;
+        }
+        return { id, zoneId: z.id, home, tier: z.tier };
+    });
+    const deposits = [];
+    function addDeposit(p, tier, clusterId = null) {
+        const profile = C.villageProfiles[tier];
+        deposits.push({ id: deposits.length, x: Math.round(p.x), y: Math.round(p.y), clusterId, max: profile.max, perSecond: profile.perSecond });
+    }
+    for (const v of villages) {
+        const rng = rand(seed, boardId, 306, v.id);
+        for (let i = 0; i < C.depositsPerVillage; i++) {
+            let p;
+            for (let attempt = 0; attempt < C.attempts; attempt++) {
+                const angle = (i / C.depositsPerVillage + rng.nextInt(1000) / 3000) * Math.PI * 2;
+                const candidate = { x: v.home.x + Math.cos(angle) * 800, y: v.home.y + Math.sin(angle) * 800 };
+                if (field.pointClear(candidate.x, candidate.y, 25) && away(candidate, deposits, 150)) { p = candidate; break; }
+            }
+            if (!p) throw new Error('World deposit has no safe placement');
+            addDeposit(p, v.tier, v.id);
+        }
+    }
+    const neutrals = [...reserved];
+    for (let i = 0; i < C.freeDeposits; i++) {
+        const rng = rand(seed, boardId, 307, i);
+        let point;
+        for (let attempt = 0; attempt < C.attempts; attempt++) {
+            const anchor = neutrals[i];
+            const p = anchor ? {
+                x: clamp(anchor.x + int(rng, -600, 600), 100, C.boardSize - 100),
+                y: clamp(anchor.y + int(rng, -600, 600), 100, C.boardSize - 100),
+            } : spawnPoint(zoneBounds(rng.nextInt(Z * Z)), rng, 100);
+            if (field.pointClear(p.x, p.y, 25) && away(p, deposits, 150)) { point = p; break; }
+        }
+        if (!point) throw new Error('World neutral deposit has no safe placement');
+        addDeposit(point, zones[zoneAt(point.x, point.y)].tier);
+    }
+    return {
+        boardId, seed: seed >>> 0, generationVersion: C.generationVersion, start, portals, reserved,
+        zones, groups, villages, deposits, allocation, strongholds,
+        map: { width: C.boardSize, height: C.boardSize, boards: [{ ...boards[boardId], x: 0, y: 0, w: C.boardSize, h: C.boardSize }], bridges: [], landmarks },
+    };
+}
+
+export function createEcology(definition) {
+    return {
+        groups: definition.groups.map(g => ({ ...g, generation: 0, home: null, level: 0, members: [], attempt: 0, dueMs: 0 })),
+        villageSlots: definition.villages.map(v => ({ id: v.id, entityId: null, dueMs: 0, sequence: 0 })),
+        sleeping: {},
+        discovered: Array(Math.ceil(F * F / 32)).fill(0),
+    };
+}
+function generationTemplate(def, group, generation) {
+    const z = def.zones[group.zoneId];
+    const rng = rand(def.seed, def.boardId, 401, group.id, generation);
+    const [min, max] = C.classSize[group.classId];
+    const count = int(rng, min, max);
+    const [lo, hi] = C.levelRanges[z.tier];
+    const level = int(rng, lo, hi);
+    const primary = z.pool[rng.nextInt(z.pool.length)];
+    const other = z.pool.filter(t => t !== primary);
+    const types = Array.from({ length: count }, (_, i) => i < Math.ceil(count / 2) || !other.length ? primary : other[rng.nextInt(other.length)]);
+    return { level, types };
+}
+function formationPoints(home, count) {
+    const columns = Math.ceil(Math.sqrt(count)), rows = Math.ceil(count / columns);
+    return Array.from({ length: count }, (_, i) => ({
+        x: home.x + (i % columns - (columns - 1) / 2) * C.formationSpacing,
+        y: home.y + (Math.floor(i / columns) - (rows - 1) / 2) * C.formationSpacing,
+    }));
+}
+function planNewGroup(def, group, canPlace) {
+    const generation = group.generation + 1;
+    const { level, types } = generationTemplate(def, group, generation);
+    const z = def.zones[group.zoneId];
+    const margin = Math.ceil(Math.sqrt(types.length)) * C.formationSpacing;
+    const rng = rand(def.seed, def.boardId, 402, group.id, generation, group.attempt);
+    for (let i = 0; i < C.attempts; i++) {
+        const home = spawnPoint(z, rng, margin);
+        if (!away(home, def.reserved, C.portalClearance + margin)) continue;
+        const points = formationPoints(home, types.length);
+        if (points.every((p, index) => canPlace(p, types[index], z, true)))
+            return { generation, home, level, types, points };
+    }
+    return null;
+}
+function planMember(def, group, member, index, canPlace) {
+    const z = def.zones[group.zoneId];
+    const rng = rand(def.seed, def.boardId, 403, group.id, group.generation, index, member.attempt);
+    for (let attempt = 0; attempt < C.attempts; attempt++) {
+        const p = attempt === 0 ? formationPoints(group.home, group.members.length)[index] :
+            attempt < C.attempts / 2 ? {
+                x: group.home.x + int(rng, -400, 400), y: group.home.y + int(rng, -400, 400),
+            } : spawnPoint(z, rng, C.fieldRadius);
+        if (canPlace(p, member.type, z, false)) return p;
+    }
+    return null;
+}
+const occupied = member => member.entityId !== null;
+const nextGroupDue = group => {
+    if (!group.members.length || !group.members.some(occupied)) return group.dueMs;
+    let due = Infinity;
+    for (const member of group.members) if (!occupied(member)) due = Math.min(due, member.dueMs);
+    return due;
+};
+// Only groups with work are scanned. The derived index is rebuilt from serialized deadlines.
+const pendingByEcology = new WeakMap();
+function pending(ecology) {
+    let index = pendingByEcology.get(ecology);
+    if (!index) {
+        index = new Map();
+        for (const group of ecology.groups) {
+            const due = nextGroupDue(group);
+            if (Number.isFinite(due)) index.set(group.id, due);
+        }
+        pendingByEcology.set(ecology, index);
+    }
+    return index;
+}
+function refreshPending(ecology, group) {
+    const index = pending(ecology), due = nextGroupDue(group);
+    if (Number.isFinite(due)) index.set(group.id, due);
+    else index.delete(group.id);
+}
+export function fieldDeath(def, ecology, origin, entityId, nowMs) {
+    const group = ecology.groups[origin.groupId];
+    const member = group?.members[origin.memberIndex];
+    if (!group || origin.boardId !== def.boardId || origin.zoneId !== group.zoneId ||
+        origin.generation !== group.generation || member?.entityId !== entityId) return false;
+    const rng = rand(def.seed, def.boardId, 404, group.id, group.generation, origin.memberIndex, entityId & KEY_LIMIT);
+    member.entityId = null;
+    member.dueMs = nowMs + int(rng, ...C.respawnMs);
+    member.attempt = 0;
+    if (!group.members.some(occupied)) {
+        group.dueMs = Math.max(...group.members.map(m => m.dueMs));
+        group.attempt = 0;
+    }
+    refreshPending(ecology, group);
+    return true;
+}
+export function hasDueFields(ecology, nowMs) {
+    for (const due of pending(ecology).values()) if (due <= nowMs) return true;
+    return false;
+}
+export function serviceFields(def, ecology, nowMs, adapter) {
+    const index = pending(ecology);
+    const due = [...index].filter(([, at]) => at <= nowMs).map(([id]) => id).sort((a,b) => a-b);
+    let created = 0;
+    for (const id of due) {
+        const group = ecology.groups[id];
+        const origin = memberIndex => ({ boardId: def.boardId, zoneId: group.zoneId, groupId: group.id, generation: group.generation, memberIndex });
+        if (!group.members.some(occupied)) {
+            const plan = planNewGroup(def, group, adapter.canPlace);
+            if (!plan) { group.attempt++; group.dueMs = nowMs + C.retryMs; refreshPending(ecology, group); continue; }
+            group.generation = plan.generation;
+            group.home = plan.home;
+            group.level = plan.level;
+            group.attempt = 0;
+            group.dueMs = 0;
+            group.members = plan.types.map((type, i) => ({
+                type, entityId: adapter.create(type, plan.points[i], group.home, group.level, origin(i)), dueMs: 0, attempt: 0,
+            }));
+            created += plan.types.length;
+        } else {
+            for (let i = 0; i < group.members.length; i++) {
+                const m = group.members[i];
+                if (occupied(m) || m.dueMs > nowMs) continue;
+                const p = planMember(def, group, m, i, adapter.canPlace);
+                if (!p) { m.attempt++; m.dueMs = nowMs + C.retryMs; continue; }
+                m.entityId = adapter.create(m.type, p, group.home, group.level, origin(i));
+                m.dueMs = 0;
+                m.attempt = 0;
+                created++;
+            }
+        }
+        refreshPending(ecology, group);
+    }
+    return created;
+}
+export function villageDeath(def, ecology, slotId, entityId, nowMs) {
+    const slot = ecology.villageSlots[slotId];
+    if (!slot || slot.entityId !== entityId) return false;
+    slot.entityId = null;
+    slot.dueMs = nowMs + int(rand(def.seed, def.boardId, 501, slot.id, slot.sequence), ...C.villageRespawnMs);
+    return true;
+}
+export const hasDueVillages = (ecology, nowMs) => ecology.villageSlots.some(s => s.entityId === null && s.dueMs <= nowMs);
+export function serviceVillages(def, ecology, nowMs, adapter) {
+    for (const slot of ecology.villageSlots) {
+        if (slot.entityId !== null || slot.dueMs > nowMs) continue;
+        const site = def.villages[slot.id], z = def.zones[site.zoneId];
+        const rng = rand(def.seed, def.boardId, 502, slot.id, slot.sequence, slot.dueMs);
+        let p;
+        for (let i = 0; i < C.attempts; i++) {
+            const point = i === 0 ? site.home : { x: site.home.x + int(rng, -400, 400), y: site.home.y + int(rng, -400, 400) };
+            if (adapter.canPlace(point, C.villageProfiles[site.tier], z)) { p = point; break; }
+        }
+        if (!p) { slot.dueMs = nowMs + C.retryMs; continue; }
+        const level = int(rng, ...C.levelRanges[site.tier]);
+        slot.entityId = adapter.create({ ...site, ...p, level, profile: C.villageProfiles[site.tier], sequence: slot.sequence });
+        slot.sequence++;
+        slot.dueMs = 0;
+    }
+}
+
+export function activeChunks(points, radius = C.activeRadius) {
+    const result = new Set();
+    for (const p of points) {
+        const minX = clamp(Math.floor((p.x - radius) / C.simulationChunk), 0, N - 1);
+        const maxX = clamp(Math.floor((p.x + radius) / C.simulationChunk), 0, N - 1);
+        const minY = clamp(Math.floor((p.y - radius) / C.simulationChunk), 0, N - 1);
+        const maxY = clamp(Math.floor((p.y + radius) / C.simulationChunk), 0, N - 1);
+        for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) result.add(y * N + x);
+    }
+    return result;
+}
+export function putSleeping(ecology, unit) {
+    const key = chunkAt(unit.x, unit.y);
+    (ecology.sleeping[key] ??= []).push(unit);
+}
+export function wakeChunks(ecology, chunks, active) {
+    for (const key of [...chunks].sort((a,b) => a-b)) {
+        const bucket = ecology.sleeping[key];
+        if (!bucket) continue;
+        for (const unit of bucket) { delete unit.idleSinceMs; active.push(unit); }
+        delete ecology.sleeping[key];
+    }
+}
+export function sleepIdleFields(ecology, active, chunks, nowMs, busy) {
+    let count = 0;
+    for (const unit of active) {
+        const canSleep = unit.spawnOrigin && unit.hp > 0 && !chunks.has(chunkAt(unit.x, unit.y)) && !busy(unit);
+        if (canSleep) {
+            unit.idleSinceMs ??= nowMs;
+            if (nowMs - unit.idleSinceMs >= C.sleepGraceMs) { putSleeping(ecology, unit); continue; }
+        } else delete unit.idleSinceMs;
+        active[count++] = unit;
+    }
+    active.length = count;
+}
+// A placement index uses actual units (including sleepers), not logical group centroids.
+export function createPlacementIndex(active, ecology, cellSize = 80) {
+    const grid = new UniformGrid({ width: C.boardSize, height: C.boardSize, cellSize, outside: 'clamp', track: 'identity' });
+    for (const u of active) grid.insert(u, u.x, u.y);
+    return grid;
+}
+export function sleepingNear(ecology, point, radius) {
+    const result = [];
+    for (const key of activeChunks([point], radius)) {
+        const bucket = ecology.sleeping[key];
+        if (bucket) result.push(...bucket);
+    }
+    return result;
+}
+export function reveal(ecology, observers) {
+    for (const { x, y, radius } of observers) {
+        const l = clamp(Math.floor((x - radius) / C.fogCell), 0, F - 1);
+        const r = clamp(Math.floor((x + radius) / C.fogCell), 0, F - 1);
+        const t = clamp(Math.floor((y - radius) / C.fogCell), 0, F - 1);
+        const b = clamp(Math.floor((y + radius) / C.fogCell), 0, F - 1);
+        for (let cy = t; cy <= b; cy++) for (let cx = l; cx <= r; cx++) {
+            const px = (cx + 0.5) * C.fogCell, py = (cy + 0.5) * C.fogCell;
+            if ((px-x)**2+(py-y)**2 > radius**2) continue;
+            const bit = cy * F + cx;
+            ecology.discovered[bit >>> 5] = (ecology.discovered[bit >>> 5] | (1 << (bit & 31))) >>> 0;
+        }
+    }
+}
+export function discoveredAt(ecology, x, y) {
+    if (x < 0 || x >= C.boardSize || y < 0 || y >= C.boardSize) return false;
+    const bit = Math.floor(y / C.fogCell) * F + Math.floor(x / C.fogCell);
+    return Boolean(ecology.discovered[bit >>> 5] & (1 << (bit & 31)));
+}
+export function withinOrigin(def, unit, point) {
+    const z = def.zones[unit.spawnOrigin.zoneId], p = C.pursuit;
+    return point.x >= z.x-p && point.x < z.x+z.w+p && point.y >= z.y-p && point.y < z.y+z.h+p;
+}
