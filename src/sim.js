@@ -4171,6 +4171,8 @@ function fireTurret(state, rt, building, origin, target, weapon) {
         ...details,
         tx: target.x,
         ty: target.y,
+        // A straight shot advances during its launch interval; its muzzle flash uses that same birth time.
+        ageMs: weapon.chainJumps ? 0 : TIME.stepMs,
         durationMs: 170,
     });
     if (weapon.chainJumps) {

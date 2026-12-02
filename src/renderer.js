@@ -730,6 +730,32 @@ export class GameRenderer {
         return this.viewport.worldToScreenInto(x, y, z, {});
     }
 
+    pickHostile(state, clientX, clientY) {
+        const drawn = this.deckPickFrame;
+        const shown = this.displayState;
+        if (drawn.source !== state || this.displaySource !== state || drawn.timeMs !== shown?.elapsedMs)
+            return null;
+        const view = this.deckPickView;
+        let nearest = null, best = Infinity;
+        const visit = (model) => {
+            if (model.hp <= 0) return;
+            const p = view.worldToScreenInto(model.x, model.y, model.isCore ? 28 : 12, {});
+            const distance = Math.hypot(p.x - clientX, p.y - clientY);
+            if (distance < Math.max(22, model.radius * view.camera.zoom) && distance < best) {
+                best = distance;
+                nearest = model;
+            }
+        };
+        for (const unit of shown.units) if (unit.side === 1) visit(unit);
+        for (const village of shown.villages) if (village.id !== shown.localVillageId) visit(village.base);
+        if (!nearest) return null;
+        const target = nearest.isCore
+            ? state.villages.find((v) => v.base.id === nearest.id)?.base
+            : state.units.find((u) => u.id === nearest.id);
+        if (!target || target.hp <= 0 || !this.sees(state, target)) return null;
+        return target;
+    }
+
     screenToWorld(clientX, clientY, z = 0) {
         const screen = this.viewport.clientToScreenInto(clientX, clientY, {});
         const world = {};
@@ -2040,21 +2066,11 @@ export class GameRenderer {
     }
 
     drawTurretEffect(effect, art, t) {
-        const state = this.villageFrame(effect.villageId);
-        const building =
-            effect.type === 'turret-impact' || effect.hop > 0 || effect.buildingId == null
-                ? null
-                : state?.buildings.find((item) => item.id === effect.buildingId);
         const targetZ = 13;
-        const { x, y } = building
-            ? getBuildingPosition(state.base, building, this.buildingPoint)
-            : effect;
-        const launch = effect.launchDeck;
-        const z = building
-            ? this.getDeckHeight(state) + art.muzzleHeight + 1
-            : launch && effect.type !== 'turret-impact' && !(effect.hop > 0)
-                ? this.getDeckHeight({ base: launch, elapsedMs: launch.timeMs }) + art.muzzleHeight + 1
-                : targetZ;
+        const { x, y, launchDeck: launch } = effect;
+        const z = launch && effect.type !== 'turret-impact' && !(effect.hop > 0)
+            ? this.getDeckHeight({ base: launch, elapsedMs: launch.timeMs }) + art.muzzleHeight + 1
+            : targetZ;
         const from = project(x, y, z);
         if (effect.type === 'turret-fire') {
             this.painter.circle(from.x, from.y, 2.4 + t * 5, art.hot);
@@ -2482,6 +2498,7 @@ export class GameRenderer {
         this.deckPickView.setViewport(this.viewport).setCamera(this.viewport.camera);
         Object.assign(this.deckPickFrame, {
             source: this.displaySource,
+            timeMs: state.elapsedMs,
             x: base.x,
             y: base.y,
             cols: base.cols,
