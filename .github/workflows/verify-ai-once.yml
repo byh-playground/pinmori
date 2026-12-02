@@ -1,0 +1,32 @@
+name: One-off combat AI verification
+on:
+  push:
+    branches: [verify/reactive-combat-ai-092]
+permissions:
+  contents: read
+jobs:
+  scenarios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: byh-playground/bloom-gamekit
+          ref: 3538dc46a909c4d785464423041b72c9b797246c
+          path: _verify/gamekit
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify source and HTML snapshot
+        run: |
+          for file in src/*.js; do node --check "$file" || exit; done
+          python3 build.py
+          cmp index.html dist/index.html
+      - name: AI scenarios
+        run: |
+          git worktree add --detach _verify/baseline e3f2030bf53738164f88ce06f38de1ea06d57a08
+          timeout 180s node --experimental-loader ./_verify/ai.mjs
