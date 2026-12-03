@@ -51,3 +51,12 @@ GameKit 0.67.5 배포 원본의 실제 VectorContext/VectorRenderer를 실행하
 - 실험 코드 e38ee650c0c46641955d822303aa345342c217a7의 시설 명령을 추출하고 장식 프리미티브 및 투영식을 별도의 SVG 재현기로 옮겨 1440×720, 0/45/90/135/180/225/270/315° 격자 마을을 래스터화해 직접 확인했다. 코어/공장/속사포가 설치 칸을 유지하며 벽/지붕 투영이 바닥판을 따라 바뀌는 것을 관찰했다. 이는 실제 게임이나 GameKit WebGL 화면 캡처가 아니며 픽셀 동등성 판정도 아니다.
 - 로컬 Chromium GPU 초기화 실패, GitHub/CDN 접근 제한으로 실제 게임 브라우저 실행과 GPU/FPS는 미검증. Copilot 독립 리뷰 요청은 시도했지만 리뷰 결과를 받지 못했다. 독립 승인/전체 검수루프 완료를 주장하지 않는다.
 - 실험의 저장소 보존과 출시 승인을 분리한다. 이 브랜치는 별도 검수용 페이지와 원본 출력이 동일한 생성 코드 리팩터링만 포함하며, 플레이 진입 경로에서 회전 면 코드가 호출되지 않는다. 실제 게임 회전/충돌/포털/멀티플레이 구현과 생산 반영의 검수·독립 승인 조건은 유지한다. 인게임 진단 변경은 PR #48에서 이미 main 반영됐다.
+
+## 실제 WebGL2 재검수 — GitHub Actions (2026-12-03)
+
+- 검수 실행: [1차](https://github.com/byh-playground/pinmori/actions/runs/47073814476), [2차 — 전체 마을 캡처](https://github.com/byh-playground/pinmori/actions/runs/47074165446). 두 실행 모두 성공. Ubuntu 러너의 Chromium WebGL2 / ANGLE Vulkan SwiftShader Device(Subzero). 고정 GameKit SHA를 별도 checkout한 뒤 CDN 요청에 동일 파일을 전달했다. 모의 렌더러가 아니다.
+- 2차의 시설 수 3/30/120/360, 기존 0° 및 회전 8방향 총 36프레임에서 WebGL API 직접 호출 횟수와 SDK 카운터 일치, GL 오류 0, 페이지 오류 0. 별도 ABBA 24각도씩 실행. 시설 회전 프레임 텍스처 업로드 0, 리소스 수 안정, 초기 추가 면 시트 768×236, GPU 텍스처 할당 61,341,696 bytes 유지(기존 3층).
+- 1차 캡처는 마을 일부가 잘리는 오류로 시각 판정을 보류했다. 2차에서 전체 마을의 픽셀 경계 검사를 추가했고 기준 0°와 후보 8방향의 실제 캔버스 캡처를 직접 확인했다. 0°의 기존 외형과 유사하고 회전된 격자에 건물들이 일치한다. 코어/공장/속사포 실험에 한정하며 모든 시설/인게임 충돌과 독립 리뷰는 미검증이다.
+- 2차 측정: 기존 → 회전 최대 draw calls 3/30/120/360 시설 각각 1→1, 1→1, 1→1, 1→2. 최대 정점 168→672, 1,680→6,600, 6,720→26,160, 20,160→78,120. CPU submit 중앙값(ms) 0.1→0.2, 0.3→1.1, 1.0→4.4, 3.0→14.1. 1차 CPU submit 중앙값은 각각 0.2→0.3, 0.4→1.4, 1.3→6.8, 4.2→21.1이었다. 소프트웨어 GPU 러너에 따른 실행 시간 차이가 있으므로 하드웨어 FPS 또는 GPU 실행 시간이라고 해석하지 않는다. 드로우콜 목표 통과, CPU 정점 비용은 생산 적용 전 최적화 대상.
+- [검수 결과 JSON과 실제 WebGL 캡처](https://github.com/byh-playground/pinmori/actions/runs/47074165446/artifacts/15704245490) (Actions 보존 기간 7일, 만료 후 재실행).
+- 재현: 별도 `Pinmori rotation WebGL review` workflow의 workflow_dispatch 또는 `qa/village-rotation-webgl` 브랜치 push. 기존 main 문법 CI와 게임 빌드는 변경하지 않는다. 기본 SwiftShader; 실제 GPU larger/self-hosted Linux 러너가 설정된 경우에만 해당 runner label 및 hardware backend를 지정한다. hardware 모드는 소프트웨어 렌더러로 폴백 시 실패하도록 했다. 실제 하드웨어 러너 접근 권한/라벨은 확인하지 못했으며 hardware 모드는 미실행.
