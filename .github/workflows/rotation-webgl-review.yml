@@ -1,0 +1,49 @@
+name: Pinmori rotation WebGL review
+on:
+  push:
+    branches: [qa/village-rotation-webgl]
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Existing runner label (use configured GPU runner for hardware mode)"
+        type: string
+        default: ubuntu-latest
+      backend:
+        description: "WebGL backend"
+        type: choice
+        options: [swiftshader, hardware]
+        default: swiftshader
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: byh-playground/bloom-gamekit
+          ref: c864b689c0e9ee89470e842fff14b8660694ab21
+          path: .qa-gamekit
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Browser dependencies
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Actual Chromium WebGL2 review
+        env:
+          QA_BACKEND: ${{ inputs.backend || 'swiftshader' }}
+        run: node scripts/review-village-rotation.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rotation-webgl-evidence
+          path: qa-rotation-results/
+          if-no-files-found: warn
+          retention-days: 7
