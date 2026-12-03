@@ -2095,6 +2095,36 @@ function freeCellPoint(type) {
         }
     return null;
 }
+function guideHuntTarget() {
+    const shown = displayedWorld(), base = shown?.base ?? state.base;
+    const groups = state.openWorld?.boards?.[getCampaignBoard(state)]?.ecology.groups;
+    let camp = null, distance = Infinity, starterFound = false;
+    for (const u of shown?.units ?? []) {
+        if (u.side !== 1 || u.hp <= 0 || (state.openWorld && !campaignVisible(state, u))) continue;
+        const starter = groups?.[u.spawnOrigin?.groupId]?.classId === OPEN_WORLD.starter.classId;
+        const d = Math.hypot(u.x - base.x, u.y - base.y);
+        if ((starter && !starterFound) || (starter === starterFound && d < distance)) {
+            camp = u; distance = d; starterFound = starter;
+        }
+    }
+    if (!camp) return null;
+    const range = CONFIG.buildings.rapidTurret.weapon.range;
+    const approach = distance > range * .65 ? {
+        x: camp.x + (base.x - camp.x) * range * .55 / distance,
+        y: camp.y + (base.y - camp.y) * range * .55 / distance,
+    } : null;
+    return { camp, approach };
+}
+function focusGuideHunt() {
+    if (GUIDE_STEPS[guide.step]?.id !== 'hunt' || selectedCommand !== 'move' ||
+        activeScreen !== 'play' || scenePaused() || settings.guideOff) return;
+    const target = guideHuntTarget()?.approach;
+    if (!target) return;
+    setMapOpen(false);
+    follow = false;
+    renderer.focus(target.x, target.y, true);
+    renderGuide();
+}
 function guideContent(id) {
     const parts = Math.floor(state.resources.parts);
     const gathering = (cost) => ({
@@ -2130,26 +2160,21 @@ function guideContent(id) {
             title: tr('마을 이동을 선택하세요', 'Select Village Move'),
             detail: tr('공격타워를 적 무리 가까이 이동해요', 'Move your turret-equipped village toward enemies'), target: '#cmd-move',
         };
-        const shown = displayedWorld(), base = shown?.base ?? state.base;
-        const groups = state.openWorld?.boards?.[getCampaignBoard(state)]?.ecology.groups;
-        let camp = null, distance = Infinity, starterFound = false;
-        for (const u of shown?.units ?? []) {
-            if (u.side !== 1 || u.hp <= 0 || (state.openWorld && !campaignVisible(state, u))) continue;
-            const starter = groups?.[u.spawnOrigin?.groupId]?.classId === OPEN_WORLD.starter.classId;
-            const d = Math.hypot(u.x - base.x, u.y - base.y);
-            if ((starter && !starterFound) || (starter === starterFound && d < distance)) {
-                camp = u; distance = d; starterFound = starter;
-            }
-        }
-        const point = camp && screenPoint(camp.x, camp.y);
-        const direction = camp ? worldDirection(camp) : null;
+        const hunt = guideHuntTarget();
+        const point = hunt?.approach && screenPoint(hunt.approach.x, hunt.approach.y, 0);
+        const direction = hunt && worldDirection(hunt.camp);
+        if (hunt && !hunt.approach) return {
+            title: tr('속사포로 적을 사냥하세요', 'Hunt enemies with your diode gun'),
+            detail: tr('사거리 안의 적을 자동 공격해요', 'Enemies in range are attacked automatically'),
+        };
         return {
             title: tr('작은 적 무리 가까이 이동하세요', 'Move toward a small enemy group'),
-            detail: point ? tr('속사포가 사거리 안의 적을 자동 공격해요', 'The gun automatically attacks enemies in range')
-                : direction ? tr(`${direction.label} · ${direction.distance} · 지도에서 위치 확인`, `${direction.label} · ${direction.distance} · find it on the map`)
+            detail: point ? tr('표시된 땅을 누르면 마을이 이동해요', 'Tap the marked ground to move your village')
+                : direction ? tr(`${direction.label} · ${direction.distance} · 사냥터 위치 보기`, `${direction.label} · ${direction.distance} · view hunting spot`)
                   : tr('지도에서 주황색 적 표시를 찾아요', 'Find an orange enemy marker on the map'),
-            target: point ? null : document.body.classList.contains('map-open') ? null : '#minimap-toggle',
+            target: !hunt && !document.body.classList.contains('map-open') ? '#minimap-toggle' : null,
             point,
+            focusHunt: Boolean(hunt?.approach && !point),
         };
     }
     if (id === 'harvest') {
@@ -2201,13 +2226,17 @@ function renderGuide() {
         !settings.guideOff;
     const step = active ? advanceGuide(guide, state) : GUIDE_STEPS.length;
     const shown = step < GUIDE_STEPS.length;
+    const huntFocus = $('guide-hunt-focus');
+    if (!shown) huntFocus.hidden = true;
     if (root.hidden === shown) root.hidden = !shown;
     document.body.classList.toggle('guiding', shown);
     if (!shown) {
         if (guidedGrowthRoute !== null) updateGrowthAction(null);
         return;
     }
-    const { title, detail, target, point, growthRoute } = guideContent(GUIDE_STEPS[step].id);
+    const { title, detail, target, point, growthRoute, focusHunt } = guideContent(GUIDE_STEPS[step].id);
+    huntFocus.hidden = !focusHunt;
+    if (focusHunt) setText(huntFocus, tr('사냥터 보기', 'View hunting spot'));
     if (guidedGrowthRoute !== (growthRoute ?? null)) updateGrowthAction(growthRoute);
     setText($('guide-title'), title);
     setText($('guide-detail'), detail);
@@ -3958,6 +3987,7 @@ function bindButtons() {
         if (!button || button.disabled) return;
         travelToPortal(Number(button.dataset.worldTo));
     };
+    $('guide-hunt-focus').onclick = focusGuideHunt;
     $('guide-skip').onclick = () => {
         settings.guideOff = true;
         renderGuide();
