@@ -6,7 +6,8 @@ import { UniformGrid } from '@gamekit/spatial';
 import { UNIT_GROWTH } from '@game/unit-growth';
 
 export const OPEN_WORLD = Object.freeze({
-    generationVersion: 1,
+    generationVersion: 2,
+    terrainGenerationVersion: 1,
     schema: 7,
     boardSize: 40000,
     zoneSize: 5000,
@@ -15,7 +16,10 @@ export const OPEN_WORLD = Object.freeze({
     pathCell: 40,
     fogCell: 200,
     classWeights: Object.freeze([30, 55, 15]),
-    classSize: Object.freeze([[1, 1], [10, 25], [50, 100]]),
+    classSize: Object.freeze([[1, 1], [10, 25], [50, 100], [3, 5]]),
+    starter: Object.freeze({ classId: 3, groups: 4, levelRange: Object.freeze([1, 2]),
+        distance: Object.freeze([1300, 1800]), separation: 500, protectedRadius: 2000,
+        depositDistance: Object.freeze([300, 500]), harvestParts: 30 }),
     levelRanges: Object.freeze([[1, 5], [5, 10], [10, 20], [20, 40]]),
     respawnMs: Object.freeze([30000, 60000]),
     villageRespawnMs: Object.freeze([180000, 300000]),
@@ -107,7 +111,39 @@ const spawnPoint = (z, rng, margin) => ({
 });
 const away = (p, points, radius) => points.every(q => distance2(p, q) >= radius ** 2);
 
-export function makeBoardDefinition(seed, boardId, boards, links, rosters, fixedSites = []) {
+// Starter slots are board-local, seeded and bounded; no camera/player-follow spawning.
+function starterHomes(seed, boardId, start, portals, strongholds, field) {
+    const S = C.starter, rng = rand(seed, boardId, 308);
+    const margin = Math.ceil(Math.sqrt(C.classSize[S.classId][1])) * C.formationSpacing;
+    const angleOffset = rng.nextInt(360) * Math.PI / 180;
+    const candidates = [];
+    for (const radius of [1500, 1650, 1750, 1400]) for (let i = 0; i < 72; i++) {
+        const angle = angleOffset + i * Math.PI / 36;
+        const p = { x: Math.round(start.x + Math.cos(angle) * radius), y: Math.round(start.y + Math.sin(angle) * radius) };
+        const z = zoneBounds(zoneAt(p.x, p.y));
+        const distance = Math.sqrt(distance2(p, start));
+        if (distance < S.distance[0] + margin / 2 || distance > S.distance[1] - margin / 2 ||
+            p.x < z.x + margin || p.x > z.x + z.w - margin ||
+            p.y < z.y + margin || p.y > z.y + z.h - margin ||
+            !away(p, portals, C.portalClearance + margin) ||
+            !away(p, strongholds, S.protectedRadius) || !field.pointClear(p.x, p.y, margin)) continue;
+        candidates.push(p);
+    }
+    const homes = [];
+    while (homes.length < S.groups) {
+        let best = null, score = -1;
+        for (const p of candidates) {
+            if (!away(p, homes, S.separation)) continue;
+            const distance = homes.length ? Math.min(...homes.map(q => distance2(p, q))) : 0;
+            if (distance > score) { best = p; score = distance; }
+        }
+        if (!best) throw new Error('No safe starter field placement');
+        homes.push(best);
+    }
+    return homes;
+}
+
+export function makeBoardDefinition(seed, boardId, boards, links, rosters, fixedSites = [], generationVersion = C.generationVersion) {
     if (!Number.isInteger(boardId) || !boards[boardId]) throw new RangeError('Invalid board ID');
     const portals = localPortals(boardId, links);
     const entry = portals[0] ?? { x: 2500, y: 2500 };
@@ -115,6 +151,7 @@ export function makeBoardDefinition(seed, boardId, boards, links, rosters, fixed
     const strongholds = fixedSites.filter(s => s.board === boardId).map(site => ({
         ...site, ...portalPoint([site.x - boards[boardId].x, site.y]),
     }));
+    const starter = generationVersion >= 2 && boardId === 0;
     const reserved = [...portals, start];
     const noLandmarks = [...reserved, ...strongholds];
     const safeZones = new Set(reserved.map(p => zoneAt(p.x, p.y)));
@@ -138,7 +175,7 @@ export function makeBoardDefinition(seed, boardId, boards, links, rosters, fixed
     // largest deck's width between physical obstacles. No blocking wall across an entrance.
     for (let cy = 0; cy < N; cy++) for (let cx = 0; cx < N; cx++) {
         const id = cy * N + cx;
-        const rng = rand(seed, C.generationVersion, boardId, 101, id);
+        const rng = rand(seed, C.terrainGenerationVersion, boardId, 101, id);
         if (rng.nextInt(16) !== 0) continue;
         const p = {
             x: cx * C.simulationChunk + int(rng, C.terrainChunkMargin, C.simulationChunk - C.terrainChunkMargin),
@@ -172,6 +209,8 @@ export function makeBoardDefinition(seed, boardId, boards, links, rosters, fixed
     const groups = zones.flatMap(z => Array.from({ length: z.target }, () => ({
         id: slot, zoneId: z.id, classId: classes[slot++],
     })));
+    if (starter) for (const home of starterHomes(seed, boardId, start, portals, strongholds, field))
+        groups.push({ id: groups.length, zoneId: zoneAt(home.x, home.y), classId: C.starter.classId, starterHome: home });
     // The 16 clusters are spread among the four difficulty classes; reserves do not follow a moving village.
     const forbiddenZones = new Set([...safeZones, ...strongholds.map(p => zoneAt(p.x,p.y))]);
     const chosenZones = [];
@@ -220,7 +259,12 @@ export function makeBoardDefinition(seed, boardId, boards, links, rosters, fixed
         let point;
         for (let attempt = 0; attempt < C.attempts; attempt++) {
             const anchor = neutrals[i];
-            const p = anchor ? {
+            let p;
+            if (starter && anchor === start) {
+                const angle = rng.nextInt(360) * Math.PI / 180;
+                const radius = int(rng, ...C.starter.depositDistance);
+                p = { x: start.x + Math.cos(angle) * radius, y: start.y + Math.sin(angle) * radius };
+            } else p = anchor ? {
                 x: clamp(anchor.x + int(rng, -600, 600), 100, C.boardSize - 100),
                 y: clamp(anchor.y + int(rng, -600, 600), 100, C.boardSize - 100),
             } : spawnPoint(zoneBounds(rng.nextInt(Z * Z)), rng, 100);
@@ -230,7 +274,7 @@ export function makeBoardDefinition(seed, boardId, boards, links, rosters, fixed
         addDeposit(point, zones[zoneAt(point.x, point.y)].tier);
     }
     return {
-        boardId, seed: seed >>> 0, generationVersion: C.generationVersion, start, portals, reserved,
+        boardId, seed: seed >>> 0, generationVersion, starter, start, portals, reserved,
         zones, groups, villages, deposits, allocation, strongholds,
         map: { width: C.boardSize, height: C.boardSize, boards: [{ ...boards[boardId], x: 0, y: 0, w: C.boardSize, h: C.boardSize }], bridges: [], landmarks },
     };
@@ -238,7 +282,7 @@ export function makeBoardDefinition(seed, boardId, boards, links, rosters, fixed
 
 export function createEcology(definition) {
     return {
-        groups: definition.groups.map(g => ({ ...g, generation: 0, home: null, level: 0, members: [], attempt: 0, dueMs: 0 })),
+        groups: definition.groups.map(({ id, zoneId, classId }) => ({ id, zoneId, classId, generation: 0, home: null, level: 0, members: [], attempt: 0, dueMs: 0 })),
         villageSlots: definition.villages.map(v => ({ id: v.id, entityId: null, dueMs: 0, sequence: 0 })),
         sleeping: {},
         dormantVillages: [],
@@ -246,15 +290,19 @@ export function createEcology(definition) {
         discovered: Array(Math.ceil(F * F / 32)).fill(0),
     };
 }
-function generationTemplate(def, group, generation) {
+export function fieldGroupRules(def, group) {
     const z = def.zones[group.zoneId];
+    const starter = def.starter && group.classId === C.starter.classId;
+    return { size: C.classSize[group.classId], levels: starter ? C.starter.levelRange : C.levelRanges[z.tier],
+        pool: starter ? ['melee'] : z.pool };
+}
+function generationTemplate(def, group, generation) {
     const rng = rand(def.seed, def.boardId, 401, group.id, generation);
-    const [min, max] = C.classSize[group.classId];
-    const count = int(rng, min, max);
-    const [lo, hi] = C.levelRanges[z.tier];
-    const level = int(rng, lo, hi);
-    const primary = z.pool[rng.nextInt(z.pool.length)];
-    const other = z.pool.filter(t => t !== primary);
+    const { size, levels, pool } = fieldGroupRules(def, group);
+    const count = int(rng, ...size);
+    const level = int(rng, ...levels);
+    const primary = pool[rng.nextInt(pool.length)];
+    const other = pool.filter(t => t !== primary);
     const types = Array.from({ length: count }, (_, i) => i < Math.ceil(count / 2) || !other.length ? primary : other[rng.nextInt(other.length)]);
     return { level, types };
 }
@@ -271,24 +319,36 @@ function planNewGroup(def, group, canPlace) {
     const z = def.zones[group.zoneId];
     const margin = Math.ceil(Math.sqrt(types.length)) * C.formationSpacing;
     const rng = rand(def.seed, def.boardId, 402, group.id, generation, group.attempt);
-    for (let i = 0; i < C.attempts; i++) {
-        const home = spawnPoint(z, rng, margin);
-        if (!away(home, def.reserved, C.portalClearance + margin)) continue;
+    const starterHome = def.groups[group.id].starterHome;
+    for (let i = 0; i < (starterHome ? 1 : C.attempts); i++) {
+        const home = starterHome ? { ...starterHome } : spawnPoint(z, rng, margin);
+        if (!away(home, starterHome ? def.portals : def.reserved, C.portalClearance + margin)) continue;
         const points = formationPoints(home, types.length);
-        if (points.every((p, index) => canPlace(p, types[index], z, true)))
+        if (points.every((p, index) => fieldSpawnAllowed(def, group, p) && canPlace(p, types[index], z, group)))
             return { generation, home, level, types, points };
     }
     return null;
 }
+function fieldSpawnAllowed(def, group, p) {
+    if (!def.starter) return true;
+    if (group.classId === C.starter.classId) {
+        const [min, max] = C.starter.distance;
+        const d = distance2(p, def.start);
+        return d >= min ** 2 && d <= max ** 2;
+    }
+    return away(p, [def.start], C.starter.protectedRadius + C.wanderRadius);
+}
 function planMember(def, group, member, index, canPlace) {
     const z = def.zones[group.zoneId];
     const rng = rand(def.seed, def.boardId, 403, group.id, group.generation, index, member.attempt);
+    const starter = Boolean(def.groups[group.id].starterHome);
+    const spread = starter ? C.formationSpacing * 2 : 400;
     for (let attempt = 0; attempt < C.attempts; attempt++) {
         const p = attempt === 0 ? formationPoints(group.home, group.members.length)[index] :
-            attempt < C.attempts / 2 ? {
-                x: group.home.x + int(rng, -400, 400), y: group.home.y + int(rng, -400, 400),
+            starter || attempt < C.attempts / 2 ? {
+                x: group.home.x + int(rng, -spread, spread), y: group.home.y + int(rng, -spread, spread),
             } : spawnPoint(z, rng, C.fieldRadius);
-        if (canPlace(p, member.type, z, false)) return p;
+        if (fieldSpawnAllowed(def, group, p) && canPlace(p, member.type, z, group)) return p;
     }
     return null;
 }

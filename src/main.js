@@ -32,7 +32,7 @@ import { unitTrainingId, trainingDescription, chipChanceLabel } from '@game/unit
 import { GameRenderer } from '@game/renderer';
 import { createMinimapSpace, minimapViewBox } from '@game/minimap-projection';
 import { menuPictures } from '@game/art';
-import { GUIDE_STEPS, advanceGuide, createGuide, observeGuideCommand } from '@game/guide';
+import { GUIDE_STEPS, advanceGuide, createGuide } from '@game/guide';
 import { createLoop } from '@gamekit/simloop';
 import { ActionState, createDOMInput } from '@gamekit/input';
 import { createSave, indexedDbAdapter, memoryAdapter, SaveError } from '@gamekit/save';
@@ -1231,10 +1231,6 @@ function handleEvents(current) {
     const audible = activeScreen !== 'main' && !debugMode;
     for (const event of events) {
         if (event.type === 'command' && event.command) {
-            if (current.mode === 'campaign') {
-                syncGuide(current);
-                observeGuideCommand(guide, event.command);
-            }
             if (activeScreen !== 'main') pulseCommand(event.command);
         }
         if (audible && !['energy', 'hit', 'kill', 'pulse'].includes(event.type))
@@ -1559,7 +1555,7 @@ function collectInput() {
         } else if (activeScreen !== 'main' && !modalOpen) {
             if (['move', 'attack', 'recall'].includes(name) && !scenePaused()) selectCommand(name);
             if (name === 'focus') focusVillage();
-            if (name === 'growth') navigate(guidedGrowthRoute ?? 'army');
+            if (name === 'growth') openGuidedGrowth();
             if (name === 'build') navigate('build');
             if (name === 'tech') navigate('tech');
             if (name === 'pause') togglePause();
@@ -1644,7 +1640,9 @@ function updateMission(view) {
         tr('축전 거대 IC를 공략하세요', 'Defeat the giant Capacitor IC'),
         tr('전원부 공업지대에 진격하세요', 'Advance into the Power district'),
     ];
+    const early = state.openWorld && stage === 0 && !state.research.expansion;
     const heading =
+        early ? tr('공격타워와 파밍으로 성장하세요', 'Grow through turret farming') :
         state.mode === 'showcase'
             ? tr('100기와 500기의 대규모 전투', 'Large battles with 100 or 500 units')
             : state.mode === 'campaign' && state.unlockedBoard > 0
@@ -1654,7 +1652,7 @@ function updateMission(view) {
                 : scoutCamp
                   ? tr('중앙 방어대를 정찰하세요', 'Scout the central guard')
                   : headings[stage];
-    const detail = scoutCamp
+    const detail = early ? tr(view.objective, 'Build a diode gun, hunt small groups, collect parts, then grow.') : scoutCamp
         ? tr(
               `방어 병력 ${campRemaining}기 · 벅차면 집결한 뒤 병력과 연구를 갖춰 돌아오세요.`,
               `${campRemaining} defenders. Rally if outmatched, then train units and research upgrades.`,
@@ -1663,7 +1661,7 @@ function updateMission(view) {
               view.objective,
               state.mode === 'campaign' && state.unlockedBoard > 0
                   ? 'Explore freely, collect parts and unit chips, and travel through portals.'
-                  : 'Complete the six-step training to unlock the portals.',
+                  : 'Grow your village and explore freely through the portals.',
           );
     setText($('region'), boardName(board));
     setText($('objective'), heading);
@@ -1834,7 +1832,7 @@ function powerRate(rate) {
 }
 function productionMessage(view) {
     if (paused) return tr('원정 일시정지', 'Expedition paused');
-    const { waitingCode, nextUnit, partsShort, energyShort } = view.economy;
+    const { waitingCode, nextUnit, partsShort, energyShort, reserveParts } = view.economy;
     const name = nextUnit ? unitName(nextUnit) : '';
     const shortage = [];
     if (partsShort > 0)
@@ -1868,6 +1866,8 @@ function productionMessage(view) {
                 '현재 병력과 생산 예약이 목표를 충족해요',
                 'Living and queued units meet your targets',
             );
+        case 'growth-reserve':
+            return tr(`성장용 부품 ${reserveParts}개 확보 중`, `Saving ${reserveParts} parts for growth`);
         case 'parts':
         case 'energy':
         case 'parts-and-energy':
@@ -2033,6 +2033,12 @@ function syncGuide(current) {
     guide = createGuide();
 }
 
+function openGuidedGrowth() {
+    const id = GUIDE_STEPS[guide.step]?.id;
+    const item = guidedGrowthRoute === 'build' ? (id === 'turret' ? 'rapidTurret' : id === 'lab' ? 'lab' : undefined) : undefined;
+    navigate(guidedGrowthRoute ?? 'army', item);
+}
+
 function updateGrowthAction(route) {
     guidedGrowthRoute = route ?? null;
     const button = $('growth-button');
@@ -2093,39 +2099,65 @@ function guideContent(id) {
     const parts = Math.floor(state.resources.parts);
     const gathering = (cost) => ({
         title: tr('부품을 모으는 중이에요', 'Gathering parts'),
-        detail: tr(`일꾼이 자동 수집 · ${parts}/${cost}`, `Workers collect automatically · ${parts}/${cost}`),
+        detail: tr(`일꾼이 자동 수집 · 작은 무리 사냥 · ${parts}/${cost}`, `Workers collect automatically · hunt small groups · ${parts}/${cost}`),
     });
-    if (id === 'attack') {
-        if (growthRoutes.includes(activeScreen))
-            return {
-                title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
-                detail: tr('병사를 먼저 보내 볼 거예요', 'Send your units first'),
-                target: '#close-growth',
-            };
-        if (selectedCommand !== 'attack')
-            return {
-                title: tr('진격을 선택하세요', 'Select Attack'),
-                detail: tr('병사가 먼저 가고 마을이 뒤따라가요', 'Units lead, your village follows'),
-                target: '#cmd-attack',
-            };
+    if (id === 'turret' || id === 'lab') {
+        const type = id === 'turret' ? 'rapidTurret' : 'lab';
+        const def = CONFIG.buildings[type];
+        const title = id === 'turret' ? tr('속사포를 지으세요', 'Build a diode gun') : tr('연구소를 지으세요', 'Build a lab');
+        const detail = id === 'turret' ? tr('부품 100 · 마을에서 자동 공격', '100 parts · automatically attacks from your village')
+            : tr('새 병종과 강화를 열어요', 'It unlocks new units and upgrades');
+        if (state.buildings.some(b => b.type === type))
+            return { title: tr('시설을 짓는 중이에요', 'Construction in progress'), detail };
+        if (parts < def.cost.parts) return gathering(def.cost.parts);
+        const placing = facilityMode === 'place' && selectedBuilding === type;
         return {
-            title: tr('땅을 눌러 병사를 보내세요', 'Tap the ground to send your units'),
-            detail: tr('병사가 먼저 가고 마을이 뒤따라가요', 'Units lead, your village follows'),
-            point: displayedWorld()?.base ? screenPoint(displayedWorld().base.x + 220, displayedWorld().base.y - 60) : null,
+            title: placing ? tr('마을의 빈 칸을 누르세요', 'Tap an empty cell in your village') : title,
+            detail,
+            ...(placing
+                ? { target: selectedBuildCell && '#build-done' }
+                : facilityMode === 'manage' ? { target: '#build-tree' }
+                  : panelTarget('build', selectedBuilding === type ? '#facility-place' : `[data-building="${type}"]`)),
+            point: placing && !selectedBuildCell ? freeCellPoint(type) : null,
         };
     }
-    if (id === 'rally') {
-        const growing = growthRoutes.includes(activeScreen);
-        if (growing && !visibleElement('#sheet-recall'))
-            return {
-                title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
-                detail: tr('집결로 병사를 불러올 거예요', 'Call your units back with Rally'),
-                target: '#close-growth',
-            };
+    if (id === 'hunt') {
+        if (growthRoutes.includes(activeScreen)) return {
+            title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
+            detail: tr('속사포로 작은 적 무리를 사냥해요', 'Hunt a small group with your diode gun'), target: '#close-growth',
+        };
+        if (selectedCommand !== 'move') return {
+            title: tr('마을 이동을 선택하세요', 'Select Village Move'),
+            detail: tr('공격타워를 적 무리 가까이 이동해요', 'Move your turret-equipped village toward enemies'), target: '#cmd-move',
+        };
+        const shown = displayedWorld(), base = shown?.base ?? state.base;
+        const groups = state.openWorld?.boards?.[getCampaignBoard(state)]?.ecology.groups;
+        let camp = null, distance = Infinity, starterFound = false;
+        for (const u of shown?.units ?? []) {
+            if (u.side !== 1 || u.hp <= 0 || (state.openWorld && !campaignVisible(state, u))) continue;
+            const starter = groups?.[u.spawnOrigin?.groupId]?.classId === OPEN_WORLD.starter.classId;
+            const d = Math.hypot(u.x - base.x, u.y - base.y);
+            if ((starter && !starterFound) || (starter === starterFound && d < distance)) {
+                camp = u; distance = d; starterFound = starter;
+            }
+        }
+        const point = camp && screenPoint(camp.x, camp.y);
+        const direction = camp ? worldDirection(camp) : null;
         return {
-            title: tr('집결을 눌러 병사를 불러오세요', 'Press Rally to call them back'),
-            detail: tr('떨어진 부품은 일꾼이 알아서 가져와요', 'Workers collect the loot on their own'),
-            target: growing ? '#sheet-recall' : '#cmd-recall',
+            title: tr('작은 적 무리 가까이 이동하세요', 'Move toward a small enemy group'),
+            detail: point ? tr('속사포가 사거리 안의 적을 자동 공격해요', 'The gun automatically attacks enemies in range')
+                : direction ? tr(`${direction.label} · ${direction.distance} · 지도에서 위치 확인`, `${direction.label} · ${direction.distance} · find it on the map`)
+                  : tr('지도에서 주황색 적 표시를 찾아요', 'Find an orange enemy marker on the map'),
+            target: point ? null : document.body.classList.contains('map-open') ? null : '#minimap-toggle',
+            point,
+        };
+    }
+    if (id === 'harvest') {
+        const gained = Math.max(0, state.stats.partsCollected - (guide.harvestStart ?? state.stats.partsCollected));
+        return {
+            title: tr('일꾼이 부품을 회수해요', 'Workers recover parts'),
+            detail: tr(`전리품과 광맥 · 추가 부품 ${gained}/${OPEN_WORLD.starter.harvestParts}`, `Loot and deposits · ${gained}/${OPEN_WORLD.starter.harvestParts} more parts`),
+            target: growthRoutes.includes(activeScreen) ? '#close-growth' : null,
         };
     }
     if (id === 'expand') {
@@ -2135,28 +2167,6 @@ function guideContent(id) {
             title: tr('마을을 증축하세요', 'Expand your village'),
             detail: tr(`병력 상한 25 → 100 · 부품 ${cost}`, `Unit cap 25 → 100 · ${cost} parts`),
             ...researchTarget('expansion'),
-        };
-    }
-    if (id === 'lab') {
-        const lab = CONFIG.buildings.lab;
-        if (state.buildings.some((b) => b.type === 'lab'))
-            return { title: tr('연구소를 짓는 중이에요', 'Building the lab'), detail: '' };
-        if (parts < lab.cost.parts) return gathering(lab.cost.parts);
-        const placing = facilityMode === 'place' && selectedBuilding === 'lab';
-        return {
-            title: placing
-                ? tr('마을의 빈 칸을 누르세요', 'Tap an empty cell in your village')
-                : tr('연구소를 지으세요', 'Build a lab'),
-            detail: tr('새 병종과 강화를 열어요', 'It unlocks new units and upgrades'),
-            ...(placing
-                ? { target: selectedBuildCell && '#build-done' }
-                : facilityMode === 'manage'
-                  ? { target: '#build-tree' }
-                  : panelTarget(
-                        'build',
-                        selectedBuilding === 'lab' ? '#facility-place' : '[data-building="lab"]',
-                    )),
-            point: placing && !selectedBuildCell ? freeCellPoint('lab') : null,
         };
     }
     if (id === 'ranged') {
@@ -2177,14 +2187,7 @@ function guideContent(id) {
             };
         return { title: tr('원거리 병사를 기다려요', 'Your first ranged unit is coming'), detail: '' };
     }
-    const camp = displayedWorld()?.units.find(u=>u.side===1&&u.hp>0);
-    const closed = !growthRoutes.includes(activeScreen);
-    return {
-        title: tr('필드의 적을 공격하세요', 'Attack a field enemy'),
-        detail: tr('적을 찾아 누르세요 · 벅차면 집결', 'Find and tap an enemy · Rally if outmatched'),
-        target: closed ? null : '#close-growth',
-        point: closed && camp ? screenPoint(camp.x, camp.y) : null,
-    };
+    return { title: '', detail: '' };
 }
 function renderGuide() {
     const root = $('guide');
@@ -2314,7 +2317,7 @@ function chooseMapPortal(portals) {
     return [...portals].sort((a,b) => rank(a)-rank(b) ||
         Math.hypot(a.x-state.base.x,a.y-state.base.y)-Math.hypot(b.x-state.base.x,b.y-state.base.y) || a.to-b.to)[0];
 }
-function portalDirection(portal) {
+function worldDirection(portal) {
     const from = renderer.worldToScreen(state.base.x, state.base.y);
     const to = renderer.worldToScreen(portal.x, portal.y);
     const dx = to.x-from.x, dy = to.y-from.y;
@@ -2360,7 +2363,7 @@ function updateMapPortalControls() {
     const selected = chooseMapPortal(portals);
     compass.hidden = !selected;
     if (!selected) return;
-    const direction = portalDirection(selected);
+    const direction = worldDirection(selected);
     $('map-direction-arrow').style.transform = 'rotate('+direction.degrees+'deg)';
     setText($('map-direction-number'), String(selected.to+1).padStart(2,'0'));
     const label = boardName(CONFIG.boards[selected.to])+' · '+direction.label+' · '+direction.distance.toLocaleString();
@@ -2395,7 +2398,7 @@ function updateMapPortalControls() {
     for (const row of list.children) {
         const portal = portals.find((p)=>p.to===Number(row.dataset.to));
         if (!portal) continue;
-        const d = portalDirection(portal);
+        const d = worldDirection(portal);
         const moving = travel?.to === portal.to;
         row.dataset.selected = String(selected.to===portal.to);
         setText(row.firstElementChild.lastElementChild, d.label+' · '+d.distance.toLocaleString()+
@@ -3821,7 +3824,7 @@ function bindButtons() {
     };
     $('close-settings').onclick = returnToPriorRoute;
     $('close-help').onclick = $('help-done').onclick = returnToPriorRoute;
-    $('growth-button').onclick = () => navigate(guidedGrowthRoute ?? 'army');
+    $('growth-button').onclick = openGuidedGrowth;
     $('close-growth').onclick = closeToPlay;
     $('build-done').onclick = () => {
         if (facilityMode !== 'manage') return;
