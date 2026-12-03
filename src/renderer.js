@@ -1002,8 +1002,8 @@ export class GameRenderer {
         this.worldRect(0,0,this.map.width,this.map.height,0,'#182f32');
         for(let y=loY;y<hiY;y+=step) for(let x=loX;x<hiX;x+=step) {
             const center={x:x+step/2,y:y+step/2};
-            if (!campaignDiscovered(state,center.x,center.y)) continue;
             const seen=this.campaignVisibility.sees(center);
+            if (!seen && !campaignDiscovered(state,center.x,center.y)) continue;
             this.ctx.globalAlpha=seen?1:.5;
             this.worldRect(x,y,x+step,y+step,0,this.map.boards[0].palette ?? '#416b50');
             this.lineWorld([[x,y+step/2,0],[x+step*.5,y+step/2,0],[x+step*.75,y+step*.75,0],[x+step,y+step*.75,0]],'#b99a59',2);
@@ -2432,7 +2432,7 @@ export class GameRenderer {
             if (this.visible(p.x, p.y, 330)) list.push({ kind: 'village', p, item: village });
         }
         for (const entry of this.duelMode ? [] : this.openCampaign ? this.campaignScenery : sceneryItems) {
-            if (this.openCampaign ? !campaignDiscovered(state,entry.item.x,entry.item.y) : this.campaignBoard != null && !this.sees(state, entry.item)) continue;
+            if (this.openCampaign ? !this.campaignVisibility.sees(entry.item) && !campaignDiscovered(state,entry.item.x,entry.item.y) : this.campaignBoard != null && !this.sees(state, entry.item)) continue;
             if (this.visible(entry.p.x, entry.p.y, 95)) list.push(entry);
         }
         for (const node of state.nodes) {
