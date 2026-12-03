@@ -1832,7 +1832,7 @@ function initializeDuel(state) {
     // Campaign board prerequisites do not refer to a real region in the duel arena.
     for (const [index, v] of state.villages.entries()) {
         const at = layout.players[index];
-        Object.assign(v.base, at, { dir: index ? Math.PI : 0 });
+        Object.assign(v.base, at, { dir: index ? Math.PI : 0, heading: index ? -Math.PI : 0 });
         v.order = { type: 'follow', ...at, targetId: null };
         v.resources = { parts: DUEL.initialParts, energy: DUEL.initialEnergy };
         v.buildings.push(makeBuilding(v, 'core', 2, 1), makeBuilding(v, 'factory', 0, 0));
@@ -4054,12 +4054,19 @@ function planAttackAdvance(state, rt) {
 function baseGoal(state, rt, dtMs) {
     const base = state.base;
     const attacking = state.order.type === 'attack';
+    const wasMoving = base.moving;
     base.moving = false;
     if (!base.target) return { x: base.x, y: base.y };
-    if (
-        (attacking && !rt.playerCombat.some((u) => owned(state, u))) ||
-        DISTANCE(base, base.target) < BASE_ARRIVAL_DISTANCE
-    ) {
+    if (attacking && !rt.playerCombat.some((u) => owned(state, u))) {
+        setBaseDestination(base);
+        return { x: base.x, y: base.y };
+    }
+    const remaining = DISTANCE(base, base.target);
+    if (remaining < BASE_ARRIVAL_DISTANCE) {
+        if (remaining > 1 / FP) base.dir = Math.atan2(base.target.y - base.y, base.target.x - base.x);
+        if ((wasMoving || remaining > 1 / FP) &&
+            Math.abs(headingDelta(villageHeading(base), base.dir)) > 1e-5)
+            return { x: base.x, y: base.y, turnTo: base.dir };
         setBaseDestination(base);
         return { x: base.x, y: base.y };
     }
@@ -4192,11 +4199,14 @@ function separateVillagePositions(bases, motions, rt) {
         const a=bases[i].base,b=bases[j].base;
         const existing=hullSeparation(a,b);
         if(existing){
-            // Expansion or old saves can begin in contact; separate if terrain permits.
+            // Expansion or old saves can begin in contact. Let a separating move
+            // finish normally; only correct the actual remaining penetration.
+            const overlap=hullSeparation({...a,...motions[i]},{...b,...motions[j]});
+            if(!overlap)continue;
             const first=hullTravelDistance(a,motions[i])>0?i:j;
             for(const k of [first,first===i?j:i]){
                 const sign=k===i?1:-1,base=bases[k].base;
-                const at=motions[k], next={...at,x:at.x+sign*existing.x,y:at.y+sign*existing.y};
+                const at=motions[k], next={...at,x:at.x+sign*overlap.x,y:at.y+sign*overlap.y};
                 if(villageNavigation(rt,base).terrain.poseClear({...base,...next})){motions[k]=next;break;}
             }
             continue;
@@ -4276,9 +4286,9 @@ function moveBodies(state, rt, dtMs) {
         const terrain = villageNavigation(rt, base).terrain;
         const moving = desired.x !== base.x || desired.y !== base.y;
         let motion = { x:base.x,y:base.y,heading:villageHeading(base) };
-        if (moving) {
-            const targetHeading = turnHeading(villageHeading(base),base.dir,dtMs);
-            terrain.advancePose(base,{ ...desired,heading:targetHeading },motion);
+        if (moving || desired.turnTo != null) {
+            const targetHeading = turnHeading(villageHeading(base), desired.turnTo ?? base.dir, dtMs);
+            terrain.advancePose(base, { ...desired, heading:targetHeading }, motion);
         }
         motions.push(motion);
     }
@@ -4350,7 +4360,9 @@ function moveBodies(state, rt, dtMs) {
             base.turnBlockedMs=(base.turnBlockedMs??0)+dtMs;
             if(base.turnBlockedMs>=600){
                 const portal=ownerId(v)===0 ? PORTAL_TRAVEL.get(worldOf(v)) : null;
-                if(!portal){
+                if (!portal && DISTANCE(base,base.target) < BASE_ARRIVAL_DISTANCE) {
+                    setBaseDestination(base);
+                } else if(!portal){
                     const nav=villageNavigation(rt,base,'wide');
                     const route=villageRoute(nav,base,base.target);
                     if(route && base.route?.axis!=='wide')base.route=route;

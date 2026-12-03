@@ -424,8 +424,8 @@ function extent(box,x,y) {
     return box.w*Math.abs(x*box.c+y*box.s)+box.h*Math.abs(-x*box.s+y*box.c);
 }
 function boxAt(base, heading = villageHeading(base), pad = 0) {
-    return { c:Math.cos(heading),s:Math.sin(heading),
-        w:deckHalfWidth(base)+pad,h:deckHalfHeight(base)+pad };
+    const angle=heading===villageHeading(base)?orientation(base):{c:Math.cos(heading),s:Math.sin(heading)};
+    return { c:angle.c,s:angle.s,w:deckHalfWidth(base)+pad,h:deckHalfHeight(base)+pad };
 }
 function sweptOverlap(a,b,dx,dy,mx,my) {
     let enter=0,exit=1;
@@ -501,8 +501,11 @@ export function hullsCanPass(base,from,to,otherBase) {
 }
 
 export function hullSeparation(base, otherBase) {
-    const a=boxAt(base),b=boxAt(otherBase);
     const dx=base.x-otherBase.x,dy=base.y-otherBase.y;
+    const radius=Math.hypot(deckHalfWidth(base),deckHalfHeight(base))+
+        Math.hypot(deckHalfWidth(otherBase),deckHalfHeight(otherBase));
+    if(dx*dx+dy*dy>=radius*radius)return null;
+    const a=boxAt(base),b=boxAt(otherBase);
     let overlap=Infinity,nx=0,ny=0;
     // Axis order preserves the old Y preference for equal penetration.
     const axes=[...obbAxes(a,b)].reverse();

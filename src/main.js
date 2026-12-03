@@ -25,10 +25,10 @@ import {
 } from '@game/sim';
 import { OPEN_WORLD, chunkAt } from '@game/world-ecology';
 import { simulationChunks } from '@game/campaign-runtime';
-import { duelZone, outsideDuelZone } from '@game/duel-rules';
+import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { openDuelRoom, duelConnectionError, DUEL_NETWORK_VERSION, DUEL_CONNECTION } from '@game/duel-net';
-import { villageShape, villageHeading, hullFarthestDistance } from '@game/village-footprint';
+import { villageHeading, hullFarthestDistance } from '@game/village-footprint';
 import { BASIC_TYPES, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS, TUNING_STEP } from '@game/content';
 import { unitTrainingId, trainingDescription, chipChanceLabel } from '@game/unit-growth';
 import { GameRenderer } from '@game/renderer';
@@ -1630,7 +1630,6 @@ function updateMission(view) {
         setText($('objective-detail'), '광맥을 채집하고 자기장 안으로 이동하세요.');
         setText($('map-region'), '대전 기판');
         setText($('duel-clock'), clockText(state.elapsedMs));
-        const shape = villageShape(state.base);
         const danger = hullFarthestDistance(state.base,zone)>zone.radius;
         const pausedForConnection = duelRoom?.room.state !== 'open' || duelRoom?.interruptedAt !== null
             || duelActive?.session.status !== 'running';

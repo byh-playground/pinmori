@@ -229,6 +229,15 @@ const integration = await page.evaluate(async () => {
  }
  const migrated=sim.restoreGame(old);check(migrated.base.heading===0,'legacy save heading default');
  log.commands.push({savedHeading:restored.base.heading,legacyHeading:migrated.base.heading});
+ // Short reverse command: actual travel is shorter than the turn radius in one second.
+ const reverse=geo.normalizeHeading(first+Math.PI);
+ const shortStart={x:state.base.x,y:state.base.y};
+ const shortTarget={x:shortStart.x+Math.cos(reverse)*24,y:shortStart.y+Math.sin(reverse)*24};
+ move(state,shortTarget,24);
+ check(Math.hypot(state.base.x-shortTarget.x,state.base.y-shortTarget.y)<7,'short move target');
+ check(headingError(state.base.heading,reverse)<.02,'short 180-degree reverse failed '+JSON.stringify(state.base));
+ check(state.base.target===null,'short reverse did not settle');
+ log.commands.push({shortStart,shortTarget,shortEnd:{x:state.base.x,y:state.base.y,heading:state.base.heading},tick:state.tick});
  // Portal transfer retains the rotated orientation, using a fixture near the reserved entry.
  const portal=sim.getWorldPortals(state).find(p=>!p.locked);
  if(portal){
@@ -268,7 +277,7 @@ const integration = await page.evaluate(async () => {
  for(const angle of [0,45,90,135,180,225,270,315]){
   demo.base.heading=geo.normalizeHeading(angle*Math.PI/180);demo.revision++;renderer.capture(demo,demo.elapsedMs,true);renderer.focus(demo.base.x,demo.base.y,true);
   const before=window.__qaWebGLDraws;
-  renderer.draw(demo,{paused:true,frameNowMs:demo.elapsedMs,follow:false,planning:true});
+  renderer.draw(demo,{paused:true,frameNowMs:demo.elapsedMs,follow:false,planning:false});
   const stats={...renderer.stats};
   check(stats.drawCalls===window.__qaWebGLDraws-before,'actual production draw count mismatch');
   check(stats.textureUploads===0,'production render texture upload');
@@ -287,6 +296,20 @@ const integration = await page.evaluate(async () => {
   images.push({label:angle+'°',data:crop.toDataURL('image/jpeg',.8)});
   log.render.push({angle,picks,drawCalls:stats.drawCalls,vertices:stats.vertices,uploadedBytes:stats.uploadedBytes,visibleUnits:stats.visibleUnits,textureUploads:stats.textureUploads});
  }
+ // Observe a real turret discharge at a rotated mount, not just the transform.
+ demo.base.heading=Math.PI/2;demo.base.target=null;demo.base.dir=Math.PI/2;
+ const rapid=demo.buildings.find(b=>b.type==='rapidTurret');
+ let shot=null;
+ for(let i=0;i<30&&!shot;i++){
+   sim.stepGame(demo,i===0?[{type:'recall'}]:[]);
+   shot=demo.effects.find(e=>e.type==='turret-fire'&&e.buildingId===rapid.id);
+   if(shot){
+     const mount=sim.getBuildingPosition(demo.base,rapid);
+     check(near(shot.x,mount.x,.02)&&near(shot.y,mount.y,.02),'turret flash does not match rotated mount');
+     log.turret={tick:demo.tick,heading:demo.base.heading,mount,origin:{x:shot.x,y:shot.y}};
+   }
+ }
+ check(shot,'no actual rapid turret fire observed');
  const sheet=document.createElement('canvas');sheet.width=900;sheet.height=1260;const ctx=sheet.getContext('2d');ctx.fillStyle='#12292b';ctx.fillRect(0,0,sheet.width,sheet.height);
  for(let i=0;i<images.length;i++){const img=new Image();img.src=images[i].data;await img.decode();const x=i%2*450,y=Math.floor(i/2)*315;ctx.drawImage(img,x,y+15);ctx.fillStyle='white';ctx.font='12px sans-serif';ctx.fillText(images[i].label,x+5,y+12);}
  return {log,image:sheet.toDataURL('image/jpeg',.8).split(',')[1]};
@@ -295,6 +318,14 @@ await writeFile(resolve(OUTPUT,'production-rotation.jpg'), Buffer.from(integrati
 for(let i=0;i<integration.image.length;i+=3000) console.log('INTEGRATION_IMAGE_CHUNK',i/3000,integration.image.slice(i,i+3000));
 console.log('INTEGRATION_RESULT',JSON.stringify(integration.log));
 await writeFile(resolve(OUTPUT,'integration.json'),JSON.stringify(integration.log,null,2));
+assert.equal(errors.length,0,errors.join('\n'));
+await page.setViewportSize({width:412,height:915});
+await page.goto('http://127.0.0.1:'+server.address().port+'/index.html?debug=1&scene=battle&seed=271828&tick=1&units=100',{waitUntil:'domcontentloaded',timeout:60000});
+await page.waitForFunction(()=>window.__pinVillageReady&&window.__pinVillage?.diagnostics||window.__bloomDebug?.error,null,{timeout:60000});
+const boot=await page.evaluate(()=>({ready:window.__pinVillageReady,debugError:window.__bloomDebug?.error??null,diag:window.__pinVillage?.diagnostics?.()??null}));
+assert(boot.ready&&!boot.debugError,'mobile entry boot failed: '+JSON.stringify(boot));
+await page.screenshot({path:resolve(OUTPUT,'mobile-entry.png')});
+console.log('MOBILE_BOOT',JSON.stringify({ready:boot.ready,debugError:boot.debugError,diag:boot.diag}));
 assert.equal(errors.length,0,errors.join('\n'));
 
 } catch(error) {
