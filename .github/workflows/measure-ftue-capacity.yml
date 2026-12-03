@@ -1,0 +1,177 @@
+name: Pinmori ranged capacity review
+on:
+  push:
+    branches: [measure/ftue-capacity-0131]
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 79b75408c31a9943a2bcb244a967b601c477146e
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c0c222e7a6846d37bdf79501449a7a62925fd338
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: byh-playground/bloom-gamekit
+          ref: c864b689c0e9ee89470e842fff14b8660694ab21
+          path: sdk
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Capacity scenarios on real simulation and saved fixture
+        run: |
+          cat > alias-loader.mjs <<'JS'
+          export async function resolve(specifier, context, nextResolve) {
+            if (specifier.startsWith('@game/')) return nextResolve(new URL('./'+specifier.slice(6)+'.js',context.parentURL).href,context);
+            if (specifier.startsWith('@gamekit/')) return nextResolve(new URL('./sdk/'+specifier.slice(9)+'.js',import.meta.url).href,context);
+            return nextResolve(specifier,context);
+          }
+          JS
+          node --experimental-loader ./alias-loader.mjs --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {writeFile} from 'node:fs/promises';
+          import * as sim from './candidate/src/sim.js';
+          import * as old from './baseline/src/sim.js';
+          import {createGuide,advanceGuide,GUIDE_STEPS} from './candidate/src/guide.js';
+          const log=(name,data)=>console.log('PINMORI_CAPACITY '+JSON.stringify({name,...data}));
+          const state=sim.createGame({seed:271828});
+          // Explicit QA fixture: enough starting resources to fill population without waiting for farming.
+          state.resources.parts=2000;
+          function build(s,type){
+            for(let row=0;row<s.base.rows;row++)for(let col=0;col<s.base.cols;col++)
+              if(sim.getBuildPreview(s,type,col,row).ok){sim.stepGame(s,[{type:'build',buildingType:type,col,row}]);return;}
+            throw Error('No placement '+type);
+          }
+          const living=s=>s.units.filter(u=>u.villageId===0&&u.hp>0).length;
+          assert.equal(sim.getRangedHousingStatus(state).code,'ready');
+          build(state,'rapidTurret');build(state,'lab');
+          let reservation=null;
+          for(let i=0;i<650&&living(state)<25;i++){
+            sim.stepGame(state);
+            if(living(state)===24&&state.queue.length===1&&!reservation)reservation=sim.snapshotGame(state);
+          }
+          assert.equal(living(state),25);
+          assert(reservation,'24+1 fixture absent');
+          assert.equal(sim.getRangedHousingStatus(sim.restoreGame(reservation)).code,'housing');
+          assert.equal(sim.getRangedHousingStatus(state).code,'housing');
+          assert.equal(sim.getRangedHousingStatus(state).nextCap,50);
+          sim.stepGame(state,[{type:'research',id:'ranged'},{type:'ratios',values:{worker:25,melee:0,ranged:75}}]);
+          assert(state.research.ranged);
+          state.stats.kills=Math.max(1,state.stats.kills); // QA fixture places guide at step 5; not a claim of organic kill.
+          const guide=createGuide();
+          assert.equal(GUIDE_STEPS[advanceGuide(guide,state)].id,'ranged');
+          const save=sim.snapshotGame(state);
+          await writeFile('full-capacity.json',JSON.stringify(save));
+          const full=sim.getRangedHousingStatus(state);
+          log('full and reserved',{pass:true,full,reserved:sim.getRangedHousingStatus(sim.restoreGame(reservation))});
+          const poor=sim.restoreGame(save);poor.resources.parts=10;
+          assert.equal(sim.getRangedHousingStatus(poor).code,'housing');
+          assert.equal(sim.getView(poor).economy.reserveParts,50);
+          const packed=sim.restoreGame(save);
+          for(let row=0;row<packed.base.rows;row++)for(let col=0;col<packed.base.cols;col++){
+            if(!sim.getBuildingAtCell(packed,col,row))packed.buildings.push({type:'repair',col,row,w:1,h:1,progress:1});
+          }
+          assert.equal(sim.getRangedHousingStatus(packed).code,'no-space');
+          const capped=sim.restoreGame(save);capped.base.stage=2;
+          const sample=capped.units.find(u=>u.villageId===0);
+          while(living(capped)<500)capped.units.push({...sample});
+          assert.equal(sim.getRangedHousingStatus(capped).code,'limit');
+          log('insufficient parts and space / max cap',{pass:true,reserve:sim.getView(poor).economy.reserveParts});
+          build(state,'housing');
+          assert.equal(sim.getRangedHousingStatus(state).code,'building');
+          assert.equal(sim.getRangedHousingStatus(state).nextCap,50);
+          assert.equal(advanceGuide(guide,state),4);
+          for(let i=0;i<60&&!state.buildings.some(b=>b.type==='housing'&&b.progress>=1);i++)sim.stepGame(state);
+          assert.equal(sim.getView(state).cap,50);
+          assert.equal(sim.getRangedHousingStatus(state).code,'ready');
+          let observedQueue=false;
+          for(let i=0;i<100&&!state.units.some(u=>u.villageId===0&&u.type==='ranged');i++){
+            sim.stepGame(state);
+            if(state.queue.some(q=>q.type==='ranged')){
+              observedQueue=true;assert.equal(sim.getRangedHousingStatus(state).code,'ready');
+            }
+          }
+          assert(observedQueue);
+          assert(state.units.some(u=>u.villageId===0&&u.type==='ranged'&&u.hp>0));
+          assert.equal(advanceGuide(guide,state),5);
+          assert.equal(state.base.stage,0);
+          assert.deepEqual(sim.snapshotGame(sim.restoreGame(save)),save);
+          log('housing and first ranged',{pass:true,cap:sim.getView(state).cap,counts:sim.getView(state).counts,step:guide.step+1});
+          const a=old.createGame({mode:'duel',seed:123}),b=sim.createGame({mode:'duel',seed:123});
+          for(let i=0;i<20;i++){old.stepGame(a);sim.stepGame(b);}
+          assert.deepEqual(sim.snapshotDuel(b),old.snapshotDuel(a));
+          log('saved fixture and duel',{pass:true,duelTicks:20});
+          JS
+      - name: Browser dependencies
+        working-directory: candidate
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Mobile continuation from full capacity
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/pinmori-http.log 2>&1 &
+          cd candidate
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright';
+          import {readFile} from 'node:fs/promises';
+          import {resolve} from 'node:path';
+          import assert from 'node:assert/strict';
+          const browser=await chromium.launch({headless:true,args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+          const pin='https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/';
+          try{
+            const page=await browser.newPage({viewport:{width:412,height:915},deviceScaleFactor:1,isMobile:true,hasTouch:true,serviceWorkers:'block'});
+            const errors=[];page.on('pageerror',e=>errors.push(e.message));
+            await page.route(pin+'**',async route=>{
+              const file=new URL(route.request().url()).pathname.split('/').at(-1);
+              if(!/^[a-z0-9.-]+$/.test(file))return route.abort();
+              await route.fulfill({body:await readFile(resolve('../sdk',file)),contentType:'text/javascript',headers:{'Access-Control-Allow-Origin':'*'}});
+            });
+            await page.route('https://fonts.googleapis.com/**',r=>r.abort());
+            await page.route('https://fonts.gstatic.com/**',r=>r.abort());
+            // Preload a valid real simulation save on the same origin, then open normal game UI.
+            await page.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
+            await page.evaluate(async({pin,snapshot})=>{
+              const {indexedDbAdapter}=await import(pin+'save.js');
+              const a=indexedDbAdapter({database:'pin-village-01',store:'records'});
+              await a.transact('player',()=>({write:true,value:{campaign:snapshot,settings:{volume:45,musicVolume:30,muted:false,language:'ko',reducedMotion:true,guideOff:false},schema:1,revision:1}}));
+              a.close();
+            },{pin,snapshot:JSON.parse(await readFile('../full-capacity.json','utf8'))});
+            await page.goto('http://127.0.0.1:8765/candidate/',{waitUntil:'domcontentloaded'});
+            await page.waitForFunction(()=>window.__pinVillageReady&&window.__pinVillage,{},{timeout:90000});
+            await page.locator('#continue-button').click();
+            await page.waitForFunction(()=>document.querySelector('#guide-count').textContent==='5/6'&&document.querySelector('#guide-title').textContent.includes('주거동'));
+            console.log('PINMORI_SCREEN full '+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
+            assert.equal(await page.locator('#growth-button').getAttribute('data-guide-route'),'build');
+            await page.locator('#growth-button').tap();
+            await page.waitForFunction(()=>document.querySelector('[data-building="housing"]').getAttribute('aria-pressed')==='true');
+            await page.waitForFunction(()=>{const i=document.querySelector('[data-art="buildings:housing"]');return i?.complete&&i.naturalWidth>0});
+            console.log('PINMORI_SCREEN housing '+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
+            await page.locator('#facility-place').tap();
+            await page.waitForFunction(()=>document.querySelector('#guide-title').textContent.includes('빈 칸')&&!document.querySelector('#guide-ring').hidden);
+            const ring=await page.locator('#guide-ring').boundingBox();
+            assert(ring);
+            await page.touchscreen.tap(ring.x+ring.width/2,ring.y+ring.height/2);
+            await page.waitForFunction(()=>window.__pinVillage.snapshot().openWorld.boards[0].villages.find(v=>v.id===0).buildings.some(b=>b.type==='housing'),{},{timeout:20000});
+            await page.waitForFunction(()=>document.querySelector('#guide-title').textContent.includes('주거동을 짓는 중'));
+            assert.equal(await page.locator('#guide-count').textContent(),'5/6');
+            console.log('PINMORI_SCREEN constructing '+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
+            if(await page.locator('#close-growth').isVisible())await page.locator('#close-growth').click();
+            await page.waitForFunction(()=>window.__pinVillage.snapshot().openWorld.boards[0].villages.find(v=>v.id===0).buildings.some(b=>b.type==='housing'&&b.progress>=1),{},{timeout:30000});
+            await page.waitForFunction(()=>document.querySelector('#guide-count').textContent==='6/6',{},{timeout:45000});
+            const result=await page.evaluate(()=>{const s=window.__pinVillage.snapshot().openWorld.boards[0],p=s.villages.find(v=>v.id===0);return {ranged:s.units.filter(u=>u.villageId===0&&u.hp>0&&u.type==='ranged').length,housing:p.buildings.filter(b=>b.type==='housing').length,stage:p.base.stage,expansion:!!p.research.expansion}});
+            assert(result.ranged>=1);assert.equal(result.housing,1);assert.equal(result.stage,0);assert.equal(result.expansion,false);
+            assert.equal(errors.length,0,JSON.stringify(errors));
+            console.log('PINMORI_SCREEN resumed '+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
+            console.log('PINMORI_CAPACITY '+JSON.stringify({name:'mobile full capacity to step 6',pass:true,...result,errors}));
+          }finally{await browser.close()}
+          JS
