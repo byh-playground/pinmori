@@ -1,0 +1,29 @@
+# 마을 회전 시설 렌더링 — 1단계 검수 후보 (0.13.1 기준)
+
+## 의도와 결정
+- 기존 판의 이동 방향이 고정되어 전방에 둔 포탑의 사거리 이점을 방향 변경 후에도 유지하기 어렵다. 승인한 목표는 360° 자유 회전, 이동과 회전 동시 진행, 정지 시 방향 유지, 독립 포탑 조준, 카메라 고정이다. 초당 180°는 검수용 임시값이다.
+- 이번 브랜치는 **렌더링 1단계만** 분리한다. 기존 시설 SVG의 box3/topSurface/wallSurface/line3/atWorld 생성자를 캡처하고, 실제 원본의 코어·공장·속사포 색/치수/장식을 재사용한다. 반대편 일반 창문을 복제하는 것은 PoC 아트 가정이다. 모서리 하이라이트/모든 지붕 부품 가림 및 반대편 상세 표현은 아직 승인되지 않았다. 본 게임의 렌더링, 상태, 밸런스, 저장, 배포는 변경하지 않는다.
+- 내부 레퍼런스 [A064 Render Batching](https://github.com/byh-playground/bloom-reference/blob/main/algorithms/index.html), DEV-032/033/034. 고정 GameKit 0.67.5 `c864b689c0e9ee89470e842fff14b8660694ab21`의 VectorContext.fillTriangleFan/drawRegion/transform API 재사용. 시설마다 drawMesh, 고유 material, shader, 텍스처, 프레임별 SVG 굽기 금지.
+- 고정 버전의 drawRegion은 texture array의 layer/filter를 정점 데이터로 넘기고, fillTriangleFan과 같은 VectorContext 스트림에 섞인다. 실제 flush/정점 버퍼 한계에 따라 제출 수는 달라질 수 있으므로 동일 draw 수를 보장하지 않는다.
+
+## 재현 및 검수 계약
+루트에서 HTTP 정적 서버를 열고 `experiments/village-rotation.html`을 방문한다. 개발 실험 페이지이며 메인 UI에 연결하지 않는다. 고정 SDK와 실제 전체 생산 아틀라스를 먼저 로드한 후 추가 면 텍스처가 기존 3개 레이어 예산 안에 들어가는지 확인한다. 별도 빌드 없음.
+
+| Given/When | Then |
+|---|---|
+| 코어·공장·속사포, 0°/90°/180°/270° 및 중간각 | 지붕 수평, 벽 가시 면만 표시, 시설 실루엣·장식 보존; 원본 0°와 비교 |
+| 3/30/120/360 시설, 동일 1200×720, 동일 배치 | 실제 GPU 제출 drawCalls, vectorSubmissions, vertices, uploadedBytes, CPU submit ms 수집. ABBA 24각도씩, 준비 프레임 제외 |
+| 화면 회전 중 | textureUploads=0, 신규 pipeline/texture 생성 없음, 건물별 flush 없음 |
+| 수량 증가 | drawCalls가 시설 수에 선형 비례하면 반려. 대표 3/30/120에서 기준과 같은 제출 수 목표, 360의 추가 제출은 버퍼 용량 원인 확인. 아틀라스 3층 유지 |
+| 검수 실행 불가/시각 차이 | 미검증·후보 상태 유지. 생산 경로에 연결하지 않음 |
+
+실제 브라우저에서 실행하면 페이지에 JSON 결과가 표시된다. 브라우저의 CPU 제출 시간은 GPU 완료 시간/실기기 FPS가 아니다. 기존 아틀라스 전체를 포함하되 장면은 시설 중심 합성 장면이다. 실전 동일 seed/tick/viewport 전후 FPS, p95, 활성/가시 수와 컨텍스트 복구는 통합 이후 별도로 확인한다.
+
+## 후속 통합 조건
+1. 10종 시설 및 압착기 상태, 모든 방향/줌의 화면을 검수하고 가림/정렬을 정리한다. SVG 원본에서 면 모델로 한 번만 변환하고 중복 리소스를 제거한다.
+2. Village transform 단일 원본: heading 권위 상태, 보간 ANGLE, localToWorld/worldToLocal. 기존 col/row/w/h는 유지. 모든 건물 좌표, 발사/표식, 건설 선택/미니맵 일치.
+3. 기존 AABB broadphase + 로컬 OBB narrowphase, 회전 swept 검사, 길찾기 캐시 재사용. 회전으로 통과 불가능한 좁은 통로를 무조건 차단하지 않도록 회전 제한/경로 재계획. 유닛·마을·지형·포털/증축 경계 포함.
+4. 저장 마이그레이션/대전 네트워크 호환, 동일 명령 결정론 검수. 10TPS, 청크/시야, 기존 포탑 수치 유지.
+5. 실제 화면 및 성능 검수/독립 리뷰 통과 뒤에만 생산 반영 및 병합.
+
+현재 실행 기록: 360개 각도에서 가시 벽 개수(1~2, 반대 면 동시 표시 금지) 및 투영 행렬 행렬식, 0/180° 가시 면 전환의 순수 JS 검사 통과. WebGL 화면, 실제 drawCalls, GPU/모바일 FPS, 아틀라스 수용량 및 독립 검수는 미실행.

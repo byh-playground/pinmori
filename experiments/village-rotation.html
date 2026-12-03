@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pinmori village rotation — draw-call probe</title>
+<style>body{background:#172e30;color:#e5e8dc;font:15px system-ui;margin:16px}canvas{width:min(100%,1200px);height:auto;display:block;border:1px solid #849899}label,button,select{margin:6px}pre{white-space:pre-wrap}button{padding:8px}</style>
+<h1>핀모리 회전 시설 렌더 검수 후보</h1>
+<p>같은 고정 GameKit, 같은 아틀라스/시설/뷰포트. 기존 SVG 한 장과 회전 면을 교차 측정. 실제 게임 이동/충돌은 아직 변경하지 않음.</p>
+<label>시설 수 <select id="count"><option>3</option><option>30</option><option>120</option><option>360</option></select></label>
+<label>각도 <input id="heading" type="range" min="0" max="360" value="0"><span id="degrees">0°</span></label>
+<label><input id="candidate" type="checkbox" checked>회전 면 방식</label>
+<button id="measure" disabled>전후 동일 조건 비교</button><button id="spin" disabled>회전 재생</button>
+<canvas id="view" width="1200" height="720"></canvas><pre id="result">Loading…</pre>
+<script type="importmap">{"imports":{"@game/art":"../src/art.js","@game/content":"../src/content.js","@game/world-ecology":"../src/world-ecology.js","@game/world-scenery":"../src/world-scenery.js","@game/campaign-runtime":"../src/campaign-runtime.js","@game/duel-net":"../src/duel-net.js","@game/duel-rules":"../src/duel-rules.js","@game/guide":"../src/guide.js","@game/pwa":"../src/pwa.js","@game/renderer":"../src/renderer.js","@game/minimap-projection":"../src/minimap-projection.js","@game/salvage":"../src/salvage.js","@game/scene-presentation":"../src/scene-presentation.js","@game/sim":"../src/sim.js","@game/unit-growth":"../src/unit-growth.js","@game/unit-rig":"../src/unit-rig.js","@game/village-footprint":"../src/village-footprint.js","@gamekit/audio":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/audio.js","@gamekit/camera":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/camera.js","@gamekit/contact-solver":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/contact-solver.js","@gamekit/debug-tools":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/debug-tools.js","@gamekit/deterministic":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/deterministic.js","@gamekit/geometry":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/geometry.js","@gamekit/input":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/input.js","@gamekit/interpolation":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/interpolation.js","@gamekit/navigation":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/navigation.js","@gamekit/pathfield":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/pathfield.js","@gamekit/presentation-events":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/presentation-events.js","@gamekit/pwa":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/pwa.js","@gamekit/rendering":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/rendering.js","@gamekit/rollback":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/rollback.js","@gamekit/save":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/save.js","@gamekit/scenario":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/scenario.js","@gamekit/simloop":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/simloop.js","@gamekit/spatial":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/spatial.js","@gamekit/tech-tree":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/tech-tree.js","@gamekit/transport":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/transport.js"}}</script>
+<script type="module">
+import {WebGLDevice, VectorContext} from '@gamekit/rendering';
+import {ART_ATLAS,createArt,createFacilityFaceProbeArt,project} from '@game/art';
+import {CONFIG} from '@game/sim';
+import {createFacePainter} from '../src/facility-face-probe.js';
+const $ = (id)=>document.getElementById(id);
+const result=$('result'), canvas=$('view');
+try {
+ const device=new WebGLDevice(canvas,{alpha:false,antialias:true,depth:false,stencil:false,textureAtlas:ART_ATLAS,retainImagePixels:true});
+ const ctx=new VectorContext(device,{initialVertices:8192,maxVertices:65536});
+ const art=await createArt(device,CONFIG.boards);
+ const gpuBytesBefore=device.stats.gpuTextureBytes;
+ const faces=await createFacilityFaceProbeArt(device);
+ const gpuBytesAfter=device.stats.gpuTextureBytes;
+ const paint=createFacePainter(ctx,faces,project);
+ const types=['core','factory','rapidTurret'];
+ let spin=false, busy=false;
+ function draw(candidate, count, degrees) {
+   const started=performance.now();
+   if (!ctx.beginFrame({width:canvas.width,height:canvas.height,clearColor:[0.08,0.18,0.18,1]})) throw Error('WebGL frame unavailable');
+   const cols=Math.ceil(Math.sqrt(count*canvas.width/canvas.height));
+   const rows=Math.ceil(count/cols);
+   const sx=canvas.width/cols,sy=canvas.height/rows,scale=Math.min(1,sx/140,sy/155);
+   for(let i=0;i<count;i++){
+     const x=(i%cols+.5)*sx,y=(Math.floor(i/cols)+.62)*sy;
+     const type=types[i%types.length];
+     ctx.save();
+     ctx.translate(x,y);ctx.scale(scale,scale);
+     // Mixed solid vector + atlas stream, same deck in both modes.
+     ctx.fillTriangleFan([[-62,0],[0,-29],[62,0],[0,29]],'#60777b');
+     if(candidate) paint(type,0,0,degrees*Math.PI/180);
+     else {const s=art.sprites[type];ctx.drawRegion(s.region??art.region,s.left,s.top,s.w,s.h,{source:s.source});}
+     ctx.restore();
+   }
+   const stats=ctx.endFrame();
+   return {drawCalls:stats.drawCalls,vertices:stats.vertices,uploadedBytes:stats.uploadedBytes,textureUploads:stats.textureUploads,vectorSubmissions:device.stats.vectorSubmissions,cpuSubmitMs:performance.now()-started};
+ }
+ function render(){
+   if(busy)return;
+   const count=Number($('count').value),degrees=Number($('heading').value);
+   $('degrees').textContent=degrees+'°';
+   result.textContent=JSON.stringify({facilityCount:count,heading:degrees,mode:$('candidate').checked?'faces':'baked',faceAtlas:{width:faces.width,height:faces.height,gpuBytesBefore,gpuBytesAfter},frame:draw($('candidate').checked,count,degrees)},null,2);
+ }
+ const summarize=(samples)=>{
+   const output={};
+   for(const k of Object.keys(samples[0])){
+     const a=samples.map(s=>s[k]).filter(Number.isFinite).sort((x,y)=>x-y);
+     if(a.length)output[k]={median:a[Math.floor(a.length/2)],p95:a[Math.ceil(.95*a.length)-1],max:a.at(-1)};
+   }
+   return output;
+ };
+ async function measure(){
+   if(busy)return;
+   busy=true; spin=false;
+   $('measure').disabled=true; $('spin').disabled=true;
+   const counts=[3,30,120,360], report=[];
+   try{
+     for(const count of counts){
+       const groups={baked:[],faces:[]};
+       // ABBA with same 24 deterministic headings per block. No GPU timer claim.
+       for(const candidate of [false,true,true,false]){
+         for(let i=0;i<8;i++)draw(candidate,count,i*15);
+         for(let i=0;i<24;i++){
+           await new Promise(requestAnimationFrame);
+           groups[candidate?'faces':'baked'].push(draw(candidate,count,i*15));
+         }
+       }
+       const baseline=summarize(groups.baked),rotated=summarize(groups.faces);
+       report.push({count,baseline,rotated,drawCallDelta:rotated.drawCalls.max-baseline.drawCalls.max,
+           sameDraws:rotated.drawCalls.max===baseline.drawCalls.max,noTextureUploads:rotated.textureUploads.max===0});
+       result.textContent=JSON.stringify({faceAtlas:{width:faces.width,height:faces.height,gpuBytesBefore,gpuBytesAfter},report},null,2);
+     }
+     window.__pinmoriFaceProbe={report,gpuBytesBefore,gpuBytesAfter};
+   }finally{busy=false;$('measure').disabled=false;$('spin').disabled=false;}
+ }
+ $('measure').onclick=()=>measure().catch(e=>{result.textContent=e.stack;});
+ $('spin').onclick=()=>{spin=!spin;if(spin){let last=null;const frame=(now)=>{if(!spin)return;if(last!==null)$('heading').value=(Number($('heading').value)+(now-last)*.09)%360;last=now;render();requestAnimationFrame(frame)};requestAnimationFrame(frame);}};
+ for(const id of ['count','heading','candidate'])$(id).oninput=render;
+ $('measure').disabled=false;$('spin').disabled=false;
+ render();
+}catch(error){result.textContent=error.stack;throw error;}
+</script></html>

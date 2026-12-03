@@ -1,0 +1,172 @@
+// Rotation render experiment only. No gameplay state, no GPU pipeline of its own.
+export function projectedAxes(heading, project) {
+    const c = Math.cos(heading);
+    const s = Math.sin(heading);
+    const u = project(c, s);
+    const v = project(-s, c);
+    const z = project(0, 0, 1);
+    return { ux: u.x, uy: u.y, vx: v.x, vy: v.y, zy: z.y, du: u.depth, dv: v.depth };
+}
+export function visibleSides(axes) {
+    const epsilon = 1e-10;
+    return [
+        axes.du < -epsilon,
+        axes.dv > epsilon,
+        axes.du > epsilon,
+        axes.dv < -epsilon,
+    ];
+}
+
+export function captureFacility(build) {
+    let commands = [];
+    const push = (command) => { commands.push(command); return ''; };
+    const surface = (kind, x, y, z, markup, extra = {}) =>
+        push({ kind, x, y, z, markup, ...extra });
+    const capture = {
+        box3: (x, y, z, w, d, h, top, front, side) =>
+            push({ kind: 'box', x, y, z, w, d, h, top, front, side }),
+        topSurface: (x, y, z, markup) => surface('roof', x, y, z, markup),
+        wallSurface: (axis, x, y, z, markup, mirror = false) => {
+            const normal = axis === 'x' ? Math.sign(y) : Math.sign(x);
+            surface('wall', x, y, z, markup, { axis, normal });
+            if (mirror) surface('wall', axis === 'x' ? x : -x, axis === 'x' ? -y : y, z, markup, { axis, normal: -normal });
+            return '';
+        },
+        atWorld: (x, y, z, markup, scale = 1) => surface('billboard', x, y, z, markup, { scale }),
+        line3: (points, color, width = 1) => push({ kind: 'line', points, color, width }),
+        group: (x, y, draw) => {
+            const parent = commands;
+            commands = [];
+            try {
+                draw();
+                const items = commands;
+                commands = parent;
+                return push({ kind: 'group', x, y, items });
+            } finally { commands = parent; }
+        },
+    };
+    build(capture);
+    return commands;
+}
+
+function collectTextures(commands, textures) {
+    for (const command of commands) {
+        if (command.items) collectTextures(command.items, textures);
+        if (command.markup && !textures.has(command.markup)) textures.set(command.markup, {});
+    }
+}
+
+// Existing SVG fragments are baked once, not during a turn. Single region in the existing
+// texture array; never create a separate texture, material, shader or render target per facility.
+export async function prepareFaceAtlas(device, models, defs, loadSvg) {
+    const textures = new Map();
+    for (const commands of Object.values(models)) collectTextures(commands, textures);
+    const ns = 'http://www.w3.org/2000/svg';
+    const measurement = document.createElementNS(ns, 'svg');
+    measurement.setAttribute('width', '1');
+    measurement.setAttribute('height', '1');
+    measurement.style.cssText = 'position:absolute;left:-10000px;top:0;opacity:0;pointer-events:none';
+    const definition = document.createElementNS(ns, 'defs');
+    definition.innerHTML = defs;
+    measurement.append(definition);
+    document.body.append(measurement);
+    const density = 2;
+    const width = 768;
+    let x = 2, y = 2, rowHeight = 0;
+    const groups = [];
+    try {
+        for (const [markup, texture] of textures) {
+            const group = document.createElementNS(ns, 'g');
+            group.innerHTML = markup;
+            measurement.append(group);
+            const bounds = group.getBBox();
+            group.remove();
+            const left = Math.floor(bounds.x - 3);
+            const top = Math.floor(bounds.y - 3);
+            const w = Math.ceil(bounds.x + bounds.width + 3) - left;
+            const h = Math.ceil(bounds.y + bounds.height + 3) - top;
+            if (w * density + 4 > width || !w || !h) throw new Error('Invalid face artwork bounds');
+            if (x + w * density + 2 > width) {
+                x = 2; y += rowHeight + 4; rowHeight = 0;
+            }
+            Object.assign(texture, { left, top, w, h, source: [x, y, w * density, h * density] });
+            groups.push('<g transform="translate(' + x + ' ' + y + ') scale(' + density + ') translate(' + (-left) + ' ' + (-top) + ')">' + markup + '</g>');
+            x += w * density + 4;
+            rowHeight = Math.max(rowHeight, h * density);
+        }
+    } finally { measurement.remove(); }
+    const height = y + rowHeight + 2;
+    const svg = '<svg xmlns="' + ns + '" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '"><defs>' + defs + '</defs>' + groups.join('') + '</svg>';
+    const region = await loadSvg(device, width, height, svg);
+    return { region, textures, models, width, height };
+}
+
+export function createFacePainter(ctx, art, project) {
+    const fan = [[0, 0], [0, 0], [0, 0], [0, 0]];
+    const point = [0, 0];
+    let ax, ox, oy, flags;
+    function at(x, y, z, out) {
+        out[0] = ox + ax.ux * x + ax.vx * y;
+        out[1] = oy + ax.uy * x + ax.vy * y + ax.zy * z;
+    }
+    function quad(x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, color) {
+        at(x0, y0, z0, fan[0]); at(x1, y1, z1, fan[1]);
+        at(x2, y2, z2, fan[2]); at(x3, y3, z3, fan[3]);
+        ctx.fillTriangleFan(fan, color);
+    }
+    function box(b) {
+        const x0 = b.x - b.w / 2, x1 = b.x + b.w / 2;
+        const y0 = b.y - b.d / 2, y1 = b.y + b.d / 2;
+        const z0 = b.z, z1 = b.z + b.h;
+        if (flags[0]) quad(x0,y0,z0,x0,y1,z0,x0,y1,z1,x0,y0,z1,b.side);
+        if (flags[1]) quad(x0,y1,z0,x1,y1,z0,x1,y1,z1,x0,y1,z1,b.front);
+        if (flags[2]) quad(x1,y1,z0,x1,y0,z0,x1,y0,z1,x1,y1,z1,b.side);
+        if (flags[3]) quad(x1,y0,z0,x0,y0,z0,x0,y0,z1,x1,y0,z1,b.front);
+        quad(x0,y0,z1,x1,y0,z1,x1,y1,z1,x0,y1,z1,b.top);
+    }
+    function texture(command) {
+        const { kind, axis, normal } = command;
+        if (kind === 'wall' && !(axis === 'x' ? ax.dv * normal > 1e-10 : ax.du * normal > 1e-10)) return;
+        const sprite = art.textures.get(command.markup);
+        at(command.x, command.y, command.z, point);
+        ctx.save();
+        if (kind === 'roof') ctx.transform(ax.ux,ax.uy,ax.vx,ax.vy,point[0],point[1]);
+        else if (kind === 'wall') ctx.transform(axis === 'x' ? ax.ux : ax.vx,axis === 'x' ? ax.uy : ax.vy,0,-ax.zy,point[0],point[1]);
+        else ctx.transform(command.scale,0,0,command.scale,point[0],point[1]);
+        ctx.drawRegion(art.region, sprite.left, sprite.top, sprite.w, sprite.h, { source: sprite.source });
+        ctx.restore();
+    }
+    function line(command) {
+        ctx.strokeStyle = command.color;
+        ctx.lineWidth = command.width;
+        ctx.beginPath();
+        for (let i = 0; i < command.points.length; i++) {
+            const p = command.points[i];
+            at(p[0],p[1],p[2],point);
+            if (i === 0) ctx.moveTo(point[0],point[1]); else ctx.lineTo(point[0],point[1]);
+        }
+        ctx.stroke();
+    }
+    function draw(command) {
+        if (command.kind === 'box') box(command);
+        else if (command.kind === 'line') line(command);
+        else if (command.kind === 'group') drawList(command.items);
+        else texture(command);
+    }
+    function drawList(commands) {
+        for (let i = 0; i < commands.length; i++) {
+            const first = commands[i], second = commands[i+1];
+            // The original rapid turret has two separate towers. Keep their occlusion in depth order.
+            if (first.kind === 'group' && second?.kind === 'group') {
+                const nearFirst = first.x*ax.du + first.y*ax.dv > second.x*ax.du + second.y*ax.dv;
+                draw(nearFirst ? second : first); draw(nearFirst ? first : second); i++;
+            } else draw(first);
+        }
+    }
+    return (type, screenX, screenY, heading) => {
+        ox = screenX; oy = screenY;
+        ax = projectedAxes(heading, project);
+        flags = visibleSides(ax);
+        drawList(art.models[type]);
+    };
+}
