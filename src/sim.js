@@ -161,7 +161,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.11.1',
+    version: '0.12.0',
     units: {
         worker: {
             name: '일꾼',
@@ -2113,6 +2113,12 @@ export function getCampaignBoard(state, x = state.base.x) {
     if (isOpenCampaign(state)) return processingBoardId(state);
     const id = boardAt(state, x);
     return id >= 0 ? id : clamp(Math.floor((x + 150) / 2100), 0, CONFIG.boards.length - 1);
+}
+
+// Read-only navigation status. The authoritative portal command owns its route.
+export function getPortalTravel(state) {
+    const travel = PORTAL_TRAVEL.get(worldOf(state));
+    return travel ? { to: travel.to, waiting: travel.waiting } : null;
 }
 
 export function getWorldPortals(state) {
