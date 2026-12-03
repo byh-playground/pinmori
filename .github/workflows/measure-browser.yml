@@ -1,0 +1,90 @@
+name: Pinmori campaign visibility browser comparison
+on:
+  push:
+    branches: [measure/visibility-0111]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9337f3fb7fd727fe4893a570ab21775ab5b92792
+          path: baseline
+      - uses: actions/checkout@v4
+        with:
+          ref: df8a81d24403db79c46cccf0556680d5cfb172e9
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          repository: byh-playground/bloom-gamekit
+          ref: 294c20f8444d40a8271b4fe9a30beae4eb20f79c
+          path: sdk
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Browser dependencies
+        working-directory: candidate
+        run: |
+          npm install --ignore-scripts
+          npx playwright install --with-deps chromium
+      - name: Measure real browser RAF and tick rate
+        shell: bash
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 > /tmp/pinmori-http.log 2>&1 &
+          cd candidate
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright';
+          import { readFile } from 'node:fs/promises';
+          import { resolve } from 'node:path';
+          const browser = await chromium.launch({ headless: true, args: ['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] });
+          try {
+            for (const name of ['baseline','candidate']) {
+              const page = await browser.newPage({viewport:{width:412,height:915},deviceScaleFactor:1,serviceWorkers:'block'});
+              const errors = [];
+              page.on('pageerror', error => errors.push(error.message));
+              await page.route('https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@294c20f8444d40a8271b4fe9a30beae4eb20f79c/**', async route => {
+                const name = new URL(route.request().url()).pathname.split('/').at(-1);
+                if (!/^[a-z0-9.-]+$/.test(name)) return route.abort();
+                await route.fulfill({body:await readFile(resolve('../sdk',name)),contentType:'text/javascript',headers:{'Access-Control-Allow-Origin':'*'}});
+              });
+              await page.route('https://fonts.googleapis.com/**',route=>route.abort());
+              await page.route('https://fonts.gstatic.com/**',route=>route.abort());
+              await page.goto('http://127.0.0.1:8765/'+name+'/',{waitUntil:'domcontentloaded'});
+              await page.waitForFunction(()=>window.__pinVillageReady===true,{},{timeout:90000});
+              await page.locator('#start-button').click({timeout:30000});
+              await page.waitForFunction(()=>window.__pinVillage.performance().mode==='campaign',{},{timeout:60000});
+              await page.evaluate(() => {
+                const canvas = document.getElementById('world'), b = canvas.getBoundingClientRect();
+                canvas.dispatchEvent(new WheelEvent('wheel', {deltaY:5000,clientX:b.left+b.width/2,clientY:b.top+b.height/2,bubbles:true,cancelable:true}));
+              });
+              await page.keyboard.press('f');
+              const measured = await page.evaluate(async () => {
+                const start=performance.now(), first=window.__pinVillage.performance().tick;
+                let frames=0;
+                return await new Promise(resolve=>{
+                  function sample(now) {
+                    frames++;
+                    if(now-start>=10000) {
+                      const p=window.__pinVillage.performance();
+                      const elapsed=performance.now()-start;
+                      const canvas=document.createElement('canvas');
+                      const gl=canvas.getContext('webgl2');
+                      const ext=gl?.getExtension('WEBGL_debug_renderer_info');
+                      resolve({elapsed,frames,fps:frames*1000/elapsed,tickDelta:p.tick-first,tps:(p.tick-first)*1000/elapsed,renderer:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):null,report:p});
+                      return;
+                    }
+                    requestAnimationFrame(sample);
+                  }
+                  requestAnimationFrame(sample);
+                });
+              });
+              console.log('PINMORI_BENCH '+JSON.stringify({name,version:measured.report.version,seed:271828,viewport:'412x915',browser:browser.version(),elapsed:measured.elapsed,fps:measured.fps,tps:measured.tps,frames:measured.frames,tickDelta:measured.tickDelta,gpu:measured.renderer,entities:measured.report.entities,boards:measured.report.boards,rates:measured.report.rates,stages:measured.report.timing.stagesMs,counts:measured.report.timing.counts,errors}));
+              const shot=await page.screenshot({type:'jpeg',quality:40});
+              console.log('PINMORI_SCREEN '+name+' '+shot.toString('base64'));
+              await page.close();
+            }
+          } finally { await browser.close(); }
+          JS
