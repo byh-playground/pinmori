@@ -1,0 +1,208 @@
+name: Pinmori starter farming review
+on:
+  push:
+    branches: [measure/starter-farming-0130]
+permissions:
+  contents: read
+jobs:
+  simulation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 99388ba409ec67726b3dd0853caba3e567826857
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 7a4e1b41f1d67514b2198ce09b3e06afe1e6c814
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: byh-playground/bloom-gamekit
+          ref: c864b689c0e9ee89470e842fff14b8660694ab21
+          path: sdk
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Actual simulation, seeded world and compatibility
+        run: |
+          cat > alias-loader.mjs <<'JS'
+          export async function resolve(specifier, context, nextResolve) {
+            if (specifier.startsWith('@game/')) return nextResolve(new URL('./'+specifier.slice(6)+'.js',context.parentURL).href,context);
+            if (specifier.startsWith('@gamekit/')) return nextResolve(new URL('./sdk/'+specifier.slice(9)+'.js',import.meta.url).href,context);
+            return nextResolve(specifier,context);
+          }
+          JS
+          node --experimental-loader ./alias-loader.mjs --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import * as sim from './candidate/src/sim.js';
+          import * as old from './baseline/src/sim.js';
+          import {boardDefinition} from './candidate/src/campaign-runtime.js';
+          import {makeBoardDefinition, OPEN_WORLD} from './candidate/src/world-ecology.js';
+          import {WORLD_LINKS,WORLD_ROSTERS,GATES,SETTLEMENTS} from './candidate/src/content.js';
+          import {createGuide,advanceGuide,GUIDE_STEPS} from './candidate/src/guide.js';
+          const log=(name,data)=>console.log('PINMORI_FTUE '+JSON.stringify({name,...data}));
+          const fixedSites=[...GATES.map((s,gate)=>({...s,gate,key:'gate-'+gate})),...SETTLEMENTS.filter(s=>s.giant)];
+          const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+          const near=(a,b,e)=>distance(a,b)<=e;
+          for(const seed of [1,2,3,7,11,19,42,99,256,1000,271828,314159,0xffffffff]){
+            const d=makeBoardDefinition(seed,0,sim.CONFIG.boards,WORLD_LINKS,WORLD_ROSTERS,fixedSites,2);
+            const starters=d.groups.filter(g=>g.classId===OPEN_WORLD.starter.classId);
+            assert.equal(starters.length,4);
+            assert(starters.every(g=>distance(g.starterHome,d.start)>=1300&&distance(g.starterHome,d.start)<=1800));
+            for(let i=0;i<starters.length;i++)for(let j=i+1;j<starters.length;j++)assert(distance(starters[i].starterHome,starters[j].starterHome)>=500);
+            assert(d.deposits.some(n=>distance(n,d.start)>=299&&distance(n,d.start)<=501));
+          }
+          log('seeded definitions',{pass:true,seeds:13});
+          const state=sim.createGame({seed:271828});
+          const def=boardDefinition(state);
+          const ecology=state.openWorld.boards[0].ecology;
+          const groups=ecology.groups.filter(g=>g.classId===OPEN_WORLD.starter.classId);
+          const all=[...state.units,...Object.values(ecology.sleeping).flat(),...ecology.dormantVillages.flatMap(v=>v.units)];
+          assert.equal(state.openWorld.generationVersion,2);
+          assert.equal(state.resources.parts,150);
+          assert.equal(groups.length,4);
+          for(const g of groups){
+            assert(g.generation===1,'initial starter not materialized '+JSON.stringify(g));
+            assert(g.members.length>=3&&g.members.length<=5);
+            assert(g.level>=1&&g.level<=2);
+            assert(g.members.every(m=>m.type==='melee'&&m.entityId!=null));
+            assert(g.members.every(m=>state.units.some(u=>u.id===m.entityId)),'starter not active');
+          }
+          assert(all.filter(u=>u.spawnOrigin&&ecology.groups[u.spawnOrigin.groupId].classId!==OPEN_WORLD.starter.classId).every(u=>distance(u,def.start)>=2000));
+          log('initial world',{pass:true,base:state.base,groups:groups.map(g=>({id:g.id,home:g.home,count:g.members.length,level:g.level})),parts:state.resources.parts,active:state.units.length,total:all.length});
+          const guide=createGuide();
+          assert.equal(GUIDE_STEPS[advanceGuide(guide,state)].id,'turret');
+          let shots=0,lootSeen=new Set(),lootPicked=false;
+          function tick(commands=[]){
+            sim.stepGame(state,commands);
+            advanceGuide(guide,state);
+            for(const p of state.projectiles)if(p.turret&&p.side===0)shots++;
+            for(const node of state.nodes)if(node.deposit===undefined&&node.parts>0)lootSeen.add(node.id);
+            if([...lootSeen].some(id=>!state.nodes.some(n=>n.id===id&&n.parts>0)))lootPicked=true;
+            assert.equal(state.status,'playing','player defeated');
+          }
+          function until(predicate,max,label){for(let i=0;i<max&&!predicate();i++)tick();assert(predicate(),label+' '+JSON.stringify({tick:state.tick,parts:state.resources.parts,kills:state.stats.kills,collected:state.stats.partsCollected,base:{x:state.base.x,y:state.base.y},guide:GUIDE_STEPS[guide.step]?.id,shots}));}
+          function build(type){
+            let command;
+            for(let row=0;row<state.base.rows&&!command;row++)for(let col=0;col<state.base.cols;col++)if(sim.getBuildPreview(state,type,col,row).ok){command={type:'build',buildingType:type,col,row};break;}
+            assert(command,'no affordable build '+type+' '+state.resources.parts);
+            tick([command]);until(()=>state.buildings.some(b=>b.type===type&&b.progress>=1),70,type+' complete');
+          }
+          for(let i=0;i<120;i++){tick();assert(state.resources.parts>=100,'automatic production spent turret budget');}
+          build('rapidTurret');
+          assert.equal(GUIDE_STEPS[guide.step].id,'hunt');
+          log('turret first',{pass:true,parts:state.resources.parts,tick:state.tick,produced:state.stats.produced});
+          let visited=new Set();
+          function hunt(){
+            const options=groups.filter(g=>!visited.has(g.id)).sort((a,b)=>distance(a.home,state.base)-distance(b.home,state.base));
+            if(!options.length){visited.clear();return;}
+            const g=options[0];visited.add(g.id);
+            const dx=g.home.x-def.start.x,dy=g.home.y-def.start.y,l=Math.hypot(dx,dy);
+            const target={x:g.home.x-dx/l*450,y:g.home.y-dy/l*450};
+            const oldKills=state.stats.kills,oldParts=state.stats.partsCollected;
+            tick([{type:'move',...target}]);
+            for(let i=0;i<400;i++){tick();if(state.stats.kills>oldKills&&state.stats.partsCollected>=oldParts+30&&near(state.base,target,30))break;}
+            log('hunt',{group:g.id,tick:state.tick,kills:state.stats.kills,parts:state.resources.parts,collected:state.stats.partsCollected,shots,lootSeen:lootSeen.size,lootPicked,guide:GUIDE_STEPS[guide.step]?.id,base:{x:state.base.x,y:state.base.y}});
+          }
+          for(let i=0;i<5&&!(state.stats.kills>0&&state.stats.partsCollected>=30&&lootPicked&&state.resources.parts>=60);i++)hunt();
+          assert(state.stats.kills>0&&shots>0&&lootPicked,'turret kill / real loot not recovered');
+          assert(state.resources.parts>=60,'not enough for lab');
+          build('lab');
+          for(let i=0;i<8&&state.resources.parts<60;i++)hunt();
+          assert(sim.canResearch(state,'ranged').ok,'ranged research unaffordable');
+          tick([{type:'research',id:'ranged'},{type:'ratios',values:{worker:25,melee:0,ranged:75}}]);
+          for(let i=0;i<8&&!state.units.some(u=>u.villageId===0&&u.type==='ranged');i++){for(let j=0;j<80&&!state.units.some(u=>u.villageId===0&&u.type==='ranged');j++)tick();if(!state.units.some(u=>u.villageId===0&&u.type==='ranged'))hunt();}
+          assert(state.units.some(u=>u.villageId===0&&u.type==='ranged'),'first ranged not produced');
+          for(let i=0;i<10&&state.resources.parts<100;i++)hunt();
+          assert(sim.canResearch(state,'expansion').ok,'expansion unaffordable '+state.resources.parts);
+          tick([{type:'research',id:'expansion'}]);
+          assert(state.research.expansion&&state.base.stage===1);
+          assert.equal(advanceGuide(guide,state),GUIDE_STEPS.length);
+          log('whole progression',{pass:true,tick:state.tick,parts:state.resources.parts,kills:state.stats.kills,collected:state.stats.partsCollected,produced:state.stats.produced,shots,lootPicked,cap:sim.getView(state).cap});
+          const snap=sim.snapshotGame(state),restored=sim.restoreGame(snap);
+          assert.equal(restored.openWorld.generationVersion,2);
+          assert.deepEqual(sim.snapshotGame(restored),snap);
+          const previous=old.createGame({seed:271828});
+          for(let i=0;i<30;i++)old.stepGame(previous);
+          const oldSnap=old.snapshotGame(previous),legacy=sim.restoreGame(oldSnap);
+          assert.equal(legacy.openWorld.generationVersion,1);
+          assert.deepEqual(sim.snapshotGame(legacy),oldSnap);
+          for(let i=0;i<15;i++){old.stepGame(previous);sim.stepGame(legacy);}
+          assert.deepEqual(sim.snapshotGame(legacy),old.snapshotGame(previous));
+          const duelA=old.createGame({mode:'duel',seed:123}),duelB=sim.createGame({mode:'duel',seed:123});
+          for(let i=0;i<20;i++){old.stepGame(duelA);sim.stepGame(duelB);}
+          assert.deepEqual(sim.snapshotDuel(duelA),sim.snapshotDuel(duelB));
+          log('save and duel',{pass:true,legacy:1,new:2,duelTicks:20});
+          JS
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 99388ba409ec67726b3dd0853caba3e567826857
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: byh-playground/bloom-gamekit
+          ref: c864b689c0e9ee89470e842fff14b8660694ab21
+          path: sdk
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - working-directory: candidate
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Mobile guided tower construction
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/pinmori-http.log 2>&1 &
+          cd candidate
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright';
+          import {readFile} from 'node:fs/promises';
+          import {resolve} from 'node:path';
+          import assert from 'node:assert/strict';
+          const browser=await chromium.launch({headless:true,args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+          try{
+            const page=await browser.newPage({viewport:{width:412,height:915},deviceScaleFactor:1,isMobile:true,hasTouch:true,serviceWorkers:'block'});
+            const errors=[];page.on('pageerror',e=>errors.push(e.message));
+            await page.route('https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/**',async route=>{
+              const file=new URL(route.request().url()).pathname.split('/').at(-1);
+              if(!/^[a-z0-9.-]+$/.test(file))return route.abort();
+              await route.fulfill({body:await readFile(resolve('../sdk',file)),contentType:'text/javascript',headers:{'Access-Control-Allow-Origin':'*'}});
+            });
+            await page.route('https://fonts.googleapis.com/**',r=>r.abort());
+            await page.route('https://fonts.gstatic.com/**',r=>r.abort());
+            await page.goto('http://127.0.0.1:8765/candidate/',{waitUntil:'domcontentloaded'});
+            await page.waitForFunction(()=>window.__pinVillageReady&&window.__pinVillage,{},{timeout:90000});
+            await page.locator('#start-button').click();
+            await page.waitForFunction(()=>document.querySelector('#guide-title').textContent.includes('속사포'));
+            console.log('PINMORI_SCREEN initial '+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
+            assert.equal(await page.locator('#growth-button').getAttribute('data-guide-route'),'build');
+            await page.locator('#growth-button').click();
+            await page.waitForFunction(()=>document.querySelector('[data-building="rapidTurret"]').getAttribute('aria-pressed')==='true');
+            console.log('PINMORI_SCREEN selected '+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
+            await page.locator('#facility-place').click();
+            await page.waitForFunction(()=>document.querySelector('#guide-ring').hidden===false);
+            const ring=await page.locator('#guide-ring').boundingBox();
+            assert(ring);
+            await page.touchscreen.tap(ring.x+ring.width/2,ring.y+ring.height/2);
+            await page.waitForFunction(()=>window.__pinVillage.snapshot().openWorld.boards[0].villages[0].buildings.some(b=>b.type==='rapidTurret'),{},{timeout:25000});
+            if(await page.locator('#close-growth').isVisible())await page.locator('#close-growth').click();
+            await page.waitForFunction(()=>window.__pinVillage.snapshot().openWorld.boards[0].villages[0].buildings.some(b=>b.type==='rapidTurret'&&b.progress>=1),{},{timeout:30000});
+            await page.waitForFunction(()=>document.querySelector('#guide-title').textContent.includes('마을 이동'));
+            await page.locator('#cmd-move').click();
+            await page.waitForFunction(()=>document.querySelector('#guide-title').textContent.includes('작은 적'));
+            console.log('PINMORI_SCREEN hunt '+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
+            assert.equal(errors.length,0,JSON.stringify(errors));
+            console.log('PINMORI_FTUE '+JSON.stringify({name:'mobile tower and hunt guide',pass:true,errors}));
+          }finally{await browser.close()}
+          JS
