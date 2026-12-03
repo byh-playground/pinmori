@@ -1,7 +1,7 @@
-name: Pinmori rotation WebGL review
+name: Pinmori rotation integration review
 on:
   push:
-    branches: [qa/village-rotation-webgl]
+    branches: [qa/village-heading-integration]
   workflow_dispatch:
     inputs:
       runner:
@@ -18,7 +18,7 @@ permissions:
 jobs:
   review:
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
-    timeout-minutes: 8
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,7 +39,7 @@ jobs:
       - name: Actual Chromium WebGL2 review
         env:
           QA_BACKEND: ${{ inputs.backend || 'swiftshader' }}
-        run: node scripts/review-village-rotation.mjs
+        run: node scripts/review-village-heading.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
