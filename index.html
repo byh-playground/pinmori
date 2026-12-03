@@ -225,6 +225,9 @@
                     data-aria-key="focusVillage"
                     data-icon="focus"
                 ></button>
+                <button id="map-direction" class="icon-button" hidden aria-label="연결 포털 지도">
+                    <span id="map-direction-arrow" aria-hidden="true">↑</span><small id="map-direction-number"></small>
+                </button>
             </div>
             <aside class="minimap-wrap">
                 <div class="map-tools">
@@ -254,6 +257,11 @@
                     data-aria-key="worldMinimap"
                 ></svg>
                 <p data-t="mapHint">지도를 눌러 둘러보기</p>
+                <section id="map-portal-controls" hidden>
+                    <div class="map-legend"><span><i class="map-dot self"></i><span id="map-legend-self">아군</span></span><span><i class="map-dot portal"></i><span id="map-legend-portal">포털</span></span><span><i class="map-dot enemy"></i><span id="map-legend-enemy">적 마을</span></span><span><i class="map-dot resource"></i><span id="map-legend-resource">광맥</span></span></div>
+                    <div class="map-route-heading"><b id="map-connected-heading">연결된 기판</b><button id="map-home" class="small-button" type="button">내 위치</button></div>
+                    <div id="map-portal-list" class="map-portal-list"></div>
+                </section>
             </aside>
             <div class="commandbar">
                 <div class="command-group">
