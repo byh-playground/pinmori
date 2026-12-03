@@ -4265,6 +4265,10 @@ async function boot() {
         diagnostics: () => ({
             sdk: SDK_VERSION,
             renderer: renderer.stats,
+            camera: {...renderer.camera},
+            campaignBoard: state?.openWorld?.currentBoardId,
+            portalTravel: state?.openWorld ? getPortalTravel(state) : null,
+            basePosition: state?.base ? {x:state.base.x,y:state.base.y} : null,
             audio: audio.snapshot(),
             mode: state.mode,
             tick: state.tick,
