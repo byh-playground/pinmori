@@ -1,5 +1,11 @@
 # 핀모리 (Pinmori) PRD
 
+## 0.12.2 — 모바일 앱 복귀 그래픽 복구 강화
+
+- GameKit 0.67.5 불변 dist `c864b689c0e9ee89470e842fff14b8660694ab21`를 사용한다. 정적 SVG 및 Canvas 스프라이트 아틀라스를 업로드할 때 독립 픽셀 스냅샷을 보관하도록 `WebGLDevice.retainImagePixels`를 활성화한다. WebGL 컨텍스트 복구는 SDK가 담당하며 기존 텍스처 핸들과 게임 상태를 보존한다. 정상 앱 복귀에 강제 재업로드하지 않는다.
+- 끊김 진단 및 읽기 전용 진단에 `graphicsRecovery`(장치·context 상태, native loss, 실패 메시지, 손실/복구/실패 횟수, GPU texture bytes, 스냅샷 옵션)를 추가한다. GPU texture bytes는 CPU 스냅샷 메모리가 아니다.
+- 원정 schema7, 대전 schema5/duel10, 시뮬레이션·청크·게임 규칙·수동 저장 유지. 실제 모바일 OS의 간헐적 유실 원인 및 실기기 메모리는 미확정.
+
 ## 0.12.1 — 인게임과 일치하는 미니맵 투영
 
 - 원정·대전·시연 미니맵은 렌더러의 고정 BoardProjection(yaw/pitch 45°) 및 CameraViewport를 재사용한다. 기판·다리·탐험·자기장은 공통 바닥 행렬, 마을·병력·광맥·포털은 같은 투영 위치에 놓되 심볼 모양을 유지한다. 카메라 외곽은 실제 화면 네 모서리의 투영 평면 좌표로 표시해 기존 고정 회전에서는 화면과 평행한 사각형이다.

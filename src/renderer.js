@@ -300,6 +300,7 @@ export class GameRenderer {
                 depth: false,
                 stencil: false,
                 textureAtlas: ART_ATLAS,
+                retainImagePixels: true,
             });
         } catch (error) {
             if (!contextError) throw error;
@@ -739,6 +740,21 @@ export class GameRenderer {
             if(hostile){const p=this.worldToScreen(hostile.x,hostile.y,64);if(inside(p))markers.push({id:'enemy:'+hostile.id,kind:'enemy-level',...p,type:hostile.type,level:hostile.level??1});}
         }
         return markers;
+    }
+
+    graphicsRecovery() {
+        const { losses, restores, restoreFailures, gpuTextureBytes } = this.device.stats;
+        return {
+            state: this.device.state,
+            contextState: this.ctx.state,
+            nativeContextLost: this.device.gl.isContextLost(),
+            failure: this.device.failure,
+            retainImagePixels: this.device.retainImagePixels,
+            losses,
+            restores,
+            restoreFailures,
+            gpuTextureBytes,
+        };
     }
 
     resize() {

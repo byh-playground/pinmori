@@ -44,8 +44,8 @@ import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
 
 // Pinmori entry module. Game-specific rules and art are loaded from source modules.
-// External SDK is pinned to BLOOM GameKit 0.67.4 / dist 294c20f8444d40a8271b4fe9a30beae4eb20f79c.
-const SDK_VERSION = '0.67.4';
+// External SDK is pinned to BLOOM GameKit 0.67.5 / dist c864b689c0e9ee89470e842fff14b8660694ab21.
+const SDK_VERSION = '0.67.5';
 for (const element of document.querySelectorAll('[data-product-version]')) {
     element.textContent = 'v' + CONFIG.version;
 }
@@ -448,6 +448,7 @@ function performanceReport() {
         },
         viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
         drawCountersAvailable: Number.isFinite(renderer?.stats?.drawCalls),
+        graphicsRecovery: renderer?.graphicsRecovery() ?? null,
         storage: { policy: 'manual-only', manualSaveRequests, manualSaveCommits },
         timing,
         meaning:
@@ -4308,6 +4309,7 @@ async function boot() {
         diagnostics: () => ({
             sdk: SDK_VERSION,
             renderer: renderer.stats,
+            graphicsRecovery: renderer.graphicsRecovery(),
             camera: {...renderer.camera},
             campaignBoard: state?.openWorld?.currentBoardId,
             portalTravel: state?.openWorld ? getPortalTravel(state) : null,

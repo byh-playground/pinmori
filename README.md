@@ -1,4 +1,10 @@
-# 핀모리 (Pinmori) 0.12.1
+# 핀모리 (Pinmori) 0.12.2
+
+## 0.12.2 — 모바일 앱 복귀 그래픽 복구 강화
+
+- GameKit 0.67.5 불변 dist `c864b689c0e9ee89470e842fff14b8660694ab21`를 사용한다. 정적 SVG 및 Canvas 스프라이트 아틀라스를 업로드할 때 독립 픽셀 스냅샷을 보관하도록 `WebGLDevice.retainImagePixels`를 활성화한다. WebGL 컨텍스트 복구는 SDK가 담당하며 기존 텍스처 핸들과 게임 상태를 보존한다. 정상 앱 복귀에 강제 재업로드하지 않는다.
+- 끊김 진단 및 읽기 전용 진단에 `graphicsRecovery`(장치·context 상태, native loss, 실패 메시지, 손실/복구/실패 횟수, GPU texture bytes, 스냅샷 옵션)를 추가한다. GPU texture bytes는 CPU 스냅샷 메모리가 아니다.
+- 원정 schema7, 대전 schema5/duel10, 시뮬레이션·청크·게임 규칙·수동 저장 유지. 실제 모바일 OS의 간헐적 유실 원인 및 실기기 메모리는 미확정.
 
 ## 0.12.1 — 인게임과 일치하는 미니맵 투영
 
@@ -249,7 +255,7 @@ IC 마을의 충돌 판정 영역을 바닥판 외곽에 맞춘 사각형으로 
 | `pinmori-verification.txt` | 0.2.2의 이름·문구·문서 정합 및 패키징 검수 범위 |
 | `pin-village-0.2.1-verification.txt` | 일꾼·마을 외곽 수정의 과거 검수 결과와 한계 |
 
-GameKit 0.67.4의 불변 배포 `294c20f8444d40a8271b4fe9a30beae4eb20f79c`를 사용합니다. 2.5D 정투영 yaw 45° / pitch 45°, 논리 10Hz(100ms), 60 FPS 목표 프레임 페이싱 및 1틱 보간 구조입니다. 실제 Three.js 3D, 네트워크 협동, 자동 저장은 이번 배포 범위에 포함되지 않습니다.
+GameKit 0.67.5의 불변 배포 `c864b689c0e9ee89470e842fff14b8660694ab21`를 사용합니다. 2.5D 정투영 yaw 45° / pitch 45°, 논리 10Hz(100ms), 60 FPS 목표 프레임 페이싱 및 1틱 보간 구조입니다. 실제 Three.js 3D, 네트워크 협동, 자동 저장은 이번 배포 범위에 포함되지 않습니다.
 
 ## 검수 자료 해석
 

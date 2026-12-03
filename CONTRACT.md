@@ -1,4 +1,10 @@
-# 핀모리 (Pinmori) 0.12.1 실행 계약
+# 핀모리 (Pinmori) 0.12.2 실행 계약
+
+## 0.12.2 — 모바일 앱 복귀 그래픽 복구 강화
+
+- GameKit 0.67.5 불변 dist `c864b689c0e9ee89470e842fff14b8660694ab21`를 사용한다. 정적 SVG 및 Canvas 스프라이트 아틀라스를 업로드할 때 독립 픽셀 스냅샷을 보관하도록 `WebGLDevice.retainImagePixels`를 활성화한다. WebGL 컨텍스트 복구는 SDK가 담당하며 기존 텍스처 핸들과 게임 상태를 보존한다. 정상 앱 복귀에 강제 재업로드하지 않는다.
+- 끊김 진단 및 읽기 전용 진단에 `graphicsRecovery`(장치·context 상태, native loss, 실패 메시지, 손실/복구/실패 횟수, GPU texture bytes, 스냅샷 옵션)를 추가한다. GPU texture bytes는 CPU 스냅샷 메모리가 아니다.
+- 원정 schema7, 대전 schema5/duel10, 시뮬레이션·청크·게임 규칙·수동 저장 유지. 실제 모바일 OS의 간헐적 유실 원인 및 실기기 메모리는 미확정.
 
 ## 0.12.1 — 인게임과 일치하는 미니맵 투영
 
@@ -163,7 +169,7 @@
 | 정식 실행 파일 | 루트 `index.html` |
 | 저장 내보내기 파일 | `pinmori-save.json` |
 | 실행·배포 | 원본 `src/`, `assets/`, PWA 파일을 함께 제공. 별도 게임 빌드 없음 |
-| 공용 SDK | BLOOM GameKit **0.67.4**, 불변 dist **`294c20f8444d40a8271b4fe9a30beae4eb20f79c`** |
+| 공용 SDK | BLOOM GameKit **0.67.5**, 불변 dist **`c864b689c0e9ee89470e842fff14b8660694ab21`** |
 | 외부 ESM | 동일 dist의 `simloop`, `deterministic`, `pathfield`, `spatial`, `geometry`, `contact-solver`, `rendering`, `interpolation`, `input`, `camera`, `tech-tree`, `navigation`, `save`, `audio`, `scenario`, `debug-tools` 16개 |
 | 게임 ESM | `@game/sim`, `@game/content`, `@game/village-footprint`, `@game/art`, `@game/renderer` 등을 루트 import map으로 원본 JS 파일에 연결 |
 
