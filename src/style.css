@@ -3232,3 +3232,11 @@ body.campaign-map.map-open #hud [data-portal-to] { cursor: pointer; }
     body.campaign-map:not(.map-open) .time-controls { bottom: calc(var(--hud-floor) + 66px); right: 120px; flex-direction: column; }
     body.campaign-map.map-open #hud #minimap { max-height: 42dvh; }
 }
+
+/* Map symbols are informational except the explicit portal hit targets. */
+body.campaign-map #minimap [data-map-village],
+body.campaign-map #minimap [data-map-camera],
+body.campaign-map #minimap [data-map-resources],
+body.campaign-map #minimap [data-map-enemies] { pointer-events: none; }
+body.campaign-map.map-open #hud #minimap-toggle { display: none; }
+body.campaign-map.map-open #guide-ring { visibility: hidden; }
