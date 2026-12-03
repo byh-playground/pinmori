@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 66a08784428154bedb00c9ec9c6fb61313c3f760
+          ref: fac979f563f57ed805d7d6e240446910a85bfce5
           path: candidate
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -161,6 +161,7 @@ jobs:
             console.log('PINMORI_SCREEN housing '+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
             await page.locator('#facility-place').tap();
             await page.waitForFunction(()=>document.querySelector('#guide-title').textContent.includes('빈 칸')&&!document.querySelector('#guide-ring').hidden);
+            await page.waitForFunction(()=>{const r=document.querySelector('#guide-ring').getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.id==='world'});
             const ring=await page.locator('#guide-ring').boundingBox();
             assert(ring);
             await page.touchscreen.tap(ring.x+ring.width/2,ring.y+ring.height/2);
