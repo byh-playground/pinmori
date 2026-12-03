@@ -15,7 +15,7 @@ jobs:
           path: baseline
       - uses: actions/checkout@v4
         with:
-          ref: efc1500b91082ef120005a9fceb377341fc9b5d7
+          ref: af9d6f94ea5b48d10d5a6d2f111d1642bee0194f
           path: candidate
       - uses: actions/checkout@v4
         with:
@@ -78,6 +78,7 @@ jobs:
               if(name==='candidate'){
                 assert(await page.locator('#minimap').isVisible(),'compact minimap absent');
                 assert(await page.locator('#map-direction').isVisible(),'portal compass absent');
+                assert.equal(Number((await page.locator('#minimap').getAttribute('viewBox')).split(/ +/)[2]),40,'compact local view');
                 assert(measured.diag.renderer.surfaceDetails>0,'surface detail absent');
                 const box=await page.locator('#minimap').boundingBox(),toggle=await page.locator('#minimap-toggle').boundingBox();
                 assert(box.width>=80&&box.height>=80&&toggle.width>=44&&toggle.height>=44,'compact touch size');
@@ -85,13 +86,18 @@ jobs:
                 await page.waitForFunction(()=>document.querySelectorAll('#map-portal-list [data-portal-go]').length>0);
                 const exp=await page.locator('#minimap').boundingBox();
                 assert(exp.height>=200,'expanded map too short '+exp.height);
+                assert.equal(Number((await page.locator('#minimap').getAttribute('viewBox')).split(/ +/)[2]),200,'full board view');
                 await screenshot(page,'candidate-expanded');
                 const before=await diag(page);
+                const boardBefore=await page.evaluate(()=>window.__pinVillage.performance().boards[0].activeChunks);
+                await page.locator('#minimap').click({position:{x:exp.width-25,y:exp.height-25}});
+                assert.equal((await diag(page)).portalTravel,null,'map click issued travel');
+                assert.equal(await page.evaluate(()=>window.__pinVillage.performance().boards[0].activeChunks),boardBefore,'camera activated chunks');
                 const portal=page.locator('#minimap [data-portal-to]').first();
-                await portal.click();
+                await portal.click({timeout:10000});
                 const preview=await diag(page);
                 assert.equal(preview.portalTravel,null,'preview issued travel');
-                assert(Math.hypot(preview.camera.x-before.camera.x,preview.camera.y-before.camera.y)>300,'preview did not pan');
+                assert(Math.hypot(preview.camera.x-before.basePosition.x,preview.camera.y-before.basePosition.y)>300,'preview did not pan');
                 await page.locator('#map-home').click();
                 const home=await diag(page);
                 assert(Math.hypot(home.camera.x-home.basePosition.x,home.camera.y-home.basePosition.y)<300,'return failed');
@@ -111,6 +117,11 @@ jobs:
                 assert(!await page.locator('#map-portal-controls').isVisible(),'map not closed after travel');
                 assert.equal(errors.length,0,'page errors');
                 console.log('PINMORI_TEST '+JSON.stringify({case:'mobile map/preview/home/pause/actual portal',pass:true,box,expanded:exp,travel:travel.portalTravel,errors}));
+                await page.waitForFunction(()=>window.__pinVillage.diagnostics().campaignBoard===1,{},{timeout:90000});
+                await page.locator('#minimap-toggle').click();
+                await page.waitForFunction(()=>document.querySelectorAll('#map-portal-list [data-portal-go]').length===3);
+                console.log('PINMORI_TEST '+JSON.stringify({case:'actual portal arrival and route list refresh',pass:true,board:(await diag(page)).campaignBoard,portals:await page.locator('#map-portal-list [data-portal-go]').count()}));
+                await screenshot(page,'candidate-board1');
               }
               await page.close();
             }
