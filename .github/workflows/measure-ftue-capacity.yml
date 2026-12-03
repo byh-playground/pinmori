@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 79b75408c31a9943a2bcb244a967b601c477146e
+          ref: 66a08784428154bedb00c9ec9c6fb61313c3f760
           path: candidate
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -63,6 +63,8 @@ jobs:
           assert.equal(living(state),25);
           assert(reservation,'24+1 fixture absent');
           assert.equal(sim.getRangedHousingStatus(sim.restoreGame(reservation)).code,'housing');
+          const rangedReservation=sim.restoreGame(reservation);rangedReservation.queue[0].type='ranged';
+          assert.equal(sim.getRangedHousingStatus(rangedReservation).code,'ready');
           assert.equal(sim.getRangedHousingStatus(state).code,'housing');
           assert.equal(sim.getRangedHousingStatus(state).nextCap,50);
           sim.stepGame(state,[{type:'research',id:'ranged'},{type:'ratios',values:{worker:25,melee:0,ranged:75}}]);
@@ -93,6 +95,7 @@ jobs:
           assert.equal(advanceGuide(guide,state),4);
           for(let i=0;i<60&&!state.buildings.some(b=>b.type==='housing'&&b.progress>=1);i++)sim.stepGame(state);
           assert.equal(sim.getView(state).cap,50);
+          assert.deepEqual(sim.getExpansionCapacity(state),{cap:50,nextCap:125});
           assert.equal(sim.getRangedHousingStatus(state).code,'ready');
           let observedQueue=false;
           for(let i=0;i<100&&!state.units.some(u=>u.villageId===0&&u.type==='ranged');i++){
@@ -168,6 +171,7 @@ jobs:
             if(await page.locator('#close-growth').isVisible())await page.locator('#close-growth').click();
             await page.waitForFunction(()=>window.__pinVillage.snapshot().openWorld.boards[0].villages.find(v=>v.id===0).buildings.some(b=>b.type==='housing'&&b.progress>=1),{},{timeout:30000});
             await page.waitForFunction(()=>document.querySelector('#guide-count').textContent==='6/6',{},{timeout:45000});
+            assert((await page.locator('#guide-detail').textContent()).includes('50 → 125'));
             const result=await page.evaluate(()=>{const s=window.__pinVillage.snapshot().openWorld.boards[0],p=s.villages.find(v=>v.id===0);return {ranged:s.units.filter(u=>u.villageId===0&&u.hp>0&&u.type==='ranged').length,housing:p.buildings.filter(b=>b.type==='housing').length,stage:p.base.stage,expansion:!!p.research.expansion}});
             assert(result.ranged>=1);assert.equal(result.housing,1);assert.equal(result.stage,0);assert.equal(result.expansion,false);
             assert.equal(errors.length,0,JSON.stringify(errors));
