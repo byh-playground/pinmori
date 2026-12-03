@@ -19,7 +19,7 @@ import {
 import { SeededPRNG, tickTime, statelessRandom } from '@gamekit/deterministic';
 import {
     OPEN_WORLD, worldLevelMultiplier, worldLoot, zoneAt, fieldDeath, villageDeath,
-    serviceFields, serviceVillages, hasDueFields, hasDueVillages, withinOrigin,
+    serviceFields, serviceVillages, hasDueFields, hasDueVillages, withinOrigin, fieldGroupRules,
     createPlacementIndex, sleepingNear, chunkAt, putSleeping,
 } from '@game/world-ecology';
 import {
@@ -161,7 +161,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.12.2',
+    version: '0.13.0',
     units: {
         worker: {
             name: '일꾼',
@@ -1512,11 +1512,12 @@ function boardSpawnAdapter(state, definition) {
         index().queryCircle(point.x, point.y, radius, near);
         return [...near, ...sleepingNear(record.ecology, point, radius)];
     };
-    const canPlace = (point, type, zone) => {
+    const canPlace = (point, type, zone, group) => {
         const radius = CONFIG.units[type].radius;
         return point.x >= zone.x + radius && point.x <= zone.x + zone.w - radius &&
             point.y >= zone.y + radius && point.y <= zone.y + zone.h - radius &&
-            definition.reserved.every(p => DISTANCE(p, point) >= OPEN_WORLD.portalClearance + radius) &&
+            (definition.starter && group.classId === OPEN_WORLD.starter.classId ? definition.portals : definition.reserved)
+                .every(p => DISTANCE(p, point) >= OPEN_WORLD.portalClearance + radius) &&
             safe(point, radius) && rt.field.pointClear(point.x, point.y, radius) &&
             villages.every(v => hullDistance(v.base, point) >= radius) &&
             nearby(point, radius + MAX_ACTOR_RADIUS).every(u => DISTANCE(u, point) >= u.radius + radius);
@@ -1700,7 +1701,7 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
         revision: 1,
         nextId: 0,
         status: 'playing',
-        resources: { parts: 50, energy: 50 },
+        resources: { parts: mode === 'campaign' ? CONFIG.buildings.rapidTurret.cost.parts + BASIC_PRODUCTION.parts * 5 : 50, energy: 50 },
         unitExperience: {},
         energyCap: 100,
         base: {
@@ -3127,6 +3128,17 @@ function ensureWorker(state) {
         free ? '일꾼이 없어 긴급 일꾼을 보냅니다.' : '일꾼이 없어 일꾼부터 생산합니다.',
     );
 }
+// Only new campaigns before expansion reserve the next growth investment from automatic recruitment.
+function starterProductionReserve(state) {
+    if (!playerOwned(state) || worldOf(state).openWorld?.generationVersion !== OPEN_WORLD.generationVersion ||
+        state.research.expansion) return 0;
+    if (!state.buildings.some(b => b.type === 'rapidTurret')) return CONFIG.buildings.rapidTurret.cost.parts;
+    if (!state.buildings.some(b => b.type === 'lab')) return CONFIG.buildings.lab.cost.parts;
+    if (!state.research.ranged) return CONFIG.techs.ranged.cost.parts;
+    if (state.units.some(u => owned(state, u) && u.type === 'ranged' && u.hp > 0))
+        return CONFIG.techs.expansion.cost.parts;
+    return 0;
+}
 function reserveProduction(state) {
     ensureWorker(state);
     if (state.productionPaused || state.queue.length >= countBuilt(state, 'factory')) return;
@@ -3138,7 +3150,7 @@ function reserveProduction(state) {
     );
     for (const type of offers) {
         const def = CONFIG.units[type];
-        if (!costAvailable(state, def.cost)) break;
+        if (!costAvailable(state, def.cost) || state.resources.parts - def.cost.parts < starterProductionReserve(state)) break;
         queueBasic(state, type);
     }
 }
@@ -5301,7 +5313,8 @@ function productionEconomy(state, counts, queued, targets) {
     const nextUnit = state.productionPaused ? null : (offers[0] ?? null);
     const nextCost = nextUnit ? CONFIG.units[nextUnit].cost : null;
     const canStart = freeSlots > 0 && nextCost;
-    const partsShort = canStart ? Math.max(0, nextCost.parts - state.resources.parts) : 0;
+    const reserveParts = starterProductionReserve(state);
+    const partsShort = canStart ? Math.max(0, nextCost.parts + reserveParts - state.resources.parts) : 0;
     const energyShort = canStart ? Math.max(0, nextCost.energy - state.resources.energy) : 0;
     let waitingCode = 'ready';
     let waitingReason = '병종 비율에 맞춰 자동 생산';
@@ -5325,6 +5338,9 @@ function productionEconomy(state, counts, queued, targets) {
     } else if (!freeSlots) {
         waitingCode = 'active';
         waitingReason = `${state.queue.length}기 자동 생산 중 · 빈 소켓 대기`;
+    } else if (partsShort && reserveParts && state.resources.parts >= nextCost.parts) {
+        waitingCode = 'growth-reserve';
+        waitingReason = `성장 시설·연구용 부품 ${reserveParts}개 확보 중`;
     } else if (partsShort || energyShort) {
         waitingCode =
             partsShort && energyShort ? 'parts-and-energy' : partsShort ? 'parts' : 'energy';
@@ -5357,6 +5373,7 @@ function productionEconomy(state, counts, queued, targets) {
         waitingCode,
         waitingReason,
         nextUnit,
+        reserveParts,
         partsShort,
         energyShort,
         productionDemandPerSecond: queuedRate + pendingRate,
@@ -5418,7 +5435,11 @@ export function getView(state) {
         : null;
     let objective;
     if (state.mode === 'duel') objective = '상대 마을의 코어를 파괴하세요.';
-    else if (state.mode === 'campaign' && state.unlockedBoard > 0)
+    else if (isOpenCampaign(state) && getCampaignBoard(state) === 0 && !state.research.expansion) {
+        if (!countBuilt(state, 'rapidTurret')) objective = '다이오드 속사포를 먼저 건설하세요.';
+        else if (!state.stats.kills) objective = '마을을 이동시켜 작은 적 무리를 사냥하세요.';
+        else objective = '일꾼이 회수한 부품으로 시설과 병력을 키운 뒤 증축하세요.';
+    } else if (state.mode === 'campaign' && state.unlockedBoard > 0)
         objective = CONFIG.boards[getCampaignBoard(state)].name + ' · 자유롭게 탐험하고 부품과 병종 칩을 모으세요.';
     else if (state.mode === 'showcase')
         objective = '대규모 전투 체험 · 공격 위치를 바꾸며 전선을 지휘하세요';
@@ -6333,7 +6354,7 @@ function upgradeLegacyCampaign(state) {
         pending[id].strongholds.push({village,units});
     }
     for (let id=0; id<pending.length; id++) if (!pending[id].loot.length && !pending[id].strongholds.length) pending[id] = null;
-    startCampaignWorld(state, CONFIG, oldBoard);
+    startCampaignWorld(state, CONFIG, oldBoard, 1);
     if (pending.some(Boolean)) state.openWorld.legacyPending = pending;
     delete state.checkpoint;
     initializeOpenBoard(state, oldBoard, player, army, preferred);
@@ -6345,7 +6366,7 @@ function restoreOpenCampaign(snapshot) {
     const migrate = state.schema === 6;
     if (migrate) state.schema = OPEN_WORLD.schema;
     const fail = () => { throw new Error('대형 원정 저장 데이터 오류'); };
-    if (state.mode !== 'campaign' || data?.generationVersion !== OPEN_WORLD.generationVersion ||
+    if (state.mode !== 'campaign' || ![1, OPEN_WORLD.generationVersion].includes(data?.generationVersion) ||
         !Array.isArray(data.boards) || data.boards.length !== CONFIG.boards.length ||
         !Number.isInteger(data.currentBoardId) || !data.boards[data.currentBoardId] ||
         !['playing','defeat'].includes(state.status) ||
@@ -6423,15 +6444,16 @@ function restoreOpenCampaign(snapshot) {
         }
         let occupied=0;
         ec.groups.forEach((group,index)=>{
-            const template=def.groups[index], zone=def.zones[template.zoneId];
+            const template=def.groups[index];
             if (group.id!==index || group.zoneId!==template.zoneId || group.classId!==template.classId ||
                 !deadline(group.generation) || !deadline(group.attempt) || !deadline(group.dueMs) || !Array.isArray(group.members)) fail();
             if (!group.generation) { if(group.members.length || group.home!==null || group.level!==0) fail(); return; }
-            const [min,max]=OPEN_WORLD.classSize[group.classId], [lo,hi]=OPEN_WORLD.levelRanges[zone.tier];
+            const { size: [min,max], levels: [lo,hi], pool } = fieldGroupRules(def, group);
             if (!group.home || zoneAt(group.home.x,group.home.y)!==group.zoneId ||
-                group.members.length<min || group.members.length>max || !Number.isInteger(group.level) || group.level<lo || group.level>hi) fail();
+                group.members.length<min || group.members.length>max || !Number.isInteger(group.level) || group.level<lo || group.level>hi ||
+                (template.starterHome && (group.home.x !== template.starterHome.x || group.home.y !== template.starterHome.y))) fail();
             group.members.forEach((member,i)=>{
-                if (!zone.pool.includes(member.type) || !deadline(member.dueMs) || !deadline(member.attempt)) fail();
+                if (!pool.includes(member.type) || !deadline(member.dueMs) || !deadline(member.attempt)) fail();
                 if (member.entityId===null) return;
                 const u=byId.get(member.entityId), o=u?.spawnOrigin;
                 if (!u || !o || u.type!==member.type || u.level!==group.level ||

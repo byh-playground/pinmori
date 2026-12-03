@@ -29,7 +29,7 @@ export function boardDefinition(state, id = processingBoardId(state)) {
     if (!definition) {
         const config = configByWorld.get(root);
         if (!config) throw new Error('Campaign runtime not attached');
-        definition = makeBoardDefinition(root.seed, id, config.boards, WORLD_LINKS, WORLD_ROSTERS, fixedSites);
+        definition = makeBoardDefinition(root.seed, id, config.boards, WORLD_LINKS, WORLD_ROSTERS, fixedSites, root.openWorld.generationVersion);
         cache.set(id, definition);
     }
     return definition;
@@ -46,8 +46,8 @@ export function attachCampaignRuntime(state, config) {
     }
     return state;
 }
-export function startCampaignWorld(state, config, boardId = 0) {
-    state.openWorld = { generationVersion: OPEN_WORLD.generationVersion, currentBoardId: boardId, boards: Array(config.boards.length).fill(null) };
+export function startCampaignWorld(state, config, boardId = 0, generationVersion = OPEN_WORLD.generationVersion) {
+    state.openWorld = { generationVersion, currentBoardId: boardId, boards: Array(config.boards.length).fill(null) };
     state.schema = OPEN_WORLD.schema;
     state.unlockedBoard = config.boards.length - 1;
     state.openedRegions = [];

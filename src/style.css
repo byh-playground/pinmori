@@ -2841,6 +2841,20 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
     color: var(--muted);
     pointer-events: auto;
 }
+#guide-hunt-focus {
+    display: block;
+    min-height: 44px;
+    margin-top: 4px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--primary);
+    background: var(--surface-soft);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    pointer-events: auto;
+}
+#guide-hunt-focus[hidden] { display: none; }
 #guide-ring {
     position: fixed;
     top: 0;
