@@ -98,12 +98,33 @@ export async function prepareFaceAtlas(device, models, defs, loadSvg) {
     const height = y + rowHeight + 2;
     const svg = '<svg xmlns="' + ns + '" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '"><defs>' + defs + '</defs>' + groups.join('') + '</svg>';
     const region = await loadSvg(device, width, height, svg);
+    for (const texture of textures.values()) {
+        const [sx, sy, sw, sh] = texture.source;
+        texture.uvRects = new Float32Array([
+            (region.x + sx) / region.atlas.width,
+            (region.y + sy) / region.atlas.height,
+            sw / region.atlas.width,
+            sh / region.atlas.height,
+        ]);
+        texture.localRects = new Float32Array([texture.left, texture.top, texture.w, texture.h]);
+    }
     return { region, textures, models, width, height };
 }
 
 export function createFacePainter(ctx, art, project) {
     const fan = [[0, 0], [0, 0], [0, 0], [0, 0]];
     const point = [0, 0];
+    // The probe uses unfiltered, untinted faces. Affine matrices are copied into
+    // the existing vector vertex stream by GameKit; no per-face state stack.
+    const matrix = [1, 0, 0, 1, 0, 0];
+    const quads = {
+        layer: art.region.layer,
+        filter: art.region.filter,
+        matrix,
+        uvRects: null,
+        localRects: null,
+        alpha: 1,
+    };
     let ax, ox, oy, flags, previousHeading;
     function at(x, y, z, out) {
         out[0] = ox + ax.ux * x + ax.vx * y;
@@ -129,12 +150,22 @@ export function createFacePainter(ctx, art, project) {
         if (kind === 'wall' && !(axis === 'x' ? ax.dv * normal > 1e-10 : ax.du * normal > 1e-10)) return;
         const sprite = art.textures.get(command.markup);
         at(command.x, command.y, command.z, point);
-        ctx.save();
-        if (kind === 'roof') ctx.transform(ax.ux,ax.uy,ax.vx,ax.vy,point[0],point[1]);
-        else if (kind === 'wall') ctx.transform(axis === 'x' ? ax.ux : ax.vx,axis === 'x' ? ax.uy : ax.vy,0,-ax.zy,point[0],point[1]);
-        else ctx.transform(command.scale,0,0,command.scale,point[0],point[1]);
-        ctx.drawRegion(art.region, sprite.left, sprite.top, sprite.w, sprite.h, { source: sprite.source });
-        ctx.restore();
+        if (kind === 'roof') {
+            matrix[0] = ax.ux; matrix[1] = ax.uy;
+            matrix[2] = ax.vx; matrix[3] = ax.vy;
+        } else if (kind === 'wall') {
+            matrix[0] = axis === 'x' ? ax.ux : ax.vx;
+            matrix[1] = axis === 'x' ? ax.uy : ax.vy;
+            matrix[2] = 0; matrix[3] = -ax.zy;
+        } else {
+            matrix[0] = matrix[3] = command.scale;
+            matrix[1] = matrix[2] = 0;
+        }
+        matrix[4] = point[0]; matrix[5] = point[1];
+        quads.uvRects = sprite.uvRects;
+        quads.localRects = sprite.localRects;
+        quads.alpha = ctx.globalAlpha;
+        ctx.drawQuads(quads);
     }
     function line(command) {
         ctx.strokeStyle = command.color;
