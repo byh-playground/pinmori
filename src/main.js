@@ -377,13 +377,14 @@ const debugMode = query.get('debug') === '1';
 const memoryOnly = debugMode || query.get('save') === 'memory';
 const diagnosticsEnabled = debugMode || query.get('diagnostics') === '1';
 // Numeric, fixed-capacity SDK rings. Formatting and copying happen only on request.
+const renderCounters = ['drawCalls', 'vertices', 'uploadedBytes', 'textureUploads', 'vectorSubmissions', 'visibleUnits'];
 const frameMetrics = new FrameMetrics({
     capacity: 360,
     stages: [
         'input', 'simulation', 'capture', 'draw', 'labels', 'hud', 'minimap', 'minimapPose',
         'simWake', 'simTimers', 'simEconomy', 'simSpatial', 'simAI', 'simMovement', 'simCombat', 'simCleanup',
     ],
-    counters: ['ticks', 'renderedFrames', 'drawCalls', 'visibleUnits', 'sceneStarts', 'manualSave', 'droppedMs'],
+    counters: ['ticks', 'renderedFrames', ...renderCounters, 'sceneStarts', 'manualSave', 'droppedMs'],
 });
 const simulationProfile = {
     now: () => performance.now(),
@@ -427,6 +428,16 @@ function performanceReport() {
         sleepingProjectiles: record.ecology.dormantProjectiles.length,
         activeChunks: boardId === state.openWorld.currentBoardId ? simulationChunks(state).size : 0,
     }] : []) ?? [];
+    const renderingFrames = completed.filter((frame) => frame.counts.renderedFrames > 0);
+    const renderStats = Object.fromEntries(renderCounters.map((name) => {
+        const available = Number.isFinite(renderer?.stats?.[name]);
+        if (!available || !renderingFrames.length) return [name, null];
+        const values = renderingFrames.map((frame) => frame.counts[name] ?? 0);
+        return [name, {
+            mean: values.reduce((sum, value) => sum + value, 0) / values.length,
+            max: Math.max(...values),
+        }];
+    }));
     timing.frames = [];
     return {
         game: 'Pinmori',
@@ -450,6 +461,11 @@ function performanceReport() {
         },
         viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
         drawCountersAvailable: Number.isFinite(renderer?.stats?.drawCalls),
+        rendering: {
+            renderedFrameSamples: renderingFrames.length,
+            counters: renderStats,
+            latest: renderer?.stats ?? null,
+        },
         graphicsRecovery: renderer?.graphicsRecovery() ?? null,
         storage: { policy: 'manual-only', manualSaveRequests, manualSaveCommits },
         timing,
@@ -4230,10 +4246,10 @@ function render(frameTimeMs) {
     }
     if (renderer.stats !== previousStats) {
         frameMetrics.count('renderedFrames');
-        if (Number.isFinite(renderer.stats?.drawCalls))
-            frameMetrics.count('drawCalls', renderer.stats.drawCalls);
-        if (Number.isFinite(renderer.stats?.visibleUnits))
-            frameMetrics.count('visibleUnits', renderer.stats.visibleUnits);
+        for (const name of renderCounters) {
+            const value = renderer.stats?.[name];
+            if (Number.isFinite(value)) frameMetrics.count(name, value);
+        }
     }
     started = performance.now();
     updateWorldLabels();
