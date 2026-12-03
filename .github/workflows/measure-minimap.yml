@@ -15,7 +15,7 @@ jobs:
           path: baseline
       - uses: actions/checkout@v4
         with:
-          ref: 21a17b83ec4f34a8f8248d2eaf57d394273c0ad8
+          ref: 82b0321ff6d8a39b0f80f85f4f7e1afbfcef2b9b
           path: candidate
       - uses: actions/checkout@v4
         with:
@@ -95,11 +95,10 @@ jobs:
             for(const name of ['baseline','candidate']){
               const {page,errors}=await setup(name,412,915);
               console.log('PINMORI_BENCH '+JSON.stringify({name,...await bench(page)}));
-              await page.locator('#pause-button').click();
-              await page.waitForTimeout(300);
               await screenshot(page,name+'-compact');
               await page.locator('#minimap-toggle').click();
               await page.waitForFunction(()=>document.querySelectorAll('#map-portal-list [data-portal-go]').length>0);
+              await page.waitForTimeout(350);
               await screenshot(page,name+'-expanded');
               if(name==='baseline'){await page.close();continue;}
               geometry(await getGeometry(page));
@@ -107,19 +106,37 @@ jobs:
               assert(Math.abs(full.viewBox[2]-Math.sqrt(2)*200)<.001,'full projected width');
               assert(Math.abs(full.viewBox[3]-200)<.001,'full projected height');
               const before=await diag(page), chunks=await page.evaluate(()=>window.__pinVillage.performance().boards[0].activeChunks);
+              await page.evaluate(()=>{
+                const map=document.querySelector('#minimap');
+                window.__qaMapEvents=[];
+                for(const type of ['click','pointermove']) map.addEventListener(type,event=>{
+                  const svgPoint=new DOMPoint(event.clientX,event.clientY).matrixTransform(map.getScreenCTM().inverse());
+                  const ground=map.querySelector('[data-map-ground]').transform.baseVal.getItem(0).matrix;
+                  const world=svgPoint.matrixTransform(ground.inverse());
+                  window.__qaMapEvents.push({type,client:{x:event.clientX,y:event.clientY},world:{x:world.x*200,y:world.y*200}});
+                },true);
+              });
+              const delivered=type=>page.evaluate(type=>window.__qaMapEvents.filter(e=>e.type===type).at(-1),type);
               const point=await mapClient(page,14000,22000);
               await page.mouse.click(point.x,point.y);
-              let d=await diag(page);assert(near(d.camera,14000,22000),'map click inverse mismatch '+JSON.stringify(d.camera));
+              let d=await diag(page), click=await delivered('click');
+              assert(click&&near(d.camera,click.world.x,click.world.y),'actual click inverse mismatch '+JSON.stringify({d:d.camera,click}));
+              assert(near(click.client,point.x,point.y,2),'click screen quantization');
+              log('click actual event inverse',{pass:true,intended:point,event:click,actual:d.camera});
               geometry(await getGeometry(page));
               const end=await mapClient(page,16000,24000);
               await page.mouse.move(point.x,point.y);await page.mouse.down();await page.mouse.move(end.x,end.y,{steps:5});await page.mouse.up();
-              d=await diag(page);assert(near(d.camera,16000,24000),'map drag inverse mismatch');
+              d=await diag(page);const drag=await delivered('click'),move=await delivered('pointermove');
+              const last=[drag,move].find(e=>e&&near(e.client,end.x,end.y,2));
+              assert(last&&near(d.camera,last.world.x,last.world.y),'actual drag inverse mismatch '+JSON.stringify({d:d.camera,last}));
+              const dragged={x:d.camera.x,y:d.camera.y};
+              log('drag actual event inverse',{pass:true,intended:end,event:last,actual:d.camera});
               const blank=await page.evaluate(()=>{
                 const m=document.querySelector('#minimap'),b=m.viewBox.baseVal;
                 const p=new DOMPoint(b.x+2,b.y+2).matrixTransform(m.getScreenCTM());return {x:p.x,y:p.y};
               });
               await page.mouse.click(blank.x,blank.y);
-              assert(near((await diag(page)).camera,16000,24000),'empty map corner moved camera');
+              assert(near((await diag(page)).camera,dragged.x,dragged.y),'empty map corner moved camera');
               assert.equal(await page.evaluate(()=>window.__pinVillage.performance().boards[0].activeChunks),chunks,'camera activated chunks');
               assert.equal((await diag(page)).portalTravel,null,'camera action issued travel');
               log('mobile projected geometry and inverse input',{pass:true,geometry:full,click:d.camera,activeChunks:chunks});
@@ -134,6 +151,9 @@ jobs:
               assert.equal(d.portalTravel,null,'preview issued travel');
               await page.locator('#map-home').click();
               d=await diag(page);assert(Math.hypot(d.camera.x-d.basePosition.x,d.camera.y-d.basePosition.y)<300,'home failed');
+              await page.locator('#map-close').click();
+              await page.locator('#pause-button').click();
+              await page.locator('#minimap-toggle').click();
               await page.locator('#map-portal-list [data-portal-go]').first().click();
               assert.equal((await diag(page)).portalTravel,null,'paused portal issued');
               await page.locator('#map-close').click();
@@ -156,7 +176,6 @@ jobs:
               await page.close();
             }
             const {page,errors}=await setup('candidate',1680,949);
-            await page.locator('#pause-button').click();
             await page.waitForTimeout(300);
             geometry(await getGeometry(page));
             await page.locator('#minimap-toggle').click();
