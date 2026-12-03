@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 99388ba409ec67726b3dd0853caba3e567826857
+          ref: 165e49dec715febeaf1b334b517808c95f7b3dd2
           path: candidate
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -69,25 +69,27 @@ jobs:
             await page.locator('#cmd-move').click();
             await page.waitForFunction(()=>document.querySelector('#guide-title').textContent.includes('작은 적'));
             console.log('PINMORI_SCREEN hunt '+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
-            await page.locator('#minimap-toggle').click();
-            const target=await page.evaluate(async()=>{
-              const s=window.__pinVillage.snapshot(),board=s.openWorld.boards[0],b=board.villages.find(v=>v.id===0).base;
-              const g=board.ecology.groups.filter(g=>g.classId===3).sort((a,c)=>Math.hypot(a.home.x-b.x,a.home.y-b.y)-Math.hypot(c.home.x-b.x,c.home.y-b.y))[0];
-              const dx=g.home.x-b.x,dy=g.home.y-b.y,d=Math.hypot(dx,dy);
-              const world={x:g.home.x-dx/d*450,y:g.home.y-dy/d*450};
-              const {project}=await import('./src/art.js');const p=project(world.x,world.y);
-              const map=document.querySelector('#minimap'),q=new DOMPoint(p.x/200,p.y/200).matrixTransform(map.getScreenCTM());
-              return {world,client:{x:q.x,y:q.y}};
+            await page.locator('#guide-hunt-focus').waitFor({state:'visible'});
+            const before=await page.evaluate(()=>({camera:window.__pinVillage.diagnostics().camera,base:window.__pinVillage.snapshot().openWorld.boards[0].villages[0].base}));
+            await page.locator('#guide-hunt-focus').tap();
+            await page.waitForFunction(()=>document.querySelector('#guide-ring').hidden===false&&document.querySelector('#guide-hunt-focus').hidden===true);
+            const focused=await page.evaluate(()=>{
+              const d=window.__pinVillage.diagnostics(),b=window.__pinVillage.snapshot().openWorld.boards[0].villages[0].base;
+              const r=document.querySelector('#guide-ring').getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+              return {camera:d.camera,base:b,ring:{x,y,hit:document.elementFromPoint(x,y)?.id}};
             });
-            await page.touchscreen.tap(target.client.x,target.client.y);
-            await page.locator('#map-close').click();
-            const box=await page.locator('#world').boundingBox();
-            await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2);
-            await page.waitForFunction(()=>window.__pinVillage.snapshot().openWorld.boards[0].villages[0].base.target!==null,{},{timeout:10000});
+            console.log('PINMORI_FTUE '+JSON.stringify({name:'hunt focus',before:{camera:before.camera,base:{x:before.base.x,y:before.base.y,target:before.base.target}},focused:{camera:focused.camera,base:{x:focused.base.x,y:focused.base.y,target:focused.base.target},ring:focused.ring}}));
+            assert(Math.hypot(focused.camera.x-before.camera.x,focused.camera.y-before.camera.y)>300,'camera did not focus');
+            assert.equal(focused.base.target,before.base.target,'focus must not command village');
+            assert.equal(focused.ring.hit,'world','ground marker covered');
+            console.log('PINMORI_SCREEN focused '+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
+            await page.touchscreen.tap(focused.ring.x,focused.ring.y);
+            await page.waitForFunction(()=>window.__pinVillage.snapshot().openWorld.boards[0].villages[0].base.target!==null,{},{timeout:10000,polling:250});
+            console.log('PINMORI_FTUE '+JSON.stringify({name:'ground tap move',pass:true,target:await page.evaluate(()=>window.__pinVillage.snapshot().openWorld.boards[0].villages[0].base.target)}));
             await page.waitForFunction(()=>window.__pinVillage.snapshot().openWorld.boards[0].villages[0].stats.kills>0,{},{timeout:65000});
             const stats=await page.evaluate(()=>window.__pinVillage.snapshot().openWorld.boards[0].villages[0].stats);
             console.log('PINMORI_SCREEN first-kill '+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
             assert.equal(errors.length,0,JSON.stringify(errors));
-            console.log('PINMORI_FTUE '+JSON.stringify({name:'mobile actual tower farming via map',pass:true,stats,errors}));
+            console.log('PINMORI_FTUE '+JSON.stringify({name:'mobile actual tower farming via guide focus',pass:true,stats,errors}));
           }finally{await browser.close()}
           JS
