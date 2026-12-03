@@ -2533,6 +2533,9 @@ export class GameRenderer {
             deckZ: this.getDeckHeight(state) + 0.2,
         });
         this.stats = { ...deviceStats, visibleUnits, visibleActors: list.length,
+            vectorSubmissions: this.device.stats?.vectorSubmissions,
+            pipelineCount: this.device.stats?.pipelineCount,
+            gpuTextureBytes: this.device.stats?.gpuTextureBytes,
             surfaceDetails: this.openCampaign ? this.visibleSurfaceDetails : 0 };
         return this.presentedFrame;
     }
