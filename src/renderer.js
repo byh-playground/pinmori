@@ -3,6 +3,8 @@ import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering
 import { PresentationRuntime, RenderObject } from '@gamekit/interpolation';
 import { CONFIG, FP, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, duelVisible, getPresentationEnds, campaignVisible, campaignDiscovered } from '@game/sim';
 import { OPEN_WORLD } from '@game/world-ecology';
+import { boardDefinition } from '@game/campaign-runtime';
+import { BOARD_ART, SurfaceDetails } from '@game/world-scenery';
 import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
@@ -388,6 +390,14 @@ export class GameRenderer {
         if (this.openCampaign && this.sceneryMap !== this.map) {
             this.sceneryMap = this.map;
             this.campaignScenery = this.map.landmarks.map(item=>({kind:'scenery',item,p:project(item.x,item.y)}));
+            const definition = boardDefinition(state);
+            const reserved = [
+                {...definition.start, clearance: 250},
+                ...definition.portals.map(p=>({...p,clearance:PORTAL.radius+250})),
+                ...definition.strongholds.map(p=>({...p,clearance:350})),
+                ...definition.deposits.map(p=>({...p,clearance:100})),
+            ];
+            this.surfaceDetails = new SurfaceDetails(state.seed,definition.boardId,this.map,reserved);
         }
         this.campaignBoard = state.mode === 'campaign' ? getCampaignBoard(state) : null;
     }
@@ -999,6 +1009,7 @@ export class GameRenderer {
         const loY=Math.max(0,Math.floor(Math.min(...corners.map(p=>p.y))/step)*step-step);
         const hiX=Math.min(this.map.width,Math.ceil(Math.max(...corners.map(p=>p.x))/step)*step+step);
         const hiY=Math.min(this.map.height,Math.ceil(Math.max(...corners.map(p=>p.y))/step)*step+step);
+        const theme=BOARD_ART[this.campaignBoard];
         this.worldRect(0,0,this.map.width,this.map.height,0,'#182f32');
         for(let y=loY;y<hiY;y+=step) for(let x=loX;x<hiX;x+=step) {
             const center={x:x+step/2,y:y+step/2};
@@ -1006,11 +1017,49 @@ export class GameRenderer {
             if (!seen && !campaignDiscovered(state,center.x,center.y)) continue;
             this.ctx.globalAlpha=seen?1:.5;
             this.worldRect(x,y,x+step,y+step,0,this.map.boards[0].palette ?? '#416b50');
-            this.lineWorld([[x,y+step/2,0],[x+step*.5,y+step/2,0],[x+step*.75,y+step*.75,0],[x+step,y+step*.75,0]],'#b99a59',2);
-            this.lineWorld([[x+step/2,y,0],[x+step/2,y+step*.3,0]],'#b99a59',2);
-            this.worldRect(x+step*.5-5,y+step*.3-5,x+step*.5+5,y+step*.3+5,0,'#c4ab70');
+            // Alternating trace routes distinguish boards without drawing the whole map.
+            const alt=(Math.floor(x/step)+Math.floor(y/step))%2;
+            if(theme.motif==='bus') {
+                this.lineWorld([[x,y+step*.25,0],[x+step,y+step*.25,0]],theme.trace,2);
+                this.lineWorld([[x,y+step*.5,0],[x+step*.55,y+step*.5,0],[x+step*.8,y+step*.75,0],[x+step,y+step*.75,0]],theme.trace,2);
+            } else if(theme.motif==='pins') {
+                this.lineWorld([[x+step*.25,y,0],[x+step*.25,y+step*.3,0],[x+step*.5,y+step*.5,0],[x+step*.5,y+step,0]],theme.trace,2);
+                this.lineWorld([[x+step*.75,y,0],[x+step*.75,y+step,0]],theme.trace,2);
+            } else {
+                const at=alt?.25:.75;
+                this.lineWorld([[x,y+step/2,0],[x+step*.5,y+step/2,0],[x+step*.75,y+step*at,0],[x+step,y+step*at,0]],theme.trace,2);
+                this.lineWorld([[x+step/2,y,0],[x+step/2,y+step*.3,0]],theme.trace,2);
+            }
+            this.worldRect(x+step*.5-5,y+step*.3-5,x+step*.5+5,y+step*.3+5,0,theme.pad);
         }
+        // Surface-mounted parts are painted before actors, deliberately flattened.
+        // They are not obstacles and cannot create new authoritative activity.
+        let visibleDetails=0;
+        for (const item of this.surfaceDetails.inBounds({loX,loY,hiX,hiY})) {
+            const seen=this.campaignVisibility.sees(item);
+            if (!seen && !campaignDiscovered(state,item.x,item.y)) continue;
+            const p=project(item.x,item.y);
+            if (!this.visible(p.x,p.y,100)) continue;
+            this.ctx.globalAlpha=seen?.83:.38;
+            this.sprite(item.asset,p.x,p.y,item.scale,item.scale*.54);
+            visibleDetails++;
+        }
+        this.visibleSurfaceDetails=visibleDetails;
         this.ctx.globalAlpha=1;
+    }
+
+    drawCampaignPortal(portal) {
+        const p=project(portal.x,portal.y);
+        if(!this.visible(p.x,p.y,PORTAL.radius*2))return;
+        const {x,y}=portal,r=PORTAL.radius,pad=r*1.15;
+        this.worldRect(x-pad,y-pad,x+pad,y+pad,0,'#285b60');
+        this.lineWorld([[x-pad,y-pad,0],[x+pad,y-pad,0],[x+pad,y+pad,0],[x-pad,y+pad,0],[x-pad,y-pad,0]],'#9ccbc3',3);
+        for(const [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+            const px=x+dx*pad,py=y+dy*pad;
+            this.worldRect(px-12,py-12,px+12,py+12,0,'#d6bb79');
+        }
+        this.ring(x,y,r,'#a9e9ff',5);
+        this.ring(x,y,r*.73,'#a9e9ff',2.5,true);
     }
 
     drawDuelFloor(elapsedMs) {
@@ -2401,6 +2450,7 @@ export class GameRenderer {
         if (this.duelMode) this.drawDuelFloor(now);
         else if (this.campaignBoard === null) CONFIG.bridges.forEach((bridge, i) => this.drawBridge(bridge, state.unlockedBoard > i));
         else for (const portal of getWorldPortals(state)) {
+            if(this.openCampaign){this.drawCampaignPortal(portal);continue;}
             const color = portal.locked ? '#89999c' : '#a9e9ff';
             this.ring(portal.x, portal.y, PORTAL.radius, color, 5);
             this.ring(portal.x, portal.y, PORTAL.radius * 0.73, color, 2.5, true);
@@ -2466,7 +2516,8 @@ export class GameRenderer {
             rows: base.rows,
             deckZ: this.getDeckHeight(state) + 0.2,
         });
-        this.stats = { ...deviceStats, visibleUnits, visibleActors: list.length };
+        this.stats = { ...deviceStats, visibleUnits, visibleActors: list.length,
+            surfaceDetails: this.openCampaign ? this.visibleSurfaceDetails : 0 };
         return this.presentedFrame;
     }
 }

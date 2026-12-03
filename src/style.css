@@ -3131,3 +3131,112 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
 .portal-route small { opacity: .76; font-size: 12px; }
 .portal-route:disabled { opacity: .45; }
 #expedition-tab { overflow-y: auto; }
+
+
+/* Campaign minimap: reuse the same SVG in compact and expanded mode. */
+body.campaign-map:not(.map-open) #hud .minimap-wrap {
+    width: 104px;
+    height: auto;
+    padding: 5px;
+    color: var(--ink);
+    background: var(--surface);
+    border-radius: 12px;
+}
+body.campaign-map:not(.map-open) #hud .minimap-heading {
+    display: block;
+    margin: 0 0 3px;
+    font-size: 10px;
+    text-align: center;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+body.campaign-map:not(.map-open) #hud .minimap-heading b { display: none; }
+body.campaign-map:not(.map-open) #hud #minimap {
+    display: block;
+    width: 100%;
+    height: 92px;
+    border-radius: 6px;
+    pointer-events: none;
+}
+body.campaign-map:not(.map-open) #hud .map-tools { position: absolute; inset: 0; z-index: 1; }
+body.campaign-map:not(.map-open) #hud #minimap-toggle {
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+}
+body.campaign-map:not(.map-open) #hud #minimap-toggle:focus-visible {
+    opacity: 1;
+    outline: 2px solid var(--primary);
+    background: transparent;
+    align-items: flex-end;
+}
+body.campaign-map:not(.map-open) .time-controls {
+    bottom: calc(var(--hud-floor) + 190px);
+    flex-direction: row;
+}
+#map-direction { display: none; }
+body.campaign-map:not(.map-open) #map-direction:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 0;
+    margin-top: 6px;
+    line-height: 1;
+}
+#map-direction-arrow { font-size: 22px; display: block; color: #26778b; }
+#map-direction-number { font: 700 10px 'Outfit', sans-serif; }
+body.campaign-map.map-open #hud .minimap-wrap {
+    width: min(306px, calc(100vw - 16px));
+    max-height: calc(100dvh - var(--hud-floor) - 86px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px 10px 12px;
+}
+body.campaign-map.map-open #hud #minimap {
+    height: auto;
+    aspect-ratio: 1;
+    max-height: min(270px, 40dvh);
+    background: #182f32;
+}
+body.campaign-map.map-open #hud .minimap-heading { font-size: 12px; }
+body.campaign-map.map-open #hud .minimap-wrap > p { font-size: 11px; margin: 4px 0; }
+body.campaign-map.map-open #hud [data-portal-to] { cursor: pointer; }
+.map-legend { display: flex; flex-wrap: wrap; gap: 5px 10px; font-size: 10px; color: var(--muted); margin: 6px 0 8px; }
+.map-legend > span { display: flex; align-items: center; gap: 4px; }
+.map-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #d8f8b6; border: 1px solid #627b52; }
+.map-dot.portal { background: #b0ecff; border-color: #407b90; }
+.map-dot.enemy { background: #f0a279; border-color: #985d47; }
+.map-dot.resource { border-radius: 1px; background: #7ff0d6; border-color: #448f81; }
+.map-route-heading { display: flex; align-items: center; justify-content: space-between; font-size: 12px; gap: 6px; }
+#map-home { min-height: 44px; padding: 0 9px; font-size: 12px; border: 1px solid var(--line); border-radius: 9px; }
+.map-portal-list { display: grid; gap: 5px; margin-top: 3px; }
+.map-portal-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px; align-items: stretch; }
+.map-portal-row[data-selected="true"] { border-radius: 9px; outline: 1px solid #4c9ea8; }
+.map-portal-preview, .map-portal-go {
+    min-height: 44px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    color: var(--ink);
+    background: var(--surface-soft);
+    padding: 5px 9px;
+    text-align: left;
+}
+.map-portal-preview { display: grid; gap: 2px; min-width: 0; }
+.map-portal-preview b { font-size: 12px; overflow-wrap: anywhere; }
+.map-portal-preview small { font-size: 10px; color: var(--muted); }
+.map-portal-go { background: var(--primary); color: white; min-width: 60px; text-align: center; font-weight: 700; font-size: 12px; }
+.map-portal-go:disabled { opacity: .55; }
+@media (max-height: 480px) {
+    body.campaign-map:not(.map-open) .time-controls { bottom: calc(var(--hud-floor) + 66px); right: 120px; flex-direction: column; }
+    body.campaign-map.map-open #hud #minimap { max-height: 42dvh; }
+}
+
+/* Map symbols are informational except the explicit portal hit targets. */
+body.campaign-map #minimap [data-map-village],
+body.campaign-map #minimap [data-map-camera],
+body.campaign-map #minimap [data-map-resources],
+body.campaign-map #minimap [data-map-enemies] { pointer-events: none; }
+body.campaign-map.map-open #hud #minimap-toggle { display: none; }
+body.campaign-map.map-open #guide-ring { visibility: hidden; }
