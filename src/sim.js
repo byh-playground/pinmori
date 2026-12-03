@@ -4054,12 +4054,19 @@ function planAttackAdvance(state, rt) {
 function baseGoal(state, rt, dtMs) {
     const base = state.base;
     const attacking = state.order.type === 'attack';
+    const wasMoving = base.moving;
     base.moving = false;
     if (!base.target) return { x: base.x, y: base.y };
-    if (
-        (attacking && !rt.playerCombat.some((u) => owned(state, u))) ||
-        DISTANCE(base, base.target) < BASE_ARRIVAL_DISTANCE
-    ) {
+    if (attacking && !rt.playerCombat.some((u) => owned(state, u))) {
+        setBaseDestination(base);
+        return { x: base.x, y: base.y };
+    }
+    const remaining = DISTANCE(base, base.target);
+    if (remaining < BASE_ARRIVAL_DISTANCE) {
+        if (remaining > 1 / FP) base.dir = Math.atan2(base.target.y - base.y, base.target.x - base.x);
+        if ((wasMoving || remaining > 1 / FP) &&
+            Math.abs(headingDelta(villageHeading(base), base.dir)) > 1e-5)
+            return { x: base.x, y: base.y, turnTo: base.dir };
         setBaseDestination(base);
         return { x: base.x, y: base.y };
     }
@@ -4279,9 +4286,9 @@ function moveBodies(state, rt, dtMs) {
         const terrain = villageNavigation(rt, base).terrain;
         const moving = desired.x !== base.x || desired.y !== base.y;
         let motion = { x:base.x,y:base.y,heading:villageHeading(base) };
-        if (moving) {
-            const targetHeading = turnHeading(villageHeading(base),base.dir,dtMs);
-            terrain.advancePose(base,{ ...desired,heading:targetHeading },motion);
+        if (moving || desired.turnTo != null) {
+            const targetHeading = turnHeading(villageHeading(base), desired.turnTo ?? base.dir, dtMs);
+            terrain.advancePose(base, { ...desired, heading:targetHeading }, motion);
         }
         motions.push(motion);
     }
@@ -4353,7 +4360,9 @@ function moveBodies(state, rt, dtMs) {
             base.turnBlockedMs=(base.turnBlockedMs??0)+dtMs;
             if(base.turnBlockedMs>=600){
                 const portal=ownerId(v)===0 ? PORTAL_TRAVEL.get(worldOf(v)) : null;
-                if(!portal){
+                if (!portal && DISTANCE(base,base.target) < BASE_ARRIVAL_DISTANCE) {
+                    setBaseDestination(base);
+                } else if(!portal){
                     const nav=villageNavigation(rt,base,'wide');
                     const route=villageRoute(nav,base,base.target);
                     if(route && base.route?.axis!=='wide')base.route=route;
