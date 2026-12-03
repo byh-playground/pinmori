@@ -2444,7 +2444,7 @@ function buildMinimap(map) {
     map.innerHTML = `<g data-map-ground transform="matrix(${space.matrix.join(' ')})">${terrain}<g data-map-zone></g></g>
         <g data-map-labels>${labels}</g><g data-map-resources></g><g data-map-enemies></g>
         <g data-map-village><circle r="${(state.openWorld ? 4.5 : 5) * markerScale}" fill="#d8f8b6" opacity=".28"/><circle r="${2.5 * markerScale}" fill="#e7f8c9" stroke="#4a725c" stroke-width=".8"/></g>
-        <polygon data-map-camera fill="none" stroke="#ebeedb" stroke-opacity=".8" stroke-width="1"/>
+        <polygon data-map-camera fill="#ebeedb" fill-opacity=".08" stroke="#ebeedb" stroke-opacity=".95" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
         <g data-map-portals>${portalMarks}</g>`;
     minimap.source = state;
     minimap.board = state.mode === 'campaign' ? getCampaignBoard(state) : state.unlockedBoard;
@@ -2590,7 +2590,6 @@ function updateMinimapPose(shown, updateView = false) {
         const marker = minimap.village.children;
         setAttribute(marker[0], 'r', (expanded ? 4.5 : 2) * minimap.markerScale);
         setAttribute(marker[1], 'r', (expanded ? 2.5 : 1.15) * minimap.markerScale);
-        setAttribute(minimap.camera, 'stroke-width', expanded ? 1 : .35);
     }
     const points = space.cameraPoints(renderer.viewport);
     setAttribute(minimap.camera, 'points', points.map(({ x, y }) => x.toFixed(4) + ',' + y.toFixed(4)).join(' '));
