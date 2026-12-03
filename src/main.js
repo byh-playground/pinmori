@@ -5,6 +5,8 @@ import {
     applyCommand,
     getView,
     getBuildPreview,
+    getRangedHousingStatus,
+    getExpansionCapacity,
     getBuildingAtCell,
     getBuildingPosition,
     getGeneratorUpgrade,
@@ -2035,7 +2037,7 @@ function syncGuide(current) {
 
 function openGuidedGrowth() {
     const id = GUIDE_STEPS[guide.step]?.id;
-    const item = guidedGrowthRoute === 'build' ? (id === 'turret' ? 'rapidTurret' : id === 'lab' ? 'lab' : undefined) : undefined;
+    const item = guidedGrowthRoute === 'build' ? ({ turret: 'rapidTurret', lab: 'lab', ranged: 'housing' })[id] : undefined;
     navigate(guidedGrowthRoute ?? 'army', item);
 }
 
@@ -2090,8 +2092,10 @@ function freeCellPoint(type) {
     for (let row = state.base.rows - def.h; row >= 0; row--)
         for (let col = 0; col + def.w <= state.base.cols; col++) {
             if (!getBuildPreview(state, type, col, row).ok) continue;
-            const spot = getBuildingPosition(shown.base, { col, row, w: def.w, h: def.h });
-            return screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown));
+            // Placement uses the tapped cell as the top-left anchor, not the footprint center.
+            const spot = getBuildingPosition(shown.base, { col, row, w: 1, h: 1 });
+            const point = screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown));
+            if (point && document.elementFromPoint(point.x, point.y) === $('world')) return point;
         }
     return null;
 }
@@ -2131,15 +2135,7 @@ function guideContent(id) {
         title: tr('부품을 모으는 중이에요', 'Gathering parts'),
         detail: tr(`일꾼이 자동 수집 · 작은 무리 사냥 · ${parts}/${cost}`, `Workers collect automatically · hunt small groups · ${parts}/${cost}`),
     });
-    if (id === 'turret' || id === 'lab') {
-        const type = id === 'turret' ? 'rapidTurret' : 'lab';
-        const def = CONFIG.buildings[type];
-        const title = id === 'turret' ? tr('속사포를 지으세요', 'Build a diode gun') : tr('연구소를 지으세요', 'Build a lab');
-        const detail = id === 'turret' ? tr('부품 100 · 마을에서 자동 공격', '100 parts · automatically attacks from your village')
-            : tr('새 병종과 강화를 열어요', 'It unlocks new units and upgrades');
-        if (state.buildings.some(b => b.type === type))
-            return { title: tr('시설을 짓는 중이에요', 'Construction in progress'), detail };
-        if (parts < def.cost.parts) return gathering(def.cost.parts);
+    const buildingGuide = (type, title, detail) => {
         const placing = facilityMode === 'place' && selectedBuilding === type;
         return {
             title: placing ? tr('마을의 빈 칸을 누르세요', 'Tap an empty cell in your village') : title,
@@ -2150,6 +2146,17 @@ function guideContent(id) {
                   : panelTarget('build', selectedBuilding === type ? '#facility-place' : `[data-building="${type}"]`)),
             point: placing && !selectedBuildCell ? freeCellPoint(type) : null,
         };
+    };
+    if (id === 'turret' || id === 'lab') {
+        const type = id === 'turret' ? 'rapidTurret' : 'lab';
+        const def = CONFIG.buildings[type];
+        const title = id === 'turret' ? tr('속사포를 지으세요', 'Build a diode gun') : tr('연구소를 지으세요', 'Build a lab');
+        const detail = id === 'turret' ? tr('부품 100 · 마을에서 자동 공격', '100 parts · automatically attacks from your village')
+            : tr('새 병종과 강화를 열어요', 'It unlocks new units and upgrades');
+        if (state.buildings.some(b => b.type === type))
+            return { title: tr('시설을 짓는 중이에요', 'Construction in progress'), detail };
+        if (parts < def.cost.parts) return gathering(def.cost.parts);
+        return buildingGuide(type, title, detail);
     }
     if (id === 'hunt') {
         if (growthRoutes.includes(activeScreen)) return {
@@ -2188,13 +2195,42 @@ function guideContent(id) {
     if (id === 'expand') {
         const cost = CONFIG.techs.expansion.cost.parts;
         if (parts < cost) return gathering(cost);
+        const { cap, nextCap } = getExpansionCapacity(state);
         return {
             title: tr('마을을 증축하세요', 'Expand your village'),
-            detail: tr(`병력 상한 25 → 100 · 부품 ${cost}`, `Unit cap 25 → 100 · ${cost} parts`),
+            detail: tr(`병력 상한 ${cap} → ${nextCap} · 부품 ${cost}`, `Unit cap ${cap} → ${nextCap} · ${cost} parts`),
             ...researchTarget('expansion'),
         };
     }
     if (id === 'ranged') {
+        const housing = getRangedHousingStatus(state);
+        const occupied = housing.population + housing.reserved;
+        if (housing.code === 'building') return {
+            title: tr('주거동을 짓는 중이에요', 'Building housing'),
+            detail: tr(`완성되면 정원 ${housing.cap} → ${housing.nextCap}`, `Capacity after construction: ${housing.cap} → ${housing.nextCap}`),
+            target: growthRoutes.includes(activeScreen) ? '#close-growth' : null,
+        };
+        if (housing.code === 'limit') return {
+            title: tr('병력 정원을 비우세요', 'Free up unit capacity'),
+            detail: tr(`정원 ${housing.cap} · 병종 합성으로 자리를 만들어요`, `Capacity ${housing.cap} · fuse units to make room`),
+            ...panelTarget('army', '#share-ranged'),
+        };
+        if (housing.code === 'no-space') return {
+            title: tr('주거동을 지을 자리가 필요해요', 'Make room for housing'),
+            detail: tr('시설을 정리하거나 마을을 증축해요', 'Remove a facility or expand the village'),
+            ...panelTarget('build', '[data-building="housing"]'),
+        };
+        if (housing.code === 'housing') {
+            if (parts < housing.cost) return {
+                title: tr('주거동에 필요한 부품을 모으세요', 'Gather parts for housing'),
+                detail: tr(`정원 ${occupied}/${housing.cap} · 부품 ${parts}/${housing.cost}`, `Capacity ${occupied}/${housing.cap} · parts ${parts}/${housing.cost}`),
+                target: growthRoutes.includes(activeScreen) ? '#close-growth' : null,
+            };
+            return buildingGuide('housing',
+                tr('주거동을 지으세요', 'Build housing'),
+                tr(`정원 ${occupied}/${housing.cap} → ${housing.nextCap} · 부품 ${housing.cost}`,
+                    `Capacity ${occupied}/${housing.cap} → ${housing.nextCap} · ${housing.cost} parts`));
+        }
         const cost = CONFIG.techs.ranged.cost.parts;
         if (!state.research.ranged) {
             if (parts < cost) return gathering(cost);
@@ -2204,12 +2240,21 @@ function guideContent(id) {
                 ...researchTarget('ranged'),
             };
         }
+        if (housing.rangedQueued)
+            return { title: tr('원거리 병사를 생산 중이에요', 'Producing your first ranged unit'), detail: '' };
         if (!state.ratios.ranged)
             return {
                 title: tr('원거리 비율을 올리세요', 'Raise the ranged share'),
                 detail: tr('다음 생산부터 섞여 나와요', 'New orders include them'),
                 ...panelTarget('army', '#share-ranged'),
             };
+        if (state.productionPaused) return {
+            title: tr('자동 생산을 재개하세요', 'Resume auto-production'),
+            detail: tr('빈 정원에서 원거리 병사를 생산해요', 'Use the open capacity to recruit ranged units'),
+            ...panelTarget('army', '#production-toggle'),
+        };
+        const rangedCost = CONFIG.units.ranged.cost.parts;
+        if (parts < rangedCost) return gathering(rangedCost);
         return { title: tr('원거리 병사를 기다려요', 'Your first ranged unit is coming'), detail: '' };
     }
     return { title: '', detail: '' };

@@ -161,7 +161,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.13.0',
+    version: '0.13.1',
     units: {
         worker: {
             name: '일꾼',
@@ -657,8 +657,11 @@ function hullExtent(base, dx, dy) {
     return hullRayDistance(base, dx || (dy ? 0 : 1), dy);
 }
 const stageCapacity = (stage) => [25, 100, 500][stage];
-const capacity = (state) =>
-    Math.min(500, stageCapacity(state.base.stage) + 25 * countBuilt(state, 'housing'));
+const capacity = (state, additionalHousing = 0, stage = state.base.stage) =>
+    Math.min(500, stageCapacity(stage) + 25 * (countBuilt(state, 'housing') + additionalHousing));
+export function getExpansionCapacity(state) {
+    return { cap: capacity(state), nextCap: capacity(state, 0, 1) };
+}
 const unitCounts = (state) => {
     const counts = Object.fromEntries(RESIDENT_TYPES.map((type) => [type, 0]));
     const id = ownerId(state);
@@ -3137,7 +3140,31 @@ function starterProductionReserve(state) {
     if (!state.research.ranged) return CONFIG.techs.ranged.cost.parts;
     if (state.units.some(u => owned(state, u) && u.type === 'ranged' && u.hp > 0))
         return CONFIG.techs.expansion.cost.parts;
-    return 0;
+    const housing = getRangedHousingStatus(state);
+    return housing.code === 'housing' || housing.code === 'no-space' ? housing.cost : 0;
+}
+// Query the actual recruitment limit, including in-flight orders. Shared by guidance and savings.
+export function getRangedHousingStatus(state) {
+    const counts = unitCounts(state);
+    const population = populationOf(counts);
+    const reserved = state.queue.length;
+    const rangedQueued = state.queue.some(q => q.type === 'ranged');
+    const cap = capacity(state);
+    const needed = population + reserved + Number(!rangedQueued);
+    const nextCap = capacity(state, 1);
+    const constructing = state.buildings.filter(b => b.type === 'housing' && b.progress < 1);
+    const result = { population, reserved, cap, nextCap, rangedQueued, cost: CONFIG.buildings.housing.cost.parts };
+    if (counts.ranged > 0 || needed <= cap) return { ...result, code: 'ready' };
+    if (nextCap === cap) return { ...result, code: 'limit' };
+    if (constructing.length) return { ...result, code: 'building', nextCap: capacity(state, constructing.length) };
+    const { w, h } = CONFIG.buildings.housing;
+    for (let row = 0; row + h <= state.base.rows; row++) {
+        for (let col = 0; col + w <= state.base.cols; col++) {
+            const check = getBuildPreview(state, 'housing', col, row);
+            if (check.ok || check.code === 'parts') return { ...result, code: 'housing' };
+        }
+    }
+    return { ...result, code: 'no-space' };
 }
 function reserveProduction(state) {
     ensureWorker(state);
