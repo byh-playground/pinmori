@@ -16,8 +16,9 @@ const server = createServer(async (request, response) => {
     try {
         const path = resolve(ROOT, '.' + decodeURIComponent(new URL(request.url, 'http://localhost').pathname));
         if (!path.startsWith(ROOT + sep)) throw Error('outside root');
+        const bytes = await readFile(path);
         response.writeHead(200, { 'Content-Type': MIME[extname(path)] || 'application/octet-stream' });
-        response.end(await readFile(path));
+        response.end(bytes);
     } catch {
         if (!response.headersSent) response.writeHead(404);
         response.end();
@@ -58,7 +59,7 @@ try {
     });
     await page.goto('http://127.0.0.1:' + server.address().port + '/experiments/village-rotation.html', { waitUntil: 'load', timeout: 60000 });
     try {
-        await page.waitForFunction(() => !document.querySelector('#measure').disabled, { timeout: 60000 });
+        await page.waitForFunction(() => !document.querySelector('#measure').disabled, null, { timeout: 60000 });
     } catch (error) {
         console.log('BOOT_RESULT', await page.locator('#result').innerText());
         throw error;
@@ -97,7 +98,26 @@ try {
                         const crop = document.createElement('canvas');
                         crop.width = 320; crop.height = 240;
                         const ctx = crop.getContext('2d');
-                        ctx.drawImage(canvas, 340, 200, 520, 390, 0, 0, 320, 240);
+                        // One village occupies the first cell of the two-column 1200x720 layout.
+                        const centerX = canvas.width / 4;
+                        const centerY = canvas.height * .60;
+                        const left = centerX - 260;
+                        const top = centerY - 250;
+                        ctx.drawImage(canvas, left, top, 520, 390, 0, 0, 320, 240);
+                        // Verify the foreground does not touch the crop boundary.
+                        const full = document.createElement('canvas');
+                        full.width = canvas.width; full.height = canvas.height;
+                        const fullCtx = full.getContext('2d');
+                        fullCtx.drawImage(canvas,0,0);
+                        const data = fullCtx.getImageData(0,0,full.width,full.height).data;
+                        const bg = data.slice(0,3);
+                        let minX=full.width, minY=full.height, maxX=-1, maxY=-1;
+                        for(let y=0;y<full.height;y++) for(let x=0;x<full.width;x++){
+                            const i=(y*full.width+x)*4;
+                            if(Math.abs(data[i]-bg[0])+Math.abs(data[i+1]-bg[1])+Math.abs(data[i+2]-bg[2])<12)continue;
+                            minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);
+                        }
+                        if(minX<left||minY<top||maxX>=left+520||maxY>=top+390) throw Error('Foreground clipped by review crop: '+[minX,minY,maxX,maxY]);
                         const pixels = ctx.getImageData(0,0,320,240).data;
                         const colors = new Set();
                         for (let i=0;i<pixels.length;i+=32) colors.add((pixels[i]<<16)|(pixels[i+1]<<8)|pixels[i+2]);
