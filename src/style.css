@@ -3234,16 +3234,11 @@ body.campaign-map.map-open #hud [data-portal-to] { cursor: pointer; }
 }
 
 /* Map symbols are informational except the explicit portal hit targets. */
-body.campaign-map #minimap [data-map-village],
-body.campaign-map #minimap [data-map-camera],
-body.campaign-map #minimap [data-map-resources],
-body.campaign-map #minimap [data-map-enemies] { pointer-events: none; }
-body.campaign-map.map-open #hud #minimap-toggle { display: none; }
-body.campaign-map.map-open #guide-ring { visibility: hidden; }
-
-/* Projected terrain and overlays must not intercept map/portal input. */
 #minimap [data-map-ground],
+#minimap [data-map-labels],
 #minimap [data-map-village],
 #minimap [data-map-camera],
 #minimap [data-map-resources],
 #minimap [data-map-enemies] { pointer-events: none; }
+body.campaign-map.map-open #hud #minimap-toggle { display: none; }
+body.campaign-map.map-open #guide-ring { visibility: hidden; }
