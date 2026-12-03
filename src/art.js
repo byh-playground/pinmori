@@ -202,7 +202,8 @@ function atWorld(x, y, z, content, scale = 1) {
     return `<g transform="translate(${p.x} ${p.y}) scale(${scale})">${content}</g>`;
 }
 
-function shadow3(w, d, strength = 0.42) {
+function shadow3(w, d, strength = 0.42, primitives = SVG_PRIMITIVES) {
+    const { topSurface } = primitives;
     return topSurface(
         3,
         5,
@@ -226,7 +227,8 @@ function windowRow(length, z, count, tall = false) {
     });
 }
 
-function dish(x, y, z, scale = 1) {
+function dish(x, y, z, scale = 1, primitives = SVG_PRIMITIVES) {
+    const { line3, atWorld } = primitives;
     return (
         line3(
             [
@@ -285,7 +287,10 @@ function stampArt(w, state) {
     );
 }
 
-function turretArt(type, w, d, state = 'idle') {
+const SVG_PRIMITIVES = { box3, topSurface, wallSurface, line3, atWorld, shadow3, dish, group: (_x, _y, draw) => draw() };
+
+function turretArt(type, w, d, state = 'idle', primitives = SVG_PRIMITIVES) {
+    const { box3, topSurface, wallSurface, atWorld, shadow3, group } = primitives;
     const { muzzleHeight, accent, hot } = TURRET_ART[type];
     let result =
         shadow3(w, d, 0.3) +
@@ -311,30 +316,34 @@ function turretArt(type, w, d, state = 'idle') {
     } else if (type === 'rapidTurret') {
         result += box3(0, 0, 8, 17, 19, 6, '#afced0', '#597985', '#426270');
         for (const offset of [6, -6]) {
-            result += box3(
-                offset,
-                0,
-                14,
-                7,
-                16,
-                muzzleHeight - 14,
-                '#e7fbeb',
-                '#437d85',
-                '#28545f',
-            );
-            result += topSurface(
-                offset,
-                0,
-                muzzleHeight + 0.1,
-                box(-2.25, -5, 4.5, 10, 1.5, '#287487') + line('M0 -3.5v7', accent, 1.4),
-            );
-            result += wallSurface(
-                'x',
-                offset,
-                8.1,
-                muzzleHeight - 4,
-                line('M-1.4 0h2.8', hot, 1.5),
-            );
+            result += group(offset, 0, () => {
+                let parts = '';
+                parts += box3(
+                    offset,
+                    0,
+                    14,
+                    7,
+                    16,
+                    muzzleHeight - 14,
+                    '#e7fbeb',
+                    '#437d85',
+                    '#28545f',
+                );
+                parts += topSurface(
+                    offset,
+                    0,
+                    muzzleHeight + 0.1,
+                    box(-2.25, -5, 4.5, 10, 1.5, '#287487') + line('M0 -3.5v7', accent, 1.4),
+                );
+                parts += wallSurface(
+                    'x',
+                    offset,
+                    8.1,
+                    muzzleHeight - 4,
+                    line('M-1.4 0h2.8', hot, 1.5),
+                );
+                return parts;
+            });
         }
     } else if (type === 'capacitorTurret') {
         result += box3(0, 0, 8, w - 17, 18, 10, '#ae8565', '#78523e', '#634638');
@@ -377,13 +386,14 @@ function turretArt(type, w, d, state = 'idle') {
     return result;
 }
 
-function facilityArt(type, state) {
+function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
+    const { box3, topSurface, wallSurface, line3, atWorld, shadow3, dish } = primitives;
     const spec = CONFIG.buildings[type];
     const w = spec.w * CELL.width - 6;
     const d = spec.h * CELL.height - 6;
     const footprint = `${spec.w * CELL.width} ${spec.h * CELL.height}`;
     if (spec.weapon)
-        return `<g data-asset="${type}" data-footprint="${footprint}">${turretArt(type, w, d, state)}</g>`;
+        return `<g data-asset="${type}" data-footprint="${footprint}">${turretArt(type, w, d, state, primitives)}</g>`;
     const [roof, wall, side, trim] = {
         core: ['#fff2dc', '#c8bdb0', '#91a4b0', '#397ac6'],
         factory: ['#f3eadf', '#b8c2c7', '#829bb3', '#4784b6'],
@@ -408,8 +418,8 @@ function facilityArt(type, state) {
     const sideWindows =
         windowRow(bodyD - 8, upperWindow, spec.h * 2 - 1, h >= 56) +
         (tall ? windowRow(bodyD - 8, lowerWindow, spec.h * 2 - 1) : '');
-    result += wallSurface('x', 0, bodyD / 2 + 0.1, h, windows);
-    result += wallSurface('y', -bodyW / 2 - 0.1, 0, h, sideWindows);
+    result += wallSurface('x', 0, bodyD / 2 + 0.1, h, windows, true);
+    result += wallSurface('y', -bodyW / 2 - 0.1, 0, h, sideWindows, true);
     // Cornices follow both visible building faces and remain parallel to deck edges.
     result += box3(0, 0, h - 3, bodyW + 2, bodyD + 2, 3, roof, trim, trim);
     if (tall) {
@@ -1357,4 +1367,22 @@ export async function createArt(device, boards) {
         };
     });
     return { ...sheet, sprites: { ...sheet.sprites, ...units }, boards: drawnBoards };
+}
+
+
+// Isolated rotation probe. The live game still uses its original baked sprites.
+export async function createFacilityFaceProbeArt(device) {
+    const { captureFacility, prepareFaceAtlas } = await import('./facility-face-probe.js');
+    const models = {};
+    for (const type of ['core', 'factory', 'rapidTurret']) {
+        models[type] = captureFacility((capture) => {
+            const primitives = {
+                ...capture,
+                shadow3: (w, d, strength) => shadow3(w, d, strength, capture),
+                dish: (x, y, z, scale) => dish(x, y, z, scale, capture),
+            };
+            facilityArt(type, 'idle', primitives);
+        });
+    }
+    return prepareFaceAtlas(device, models, sheetDefs, loadSvg);
 }
