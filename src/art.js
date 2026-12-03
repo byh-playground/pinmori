@@ -318,30 +318,30 @@ function turretArt(type, w, d, state = 'idle', primitives = SVG_PRIMITIVES) {
         for (const offset of [6, -6]) {
             result += group(offset, 0, () => {
                 let parts = '';
-            parts += box3(
-                offset,
-                0,
-                14,
-                7,
-                16,
-                muzzleHeight - 14,
-                '#e7fbeb',
-                '#437d85',
-                '#28545f',
-            );
-            parts += topSurface(
-                offset,
-                0,
-                muzzleHeight + 0.1,
-                box(-2.25, -5, 4.5, 10, 1.5, '#287487') + line('M0 -3.5v7', accent, 1.4),
-            );
-            parts += wallSurface(
-                'x',
-                offset,
-                8.1,
-                muzzleHeight - 4,
-                line('M-1.4 0h2.8', hot, 1.5),
-            );
+                parts += box3(
+                    offset,
+                    0,
+                    14,
+                    7,
+                    16,
+                    muzzleHeight - 14,
+                    '#e7fbeb',
+                    '#437d85',
+                    '#28545f',
+                );
+                parts += topSurface(
+                    offset,
+                    0,
+                    muzzleHeight + 0.1,
+                    box(-2.25, -5, 4.5, 10, 1.5, '#287487') + line('M0 -3.5v7', accent, 1.4),
+                );
+                parts += wallSurface(
+                    'x',
+                    offset,
+                    8.1,
+                    muzzleHeight - 4,
+                    line('M-1.4 0h2.8', hot, 1.5),
+                );
                 return parts;
             });
         }

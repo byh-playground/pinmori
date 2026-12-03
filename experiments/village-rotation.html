@@ -12,7 +12,7 @@
 <script type="importmap">{"imports":{"@game/art":"../src/art.js","@game/content":"../src/content.js","@game/world-ecology":"../src/world-ecology.js","@game/world-scenery":"../src/world-scenery.js","@game/campaign-runtime":"../src/campaign-runtime.js","@game/duel-net":"../src/duel-net.js","@game/duel-rules":"../src/duel-rules.js","@game/guide":"../src/guide.js","@game/pwa":"../src/pwa.js","@game/renderer":"../src/renderer.js","@game/minimap-projection":"../src/minimap-projection.js","@game/salvage":"../src/salvage.js","@game/scene-presentation":"../src/scene-presentation.js","@game/sim":"../src/sim.js","@game/unit-growth":"../src/unit-growth.js","@game/unit-rig":"../src/unit-rig.js","@game/village-footprint":"../src/village-footprint.js","@gamekit/audio":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/audio.js","@gamekit/camera":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/camera.js","@gamekit/contact-solver":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/contact-solver.js","@gamekit/debug-tools":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/debug-tools.js","@gamekit/deterministic":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/deterministic.js","@gamekit/geometry":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/geometry.js","@gamekit/input":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/input.js","@gamekit/interpolation":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/interpolation.js","@gamekit/navigation":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/navigation.js","@gamekit/pathfield":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/pathfield.js","@gamekit/presentation-events":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/presentation-events.js","@gamekit/pwa":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/pwa.js","@gamekit/rendering":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/rendering.js","@gamekit/rollback":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/rollback.js","@gamekit/save":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/save.js","@gamekit/scenario":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/scenario.js","@gamekit/simloop":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/simloop.js","@gamekit/spatial":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/spatial.js","@gamekit/tech-tree":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/tech-tree.js","@gamekit/transport":"https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@c864b689c0e9ee89470e842fff14b8660694ab21/transport.js"}}</script>
 <script type="module">
 import {WebGLDevice, VectorContext} from '@gamekit/rendering';
-import {ART_ATLAS,createArt,createFacilityFaceProbeArt,project} from '@game/art';
+import {ART_ATLAS,CELL,createArt,createFacilityFaceProbeArt,project} from '@game/art';
 import {CONFIG} from '@game/sim';
 import {createFacePainter} from '../src/facility-face-probe.js';
 const $ = (id)=>document.getElementById(id);
@@ -25,27 +25,54 @@ try {
  const faces=await createFacilityFaceProbeArt(device);
  const gpuBytesAfter=device.stats.gpuTextureBytes;
  const paint=createFacePainter(ctx,faces,project);
- const types=['core','factory','rapidTurret'];
+ const mounts=[
+   {type:'core',col:2,row:1},
+   {type:'factory',col:0,row:0},
+   {type:'rapidTurret',col:5,row:2},
+ ].map(m=>({...m,x:(m.col+CONFIG.buildings[m.type].w/2-3)*CELL.width,y:(m.row+CONFIG.buildings[m.type].h/2-2)*CELL.height}));
+ const deckW=CELL.width*6,deckD=CELL.height*4;
+ const corners=[[-deckW/2,-deckD/2],[deckW/2,-deckD/2],[deckW/2,deckD/2],[-deckW/2,deckD/2]];
+ const fan=[[0,0],[0,0],[0,0],[0,0]];
+ const scratch={};
+ const mountsDraw=mounts.map(m=>({...m,px:0,py:0,depth:0}));
+ function setupVillage(heading) {
+   const c=Math.cos(heading),s=Math.sin(heading);
+   function p(x,y,z,out){return project(x*c-y*s,x*s+y*c,z,out);}
+   const polygon=(points,color)=>{
+     for(let i=0;i<4;i++){p(points[i][0],points[i][1],0,scratch);fan[i][0]=scratch.x;fan[i][1]=scratch.y;}
+     ctx.fillTriangleFan(fan,color);
+   };
+   // Identical grid and deck submission in both modes; only the candidate's yaw changes.
+   polygon(corners,'#53626b');
+   for(let row=0;row<4;row++)for(let col=0;col<6;col++){
+     const x=col*CELL.width-deckW/2,y=row*CELL.height-deckD/2;
+     polygon([[x+1,y+1],[x+CELL.width-1,y+1],[x+CELL.width-1,y+CELL.height-1],[x+1,y+CELL.height-1]],(row+col)%2?'#647984':'#6a7c84');
+   }
+   for(const mount of mountsDraw){p(mount.x,mount.y,0,scratch);mount.px=scratch.x;mount.py=scratch.y;mount.depth=scratch.depth;}
+   mountsDraw.sort((a,b)=>a.depth-b.depth||a.col-b.col||a.row-b.row);
+ }
  let spin=false, busy=false;
  function draw(candidate, count, degrees) {
    const started=performance.now();
    if (!ctx.beginFrame({width:canvas.width,height:canvas.height,clearColor:[0.08,0.18,0.18,1]})) throw Error('WebGL frame unavailable');
-   const cols=Math.ceil(Math.sqrt(count*canvas.width/canvas.height));
-   const rows=Math.ceil(count/cols);
-   const sx=canvas.width/cols,sy=canvas.height/rows,scale=Math.min(1,sx/140,sy/155);
-   for(let i=0;i<count;i++){
-     const x=(i%cols+.5)*sx,y=(Math.floor(i/cols)+.62)*sy;
-     const type=types[i%types.length];
+   const villages=count/3;
+   const cols=Math.ceil(Math.sqrt(villages*canvas.width/canvas.height));
+   const rows=Math.ceil(villages/cols);
+   const sx=canvas.width/cols,sy=canvas.height/rows,scale=Math.min(1.5,sx/310,sy/250);
+   const heading=candidate?degrees*Math.PI/180:0;
+   for(let i=0;i<villages;i++){
+     const x=(i%cols+.5)*sx,y=(Math.floor(i/cols)+.60)*sy;
      ctx.save();
      ctx.translate(x,y);ctx.scale(scale,scale);
-     // Mixed solid vector + atlas stream, same deck in both modes.
-     ctx.fillTriangleFan([[-62,0],[0,-29],[62,0],[0,29]],'#60777b');
-     if(candidate) paint(type,0,0,degrees*Math.PI/180);
-     else {const s=art.sprites[type];ctx.drawRegion(s.region??art.region,s.left,s.top,s.w,s.h,{source:s.source});}
+     setupVillage(heading);
+     for(const {type,px,py} of mountsDraw){
+       if(candidate)paint(type,px,py,heading);
+       else {const s=art.sprites[type];ctx.drawRegion(s.region??art.region,px+s.left,py+s.top,s.w,s.h,{source:s.source});}
+     }
      ctx.restore();
    }
    const stats=ctx.endFrame();
-   return {drawCalls:stats.drawCalls,vertices:stats.vertices,uploadedBytes:stats.uploadedBytes,textureUploads:stats.textureUploads,vectorSubmissions:device.stats.vectorSubmissions,cpuSubmitMs:performance.now()-started};
+   return {drawCalls:stats.drawCalls,vertices:stats.vertices,uploadedBytes:stats.uploadedBytes,textureUploads:stats.textureUploads,vectorSubmissions:device.stats.vectorSubmissions,pipelineCount:device.stats.pipelineCount,textureCount:device.stats.textureCount,gpuTextureBytes:device.stats.gpuTextureBytes,cpuSubmitMs:performance.now()-started};
  }
  function render(){
    if(busy)return;
@@ -79,7 +106,8 @@ try {
        }
        const baseline=summarize(groups.baked),rotated=summarize(groups.faces);
        report.push({count,baseline,rotated,drawCallDelta:rotated.drawCalls.max-baseline.drawCalls.max,
-           sameDraws:rotated.drawCalls.max===baseline.drawCalls.max,noTextureUploads:rotated.textureUploads.max===0});
+           sameDraws:rotated.drawCalls.max===baseline.drawCalls.max,noTextureUploads:rotated.textureUploads.max===0,
+           stableResources:rotated.pipelineCount.max===baseline.pipelineCount.max&&rotated.textureCount.max===baseline.textureCount.max&&rotated.gpuTextureBytes.max===baseline.gpuTextureBytes.max});
        result.textContent=JSON.stringify({faceAtlas:{width:faces.width,height:faces.height,gpuBytesBefore,gpuBytesAfter},report},null,2);
      }
      window.__pinmoriFaceProbe={report,gpuBytesBefore,gpuBytesAfter};

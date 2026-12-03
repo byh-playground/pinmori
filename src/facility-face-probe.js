@@ -104,7 +104,7 @@ export async function prepareFaceAtlas(device, models, defs, loadSvg) {
 export function createFacePainter(ctx, art, project) {
     const fan = [[0, 0], [0, 0], [0, 0], [0, 0]];
     const point = [0, 0];
-    let ax, ox, oy, flags;
+    let ax, ox, oy, flags, previousHeading;
     function at(x, y, z, out) {
         out[0] = ox + ax.ux * x + ax.vx * y;
         out[1] = oy + ax.uy * x + ax.vy * y + ax.zy * z;
@@ -165,8 +165,11 @@ export function createFacePainter(ctx, art, project) {
     }
     return (type, screenX, screenY, heading) => {
         ox = screenX; oy = screenY;
-        ax = projectedAxes(heading, project);
-        flags = visibleSides(ax);
+        if (heading !== previousHeading) {
+            ax = projectedAxes(heading, project);
+            flags = visibleSides(ax);
+            previousHeading = heading;
+        }
         drawList(art.models[type]);
     };
 }

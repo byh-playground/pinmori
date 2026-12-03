@@ -2,7 +2,7 @@
 
 ## 의도와 결정
 - 기존 판의 이동 방향이 고정되어 전방에 둔 포탑의 사거리 이점을 방향 변경 후에도 유지하기 어렵다. 승인한 목표는 360° 자유 회전, 이동과 회전 동시 진행, 정지 시 방향 유지, 독립 포탑 조준, 카메라 고정이다. 초당 180°는 검수용 임시값이다.
-- 이번 브랜치는 **렌더링 1단계만** 분리한다. 기존 시설 SVG의 box3/topSurface/wallSurface/line3/atWorld 생성자를 캡처하고, 실제 원본의 코어·공장·속사포 색/치수/장식을 재사용한다. 반대편 일반 창문을 복제하는 것은 PoC 아트 가정이다. 모서리 하이라이트/모든 지붕 부품 가림 및 반대편 상세 표현은 아직 승인되지 않았다. 본 게임의 렌더링, 상태, 밸런스, 저장, 배포는 변경하지 않는다.
+- 이번 브랜치는 **렌더링 1단계만** 분리한다. 기존 시설 SVG의 box3/topSurface/wallSurface/line3/atWorld 생성자를 캡처하고, 실제 원본의 코어·공장·속사포 색/치수/장식을 재사용한다. 반대편 일반 창문을 복제하는 것은 PoC 아트 가정이다. 실험은 6×4 격자 위 코어/공장/속사포 3개를 한 마을로 조립해 회전하며, 실제 배치·장애물 판정과는 분리된다. 모서리 하이라이트/모든 지붕 부품 가림 및 반대편 상세 표현은 아직 승인되지 않았다. 본 게임의 렌더링, 상태, 밸런스, 저장, 배포는 변경하지 않는다.
 - 내부 레퍼런스 [A064 Render Batching](https://github.com/byh-playground/bloom-reference/blob/main/algorithms/index.html), DEV-032/033/034. 고정 GameKit 0.67.5 `c864b689c0e9ee89470e842fff14b8660694ab21`의 VectorContext.fillTriangleFan/drawRegion/transform API 재사용. 시설마다 drawMesh, 고유 material, shader, 텍스처, 프레임별 SVG 굽기 금지.
 - 고정 버전의 drawRegion은 texture array의 layer/filter를 정점 데이터로 넘기고, fillTriangleFan과 같은 VectorContext 스트림에 섞인다. 실제 flush/정점 버퍼 한계에 따라 제출 수는 달라질 수 있으므로 동일 draw 수를 보장하지 않는다.
 
@@ -26,4 +26,4 @@
 4. 저장 마이그레이션/대전 네트워크 호환, 동일 명령 결정론 검수. 10TPS, 청크/시야, 기존 포탑 수치 유지.
 5. 실제 화면 및 성능 검수/독립 리뷰 통과 뒤에만 생산 반영 및 병합.
 
-현재 실행 기록: 360개 각도에서 가시 벽 개수(1~2, 반대 면 동시 표시 금지) 및 투영 행렬 행렬식, 0/180° 가시 면 전환의 순수 JS 검사 통과. WebGL 화면, 실제 drawCalls, GPU/모바일 FPS, 아틀라스 수용량 및 독립 검수는 미실행.
+현재 실행 기록: 기존 10종 시설 12가지 SVG 상태(압착기 idle/charge/slam 포함)의 문자열과 크기 메타데이터가 기존 커밋과 완전히 동일하다. 360개 각도의 가시 벽/행렬식 검사, 실제 후보 면 렌더 함수의 3종×360각도(1,080) 모의 VectorContext 제출 검사(유한 좌표/균형 잡힌 save/restore) 통과. 18개 고유 SVG 장식 조각을 한 번 굽는다. 시설별 모의 제출: 코어 13~21 quad 및 4 path, 공장 14~21 quad 및 5 path, 속사포 14~21 quad 및 0 path. 기존 시설은 1 quad이며 quad 수는 실제 GPU draw call 수가 아니다. WebGL 화면, 실제 drawCalls, GPU/모바일 FPS, 아틀라스 수용량 및 독립 검수는 미실행(현재 실행 환경에서 GitHub/CDN 네트워크 접근 차단).
