@@ -2092,8 +2092,10 @@ function freeCellPoint(type) {
     for (let row = state.base.rows - def.h; row >= 0; row--)
         for (let col = 0; col + def.w <= state.base.cols; col++) {
             if (!getBuildPreview(state, type, col, row).ok) continue;
-            const spot = getBuildingPosition(shown.base, { col, row, w: def.w, h: def.h });
-            return screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown));
+            // Placement uses the tapped cell as the top-left anchor, not the footprint center.
+            const spot = getBuildingPosition(shown.base, { col, row, w: 1, h: 1 });
+            const point = screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown));
+            if (point && document.elementFromPoint(point.x, point.y) === $('world')) return point;
         }
     return null;
 }
