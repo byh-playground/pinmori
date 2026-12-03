@@ -976,6 +976,7 @@ function resetInput() {
 function setMapOpen(open) {
     document.body.classList.toggle('map-open', open);
     $('map-portal-controls').hidden = !open || !state?.openWorld;
+    if (state?.openWorld && minimap.source === state) updateMinimapPose(displayedWorld());
     if (open && state?.openWorld) updateMapPortalControls();
     const button = $('minimap-toggle');
     button.setAttribute('aria-expanded', String(open));
@@ -2403,7 +2404,7 @@ function updateMapPortalControls() {
     for (const marker of $('minimap').querySelectorAll('[data-portal-to]')) {
         const chosen = Number(marker.dataset.portalTo)===selected.to;
         setAttribute(marker,'stroke',chosen?'#fff1aa':'#edfaff');
-        setAttribute(marker,'stroke-width',chosen?'1.8':'.8');
+        setAttribute(marker,'stroke-width',chosen?'1.4':'.7');
     }
 }
 function buildMinimap(map) {
@@ -2422,12 +2423,15 @@ function buildMinimap(map) {
     for (const bridge of local ? [] : worldMap.bridges)
         terrain += `<rect x="${bridge.x / minimap.scale}" y="${12 + bridge.y / minimap.scale}" width="${bridge.w / minimap.scale + 3}" height="${bridge.h / minimap.scale}" rx="1.5" fill="${bridge.id < state.unlockedBoard ? '#d6b465' : '#68775a'}"/>`;
     if(state.openWorld) terrain+='<path data-map-discovered fill="'+(local.palette??'#416b50')+'"/>';
+    let portalMarks = '';
     for (const portal of getWorldPortals(state)) {
-        terrain += `<circle data-portal-to="${portal.to}" cx="${portal.x / minimap.scale}" cy="${portal.y / minimap.scale + 12}" r="${state.openWorld?5:3.4}" fill="${portal.locked ? '#7b8c91' : '#b0ecff'}" stroke="#edfaff" stroke-width=".8"/>`;
+        portalMarks += `<circle data-portal-to="${portal.to}" cx="${portal.x / minimap.scale}" cy="${portal.y / minimap.scale + 12}" r="${state.openWorld?3.5:3.4}" fill="${portal.locked ? '#7b8c91' : '#b0ecff'}" stroke="#edfaff" stroke-width=".8"/>`;
     }
+    if (!state.openWorld) terrain += portalMarks;
     map.innerHTML = `${terrain}<g data-map-zone></g><g data-map-resources></g><g data-map-enemies></g>
-        <g data-map-village><circle r="${state.openWorld?7:5}" fill="#d8f8b6" opacity=".28"/><circle r="${state.openWorld?4:2.5}" fill="#e7f8c9" stroke="#4a725c" stroke-width="1"/></g>
+        <g data-map-village><circle r="${state.openWorld?4.5:5}" fill="#d8f8b6" opacity=".28"/><circle r="${state.openWorld?2.5:2.5}" fill="#e7f8c9" stroke="#4a725c" stroke-width=".8"/></g>
         ${state.openWorld ? '<polygon data-map-camera fill="none" stroke="#ebeedb" stroke-opacity=".8" stroke-width="1"/>' : '<rect data-map-camera width="22" height="16" fill="none" stroke="#ebeedb" stroke-opacity=".65" stroke-width=".7" rx="2"/>'}`;
+    if (state.openWorld) map.insertAdjacentHTML('beforeend', '<g data-map-portals>'+portalMarks+'</g>');
     minimap.source = state;
     minimap.board = state.mode === 'campaign' ? getCampaignBoard(state) : state.unlockedBoard;
     minimap.unlock = state.unlockedBoard;
@@ -2470,7 +2474,8 @@ function drawMinimapResources(shown) {
             mark = document.createElementNS(SVG_NS, 'rect');
             group.append(mark);
         }
-        const size = node.force > 1 || deposit ? 4 : 2.5;
+        const local = state.openWorld && !document.body.classList.contains('map-open');
+        const size = (node.force > 1 || deposit ? 4 : 2.5)*(local?.4:1);
         setAttribute(mark, 'x', node.x / minimap.scale - size / 2);
         setAttribute(mark, 'y', node.y / minimap.scale + 12 - size / 2);
         setAttribute(mark, 'width', size);
@@ -2519,7 +2524,7 @@ function updateMinimap() {
         }
         setAttribute(dot, 'cx', x / minimap.scale);
         setAttribute(dot, 'cy', y / minimap.scale + 12);
-        setAttribute(dot, 'r', radius);
+        setAttribute(dot, 'r', state.openWorld&&!document.body.classList.contains('map-open')?radius*.4:radius);
         setAttribute(dot, 'fill', fill);
         setAttribute(dot, 'opacity', opacity);
     };
@@ -2549,12 +2554,26 @@ function updateMinimapPose(shown) {
         `translate(${shown.base.x / minimap.scale} ${shown.base.y / minimap.scale + 12})`,
     );
     if (state.openWorld) {
+        const scale = minimap.scale;
+        const full = OPEN_WORLD.boardSize/scale;
+        const side = OPEN_WORLD.activeRadius*4/scale;
+        const expanded = document.body.classList.contains('map-open');
+        const left = Math.max(0,Math.min(full-side,shown.base.x/scale-side/2));
+        const top = Math.max(0,Math.min(full-side,shown.base.y/scale-side/2));
+        setAttribute($('minimap'),'viewBox',expanded ? `0 12 ${full} ${full}` : `${left.toFixed(2)} ${(top+12).toFixed(2)} ${side} ${side}`);
+        // Keep icons legible at both local and world overview scales.
+        const radius = expanded ? 3.5 : 1.25;
+        for(const portal of $('minimap').querySelectorAll('[data-portal-to]')) setAttribute(portal,'r',radius);
+        const marker = minimap.village.children;
+        setAttribute(marker[0],'r',expanded?4.5:2);
+        setAttribute(marker[1],'r',expanded?2.5:1.15);
         const v = renderer.viewport;
         const points = [[0,0],[v.width,0],[v.width,v.height],[0,v.height]].map(([x,y]) => {
             const p = renderer.screenToWorld(v.left+x,v.top+y);
             return (p.x/minimap.scale).toFixed(2)+','+(p.y/minimap.scale+12).toFixed(2);
         });
         setAttribute(minimap.camera,'points',points.join(' '));
+        setAttribute(minimap.camera,'stroke-width',expanded?1:.35);
     } else {
         setAttribute(minimap.camera, 'x', renderer.camera.x / minimap.scale - 11);
         setAttribute(minimap.camera, 'y', renderer.camera.y / minimap.scale + 4);
