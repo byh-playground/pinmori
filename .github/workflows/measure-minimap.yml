@@ -1,0 +1,170 @@
+name: Pinmori minimap projection browser review
+on:
+  push:
+    branches: [measure/minimap-0121]
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2efbee2ff7b5ce499fbf6c56f8255cff510aeb80
+          path: baseline
+      - uses: actions/checkout@v4
+        with:
+          ref: 21a17b83ec4f34a8f8248d2eaf57d394273c0ad8
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          repository: byh-playground/bloom-gamekit
+          ref: 294c20f8444d40a8271b4fe9a30beae4eb20f79c
+          path: sdk
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Browser dependencies
+        working-directory: candidate
+        run: |
+          npm install --ignore-scripts
+          npx playwright install --with-deps chromium
+      - name: Actual browser comparison and map interactions
+        shell: bash
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/pinmori-http.log 2>&1 &
+          cd candidate
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright';
+          import { readFile } from 'node:fs/promises';
+          import { resolve } from 'node:path';
+          import assert from 'node:assert/strict';
+          const browser=await chromium.launch({headless:true,args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+          const log=(name,result)=>console.log('PINMORI_TEST '+JSON.stringify({name,...result}));
+          const screenshot=async(page,name)=>console.log('PINMORI_SCREEN '+name+' '+(await page.screenshot({type:'jpeg',quality:42})).toString('base64'));
+          async function setup(name,w,h){
+            const page=await browser.newPage({viewport:{width:w,height:h},deviceScaleFactor:1,serviceWorkers:'block'});
+            const errors=[];page.on('pageerror',e=>errors.push(e.message));
+            await page.route('https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@294c20f8444d40a8271b4fe9a30beae4eb20f79c/**',async route=>{
+              const file=new URL(route.request().url()).pathname.split('/').at(-1);
+              if(!/^[a-z0-9.-]+$/.test(file))return route.abort();
+              await route.fulfill({body:await readFile(resolve('../sdk',file)),contentType:'text/javascript',headers:{'Access-Control-Allow-Origin':'*'}});
+            });
+            await page.route('https://fonts.googleapis.com/**',r=>r.abort());
+            await page.route('https://fonts.gstatic.com/**',r=>r.abort());
+            await page.goto('http://127.0.0.1:8765/'+name+'/',{waitUntil:'domcontentloaded'});
+            await page.waitForFunction(()=>window.__pinVillageReady===true,{},{timeout:90000});
+            await page.locator('#start-button').click({timeout:30000});
+            await page.waitForFunction(()=>window.__pinVillage.performance().mode==='campaign'&&window.__pinVillage.performance().tick>=5,{},{timeout:60000});
+            return {page,errors};
+          }
+          const diag=page=>page.evaluate(()=>window.__pinVillage.diagnostics());
+          const getGeometry=page=>page.evaluate(async()=>{
+            const {project}=await import('./src/art.js');
+            const map=document.querySelector('#minimap'), c=map.querySelector('[data-map-camera]'), canvas=document.querySelector('canvas');
+            const d=window.__pinVillage.diagnostics(), box=canvas.getBoundingClientRect(), plane=project(d.camera.x,d.camera.y);
+            const points=Array.from(c.points).map(p=>[p.x,p.y]), center=[(points[0][0]+points[2][0])/2,(points[0][1]+points[2][1])/2];
+            const viewBox=map.viewBox.baseVal, m=map.getScreenCTM();
+            return {points,center,expected:[plane.x/200,plane.y/200],expectedWidth:box.width/d.camera.zoom/200,expectedHeight:box.height/d.camera.zoom/200,viewBox:[viewBox.x,viewBox.y,viewBox.width,viewBox.height],svgScale:[Math.hypot(m.a,m.b),Math.hypot(m.c,m.d)],camera:d.camera,tick:d.tick};
+          });
+          function geometry(g){
+            const p=g.points;
+            assert(Math.abs(p[0][1]-p[1][1])<.001&&Math.abs(p[0][0]-p[3][0])<.001,'camera not aligned');
+            assert(Math.hypot(g.center[0]-g.expected[0],g.center[1]-g.expected[1])<.05,'camera center mismatch');
+            assert(Math.abs(p[1][0]-p[0][0]-g.expectedWidth)<.01,'camera width mismatch');
+            assert(Math.abs(p[3][1]-p[0][1]-g.expectedHeight)<.01,'camera height mismatch');
+            assert(Math.abs(g.svgScale[0]-g.svgScale[1])<.0001,'map stretched');
+          }
+          async function mapClient(page,x,y){
+            return page.evaluate(async({x,y})=>{
+              const {project}=await import('./src/art.js');
+              const p=project(x,y),m=document.querySelector('#minimap').getScreenCTM(),q=new DOMPoint(p.x/200,p.y/200).matrixTransform(m);
+              return {x:q.x,y:q.y};
+            },{x,y});
+          }
+          const near=(p,x,y,e=2)=>Math.hypot(p.x-x,p.y-y)<e;
+          const bench=page=>page.evaluate(async()=>{
+            const start=performance.now(),first=window.__pinVillage.performance().tick;let frames=0;
+            return new Promise(done=>{function sample(now){frames++;if(now-start>=5000){
+              const p=window.__pinVillage.performance(),elapsed=performance.now()-start;
+              done({fps:frames*1000/elapsed,tps:(p.tick-first)*1000/elapsed,rates:p.rates,draw:p.timing.stagesMs.draw,minimap:p.timing.stagesMs.minimap,pose:p.timing.stagesMs.minimapPose,boards:p.boards});return;
+            }requestAnimationFrame(sample)}requestAnimationFrame(sample)});
+          });
+          try{
+            for(const name of ['baseline','candidate']){
+              const {page,errors}=await setup(name,412,915);
+              console.log('PINMORI_BENCH '+JSON.stringify({name,...await bench(page)}));
+              await page.locator('#pause-button').click();
+              await page.waitForTimeout(300);
+              await screenshot(page,name+'-compact');
+              await page.locator('#minimap-toggle').click();
+              await page.waitForFunction(()=>document.querySelectorAll('#map-portal-list [data-portal-go]').length>0);
+              await screenshot(page,name+'-expanded');
+              if(name==='baseline'){await page.close();continue;}
+              geometry(await getGeometry(page));
+              const full=await getGeometry(page);
+              assert(Math.abs(full.viewBox[2]-Math.sqrt(2)*200)<.001,'full projected width');
+              assert(Math.abs(full.viewBox[3]-200)<.001,'full projected height');
+              const before=await diag(page), chunks=await page.evaluate(()=>window.__pinVillage.performance().boards[0].activeChunks);
+              const point=await mapClient(page,14000,22000);
+              await page.mouse.click(point.x,point.y);
+              let d=await diag(page);assert(near(d.camera,14000,22000),'map click inverse mismatch '+JSON.stringify(d.camera));
+              geometry(await getGeometry(page));
+              const end=await mapClient(page,16000,24000);
+              await page.mouse.move(point.x,point.y);await page.mouse.down();await page.mouse.move(end.x,end.y,{steps:5});await page.mouse.up();
+              d=await diag(page);assert(near(d.camera,16000,24000),'map drag inverse mismatch');
+              const blank=await page.evaluate(()=>{
+                const m=document.querySelector('#minimap'),b=m.viewBox.baseVal;
+                const p=new DOMPoint(b.x+2,b.y+2).matrixTransform(m.getScreenCTM());return {x:p.x,y:p.y};
+              });
+              await page.mouse.click(blank.x,blank.y);
+              assert(near((await diag(page)).camera,16000,24000),'empty map corner moved camera');
+              assert.equal(await page.evaluate(()=>window.__pinVillage.performance().boards[0].activeChunks),chunks,'camera activated chunks');
+              assert.equal((await diag(page)).portalTravel,null,'camera action issued travel');
+              log('mobile projected geometry and inverse input',{pass:true,geometry:full,click:d.camera,activeChunks:chunks});
+              const portal=page.locator('#minimap [data-portal-to]').first();
+              const portalWorld=await portal.evaluate(async(el)=>{
+                const {project}=await import('./src/art.js');
+                const m=document.querySelector('[data-map-ground]').transform.baseVal.getItem(0).matrix;
+                const q=new DOMPoint(+el.getAttribute('cx'),+el.getAttribute('cy')).matrixTransform(m.inverse());return{x:q.x*200,y:q.y*200};
+              });
+              await portal.click({timeout:10000});
+              d=await diag(page);assert(near(d.camera,portalWorld.x,portalWorld.y),'portal preview projection mismatch');
+              assert.equal(d.portalTravel,null,'preview issued travel');
+              await page.locator('#map-home').click();
+              d=await diag(page);assert(Math.hypot(d.camera.x-d.basePosition.x,d.camera.y-d.basePosition.y)<300,'home failed');
+              await page.locator('#map-portal-list [data-portal-go]').first().click();
+              assert.equal((await diag(page)).portalTravel,null,'paused portal issued');
+              await page.locator('#map-close').click();
+              await page.waitForTimeout(250);
+              const compact=await getGeometry(page);geometry(compact);
+              assert(Math.abs(compact.viewBox[2]-Math.sqrt(2)*40)<.001,'compact projected width');
+              assert(Math.abs(compact.viewBox[3]-40)<.001,'compact projected height');
+              await page.locator('#pause-button').click();
+              await page.locator('#map-direction').click();
+              await page.locator('#map-portal-list [data-portal-go]').first().click();
+              await page.waitForFunction(()=>window.__pinVillage.diagnostics().portalTravel?.to===1,{},{timeout:15000});
+              await page.waitForFunction(()=>window.__pinVillage.diagnostics().campaignBoard===1,{},{timeout:90000});
+              await page.locator('#minimap-toggle').click();
+              await page.waitForFunction(()=>document.querySelectorAll('#map-portal-list [data-portal-go]').length===3);
+              await page.waitForTimeout(300);
+              geometry(await getGeometry(page));
+              await screenshot(page,'candidate-board1');
+              assert.equal(errors.length,0,JSON.stringify(errors));
+              log('portal preview, home, paused protection, actual arrival',{pass:true,board:(await diag(page)).campaignBoard,errors});
+              await page.close();
+            }
+            const {page,errors}=await setup('candidate',1680,949);
+            await page.locator('#pause-button').click();
+            await page.waitForTimeout(300);
+            geometry(await getGeometry(page));
+            await page.locator('#minimap-toggle').click();
+            await page.waitForFunction(()=>document.querySelectorAll('#map-portal-list [data-portal-go]').length>0);
+            geometry(await getGeometry(page));
+            await screenshot(page,'candidate-desktop-expanded');
+            assert.equal(errors.length,0);
+            log('desktop projected geometry',{pass:true,geometry:await getGeometry(page),errors});
+            await page.close();
+          } finally { await browser.close(); }
+          JS
