@@ -28,7 +28,7 @@ import { simulationChunks } from '@game/campaign-runtime';
 import { duelZone, outsideDuelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { openDuelRoom, duelConnectionError, DUEL_NETWORK_VERSION, DUEL_CONNECTION } from '@game/duel-net';
-import { villageShape } from '@game/village-footprint';
+import { villageShape, villageHeading, hullFarthestDistance } from '@game/village-footprint';
 import { BASIC_TYPES, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS, TUNING_STEP } from '@game/content';
 import { unitTrainingId, trainingDescription, chipChanceLabel } from '@game/unit-growth';
 import { GameRenderer } from '@game/renderer';
@@ -1631,7 +1631,7 @@ function updateMission(view) {
         setText($('map-region'), '대전 기판');
         setText($('duel-clock'), clockText(state.elapsedMs));
         const shape = villageShape(state.base);
-        const danger = outsideDuelZone(state.base, zone, shape.halfWidth, shape.halfHeight);
+        const danger = hullFarthestDistance(state.base,zone)>zone.radius;
         const pausedForConnection = duelRoom?.room.state !== 'open' || duelRoom?.interruptedAt !== null
             || duelActive?.session.status !== 'running';
         setText($('duel-zone-status'), pausedForConnection
@@ -2537,7 +2537,7 @@ function buildMinimap(map) {
     // World geometry transforms together. Point markers remain round and upright.
     map.innerHTML = `<g data-map-ground transform="matrix(${space.matrix.join(' ')})">${terrain}<g data-map-zone></g></g>
         <g data-map-labels>${labels}</g><g data-map-resources></g><g data-map-enemies></g>
-        <g data-map-village><circle r="${(state.openWorld ? 4.5 : 5) * markerScale}" fill="#d8f8b6" opacity=".28"/><circle r="${2.5 * markerScale}" fill="#e7f8c9" stroke="#4a725c" stroke-width=".8"/></g>
+        <g data-map-village><circle r="${(state.openWorld ? 4.5 : 5) * markerScale}" fill="#d8f8b6" opacity=".28"/><circle r="${2.5 * markerScale}" fill="#e7f8c9" stroke="#4a725c" stroke-width=".8"/><path d="M0 -1 L1 0 L0 1Z" fill="#ffd477" data-map-heading/></g>
         <polygon data-map-camera fill="#ebeedb" fill-opacity=".08" stroke="#ebeedb" stroke-opacity=".95" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
         <g data-map-portals>${portalMarks}</g>`;
     minimap.source = state;
@@ -2673,6 +2673,11 @@ function updateMinimapPose(shown, updateView = false) {
     const space = minimap.space;
     const p = space.point(shown.base.x, shown.base.y);
     setAttribute(minimap.village, 'transform', `translate(${p.x.toFixed(4)} ${p.y.toFixed(4)})`);
+    const heading=villageHeading(shown.base);
+    const q=space.point(shown.base.x+Math.cos(heading)*100,shown.base.y+Math.sin(heading)*100);
+    const angle=Math.atan2(q.y-p.y,q.x-p.x)*180/Math.PI;
+    const markerSize=(document.body.classList.contains('map-open')?4.5:2)*minimap.markerScale;
+    setAttribute(minimap.village.children[2],'transform',`rotate(${angle}) translate(${markerSize} 0) scale(${markerSize*.75})`);
     const expanded = document.body.classList.contains('map-open');
     if (updateView && state.openWorld) {
         // Fit the existing 8,000-world-unit neighborhood without distorting its projection.
@@ -4283,7 +4288,7 @@ function updateDiagnostics(view) {
                 tick: state.tick,
                 mode: state.mode,
                 status: state.status,
-                base: { x: Math.round(state.base.x), y: Math.round(state.base.y) },
+                base: { x: Math.round(state.base.x), y: Math.round(state.base.y), heading: villageHeading(state.base) },
                 order: state.order.type,
                 parts: state.resources.parts,
                 population: view.population,
@@ -4407,7 +4412,7 @@ async function boot() {
             camera: {...renderer.camera},
             campaignBoard: state?.openWorld?.currentBoardId,
             portalTravel: state?.openWorld ? getPortalTravel(state) : null,
-            basePosition: state?.base ? {x:state.base.x,y:state.base.y} : null,
+            basePosition: state?.base ? {x:state.base.x,y:state.base.y,heading:villageHeading(state.base)} : null,
             audio: audio.snapshot(),
             mode: state.mode,
             tick: state.tick,

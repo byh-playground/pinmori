@@ -9,7 +9,8 @@ import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
 import { DEPOSITS, PORTAL } from '@game/content';
-import { villageShape } from '@game/village-footprint';
+import { villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
+import { createFacePainter, projectedAxes } from './facility-face-probe.js';
 import {
     ART_ATLAS,
     CELL,
@@ -58,6 +59,7 @@ class VillagePose extends RenderObject {
         cols: this.STEP,
         rows: this.STEP,
         moving: this.STEP,
+        heading: this.ANGLE,
         target: this.STEP,
     };
 }
@@ -357,6 +359,7 @@ export class GameRenderer {
         this.art = null;
         this.ready = createArt(this.device, CONFIG.boards).then((art) => {
             this.art = art;
+            this.paintFacility = createFacePainter(this.ctx, art.facilityFaces, project);
             return this;
         });
         this.resize();
@@ -617,8 +620,9 @@ export class GameRenderer {
         const screen = view.clientToScreenInto(clientX, clientY, {});
         const point = {};
         view.screenToGroundInto(screen.x, screen.y, point, { z });
-        const col = Math.floor((point.x - base.x + (base.cols * CELL.width) / 2) / CELL.width);
-        const row = Math.floor((point.y - base.y + (base.rows * CELL.height) / 2) / CELL.height);
+        const local = worldToLocal(base, point.x, point.y);
+        const col = Math.floor((local.x + (base.cols * CELL.width) / 2) / CELL.width);
+        const row = Math.floor((local.y + (base.rows * CELL.height) / 2) / CELL.height);
         return {
             ...point,
             col,
@@ -631,7 +635,7 @@ export class GameRenderer {
         if (!state) return;
         state = this.displaySource === state && this.displayState?.base ? this.displayState : state;
         const { base } = state;
-        const shape = villageShape(base);
+        const shape = villageBounds(base);
         const width = area?.width || this.viewport.width;
         const height = area?.height || this.viewport.height;
         const centerX = (area?.left || 0) + width / 2;
@@ -710,10 +714,7 @@ export class GameRenderer {
             // 전류 공급 표시는 전류를 눌러 보거나 시설을 놓을 때만 띄운다.
             if (this.resourceFocus !== 'energy' && !this.planning) break;
             if (building.progress < 1 || !['core', 'generator'].includes(building.type)) continue;
-            const wx =
-                shown.base.x + (building.col + building.w / 2 - shown.base.cols / 2) * CELL.width;
-            const wy =
-                shown.base.y + (building.row + building.h / 2 - shown.base.rows / 2) * CELL.height;
+            const {x:wx,y:wy} = getBuildingPosition(shown.base,building,this.buildingPoint);
             const p = this.worldToScreen(wx, wy, deck + FACILITY_HEIGHTS[building.type] + 38);
             if (inside(p))
                 markers.push({
@@ -926,7 +927,12 @@ export class GameRenderer {
         this.painter.line(x1, y1, x2, y2, width, color);
     }
 
-    polyWorld(points, color) {
+    deckProject(pose,x,y,z=0,out={}) {
+        const dx=x-pose.x,dy=y-pose.y;
+        return project(pose.x+dx*pose.c-dy*pose.s,pose.y+dx*pose.s+dy*pose.c,z,out);
+    }
+
+    polyWorld(points, color, pose = null) {
         // VectorContext consumes the fan into its vertex stream before returning.
         const fan = (this.polygonFans[points.length] ??= Array.from(
             { length: points.length },
@@ -934,30 +940,31 @@ export class GameRenderer {
         ));
         for (let i = 0; i < points.length; i++) {
             const [x, y, z] = points[i];
-            const point = project(x, y, z, this.projectedPoint);
+            const point = pose ? this.deckProject(pose,x,y,z,this.projectedPoint) : project(x, y, z, this.projectedPoint);
             fan[i][0] = point.x;
             fan[i][1] = point.y;
         }
         this.ctx.fillTriangleFan(fan, color);
     }
 
-    lineWorld(points, color, size) {
+    lineWorld(points, color, size, pose = null) {
         const ctx = this.ctx;
         ctx.strokeStyle = color;
         ctx.lineWidth = size;
         ctx.beginPath();
         const [x, y, z] = points[0];
-        const point = project(x, y, z, this.projectedPoint);
+        const point = pose ? this.deckProject(pose,x,y,z,this.projectedPoint) : project(x, y, z, this.projectedPoint);
         ctx.moveTo(point.x, point.y);
         for (let i = 1; i < points.length; i++) {
             const vertex = points[i];
-            project(vertex[0], vertex[1], vertex[2], point);
+            if(pose)this.deckProject(pose,vertex[0],vertex[1],vertex[2],point);
+            else project(vertex[0], vertex[1], vertex[2], point);
             ctx.lineTo(point.x, point.y);
         }
         ctx.stroke();
     }
 
-    worldRect(left, top, right, bottom, z, color) {
+    worldRect(left, top, right, bottom, z, color, pose = null) {
         this.polyWorld(
             [
                 [left, top, z],
@@ -965,7 +972,7 @@ export class GameRenderer {
                 [right, bottom, z],
                 [left, bottom, z],
             ],
-            color,
+            color, pose,
         );
     }
 
@@ -1454,13 +1461,13 @@ export class GameRenderer {
         this.ctx.globalAlpha = 1;
     }
 
-    drawBuilding(building, wx, wy, height, now, opacity = 1) {
+    drawBuilding(building, wx, wy, height, now, opacity = 1, heading = 0) {
         const pt = project(wx, wy, height);
         const done = building.progress >= 1;
         this.ctx.globalAlpha = opacity * (done ? 1 : 0.32 + building.progress * 0.53);
         // SVG footprints use the same world-space cell size as the deck, at scale 1.
         const stamp = building.weapon?.telegraph ? ':charge' : building.weapon?.slam ? ':slam' : '';
-        this.sprite(building.type + stamp, pt.x, pt.y);
+        this.paintFacility(building.type + stamp, pt.x, pt.y, heading);
         this.ctx.globalAlpha = 1;
         if (!done) {
             this.ctx.globalAlpha = 1;
@@ -1472,13 +1479,14 @@ export class GameRenderer {
         }
     }
 
-    drawPinRing(shape, side, height, timeMs, moving) {
+    drawPinRing(shape, side, height, timeMs, moving, pose, axes) {
         const { x, y, halfWidth, halfHeight } = shape;
         const count = Math.max(8, Math.round((halfWidth * 2) / 21));
         const spacing = (halfWidth * 2 - 24) / (count - 1);
         const edge = y + side * halfHeight;
         // +X recedes from this camera, so submit that end of the pin row first.
-        for (let i = count - 1; i >= 0; i -= 1) {
+        for (let order = 0; order < count; order++) {
+            const i = axes.du < 0 ? count - 1 - order : order;
             const xx = x - halfWidth + 12 + i * spacing;
             const phase = timeMs / 109 + (i % 2) * Math.PI + (side < 0 ? Math.PI : 0);
             const bend = moving ? Math.sin(phase) * 6.4 : 0;
@@ -1494,7 +1502,7 @@ export class GameRenderer {
                 side > 0
                     ? ['#f5f0ed', '#dfe8e8', '#a4b4bf', '#edeee7']
                     : ['#d8e5ed', '#aec4d0', '#899ca6', '#d7ecec'];
-            const sole = project(sections[4].x, sections[4].y);
+            const sole = this.deckProject(pose,sections[4].x, sections[4].y);
             this.sprite('shadow', sole.x + 1, sole.y + 1, 0.24, 0.23);
             for (let s = 0; s < sections.length - 1; s += 1) {
                 const a = sections[s];
@@ -1506,7 +1514,7 @@ export class GameRenderer {
                         [b.x + b.w / 2, b.y, b.z],
                         [b.x - b.w / 2, b.y, b.z],
                     ],
-                    colors[s],
+                    colors[s], pose,
                 );
                 this.lineWorld(
                     [
@@ -1514,7 +1522,7 @@ export class GameRenderer {
                         [b.x - b.w / 2, b.y, b.z],
                     ],
                     s === 2 ? '#d5dddd' : '#fff8ef',
-                    0.85,
+                    0.85, pose,
                 );
             }
             if (moving && side > 0 && swing < 1.1) {
@@ -1531,6 +1539,14 @@ export class GameRenderer {
         const trim = factionColor(state.factionId);
         const shape = villageShape(base);
         const { x, y, halfWidth, halfHeight } = shape;
+        const pose = villageTransform(base);
+        const heading=pose.heading, axes=projectedAxes(heading,project);
+        const deckProject=(x,y,z=0)=>this.deckProject(pose,x,y,z);
+        const poly=(points,color)=>this.polyWorld(points,color,pose);
+        const line=(points,color,width)=>this.lineWorld(points,color,width,pose);
+        const rect=(left,top,right,bottom,z,color)=>this.worldRect(left,top,right,bottom,z,color,pose);
+        const nearSide=axes.dv>=0?1:-1;
+        const farSide=-nearSide;
         const left = x - halfWidth;
         const right = x + halfWidth;
         const back = y - halfHeight;
@@ -1549,29 +1565,26 @@ export class GameRenderer {
         const p = project(x, y);
         if (hostile) this.ring(x, y, Math.max(halfWidth, halfHeight) + 24, trim, 2.3, true);
         this.ctx.save();
-        const shade = project(x + 8, y + 12);
+        const shade = deckProject(x + 8, y + 12);
         this.ctx.transform(
-            YAW_COS,
-            -YAW_SIN * PITCH_SIN,
-            YAW_SIN,
-            YAW_COS * PITCH_SIN,
+            axes.ux, axes.uy, axes.vx, axes.vy,
             shade.x,
             shade.y,
         );
         this.sprite('shadow', 0, 0, halfWidth / 25, halfHeight / 9);
         this.sprite('shadow', -8, -8, halfWidth / 30, halfHeight / 12);
         this.ctx.restore();
-        this.drawPinRing(shape, -1, deck, now, base.moving);
+        this.drawPinRing(shape, farSide, deck, now, base.moving, pose, axes);
         for (let edge = 0; edge < top.length; edge += 1) {
             const a = top[edge];
             const b = top[(edge + 1) % top.length];
             const normalX = b[1] - a[1];
             const normalY = a[0] - b[0];
-            if (-normalX * YAW_SIN + normalY * YAW_COS <= 0) continue;
+            if (normalX*axes.du+normalY*axes.dv <= 0) continue;
             const color = normalX < 0 ? '#353e49' : '#272e3b';
-            this.polyWorld([a, b, [b[0], b[1], deck - 20], [a[0], a[1], deck - 20]], '#131d27');
-            this.polyWorld([a, b, [b[0], b[1], deck - 12], [a[0], a[1], deck - 12]], color);
-            this.lineWorld(
+            poly([a, b, [b[0], b[1], deck - 20], [a[0], a[1], deck - 20]], '#131d27');
+            poly([a, b, [b[0], b[1], deck - 12], [a[0], a[1], deck - 12]], color);
+            line(
                 [
                     [a[0], a[1], deck - 10],
                     [b[0], b[1], deck - 10],
@@ -1580,10 +1593,10 @@ export class GameRenderer {
                 1.4,
             );
         }
-        this.polyWorld(top, '#596070');
-        this.lineWorld([...top, top[0]], hostile ? trim : '#7b8490', hostile ? 3 : 1.35);
-        this.worldRect(left + 7, back + 7, right - 7, front - 7, deck + 0.1, '#828582');
-        this.worldRect(left + 12, back + 10, right - 12, front - 10, deck + 0.2, '#5b6a71');
+        poly(top, '#596070');
+        line([...top, top[0]], hostile ? trim : '#7b8490', hostile ? 3 : 1.35);
+        rect(left + 7, back + 7, right - 7, front - 7, deck + 0.1, '#828582');
+        rect(left + 12, back + 10, right - 12, front - 10, deck + 0.2, '#5b6a71');
         const gridLeft = x - (base.cols * CELL.width) / 2;
         const gridTop = y - (base.rows * CELL.height) / 2;
         const planning = Boolean(options.planning || options.buildType);
@@ -1606,7 +1619,7 @@ export class GameRenderer {
                     : (row + col) % 2
                       ? '#647984'
                       : '#6a7c84';
-                this.worldRect(
+                rect(
                     left + 0.9,
                     top + 0.9,
                     left + CELL.width - 0.9,
@@ -1614,7 +1627,7 @@ export class GameRenderer {
                     deck + 0.2,
                     color,
                 );
-                this.lineWorld(
+                line(
                     [
                         [left + 4, top + 6, deck + 0.3],
                         [left + 4, top + 3, deck + 0.3],
@@ -1624,7 +1637,7 @@ export class GameRenderer {
                     0.8,
                 );
                 if (planning) {
-                    this.lineWorld(
+                    line(
                         [
                             [left, top, deck + 0.35],
                             [left + CELL.width, top, deck + 0.35],
@@ -1636,7 +1649,7 @@ export class GameRenderer {
                         1.1,
                     );
                     if (!occupied) {
-                        const center = project(
+                        const center = deckProject(
                             left + CELL.width / 2,
                             top + CELL.height / 2,
                             deck + 0.4,
@@ -1646,18 +1659,19 @@ export class GameRenderer {
                     }
                 }
                 if ((row + col) % 3 === 1) {
-                    const dot = project(left + CELL.width - 4, top + CELL.height - 3, deck + 0.4);
+                    const dot = deckProject(left + CELL.width - 4, top + CELL.height - 3, deck + 0.4);
                     this.painter.circle(dot.x, dot.y, 0.9, '#c9c7aa');
                 }
             }
         }
         if (options.buildType && options.hoverWorld) {
             const h = options.hoverWorld;
-            const col = h.col ?? Math.floor((h.x - gridLeft) / CELL.width);
-            const row = h.row ?? Math.floor((h.y - gridTop) / CELL.height);
+            const local=worldToLocal(base,h.x,h.y);
+            const col=h.col??Math.floor((local.x+base.cols*CELL.width/2)/CELL.width);
+            const row=h.row??Math.floor((local.y+base.rows*CELL.height/2)/CELL.height);
             if (col >= 0 && row >= 0 && col < base.cols && row < base.rows) {
                 const preview = getBuildPreview(this.displaySource, options.buildType, col, row);
-                this.worldRect(
+                rect(
                     gridLeft + col * CELL.width,
                     gridTop + row * CELL.height,
                     gridLeft + (col + preview.w) * CELL.width,
@@ -1667,9 +1681,9 @@ export class GameRenderer {
                 );
             }
         }
-        this.drawPinRing(shape, 1, deck, now, base.moving);
-        for (let px = left + 22; px < right - 14; px += 21) {
-            this.polyWorld(
+        this.drawPinRing(shape, nearSide, deck, now, base.moving, pose, axes);
+        if(axes.dv>0)for (let px = left + 22; px < right - 14; px += 21) {
+            poly(
                 [
                     [px, front + 0.2, deck - 12],
                     [px + 6.6, front + 0.2, deck - 12],
@@ -1678,7 +1692,7 @@ export class GameRenderer {
                 ],
                 '#db9d55',
             );
-            this.lineWorld(
+            line(
                 [
                     [px + 1, front + 0.2, deck - 13],
                     [px + 5, front + 0.2, deck - 13],
@@ -1687,7 +1701,7 @@ export class GameRenderer {
                 1.2,
             );
         }
-        this.rail(left + 12, right - 12, back + 16, deck);
+        this.rail(left + 12, right - 12, farSide<0?back+16:front-6, deck, pose);
         const facilities = [];
         for (const building of state.buildings) {
             const { x: wx, y: wy } = getBuildingPosition(base, building, this.buildingPoint);
@@ -1696,13 +1710,13 @@ export class GameRenderer {
         facilities.sort((a, b) => a.depth - b.depth);
         for (const { building, wx, wy } of facilities) {
             const inspected = planning && building.id === options.inspectedBuildingId;
-            this.drawBuilding(building, wx, wy, deck + 1, now, planning && !inspected ? 0.48 : 1);
+            this.drawBuilding(building, wx, wy, deck + 1, now, planning && !inspected ? 0.48 : 1, heading);
             if (inspected) {
                 const left = gridLeft + building.col * CELL.width;
                 const top = gridTop + building.row * CELL.height;
                 const right = left + building.w * CELL.width;
                 const bottom = top + building.h * CELL.height;
-                this.lineWorld(
+                line(
                     [
                         [left, top, deck + 1],
                         [right, top, deck + 1],
@@ -1736,13 +1750,14 @@ export class GameRenderer {
         }
         if (planning && options.buildType && options.hoverWorld) {
             const h = options.hoverWorld;
-            const col = h.col ?? Math.floor((h.x - gridLeft) / CELL.width);
-            const row = h.row ?? Math.floor((h.y - gridTop) / CELL.height);
+            const local=worldToLocal(base,h.x,h.y);
+            const col=h.col??Math.floor((local.x+base.cols*CELL.width/2)/CELL.width);
+            const row=h.row??Math.floor((local.y+base.rows*CELL.height/2)/CELL.height);
             if (col >= 0 && row >= 0 && col < base.cols && row < base.rows) {
                 const preview = getBuildPreview(this.displaySource, options.buildType, col, row);
                 const left = gridLeft + col * CELL.width,
                     top = gridTop + row * CELL.height;
-                this.lineWorld(
+                line(
                     [
                         [left, top, deck + 1],
                         [left + preview.w * CELL.width, top, deck + 1],
@@ -1753,13 +1768,13 @@ export class GameRenderer {
                     preview.ok ? '#d8ffda' : '#ff96a7',
                     2.6,
                 );
-                const anchor = project(
+                const anchor = deckProject(
                     left + (preview.w * CELL.width) / 2,
                     top + (preview.h * CELL.height) / 2,
                     deck + 1,
                 );
                 this.ctx.globalAlpha = preview.ok ? 0.6 : 0.24;
-                this.sprite(options.buildType, anchor.x, anchor.y);
+                this.paintFacility(options.buildType, anchor.x, anchor.y, heading);
                 this.ctx.globalAlpha = 1;
             }
         }
@@ -1767,15 +1782,16 @@ export class GameRenderer {
             [-halfWidth + 21, halfHeight - 17],
             [halfWidth - 22, -halfHeight + 18],
         ]) {
-            const pt = project(x + ox, y + oy, deck + 1);
-            if (!facilities.some((item) => Math.hypot(item.wx - x - ox, item.wy - y - oy) < 32)) {
+            const tree=localToWorld(base,ox,oy);
+            const pt=project(tree.x,tree.y,deck+1);
+            if (!facilities.some((item) => Math.hypot(item.wx-tree.x,item.wy-tree.y)<32)) {
                 this.sprite('tree', pt.x, pt.y, 0.66);
             }
         }
         const stairs = x + 3;
         for (let i = 0; i < 4; i += 1) {
             const offset = i * 2.9;
-            this.worldRect(
+            rect(
                 stairs - 13,
                 front - 10 + offset,
                 stairs + 13,
@@ -1784,25 +1800,27 @@ export class GameRenderer {
                 i % 2 ? '#b9ac97' : '#e4cfab',
             );
         }
-        this.rail(left + 12, x - 19, front - 6, deck);
-        this.rail(x + 22, right - 12, front - 6, deck);
+        this.rail(left + 12, x - 19, front - 6, deck, pose);
+        this.rail(x + 22, right - 12, front - 6, deck, pose);
         if (hostile) {
-            const flag = project(right - 18, back + 18, deck + 70);
+            const flag = deckProject(right - 18, back + 18, deck + 70);
             this.line(flag.x, flag.y, flag.x, flag.y + 36, '#eaded0', 2.4);
             this.painter.tri(flag.x, flag.y, flag.x + 22, flag.y + 6, flag.x, flag.y + 14, trim);
         }
+        // Local +X is the village front; the mark follows the physical deck.
+        poly([[right-4,y,deck+.6],[right-17,y-7,deck+.6],[right-17,y+7,deck+.6]],hostile?trim:'#ffd477');
         if (hostile || base.hp < base.maxHp)
             this.bar(p.x, p.y - 100, 89, base.hp / base.maxHp, hostile ? trim : '#83e6a9', 6);
     }
 
-    rail(left, right, y, z) {
+    rail(left, right, y, z, pose = null) {
         this.lineWorld(
             [
                 [left, y, z + 9],
                 [right, y, z + 9],
             ],
             '#ebdbc0',
-            1.72,
+            1.72, pose,
         );
         this.lineWorld(
             [
@@ -1810,7 +1828,7 @@ export class GameRenderer {
                 [right, y, z + 4],
             ],
             '#ad9f84',
-            1.02,
+            1.02, pose,
         );
         const count = Math.max(2, Math.round((right - left) / 17));
         for (let i = 0; i <= count; i += 1) {
@@ -1821,7 +1839,7 @@ export class GameRenderer {
                     [x, y, z + 9],
                 ],
                 '#e1d8bb',
-                1.35,
+                1.35, pose,
             );
         }
     }
@@ -2258,10 +2276,7 @@ export class GameRenderer {
             const state = this.villageFrame(effect.villageId);
             const core = state?.buildings.find((b) => b.type === 'core');
             if (core) {
-                const wx =
-                    state.base.x + (core.col + core.w / 2 - state.base.cols / 2) * CELL.width;
-                const wy =
-                    state.base.y + (core.row + core.h / 2 - state.base.rows / 2) * CELL.height;
+                const {x:wx,y:wy} = getBuildingPosition(state.base,core,this.buildingPoint);
                 const roof = project(
                     wx,
                     wy,
@@ -2425,17 +2440,21 @@ export class GameRenderer {
         const villages = list.filter((entry) => entry.kind === 'base' || entry.kind === 'village')
             .map((entry) => ({
                 depth: entry.p.depth,
-                shape: villageShape(entry.kind === 'base' ? state.base : entry.item.base),
+                base: entry.kind === 'base' ? state.base : entry.item.base,
+                shape: villageBounds(entry.kind === 'base' ? state.base : entry.item.base),
             }));
         if (!villages.length) return;
         for (const entry of list) {
             if (entry.kind !== 'unit' && entry.kind !== 'loot') continue;
             const actor = entry.item;
-            for (const { depth, shape } of villages) {
+            for (const { depth, shape, base } of villages) {
                 const { x, y, halfWidth, halfHeight } = shape;
                 if (Math.abs(actor.x - x) > halfWidth + reach ||
                     Math.abs(actor.y - y) > halfHeight + reach) continue;
-                const front = actor.x < x - halfWidth || actor.y > y + halfHeight;
+                const local=worldToLocal(base,actor.x,actor.y);
+                const own=villageShape(base), axes=projectedAxes(villageHeading(base),project);
+                const front=(local.x*axes.du>own.halfWidth*Math.abs(axes.du))||
+                    (local.y*axes.dv>own.halfHeight*Math.abs(axes.dv));
                 const gap = entry.p.depth - depth;
                 if (front ? gap <= 0 : gap >= 0)
                     entry.p.depth = depth + (front ? 0.001 : -0.001) + gap * 1e-6;
@@ -2530,6 +2549,7 @@ export class GameRenderer {
             y: base.y,
             cols: base.cols,
             rows: base.rows,
+            heading: villageHeading(base),
             deckZ: this.getDeckHeight(state) + 0.2,
         });
         this.stats = { ...deviceStats, visibleUnits, visibleActors: list.length,

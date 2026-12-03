@@ -1,4 +1,4 @@
-// Rotation render experiment only. No gameplay state, no GPU pipeline of its own.
+// Shared world facility face renderer. No gameplay state or separate GPU pipeline.
 export function projectedAxes(heading, project) {
     const c = Math.cos(heading);
     const s = Math.sin(heading);
@@ -114,7 +114,8 @@ export async function prepareFaceAtlas(device, models, defs, loadSvg) {
 export function createFacePainter(ctx, art, project) {
     const fan = [[0, 0], [0, 0], [0, 0], [0, 0]];
     const point = [0, 0];
-    // The probe uses unfiltered, untinted faces. Affine matrices are copied into
+    const groupOrders = new WeakMap();
+    // Affine matrices are copied into
     // the existing vector vertex stream by GameKit; no per-face state stack.
     const matrix = [1, 0, 0, 1, 0, 0];
     const quads = {
@@ -186,12 +187,18 @@ export function createFacePainter(ctx, art, project) {
     }
     function drawList(commands) {
         for (let i = 0; i < commands.length; i++) {
-            const first = commands[i], second = commands[i+1];
-            // The original rapid turret has two separate towers. Keep their occlusion in depth order.
-            if (first.kind === 'group' && second?.kind === 'group') {
-                const nearFirst = first.x*ax.du + first.y*ax.dv > second.x*ax.du + second.y*ax.dv;
-                draw(nearFirst ? second : first); draw(nearFirst ? first : second); i++;
-            } else draw(first);
+            const first = commands[i];
+            if (first.kind !== 'group') { draw(first); continue; }
+            let end=i+1;
+            while(commands[end]?.kind==='group')end++;
+            let cache=groupOrders.get(first);
+            if(!cache){cache={heading:NaN,items:commands.slice(i,end)};groupOrders.set(first,cache);}
+            if(cache.heading!==previousHeading){
+                cache.items.sort((a,b)=>(a.x-b.x)*ax.du+(a.y-b.y)*ax.dv);
+                cache.heading=previousHeading;
+            }
+            for(const item of cache.items)draw(item);
+            i=end-1;
         }
     }
     return (type, screenX, screenY, heading) => {
@@ -201,6 +208,8 @@ export function createFacePainter(ctx, art, project) {
             flags = visibleSides(ax);
             previousHeading = heading;
         }
-        drawList(art.models[type]);
+        const commands = art.models[type];
+        if (!commands) throw new Error('Unknown facility face model: '+type);
+        drawList(commands);
     };
 }
