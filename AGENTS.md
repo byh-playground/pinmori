@@ -2,7 +2,7 @@
 
 작업 전에 [BLOOM 공통 개발 규칙](https://github.com/byh-playground/bloom-reference/blob/main/AGENTS.md)을 전체 읽고, [GameKit 모듈 색인](https://github.com/byh-playground/bloom-gamekit#하려는-일--모듈)을 확인한다. 이 문서는 핀모리 고유 사항만 기록한다.
 
-- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.13.0`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
+- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.13.1`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
 - 권위 상태와 게임 규칙은 `src/sim.js`, 콘텐츠 수치 및 병종 기준/역할 배율(`UNIT_BASE`/`UNIT_STATS`)은 `src/content.js`, 마을 외곽 계산은 `src/village-footprint.js`가 각각 소유한다. AI-008에 따라 확정된 수치와 내부 물리 정밀도를 보존하고, 사용자 표시 반올림을 시뮬레이션에 적용하지 않는다. 입력과 렌더는 판정을 중복하지 않는다.
 - 실행 원본은 루트 `index.html`, `src/`, `assets/`다. GitHub Pages는 `main /` 원본을 직접 공개한다. 게임 번들·HTML 재생성·배포용 빌드는 없다. [PWA.md](PWA.md)의 `npm run pwa:build` 및 `npm run pwa:check`는 PWA 메타·아이콘·worker만 생성·대조한다.
 - 외부 GameKit은 루트 `index.html` import map의 **고정 배포 SHA**를 사용한다. CDN 의존성을 임의로 최신 브랜치 주소로 바꾸지 않는다.
@@ -29,3 +29,5 @@
 - 모바일 그래픽 복구는 GameKit WebGLDevice의 `retainImagePixels` 및 기존 context loss/restored 경로를 사용한다. 별도 게임 내 텍스처 재생성이나 권위 상태 초기화를 하지 않는다. 현재 복구 상태는 끊김 진단에서 확인한다.
 
 - 첫 원정 FTUE 및 시작 필드 분포는 CONTRACT.md 0.13.0을 따른다. 생성 버전 1 저장의 원래 슬롯/지형을 보존한다. 초기 성장 예산은 자동 생산에만 적용한다.
+
+- 첫 원정 5단계의 정원 부족 분기는 CONTRACT.md 0.13.1을 따른다. 실제 정원과 생산 예약은 sim.js의 공통 조회를 사용한다.
