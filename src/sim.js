@@ -657,8 +657,11 @@ function hullExtent(base, dx, dy) {
     return hullRayDistance(base, dx || (dy ? 0 : 1), dy);
 }
 const stageCapacity = (stage) => [25, 100, 500][stage];
-const capacity = (state, additionalHousing = 0) =>
-    Math.min(500, stageCapacity(state.base.stage) + 25 * (countBuilt(state, 'housing') + additionalHousing));
+const capacity = (state, additionalHousing = 0, stage = state.base.stage) =>
+    Math.min(500, stageCapacity(stage) + 25 * (countBuilt(state, 'housing') + additionalHousing));
+export function getExpansionCapacity(state) {
+    return { cap: capacity(state), nextCap: capacity(state, 0, 1) };
+}
 const unitCounts = (state) => {
     const counts = Object.fromEntries(RESIDENT_TYPES.map((type) => [type, 0]));
     const id = ownerId(state);

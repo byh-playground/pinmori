@@ -6,6 +6,7 @@ import {
     getView,
     getBuildPreview,
     getRangedHousingStatus,
+    getExpansionCapacity,
     getBuildingAtCell,
     getBuildingPosition,
     getGeneratorUpgrade,
@@ -2192,9 +2193,10 @@ function guideContent(id) {
     if (id === 'expand') {
         const cost = CONFIG.techs.expansion.cost.parts;
         if (parts < cost) return gathering(cost);
+        const { cap, nextCap } = getExpansionCapacity(state);
         return {
             title: tr('마을을 증축하세요', 'Expand your village'),
-            detail: tr(`병력 상한 25 → 100 · 부품 ${cost}`, `Unit cap 25 → 100 · ${cost} parts`),
+            detail: tr(`병력 상한 ${cap} → ${nextCap} · 부품 ${cost}`, `Unit cap ${cap} → ${nextCap} · ${cost} parts`),
             ...researchTarget('expansion'),
         };
     }
@@ -2223,7 +2225,7 @@ function guideContent(id) {
                 target: growthRoutes.includes(activeScreen) ? '#close-growth' : null,
             };
             return buildingGuide('housing',
-                tr('정원이 가득 찼어요. 주거동을 지으세요', 'Capacity full. Build housing'),
+                tr('주거동을 지으세요', 'Build housing'),
                 tr(`정원 ${occupied}/${housing.cap} → ${housing.nextCap} · 부품 ${housing.cost}`,
                     `Capacity ${occupied}/${housing.cap} → ${housing.nextCap} · ${housing.cost} parts`));
         }
