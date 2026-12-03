@@ -1,6 +1,7 @@
 import { UniformGrid } from '@gamekit/spatial';
 import { DUEL, visibleInDuel } from '@game/duel-rules';
-import { OPEN_WORLD } from '@game/world-ecology';
+import { chunkAt, onBoard } from '@game/world-ecology';
+import { playerNeighborhood } from '@game/campaign-runtime';
 
 // Keep the authority's exact circular sight rule, using the positions in one
 // presentation frame. Hidden actors retain their interpolation tracks.
@@ -40,33 +41,24 @@ export class DuelFrameVisibility {
     }
 }
 
-// Like the duel presentation, use exactly the same interpolated positions for all
-// visibility consumers. The authority's discovery bits are independent of the camera.
+// Use the same neighborhood as the authority, but with interpolated actor
+// positions. Discovery history never depends on camera motion.
 export class CampaignFrameVisibility {
     constructor() {
-        this.grid = new UniformGrid({ width: OPEN_WORLD.boardSize, height: OPEN_WORLD.boardSize,
-            cellSize: OPEN_WORLD.unitSight, outside: 'clamp' });
-        this.observers = [];
-        this.nearby = [];
+        this.chunks = new Set();
         this.base = null;
     }
+
     begin(id, base, units) {
         this.id = id;
         this.base = base;
-        this.observers.length = 0;
-        this.grid.clear();
-        for (const unit of units) if (unit.villageId === id && unit.hp > 0) {
-            this.grid.insert(this.observers.length,unit.x,unit.y);
-            this.observers.push(unit);
-        }
+        this.chunks = playerNeighborhood(base, units, id);
     }
+
     sees(point) {
         if (!this.base) return false;
         if (point.villageId === this.id) return true;
-        const d2 = p => (p.x-point.x)**2+(p.y-point.y)**2;
-        if (this.base.hp > 0 && d2(this.base) <= OPEN_WORLD.baseSight**2) return true;
-        this.grid.queryCircle(point.x,point.y,OPEN_WORLD.unitSight,this.nearby);
-        return this.nearby.some(i=>d2(this.observers[i])<=OPEN_WORLD.unitSight**2);
+        return onBoard(point) && this.chunks.has(chunkAt(point.x, point.y));
     }
 }
 export function retainVisible(items, sees) {
