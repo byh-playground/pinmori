@@ -25,8 +25,8 @@ import {
 import {
     isOpenCampaign, playerBoardId, processingBoardId, onPlayerBoard, boardRecord,
     boardRuntimeKey, withBoard, boardDefinition, startCampaignWorld, attachCampaignRuntime,
-    newBoardRecord, portalsFor, campaignVisible, campaignDiscovered, activateFields,
-    settleFields, simulationChunks, savedBoardUnits,
+    newBoardRecord, portalsFor, campaignVisible, campaignDiscovered, activateNeighborhood,
+    settleNeighborhood, simulationChunks, savedBoardUnits, savedBoardVillages, savedBoardProjectiles,
 } from '@game/campaign-runtime';
 export { campaignVisible, campaignDiscovered };
 import { hasSalvage, presentSalvage } from '@game/salvage';
@@ -161,7 +161,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.10.1',
+    version: '0.11.0',
     units: {
         worker: {
             name: '일꾼',
@@ -1072,7 +1072,10 @@ function birthPosition(state, type, consumed = null, reserved = []) {
             state.units.some((u) => !consumed?.has(u) && u.hp > 0 && Math.hypot(u.x - x, u.y - y) < u.radius + radius) ||
             reserved.some((point) => Math.hypot(point.x - x, point.y - y) < 2 * radius) ||
             state.villages.some((v) => hullDistance(v.base, { x, y }) < radius) ||
-            (isOpenCampaign(state) && sleepingNear(boardRecord(state).ecology, {x,y}, radius + MAX_ACTOR_RADIUS).some(u => DISTANCE(u,{x,y}) < u.radius + radius))
+            (isOpenCampaign(state) && (
+                boardRecord(state).ecology.dormantVillages.some(({ village }) => hullDistance(village.base, { x, y }) < radius) ||
+                sleepingNear(boardRecord(state).ecology, {x,y}, radius + MAX_ACTOR_RADIUS).some(u => DISTANCE(u,{x,y}) < u.radius + radius)
+            ))
         )
             continue;
         return { x, y };
@@ -1145,8 +1148,14 @@ function rebuild(state) {
         if (owned(state, unit) && unit.type === 'worker') dropWorkerCargo(state, unit);
     state.units = state.units.filter((u) => !owned(state, u));
     state.projectiles = state.projectiles.filter((p) => p.targetId !== 0 && p.side !== 0);
+    if (isOpenCampaign(state)) boardRecord(state).ecology.dormantProjectiles =
+        boardRecord(state).ecology.dormantProjectiles.filter((p) => p.targetId !== 0 && p.side !== 0);
     const start = isOpenCampaign(state) ? boardDefinition(state).start : {x:400,y:850};
     Object.assign(state.base, { ...start, hp: state.base.maxHp, hitMs: 0, dir: 0 });
+    if (isOpenCampaign(state)) {
+        settleNeighborhood(state, (u) => assignWorkerNode(state, u), true);
+        activateNeighborhood(state);
+    }
     setBaseDestination(state.base);
     state.order = { type: 'follow', x: start.x, y: start.y, targetId: null };
     state.recallRemaining = 0;
@@ -1479,9 +1488,9 @@ function placeDeposits(state) {
         if (!placed.has(deposit)) addNode(state, x, y, max, 1, { deposit });
     });
 }
-function refillDeposits(state) {
+function refillDeposits(state, chunks = null) {
     for (const node of state.nodes) {
-        if (node.deposit === undefined) continue;
+        if (node.deposit === undefined || (chunks && !chunks.has(chunkAt(node.x, node.y)))) continue;
         const { perSecond, max } = (isOpenCampaign(state) ? boardDefinition(state).deposits : DEPOSITS)[node.deposit];
         node.parts = Math.min(max, node.parts + perSecond);
     }
@@ -1495,6 +1504,7 @@ function boardSpawnAdapter(state, definition) {
     const player = onPlayerBoard(state) ? state.villages.find(v => v.id === 0) : null;
     const allies = player ? record.units.filter(u => u.villageId === 0 && u.hp > 0) : [];
     let simulationChunksForSpawn = simulationChunks(state);
+    const villages = savedBoardVillages(record);
     const safe = (point, radius) => !player || (
         hullDistance(player.base, point) - radius >= OPEN_WORLD.exclusion &&
         allies.every(u => DISTANCE(u, point) >= OPEN_WORLD.exclusion + u.radius + radius));
@@ -1508,7 +1518,7 @@ function boardSpawnAdapter(state, definition) {
             point.y >= zone.y + radius && point.y <= zone.y + zone.h - radius &&
             definition.reserved.every(p => DISTANCE(p, point) >= OPEN_WORLD.portalClearance + radius) &&
             safe(point, radius) && rt.field.pointClear(point.x, point.y, radius) &&
-            state.villages.every(v => hullDistance(v.base, point) >= radius) &&
+            villages.every(v => hullDistance(v.base, point) >= radius) &&
             nearby(point, radius + MAX_ACTOR_RADIUS).every(u => DISTANCE(u, point) >= u.radius + radius);
     };
     return {
@@ -1533,7 +1543,7 @@ function boardSpawnAdapter(state, definition) {
                     point.y >= zone.y + radius && point.y <= zone.y + zone.h - radius &&
                     definition.reserved.every(p => DISTANCE(p, point) >= OPEN_WORLD.portalClearance + radius) &&
                     safe(point, radius) && villageNavigation(rt, shape).terrain.pointClear(point.x, point.y) &&
-                    state.villages.every(v => !hullSeparation(v.base, shape)) &&
+                    villages.every(v => !hullSeparation(v.base, shape)) &&
                     nearby(point, radius + MAX_ACTOR_RADIUS).every(u => hullDistance(shape, u) >= u.radius);
             },
             create(site) {
@@ -1551,6 +1561,7 @@ function boardSpawnAdapter(state, definition) {
                     parts: profile.parts, energy: profile.energy, level: site.level,
                     mounts, prepare: false,
                 });
+                villages.push(v);
                 for (let i=0; i<3; i++) {
                     const exit = birthPosition(v, 'worker');
                     if (exit) {
@@ -1565,14 +1576,27 @@ function boardSpawnAdapter(state, definition) {
     };
 }
 
-function serviceOpenBoard(state) {
+function serviceOpenBoard(state, initial = false, chunks = simulationChunks(state)) {
     const record = boardRecord(state), ecology = record.ecology, now = state.elapsedMs;
-    const fieldDue = hasDueFields(ecology, now), villageDue = hasDueVillages(ecology, now);
+    const def = boardDefinition(state);
+    const width = OPEN_WORLD.boardSize / OPEN_WORLD.simulationChunk;
+    const zones = new Set();
+    for (const key of chunks) zones.add(zoneAt(
+        (key % width + 0.5) * OPEN_WORLD.simulationChunk,
+        (Math.floor(key / width) + 0.5) * OPEN_WORLD.simulationChunk,
+    ));
+    const near = (point) => chunks.has(chunkAt(point.x, point.y));
+    // Initial generation materializes the persistent world once. Subsequent overdue
+    // slots are serviced only when the player's neighborhood reaches their origin.
+    const fieldEligible = (group) => initial || (group.home ? near(group.home) : zones.has(group.zoneId));
+    const villageEligible = (slot) => initial || near(def.villages[slot.id].home);
+    const fieldDue = hasDueFields(ecology, now, fieldEligible);
+    const villageDue = hasDueVillages(ecology, now, villageEligible);
     if (!fieldDue && !villageDue) return;
-    const def = boardDefinition(state), adapter = boardSpawnAdapter(state, def);
-    if (villageDue) serviceVillages(def, ecology, now, adapter.village);
+    const adapter = boardSpawnAdapter(state, def);
+    if (villageDue) serviceVillages(def, ecology, now, adapter.village, villageEligible);
     adapter.refreshChunks();
-    if (fieldDue) serviceFields(def, ecology, now, adapter);
+    if (fieldDue) serviceFields(def, ecology, now, adapter, fieldEligible);
 }
 
 function initializeOpenBoard(state, id, player = null, army = null, preferred = null) {
@@ -1627,9 +1651,9 @@ function initializeOpenBoard(state, id, player = null, army = null, preferred = 
             state.openWorld.legacyPending[id] = null;
             if (state.openWorld.legacyPending.every(x => !x)) delete state.openWorld.legacyPending;
         }
-        serviceOpenBoard(state);
-        activateFields(state);
-        settleFields(state, true);
+        serviceOpenBoard(state, true);
+        activateNeighborhood(state);
+        settleNeighborhood(state, (u) => assignWorkerNode(state, u), true);
     });
     return record;
 }
@@ -2512,7 +2536,7 @@ function setBaseDestination(base, target = null, route = null) {
 }
 function portalRoute(state, portal) {
     const rt = runtime(state);
-    const blockers = state.villages
+    const blockers = (isOpenCampaign(state) ? savedBoardVillages(boardRecord(state)) : state.villages)
         .filter((v) => v.id !== 0 && v.base.hp > 0 && boardAt(state, v.base.x) === portal.from &&
             !hullSeparation(state.base, v.base))
         .map(({ base }) => {
@@ -2576,7 +2600,7 @@ function portalPositions(origin, maxRadius) {
 // Use a bounded local placement search around the entry, not a sort of millions of board cells.
 function planLocalArrival(state, exit, army, movingBase = state.base, movingOwner = 0) {
     const rt = runtime(state), ec = boardRecord(state).ecology;
-    const villages = state.villages.filter(v => v.id !== movingOwner && v.base.hp > 0);
+    const villages = savedBoardVillages(boardRecord(state)).filter(v => v.id !== movingOwner && v.base.hp > 0);
     const terrain = villageNavigation(rt, movingBase).terrain;
     const shape = villageShape(movingBase), radius = Math.hypot(shape.halfWidth, shape.halfHeight);
     const grid = createPlacementIndex(state.units.filter(u => u.villageId !== movingOwner), ec);
@@ -2711,8 +2735,9 @@ function transferOpenPortal(state, to, army, plan) {
     target.villages.unshift(player);
     target.units.push(...army);
     state.openWorld.currentBoardId=to;
-    activateFields(state);
-    settleFields(state);
+    withBoard(state, source.boardId, () => settleNeighborhood(state, (u) => assignWorkerNode(state, u), true));
+    activateNeighborhood(state);
+    settleNeighborhood(state, (u) => assignWorkerNode(state, u), true);
 }
 
 function relocatePortalArmy(state, army, plan) {
@@ -2735,6 +2760,10 @@ function relocatePortalArmy(state, army, plan) {
         delete unit.fuseQueued;
     }
     state.projectiles = state.projectiles.filter((p) => p.side !== 0 && !travelers.has(p.targetId));
+    if (isOpenCampaign(state)) {
+        const ecology = boardRecord(state).ecology;
+        ecology.dormantProjectiles = ecology.dormantProjectiles.filter((p) => p.side !== 0 && !travelers.has(p.targetId));
+    }
     Object.assign(state.base, { x: plan.base.x, y: plan.base.y, hitMs: 0 });
     setBaseDestination(state.base);
     state.order = { type: 'follow', x: state.base.x, y: state.base.y, targetId: null };
@@ -5152,6 +5181,8 @@ function cleanDeaths(state) {
         state.units = state.units.filter((u) => u.villageId !== v.id);
         const guns = new Set(v.buildings.map((b) => b.id));
         state.projectiles = state.projectiles.filter((p) => !guns.has(p.buildingId));
+        if (isOpenCampaign(state)) boardRecord(state).ecology.dormantProjectiles =
+            boardRecord(state).ecology.dormantProjectiles.filter((p) => !guns.has(p.buildingId));
         state.villages = state.villages.filter((other) => other !== v);
         if (state.combatAlerts) delete state.combatAlerts['village:' + v.id];
     }
@@ -5177,10 +5208,9 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs, profile = nul
     state.elapsedMs = TIME.tickToMs(state.tick);
     state.revision++;
     if (isOpenCampaign(state)) {
-        // The global tick advances once. Every visited board runs the same combat/economy,
-        // never a guessed background battle. Unvisited boards have no live state.
-        for (const record of state.openWorld.boards) if (record)
-            withBoard(state, record.boardId, () => stepBoard(state, dtMs, profile));
+        // Only the player's current board advances. Other boards retain their state;
+        // NPC activity never expands the player-centered simulation neighborhood.
+        stepBoard(state, dtMs, profile);
         if(state.status==='playing') updatePortalTravel(state);
     } else stepBoard(state, dtMs, profile);
     return state;
@@ -5196,9 +5226,10 @@ function stepBoard(state, dtMs, profile) {
         stamp = now;
     };
     beginPresentationTick(state);
+    let chunks = null;
     if (isOpenCampaign(state)) {
-        serviceOpenBoard(state);
-        activateFields(state);
+        chunks = activateNeighborhood(state);
+        serviceOpenBoard(state, false, chunks);
     }
     mark('simWake');
     for (const v of state.villages) v.recallRemaining = TIME.advance(v.recallRemaining);
@@ -5226,7 +5257,7 @@ function stepBoard(state, dtMs, profile) {
     }
     state.effects = state.effects.filter((fx) => fx.ageMs < fx.durationMs);
     mark('simTimers');
-    if (state.mode === 'campaign' && periodDue(state,TIMING.depositIntervalMs)) refillDeposits(state);
+    if (state.mode === 'campaign' && periodDue(state,TIMING.depositIntervalMs)) refillDeposits(state, chunks);
     for (const v of state.villages) {
         updateEconomy(v);
         if (v.id && !playerOwned(v)) v.policyAcc = TIME.every(v.policyAcc, TIMING.settlementPolicyMs, () => settlementPolicy(v));
@@ -5250,7 +5281,7 @@ function stepBoard(state, dtMs, profile) {
     for (const unit of stopped) unit.hitStopMs = Math.max(0, unit.hitStopMs - dtMs);
     if (state.mode === 'duel') updateDuelZone(state);
     cleanDeaths(state);
-    if (isOpenCampaign(state)) settleFields(state);
+    if (isOpenCampaign(state)) settleNeighborhood(state, (u) => assignWorkerNode(state, u));
     mark('simCleanup');
 }
 
@@ -5915,7 +5946,7 @@ function validateCombatAlerts(world) {
     if (!alerts || typeof alerts !== 'object' || Array.isArray(alerts)) throw new Error('저장된 전투 경계 상태가 잘못되었습니다.');
     for (const [key, alert] of Object.entries(alerts)) {
         const known = key.startsWith('camp:') ? Object.hasOwn(CONFIG.camps, key.slice(5))
-            : /^loose:[0-5]$/.test(key) || (key.startsWith('village:') && world.villages.some(v => 'village:' + v.id === key))
+            : /^loose:[0-5]$/.test(key) || (key.startsWith('village:') && (isOpenCampaign(world) ? savedBoardVillages(boardRecord(world)) : world.villages).some(v => 'village:' + v.id === key))
                 || (isOpenCampaign(world) && key.startsWith('spawn:') && Number.isInteger(Number(key.slice(6))) && !!boardRecord(world).ecology.groups[Number(key.slice(6))]);
         if (!known || !alert || !FACTIONS[alert.factionId] ||
             (alert.sourceId !== null && (!Number.isSafeInteger(alert.sourceId) || alert.sourceId < 0 || alert.sourceId > world.nextId)) ||
@@ -6305,6 +6336,8 @@ function upgradeLegacyCampaign(state) {
 
 function restoreOpenCampaign(snapshot) {
     const state = JSON.parse(JSON.stringify(snapshot)), data = state.openWorld;
+    const migrate = state.schema === 6;
+    if (migrate) state.schema = OPEN_WORLD.schema;
     const fail = () => { throw new Error('대형 원정 저장 데이터 오류'); };
     if (state.mode !== 'campaign' || data?.generationVersion !== OPEN_WORLD.generationVersion ||
         !Array.isArray(data.boards) || data.boards.length !== CONFIG.boards.length ||
@@ -6333,18 +6366,29 @@ function restoreOpenCampaign(snapshot) {
     const fogWords = Math.ceil((OPEN_WORLD.boardSize/OPEN_WORLD.fogCell)**2/32);
     for (const id of initialized) withBoard(state,id,() => {
         const record = boardRecord(state), def = boardDefinition(state), ec = record.ecology;
+        if (migrate && ec) {
+            ec.dormantVillages = [];
+            ec.dormantProjectiles = [];
+        }
         if (record.boardId !== id || !Array.isArray(record.units) || !Array.isArray(record.nodes) ||
             !Array.isArray(record.villages) || !Array.isArray(record.projectiles) ||
             !ec || !Array.isArray(ec.groups) || ec.groups.length !== def.groups.length ||
             !Array.isArray(ec.villageSlots) || ec.villageSlots.length !== OPEN_WORLD.villageCount ||
             !ec.sleeping || typeof ec.sleeping !== 'object' || Array.isArray(ec.sleeping) ||
+            !Array.isArray(ec.dormantVillages) || !Array.isArray(ec.dormantProjectiles) ||
+            ec.dormantVillages.some((entry) => !entry?.village || entry.village.id === 0 ||
+                !Array.isArray(entry.units) || entry.units.some((u) => u.villageId !== entry.village.id ||
+                    (u.type === 'worker' && u.nodeId != null))) ||
             !Array.isArray(ec.discovered) || ec.discovered.length !== fogWords ||
             ec.discovered.some(n => !Number.isInteger(n) || n<0 || n>0xffffffff)) fail();
         record.effects = [];
         const units = savedBoardUnits(record), byId = new Map(units.map(u=>[u.id,u]));
-        const owners = new Map(record.villages.map(v=>[v.id,v]));
+        const villages = savedBoardVillages(record), shots = savedBoardProjectiles(record);
+        const owners = new Map(villages.map(v=>[v.id,v]));
+        const dormantIds = new Set(ec.dormantVillages.map((entry) => entry.village.id));
+        if (record.units.some((u) => dormantIds.has(u.villageId))) fail();
         const slots = new Set();
-        for (const v of record.villages) {
+        for (const v of villages) {
             register(v.id);
             if ((v.id===0)!==(v===player) || (v.id===0 && id!==data.currentBoardId) ||
                 v.boardId!==id || v.base.boardId!==id || v.base.id!==v.id ||
@@ -6368,8 +6412,8 @@ function restoreOpenCampaign(snapshot) {
         }
         for (const [key,list] of Object.entries(ec.sleeping)) {
             if (!Array.isArray(list)) fail();
-            for (const u of list) if (!u.spawnOrigin || u.hp<=0 || String(chunkAt(u.x,u.y))!==key ||
-                u.targetId!=null || u.special || u.fuseQueued || u.impact || u.roamTarget || u.action==='return') fail();
+            for (const u of list) if (!u.spawnOrigin || (u.hp <= 0 && !awaitingFuseBurst(u)) ||
+                String(chunkAt(u.x,u.y))!==key) fail();
         }
         let occupied=0;
         ec.groups.forEach((group,index)=>{
@@ -6400,11 +6444,15 @@ function restoreOpenCampaign(snapshot) {
         for (const node of record.nodes) { register(node.id); if (node.boardId!==id) fail();
             if (node.deposit!==undefined) { if(deposits.has(node.deposit)) fail(); deposits.add(node.deposit); } }
         if (deposits.size!==def.deposits.length) fail();
-        for (const shot of record.projectiles) { register(shot.id); if(shot.boardId!==id) fail(); }
-        validateSnapshot({...state,...player,openWorld:data,buildings:[],queue:[],units,nodes:record.nodes,projectiles:record.projectiles,
-            aiAcc:record.aiAcc,allBuildings:record.villages.flatMap(v=>v.buildings),boardDepositDefs:def.deposits});
+        for (const shot of shots) { register(shot.id); if(shot.boardId!==id) fail(); }
+        validateSnapshot({...state,...player,openWorld:data,buildings:[],queue:[],units,nodes:record.nodes,projectiles:shots,
+            aiAcc:record.aiAcc,allBuildings:villages.flatMap(v=>v.buildings),boardDepositDefs:def.deposits});
         validateCombatAlerts(state);
         restoreWorkerAssignments(state);
+        if (migrate) {
+            activateNeighborhood(state);
+            settleNeighborhood(state, (u) => assignWorkerNode(state, u), true);
+        }
     });
     if (data.legacyPending!==undefined) {
         if (!Array.isArray(data.legacyPending) || data.legacyPending.length!==CONFIG.boards.length) fail();
@@ -6423,7 +6471,7 @@ function restoreOpenCampaign(snapshot) {
     return state;
 }
 export function restoreGame(snapshot) {
-    if (snapshot?.schema === OPEN_WORLD.schema) return restoreOpenCampaign(snapshot);
+    if ([6, OPEN_WORLD.schema].includes(snapshot?.schema)) return restoreOpenCampaign(snapshot);
     if (![3, 4, SAVE_FORMAT].includes(snapshot?.schema)) throw new Error(OUTDATED_SAVE);
     const state = JSON.parse(JSON.stringify(snapshot));
     migrateChipGrowth(state);
