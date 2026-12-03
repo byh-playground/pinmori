@@ -1,7 +1,7 @@
 // Board storage and runtime selection are independent of the presentation camera.
 // Only the selected processing board exposes its local arrays to the existing simulation.
 import { WORLD_LINKS, WORLD_ROSTERS, SETTLEMENTS, GATES } from '@game/content';
-import { OPEN_WORLD, makeBoardDefinition, createEcology, activeChunks, chunkAt, wakeChunks, sleepIdleFields, putSleeping, reveal, discoveredAt, localPortals } from '@game/world-ecology';
+import { OPEN_WORLD, makeBoardDefinition, createEcology, activeChunks, chunkAt, wakeChunks, putSleeping, reveal, discoveredAt, localPortals } from '@game/world-ecology';
 
 const processing = new WeakMap();
 const definitions = new WeakMap();
@@ -81,42 +81,104 @@ export function campaignDiscovered(state, x, y) {
     const record = boardRecord(state, playerBoardId(state));
     return !!record && discoveredAt(record.ecology, x, y);
 }
-function fieldEngaged(state, unit) {
-    const alert = state.combatAlerts['spawn:' + unit.spawnOrigin?.groupId];
-    return unit.targetId != null || unit.special || unit.fuseQueued || unit.impact ||
-        unit.hitStopMs > 0 || unit.hitMs > 0 || unit.attackMs > 0 || unit.slowRemaining > 0 ||
-        unit.action === 'return' || unit.fieldReturning || (alert && alert.expiresMs > state.elapsedMs);
+// Only player-owned live actors are activity sources. A camera, enemy, or shot
+// never recursively expands the active area; the retained ring prevents edge churn.
+function activitySources(state) {
+    if (!onPlayerBoard(state)) return [];
+    const player = state.villages.find((v) => v.id === 0);
+    if (!player || player.base.hp <= 0) return [];
+    return [player.base, ...state.units.filter((u) => u.villageId === 0 && u.hp > 0)];
 }
-export const fieldBusy = (state,unit) => fieldEngaged(state,unit) || !!unit.roamTarget;
-export function simulationChunks(state) {
-    const sources = state.villages.filter(v => v.base.hp > 0).map(v => v.base);
-    for (const unit of state.units) {
-        if (unit.villageId != null || fieldEngaged(state, unit)) sources.push(unit);
-    }
-    for (const shot of state.projectiles) {
-        sources.push(shot, { x: shot.tx, y: shot.ty });
-    }
-    return activeChunks(sources);
+export function simulationChunks(state, retained = false) {
+    const radius = OPEN_WORLD.activeRadius +
+        (retained ? OPEN_WORLD.retentionChunks * OPEN_WORLD.simulationChunk : 0);
+    return activeChunks(activitySources(state), radius);
 }
-export function activateFields(state) {
-    const record = boardRecord(state);
+const contains = (chunks, point) => chunks.has(chunkAt(point.x, point.y));
+const shotNear = (chunks, shot) => contains(chunks, shot) ||
+    (Number.isFinite(shot.tx) && Number.isFinite(shot.ty) && chunks.has(chunkAt(shot.tx, shot.ty)));
+const villageChunks = new WeakMap();
+function dormantNear(entry, chunks) {
+    let occupied = villageChunks.get(entry);
+    if (!occupied) {
+        occupied = new Set([chunkAt(entry.village.base.x, entry.village.base.y)]);
+        for (const unit of entry.units) occupied.add(chunkAt(unit.x, unit.y));
+        villageChunks.set(entry, occupied);
+    }
+    for (const key of occupied) if (chunks.has(key)) return true;
+    return false;
+}
+export function activateNeighborhood(state) {
+    const record = boardRecord(state), ec = record.ecology;
     const chunks = simulationChunks(state);
-    wakeChunks(record.ecology, chunks, record.units);
+    wakeChunks(ec, chunks, record.units);
+    const remaining = [];
+    for (const entry of ec.dormantVillages) {
+        if (!dormantNear(entry, chunks)) { remaining.push(entry); continue; }
+        record.villages.push(entry.village);
+        for (const unit of entry.units) record.units.push(unit);
+    }
+    if (remaining.length !== ec.dormantVillages.length) {
+        ec.dormantVillages = remaining;
+        record.villages.sort((a, b) => a.id - b.id);
+    }
+    const shots = [];
+    for (const shot of ec.dormantProjectiles) {
+        if (shotNear(chunks, shot)) record.projectiles.push(shot);
+        else shots.push(shot);
+    }
+    ec.dormantProjectiles = shots;
     return chunks;
 }
-export function settleFields(state, initial = false) {
-    const record = boardRecord(state), chunks = simulationChunks(state);
-    if (initial) {
-        // An initially unobserved, idle unit begins in its real dormant state.
-        let write = 0;
-        for (const unit of record.units) {
-            if (unit.spawnOrigin && !chunks.has(chunkAt(unit.x, unit.y)) && !fieldBusy(state, unit)) putSleeping(record.ecology, unit);
-            else record.units[write++] = unit;
+// Villages and their resident armies sleep together so capacity, formation slots,
+// merges, ownership, and building queues never observe a partial population.
+export function settleNeighborhood(state, releaseWorker, initial = false) {
+    const record = boardRecord(state), ec = record.ecology;
+    const chunks = simulationChunks(state, !initial);
+    const activeOwners = new Set([0]);
+    for (const v of record.villages) if (contains(chunks, v.base)) activeOwners.add(v.id);
+    for (const unit of record.units) if (unit.villageId != null && contains(chunks, unit))
+        activeOwners.add(unit.villageId);
+    const dormant = new Map();
+    record.villages = record.villages.filter((v) => {
+        if (activeOwners.has(v.id)) return true;
+        dormant.set(v.id, { village: v, units: [] });
+        return false;
+    });
+    // Release shared cargo reservations before removing any member from the live list.
+    for (const unit of record.units)
+        if (dormant.has(unit.villageId) && unit.type === 'worker') releaseWorker(unit);
+    let write = 0;
+    for (const unit of record.units) {
+        delete unit.idleSinceMs;
+        const entry = dormant.get(unit.villageId);
+        if (entry) { entry.units.push(unit); continue; }
+        if (unit.spawnOrigin && !contains(chunks, unit)) {
+            putSleeping(ec, unit);
+            continue;
         }
-        record.units.length = write;
-    } else sleepIdleFields(record.ecology, record.units, chunks, state.elapsedMs, unit => fieldBusy(state, unit));
-    if (onPlayerBoard(state)) reveal(record.ecology, playerObservers(state));
+        record.units[write++] = unit;
+    }
+    record.units.length = write;
+    if (dormant.size) ec.dormantVillages = [...ec.dormantVillages, ...dormant.values()];
+    const playerPresent = onPlayerBoard(state) && record.villages.some((v) => v.id === 0);
+    record.projectiles = record.projectiles.filter((shot) => {
+        if (shotNear(chunks, shot) || (playerPresent && shot.factionId === 0)) return true;
+        ec.dormantProjectiles.push(shot);
+        return false;
+    });
+    record.effects = record.effects.filter((fx) => contains(chunks, fx));
+    if (playerPresent) reveal(ec, playerObservers(state));
+}
+export function savedBoardVillages(record) {
+    return [...record.villages, ...record.ecology.dormantVillages.map((entry) => entry.village)];
 }
 export function savedBoardUnits(record) {
-    return [...record.units, ...Object.values(record.ecology.sleeping).flat()];
+    return [
+        ...record.units, ...Object.values(record.ecology.sleeping).flat(),
+        ...record.ecology.dormantVillages.flatMap((entry) => entry.units),
+    ];
+}
+export function savedBoardProjectiles(record) {
+    return [...record.projectiles, ...record.ecology.dormantProjectiles];
 }

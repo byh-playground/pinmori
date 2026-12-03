@@ -7,7 +7,7 @@ import { UNIT_GROWTH } from '@game/unit-growth';
 
 export const OPEN_WORLD = Object.freeze({
     generationVersion: 1,
-    schema: 6,
+    schema: 7,
     boardSize: 40000,
     zoneSize: 5000,
     densityArea: 1500 ** 2,
@@ -25,7 +25,7 @@ export const OPEN_WORLD = Object.freeze({
     portalClearance: 1600,
     pursuit: 1000,
     activeRadius: 2000,
-    sleepGraceMs: 5000,
+    retentionChunks: 1,
     villageCount: 16,
     depositsPerVillage: 3,
     freeDeposits: 16,
@@ -243,6 +243,8 @@ export function createEcology(definition) {
         groups: definition.groups.map(g => ({ ...g, generation: 0, home: null, level: 0, members: [], attempt: 0, dueMs: 0 })),
         villageSlots: definition.villages.map(v => ({ id: v.id, entityId: null, dueMs: 0, sequence: 0 })),
         sleeping: {},
+        dormantVillages: [],
+        dormantProjectiles: [],
         discovered: Array(Math.ceil(F * F / 32)).fill(0),
     };
 }
@@ -334,13 +336,13 @@ export function fieldDeath(def, ecology, origin, entityId, nowMs) {
     refreshPending(ecology, group);
     return true;
 }
-export function hasDueFields(ecology, nowMs) {
-    for (const due of pending(ecology).values()) if (due <= nowMs) return true;
+export function hasDueFields(ecology, nowMs, eligible = () => true) {
+    for (const [id, due] of pending(ecology)) if (due <= nowMs && eligible(ecology.groups[id])) return true;
     return false;
 }
-export function serviceFields(def, ecology, nowMs, adapter) {
+export function serviceFields(def, ecology, nowMs, adapter, eligible = () => true) {
     const index = pending(ecology);
-    const due = [...index].filter(([, at]) => at <= nowMs).map(([id]) => id).sort((a,b) => a-b);
+    const due = [...index].filter(([id, at]) => at <= nowMs && eligible(ecology.groups[id])).map(([id]) => id).sort((a,b) => a-b);
     let created = 0;
     for (const id of due) {
         const group = ecology.groups[id];
@@ -380,10 +382,11 @@ export function villageDeath(def, ecology, slotId, entityId, nowMs) {
     slot.dueMs = nowMs + int(rand(def.seed, def.boardId, 501, slot.id, slot.sequence), ...C.villageRespawnMs);
     return true;
 }
-export const hasDueVillages = (ecology, nowMs) => ecology.villageSlots.some(s => s.entityId === null && s.dueMs <= nowMs);
-export function serviceVillages(def, ecology, nowMs, adapter) {
+export const hasDueVillages = (ecology, nowMs, eligible = () => true) =>
+    ecology.villageSlots.some(s => s.entityId === null && s.dueMs <= nowMs && eligible(s));
+export function serviceVillages(def, ecology, nowMs, adapter, eligible = () => true) {
     for (const slot of ecology.villageSlots) {
-        if (slot.entityId !== null || slot.dueMs > nowMs) continue;
+        if (slot.entityId !== null || slot.dueMs > nowMs || !eligible(slot)) continue;
         const site = def.villages[slot.id], z = def.zones[site.zoneId];
         const rng = rand(def.seed, def.boardId, 502, slot.id, slot.sequence, slot.dueMs);
         let p;
@@ -422,17 +425,23 @@ export function wakeChunks(ecology, chunks, active) {
         delete ecology.sleeping[key];
     }
 }
-export function sleepIdleFields(ecology, active, chunks, nowMs, busy) {
-    let count = 0;
-    for (const unit of active) {
-        const canSleep = unit.spawnOrigin && unit.hp > 0 && !chunks.has(chunkAt(unit.x, unit.y)) && !busy(unit);
-        if (canSleep) {
-            unit.idleSinceMs ??= nowMs;
-            if (nowMs - unit.idleSinceMs >= C.sleepGraceMs) { putSleeping(ecology, unit); continue; }
-        } else delete unit.idleSinceMs;
-        active[count++] = unit;
+// Dormant resident armies keep ownership and production capacity intact. Their spatial
+// buckets are derived only when the immutable list of dormant entries changes.
+const residentBuckets = new WeakMap();
+export function dormantResidentBuckets(ecology) {
+    const entries = ecology.dormantVillages;
+    let buckets = residentBuckets.get(entries);
+    if (!buckets) {
+        buckets = new Map();
+        for (const entry of entries) for (const unit of entry.units) {
+            const key = chunkAt(unit.x, unit.y);
+            let bucket = buckets.get(key);
+            if (!bucket) buckets.set(key, bucket = []);
+            bucket.push(unit);
+        }
+        residentBuckets.set(entries, buckets);
     }
-    active.length = count;
+    return buckets;
 }
 // A placement index uses actual units (including sleepers), not logical group centroids.
 export function createPlacementIndex(active, ecology, cellSize = 80) {
@@ -442,9 +451,12 @@ export function createPlacementIndex(active, ecology, cellSize = 80) {
 }
 export function sleepingNear(ecology, point, radius) {
     const result = [];
+    const residents = dormantResidentBuckets(ecology);
     for (const key of activeChunks([point], radius)) {
         const bucket = ecology.sleeping[key];
         if (bucket) result.push(...bucket);
+        const army = residents.get(key);
+        if (army) result.push(...army);
     }
     return result;
 }
