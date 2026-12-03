@@ -21,6 +21,7 @@ import {
     duelVisible, campaignVisible, campaignDiscovered,
 } from '@game/sim';
 import { OPEN_WORLD } from '@game/world-ecology';
+import { simulationChunks } from '@game/campaign-runtime';
 import { duelZone, outsideDuelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { openDuelRoom, duelConnectionError, DUEL_NETWORK_VERSION, DUEL_CONNECTION } from '@game/duel-net';
@@ -414,9 +415,13 @@ function performanceReport() {
     const boards = state?.openWorld?.boards?.flatMap((record, boardId) => record ? [{
         boardId,
         activeUnits: record.units.length,
-        sleepingUnits: Object.values(record.ecology.sleeping).reduce((sum, units) => sum + units.length, 0),
+        sleepingUnits: Object.values(record.ecology.sleeping).reduce((sum, units) => sum + units.length, 0) +
+            record.ecology.dormantVillages.reduce((sum, entry) => sum + entry.units.length, 0),
         villages: record.villages.length,
+        sleepingVillages: record.ecology.dormantVillages.length,
         projectiles: record.projectiles.length,
+        sleepingProjectiles: record.ecology.dormantProjectiles.length,
+        activeChunks: boardId === state.openWorld.currentBoardId ? simulationChunks(state).size : 0,
     }] : []) ?? [];
     timing.frames = [];
     return {
