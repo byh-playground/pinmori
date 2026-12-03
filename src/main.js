@@ -21,7 +21,7 @@ import {
     getPortalTravel,
     duelVisible, campaignVisible, campaignDiscovered,
 } from '@game/sim';
-import { OPEN_WORLD } from '@game/world-ecology';
+import { OPEN_WORLD, chunkAt } from '@game/world-ecology';
 import { simulationChunks } from '@game/campaign-runtime';
 import { duelZone, outsideDuelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
@@ -2327,6 +2327,7 @@ function previewMapPortal(to) {
     minimap.selectedTo = to;
     follow = false;
     renderer.focus(portal.x,portal.y,true);
+    updateMinimapPose(displayedWorld());
     updateMapPortalControls();
 }
 function travelToPortal(to) {
@@ -2365,7 +2366,7 @@ function updateMapPortalControls() {
     if (!document.body.classList.contains('map-open')) return;
     const panel = $('map-portal-controls');
     panel.hidden = false;
-    for (const [id,value] of [['map-legend-self',tr('아군','Allies')],['map-legend-portal',tr('포털','Portal')],['map-legend-enemy',tr('적 마을','Enemy village')],['map-legend-resource',tr('광맥','Deposit')],['map-connected-heading',tr('연결된 기판','Connected boards')],['map-home',tr('내 위치','My location')]]) setText($(id),value);
+    for (const [id,value] of [['map-legend-self',tr('아군','Allies')],['map-legend-portal',tr('포털','Portal')],['map-legend-enemy',tr('적 병력·마을','Enemy forces')],['map-legend-resource',tr('광맥','Deposit')],['map-connected-heading',tr('연결된 기판','Connected boards')],['map-home',tr('내 위치','My location')]]) setText($(id),value);
     const key = [minimap.portalBoard,settings.language,portals.map(p=>p.to+':'+p.locked).join(',')].join('/');
     const list = $('map-portal-list');
     if (minimap.portalKey !== key) {
@@ -2528,12 +2529,23 @@ function updateMinimap() {
         setAttribute(dot, 'fill', fill);
         setAttribute(dot, 'opacity', opacity);
     };
+    const hostileChunks = state.openWorld ? new Map() : null;
     for (const unit of shown.units) {
         if (unit.hp <= 0 || unit.board > state.unlockedBoard) continue;
         if (duelMode()) {
             markEnemy(unit.x, unit.y, 1, unit.side === 0 ? '#a7dcf5' : '#dd8f85', 0.8);
-        } else if (unit.side === 1) markEnemy(unit.x, unit.y, 1, '#dd8f85', 0.8);
+        } else if (unit.side === 1) {
+            if (!hostileChunks) markEnemy(unit.x, unit.y, 1, '#dd8f85', 0.8);
+            else {
+                const key = chunkAt(unit.x,unit.y);
+                const entry = hostileChunks.get(key) ?? {x:0,y:0,count:0};
+                entry.x += unit.x; entry.y += unit.y; entry.count++;
+                hostileChunks.set(key,entry);
+            }
+        }
     }
+    if (hostileChunks) for (const entry of hostileChunks.values())
+        markEnemy(entry.x/entry.count,entry.y/entry.count,1.5,'#dd8f85',0.8);
     const discovered = new Set(state.villages.filter((v) => v.discovered).map((v) => v.id));
     for (const village of shown.villages) {
         if (village.id === shown.localVillageId || village.base.hp <= 0 ||
@@ -3958,6 +3970,7 @@ function bindButtons() {
         const y = Math.min(map.height,Math.max(0,(point.y-12)*minimap.scale));
         renderer.focus(x,y,true);
         follow = false;
+        if (state.openWorld) updateMinimapPose(displayedWorld());
     };
     mapElement.onclick = (event) => {
         const portal = event.target.closest('[data-portal-to]');
@@ -4123,7 +4136,7 @@ function render(frameTimeMs) {
     frameMetrics.stage('draw', performance.now() - started);
     if (presented) {
         playWorldCues(state, renderer.displayState, presented);
-        updateMinimapPose(renderer.displayState);
+        if (!state.openWorld) updateMinimapPose(renderer.displayState);
     }
     if (renderer.stats !== previousStats) {
         frameMetrics.count('renderedFrames');
