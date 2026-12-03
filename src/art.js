@@ -269,21 +269,19 @@ export const TURRET_ART = {
 const STAMP_LIFT = { idle: 8, charge: 22, slam: 0 };
 
 // 앞뒤 순서는 시점(-x, +y)을 따른다: 뒤 기둥, 축, 추, 앞 기둥.
-function stampArt(w, state) {
+function stampArt(w, state, primitives = SVG_PRIMITIVES) {
+    const {box3,topSurface,group} = primitives;
     const lift = STAMP_LIFT[state];
     const post = (x) => box3(x, 0, 8, 6, 12, 34, '#fff0c8', '#d8b675', '#ae8558');
     return (
         box3(0, 0, 8, 26, 26, 3, '#667b87', '#435663', '#374855') +
-        post(w / 2 - 8) +
-        (lift ? box3(0, 0, 11, 8, 8, lift, '#dfe7ea', '#9aa9b2', '#7b8a94') : '') +
-        box3(0, 0, 11 + lift, 24, 24, 12, '#fff0c8', '#e8a438', '#b87a24') +
-        topSurface(
-            0,
-            0,
-            23.1 + lift,
-            `<circle r="7" fill="${state === 'idle' ? '#c9884a' : '#fff4c0'}" stroke="#b87a24" stroke-width="2"/>`,
-        ) +
-        post(-w / 2 + 8)
+        group(w / 2 - 8, 0, () => post(w / 2 - 8)) +
+        group(0, 0, () =>
+            (lift ? box3(0, 0, 11, 8, 8, lift, '#dfe7ea', '#9aa9b2', '#7b8a94') : '') +
+            box3(0, 0, 11 + lift, 24, 24, 12, '#fff0c8', '#e8a438', '#b87a24') +
+            topSurface(0, 0, 23.1 + lift,
+                `<circle r="7" fill="${state === 'idle' ? '#c9884a' : '#fff4c0'}" stroke="#b87a24" stroke-width="2"/>`)) +
+        group(-w / 2 + 8, 0, () => post(-w / 2 + 8))
     );
 }
 
@@ -312,7 +310,7 @@ function turretArt(type, w, d, state = 'idle', primitives = SVG_PRIMITIVES) {
         );
 
     if (type === 'pulseTurret') {
-        result += stampArt(w, state);
+        result += stampArt(w, state, primitives);
     } else if (type === 'rapidTurret') {
         result += box3(0, 0, 8, 17, 19, 6, '#afced0', '#597985', '#426270');
         for (const offset of [6, -6]) {
@@ -351,16 +349,14 @@ function turretArt(type, w, d, state = 'idle', primitives = SVG_PRIMITIVES) {
         const bottom = project(0, 0, 14).y;
         const radius = 13;
         const rim = radius * PITCH_SIN;
-        result += atWorld(21, 0, 13, box(-3, -10, 6, 13, 2, fill('brass')));
-        result += path(
-            `M-${radius} ${top}H${radius}V${bottom}a${radius} ${rim} 0 0 1 -${radius * 2} 0Z`,
-            fill('glass-amber'),
-        );
-        result += oval(0, top, radius + 1, rim, fill('brass'));
-        result += oval(0, top, radius - 3, rim - 2, '#9b572e');
-        result += oval(0, top, radius - 6, rim - 4, accent);
-        result += line(`M-8 ${top + 6}v6`, hot, 1.6);
-        result += atWorld(-21, 0, 13, box(-3, -10, 6, 13, 2, fill('brass')));
+        result += group(21,0,()=>atWorld(21, 0, 13, box(-3, -10, 6, 13, 2, fill('brass'))));
+        result += group(0,0,()=>atWorld(0,0,0,
+            path(`M-${radius} ${top}H${radius}V${bottom}a${radius} ${rim} 0 0 1 -${radius * 2} 0Z`,fill('glass-amber')) +
+            oval(0, top, radius + 1, rim, fill('brass')) +
+            oval(0, top, radius - 3, rim - 2, '#9b572e') +
+            oval(0, top, radius - 6, rim - 4, accent) +
+            line(`M-8 ${top + 6}v6`, hot, 1.6)));
+        result += group(-21,0,()=>atWorld(-21, 0, 13, box(-3, -10, 6, 13, 2, fill('brass'))));
     } else {
         result += box3(0, 0, 8, 18, d - 18, 6, '#a095bc', '#655372', '#514663');
         result += topSurface(0, 0, 14.1, line(`M0 ${-d / 2 + 10}V${d / 2 - 10}`, accent, 2));
@@ -387,7 +383,7 @@ function turretArt(type, w, d, state = 'idle', primitives = SVG_PRIMITIVES) {
 }
 
 function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
-    const { box3, topSurface, wallSurface, line3, atWorld, shadow3, dish } = primitives;
+    const { box3, topSurface, wallSurface, line3, atWorld, shadow3, dish, group } = primitives;
     const spec = CONFIG.buildings[type];
     const w = spec.w * CELL.width - 6;
     const d = spec.h * CELL.height - 6;
@@ -428,14 +424,14 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
             0,
             bodyD / 2 + 0.2,
             h,
-            box(-bodyW / 2, h / 2 - 1, bodyW, 2.5, 0, '#66717a'),
+            box(-bodyW / 2, h / 2 - 1, bodyW, 2.5, 0, '#66717a'), true,
         );
         result += wallSurface(
             'y',
             -bodyW / 2 - 0.2,
             0,
             h,
-            box(-bodyD / 2, h / 2 - 1, bodyD, 2.5, 0, '#66717a'),
+            box(-bodyD / 2, h / 2 - 1, bodyD, 2.5, 0, '#66717a'), true,
         );
     }
     result += line3(
@@ -509,8 +505,8 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
             range(3, (i) => box(-7 + i * 5, -4, 3, 8, 0.6, '#738b95')),
         );
     } else if (type === 'generator') {
-        result += atWorld(0, -16, h, capacitor('cobalt'), 0.44);
-        result += atWorld(0, 13, h, capacitor('turquoise'), 0.38);
+        result += group(0,-16,()=>atWorld(0, -16, h, capacitor('cobalt'), 0.44));
+        result += group(0,13,()=>atWorld(0, 13, h, capacitor('turquoise'), 0.38));
         result += wallSurface(
             'y',
             -bodyW / 2 - 0.2,
@@ -1366,22 +1362,25 @@ export async function createArt(device, boards) {
             },
         };
     });
-    return { ...sheet, sprites: { ...sheet.sprites, ...units }, boards: drawnBoards };
+    // Load the shared face sheet after the existing sheets; all use the same fixed three-layer atlas.
+    const facilityFaces = await createFacilityFaces(device);
+    return { ...sheet, sprites: { ...sheet.sprites, ...units }, boards: drawnBoards, facilityFaces };
 }
 
 
-// Isolated rotation probe. The live game still uses its original baked sprites.
-export async function createFacilityFaceProbeArt(device) {
+// The common facility authoring primitives are the single art source for menu and world.
+async function createFacilityFaces(device) {
     const { captureFacility, prepareFaceAtlas } = await import('./facility-face-probe.js');
     const models = {};
-    for (const type of ['core', 'factory', 'rapidTurret']) {
-        models[type] = captureFacility((capture) => {
+    for (const type of Object.keys(CONFIG.buildings)) for (const state of type === 'pulseTurret' ? ['idle','charge','slam'] : ['idle']) {
+        const key = type + (state === 'idle' ? '' : ':' + state);
+        models[key] = captureFacility((capture) => {
             const primitives = {
                 ...capture,
                 shadow3: (w, d, strength) => shadow3(w, d, strength, capture),
                 dish: (x, y, z, scale) => dish(x, y, z, scale, capture),
             };
-            facilityArt(type, 'idle', primitives);
+            facilityArt(type, state, primitives);
         });
     }
     return prepareFaceAtlas(device, models, sheetDefs, loadSvg);
