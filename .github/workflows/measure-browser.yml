@@ -15,7 +15,7 @@ jobs:
           path: baseline
       - uses: actions/checkout@v4
         with:
-          ref: af9d6f94ea5b48d10d5a6d2f111d1642bee0194f
+          ref: fb2d539857d650d50d95a0054723dfb7c0d34b78
           path: candidate
       - uses: actions/checkout@v4
         with:
