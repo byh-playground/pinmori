@@ -1,7 +1,7 @@
 // Board storage and runtime selection are independent of the presentation camera.
 // Only the selected processing board exposes its local arrays to the existing simulation.
 import { WORLD_LINKS, WORLD_ROSTERS, SETTLEMENTS, GATES } from '@game/content';
-import { OPEN_WORLD, makeBoardDefinition, createEcology, activeChunks, chunkAt, wakeChunks, putSleeping, reveal, discoveredAt, localPortals } from '@game/world-ecology';
+import { OPEN_WORLD, makeBoardDefinition, createEcology, activeChunks, chunkAt, chunkWithinRadius, onBoard, wakeChunks, putSleeping, reveal, discoveredAt, localPortals } from '@game/world-ecology';
 
 const processing = new WeakMap();
 const definitions = new WeakMap();
@@ -65,17 +65,23 @@ export function portalsFor(state) {
     // Also works on a borrowed presentation frame, which carries no authoritative runtime.
     return localPortals(processingBoardId(state), WORLD_LINKS);
 }
-export function playerObservers(state, units = state.units, base = state.base) {
-    if (!onPlayerBoard(state) || !base || base.hp <= 0) return [];
-    const observers = [{ x: base.x, y: base.y, radius: OPEN_WORLD.baseSight }];
-    for (const unit of units) if (unit.villageId === 0 && unit.hp > 0)
-        observers.push({ x: unit.x, y: unit.y, radius: OPEN_WORLD.unitSight });
-    return observers;
+// The same authority-independent neighborhood definition serves active simulation
+// and the interpolated presentation. The camera is never an activity source.
+function playerSources(base, units, id) {
+    if (!base || base.hp <= 0) return [];
+    return [base, ...units.filter((unit) => unit.villageId === id && unit.hp > 0)];
+}
+export function playerNeighborhood(base, units, id = 0, radius = OPEN_WORLD.activeRadius) {
+    return activeChunks(playerSources(base, units, id), radius);
 }
 export function campaignVisible(state, point) {
     if (!isOpenCampaign(state)) return true;
-    if (point.boardId != null && point.boardId !== playerBoardId(state)) return false;
-    return playerObservers(state).some(p => (p.x-point.x)**2+(p.y-point.y)**2 <= p.radius**2);
+    if (!onPlayerBoard(state) || !onBoard(point) || !state.base || state.base.hp <= 0 ||
+        (point.boardId != null && point.boardId !== playerBoardId(state))) return false;
+    const key = chunkAt(point.x, point.y);
+    if (chunkWithinRadius(key, state.base)) return true;
+    return state.units.some((unit) =>
+        unit.villageId === 0 && unit.hp > 0 && chunkWithinRadius(key, unit));
 }
 export function campaignDiscovered(state, x, y) {
     const record = boardRecord(state, playerBoardId(state));
@@ -83,16 +89,12 @@ export function campaignDiscovered(state, x, y) {
 }
 // Only player-owned live actors are activity sources. A camera, enemy, or shot
 // never recursively expands the active area; the retained ring prevents edge churn.
-function activitySources(state) {
-    if (!onPlayerBoard(state)) return [];
-    const player = state.villages.find((v) => v.id === 0);
-    if (!player || player.base.hp <= 0) return [];
-    return [player.base, ...state.units.filter((u) => u.villageId === 0 && u.hp > 0)];
-}
 export function simulationChunks(state, retained = false) {
     const radius = OPEN_WORLD.activeRadius +
         (retained ? OPEN_WORLD.retentionChunks * OPEN_WORLD.simulationChunk : 0);
-    return activeChunks(activitySources(state), radius);
+    if (!onPlayerBoard(state)) return new Set();
+    const player = state.villages.find((v) => v.id === 0);
+    return playerNeighborhood(player?.base, state.units, 0, radius);
 }
 const contains = (chunks, point) => chunks.has(chunkAt(point.x, point.y));
 const shotNear = (chunks, shot) => contains(chunks, shot) ||
@@ -168,7 +170,7 @@ export function settleNeighborhood(state, releaseWorker, initial = false) {
         return false;
     });
     record.effects = record.effects.filter((fx) => contains(chunks, fx));
-    if (playerPresent) reveal(ec, playerObservers(state));
+    if (playerPresent) reveal(ec, simulationChunks(state));
 }
 export function savedBoardVillages(record) {
     return [...record.villages, ...record.ecology.dormantVillages.map((entry) => entry.village)];

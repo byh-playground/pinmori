@@ -161,7 +161,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.11.0',
+    version: '0.11.1',
     units: {
         worker: {
             name: '일꾼',

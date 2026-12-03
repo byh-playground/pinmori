@@ -36,8 +36,6 @@ export const OPEN_WORLD = Object.freeze({
         { stage: 2, parts: 2500, energy: 200, factories: 3, max: 500, perSecond: 6 },
     ]),
     baseLoot: 10,
-    baseSight: 1000,
-    unitSight: 500,
     fieldRadius: 12,
     formationSpacing: 28,
     terrainChunkMargin: 350,
@@ -460,17 +458,27 @@ export function sleepingNear(ecology, point, radius) {
     }
     return result;
 }
-export function reveal(ecology, observers) {
-    for (const { x, y, radius } of observers) {
-        const l = clamp(Math.floor((x - radius) / C.fogCell), 0, F - 1);
-        const r = clamp(Math.floor((x + radius) / C.fogCell), 0, F - 1);
-        const t = clamp(Math.floor((y - radius) / C.fogCell), 0, F - 1);
-        const b = clamp(Math.floor((y + radius) / C.fogCell), 0, F - 1);
-        for (let cy = t; cy <= b; cy++) for (let cx = l; cx <= r; cx++) {
-            const px = (cx + 0.5) * C.fogCell, py = (cy + 0.5) * C.fogCell;
-            if ((px-x)**2+(py-y)**2 > radius**2) continue;
-            const bit = cy * F + cx;
-            ecology.discovered[bit >>> 5] = (ecology.discovered[bit >>> 5] | (1 << (bit & 31))) >>> 0;
+// Sight and activity use the same chunk bounds. The finer fog bitmap is
+// only exploration history/terrain detail, not a second activation grid.
+export function chunkWithinRadius(key, source, radius = C.activeRadius) {
+    const x = (key % N) * C.simulationChunk;
+    const y = Math.floor(key / N) * C.simulationChunk;
+    return source.x + radius >= x && source.x - radius < x + C.simulationChunk &&
+        source.y + radius >= y && source.y - radius < y + C.simulationChunk;
+}
+export function onBoard(point) {
+    return point.x >= 0 && point.x < C.boardSize && point.y >= 0 && point.y < C.boardSize;
+}
+export function reveal(ecology, chunks) {
+    const cellsPerChunk = C.simulationChunk / C.fogCell;
+    for (const key of chunks) {
+        const x = (key % N) * cellsPerChunk;
+        const y = Math.floor(key / N) * cellsPerChunk;
+        for (let cy = y; cy < y + cellsPerChunk; cy++) {
+            for (let cx = x; cx < x + cellsPerChunk; cx++) {
+                const bit = cy * F + cx;
+                ecology.discovered[bit >>> 5] = (ecology.discovered[bit >>> 5] | (1 << (bit & 31))) >>> 0;
+            }
         }
     }
 }
