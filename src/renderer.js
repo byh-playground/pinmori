@@ -1701,7 +1701,27 @@ export class GameRenderer {
                 1.2,
             );
         }
-        this.rail(left + 12, right - 12, farSide<0?back+16:front-6, deck, pose);
+        const drawDeckRail=(side)=>{
+            if(side<0){
+                this.rail(left+12,right-12,back+16,deck,pose);
+                return;
+            }
+            const stairs = x + 3;
+            for (let i = 0; i < 4; i += 1) {
+                const offset = i * 2.9;
+                rect(
+                    stairs - 13,
+                    front - 10 + offset,
+                    stairs + 13,
+                    front - 7.2 + offset,
+                    deck - i * 1.8,
+                    i % 2 ? '#b9ac97' : '#e4cfab',
+                );
+            }
+            this.rail(left + 12, x - 19, front - 6, deck, pose);
+            this.rail(x + 22, right - 12, front - 6, deck, pose);
+        };
+        drawDeckRail(farSide);
         const facilities = [];
         for (const building of state.buildings) {
             const { x: wx, y: wy } = getBuildingPosition(base, building, this.buildingPoint);
@@ -1788,20 +1808,7 @@ export class GameRenderer {
                 this.sprite('tree', pt.x, pt.y, 0.66);
             }
         }
-        const stairs = x + 3;
-        for (let i = 0; i < 4; i += 1) {
-            const offset = i * 2.9;
-            rect(
-                stairs - 13,
-                front - 10 + offset,
-                stairs + 13,
-                front - 7.2 + offset,
-                deck - i * 1.8,
-                i % 2 ? '#b9ac97' : '#e4cfab',
-            );
-        }
-        this.rail(left + 12, x - 19, front - 6, deck, pose);
-        this.rail(x + 22, right - 12, front - 6, deck, pose);
+        drawDeckRail(nearSide);
         if (hostile) {
             const flag = deckProject(right - 18, back + 18, deck + 70);
             this.line(flag.x, flag.y, flag.x, flag.y + 36, '#eaded0', 2.4);
@@ -2438,23 +2445,22 @@ export class GameRenderer {
     orderAroundVillages(list, state) {
         const reach = 90;
         const villages = list.filter((entry) => entry.kind === 'base' || entry.kind === 'village')
-            .map((entry) => ({
-                depth: entry.p.depth,
-                base: entry.kind === 'base' ? state.base : entry.item.base,
-                shape: villageBounds(entry.kind === 'base' ? state.base : entry.item.base),
-            }));
+            .map((entry) => {
+                const base=entry.kind==='base'?state.base:entry.item.base;
+                return {depth:entry.p.depth,base,shape:villageBounds(base),own:villageShape(base),
+                    axes:projectedAxes(villageHeading(base),project)};
+            });
         if (!villages.length) return;
         for (const entry of list) {
             if (entry.kind !== 'unit' && entry.kind !== 'loot') continue;
             const actor = entry.item;
-            for (const { depth, shape, base } of villages) {
+            for (const { depth, shape, base, own, axes } of villages) {
                 const { x, y, halfWidth, halfHeight } = shape;
                 if (Math.abs(actor.x - x) > halfWidth + reach ||
                     Math.abs(actor.y - y) > halfHeight + reach) continue;
                 const local=worldToLocal(base,actor.x,actor.y);
-                const own=villageShape(base), axes=projectedAxes(villageHeading(base),project);
-                const front=(local.x*axes.du>own.halfWidth*Math.abs(axes.du))||
-                    (local.y*axes.dv>own.halfHeight*Math.abs(axes.dv));
+                const front=(Math.abs(axes.du)>1e-9&&local.x*axes.du>own.halfWidth*Math.abs(axes.du))||
+                    (Math.abs(axes.dv)>1e-9&&local.y*axes.dv>own.halfHeight*Math.abs(axes.dv));
                 const gap = entry.p.depth - depth;
                 if (front ? gap <= 0 : gap >= 0)
                     entry.p.depth = depth + (front ? 0.001 : -0.001) + gap * 1e-6;

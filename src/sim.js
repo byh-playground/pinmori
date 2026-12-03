@@ -1832,7 +1832,7 @@ function initializeDuel(state) {
     // Campaign board prerequisites do not refer to a real region in the duel arena.
     for (const [index, v] of state.villages.entries()) {
         const at = layout.players[index];
-        Object.assign(v.base, at, { dir: index ? Math.PI : 0 });
+        Object.assign(v.base, at, { dir: index ? Math.PI : 0, heading: index ? -Math.PI : 0 });
         v.order = { type: 'follow', ...at, targetId: null };
         v.resources = { parts: DUEL.initialParts, energy: DUEL.initialEnergy };
         v.buildings.push(makeBuilding(v, 'core', 2, 1), makeBuilding(v, 'factory', 0, 0));
@@ -4192,11 +4192,14 @@ function separateVillagePositions(bases, motions, rt) {
         const a=bases[i].base,b=bases[j].base;
         const existing=hullSeparation(a,b);
         if(existing){
-            // Expansion or old saves can begin in contact; separate if terrain permits.
+            // Expansion or old saves can begin in contact. Let a separating move
+            // finish normally; only correct the actual remaining penetration.
+            const overlap=hullSeparation({...a,...motions[i]},{...b,...motions[j]});
+            if(!overlap)continue;
             const first=hullTravelDistance(a,motions[i])>0?i:j;
             for(const k of [first,first===i?j:i]){
                 const sign=k===i?1:-1,base=bases[k].base;
-                const at=motions[k], next={...at,x:at.x+sign*existing.x,y:at.y+sign*existing.y};
+                const at=motions[k], next={...at,x:at.x+sign*overlap.x,y:at.y+sign*overlap.y};
                 if(villageNavigation(rt,base).terrain.poseClear({...base,...next})){motions[k]=next;break;}
             }
             continue;
