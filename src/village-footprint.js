@@ -30,11 +30,19 @@ const SWEEP_STEP = 4;
 const CONTACT_SLOP = 1e-6;
 const orientations = new WeakMap();
 
-export const normalizeHeading = (angle) => ((angle + Math.PI) % TAU + TAU) % TAU - Math.PI;
+export const normalizeHeading = (angle) => ((((angle + Math.PI) % TAU) + TAU) % TAU) - Math.PI;
 export const headingDelta = (from, to) => normalizeHeading(to - from);
 export const villageHeading = (base) => base.heading ?? 0;
+const motionHeadingDelta = (from, to) => {
+    const heading = villageHeading(from);
+    return headingDelta(heading, to.heading ?? heading);
+};
+const cornerRadius = (base) => Math.hypot(deckHalfWidth(base), deckHalfHeight(base));
+const rotationSweepPadding = (radius, delta, steps = 1) =>
+    2 * radius * Math.sin(Math.abs(delta) / (4 * steps));
+
 export function turnHeading(from, to, dtMs) {
-    const amount = TURN_RATE * dtMs / 1000;
+    const amount = (TURN_RATE * dtMs) / 1000;
     const next = from + clamp(headingDelta(from, to), -amount, amount);
     return normalizeHeading(Math.round(next * 1e6) / 1e6);
 }
@@ -59,31 +67,37 @@ export function localToWorld(base, x, y, out = {}) {
 }
 export function worldToLocal(base, x, y, out = {}) {
     const { c, s } = orientation(base);
-    const dx = x - base.x, dy = y - base.y;
+    const dx = x - base.x,
+        dy = y - base.y;
     out.x = dx * c + dy * s;
     out.y = -dx * s + dy * c;
     return out;
 }
 export function villageBounds(base) {
     const { c, s } = orientation(base);
-    const w = deckHalfWidth(base), h = deckHalfHeight(base);
-    return { x: base.x, y: base.y, halfWidth: Math.abs(c) * w + Math.abs(s) * h,
-        halfHeight: Math.abs(s) * w + Math.abs(c) * h };
+    const w = deckHalfWidth(base),
+        h = deckHalfHeight(base);
+    return {
+        x: base.x,
+        y: base.y,
+        halfWidth: Math.abs(c) * w + Math.abs(s) * h,
+        halfHeight: Math.abs(s) * w + Math.abs(c) * h,
+    };
 }
 export function hullFarthestDistance(base, point) {
     const p = worldToLocal(base, point.x, point.y);
     return Math.hypot(Math.abs(p.x) + deckHalfWidth(base), Math.abs(p.y) + deckHalfHeight(base));
 }
 export function hullTravelDistance(base, next) {
-    return Math.hypot(next.x - base.x, next.y - base.y) +
-        Math.hypot(deckHalfWidth(base), deckHalfHeight(base)) *
-        Math.abs(headingDelta(villageHeading(base), next.heading ?? villageHeading(base)));
+    return (
+        Math.hypot(next.x - base.x, next.y - base.y) +
+        cornerRadius(base) * Math.abs(motionHeadingDelta(base, next))
+    );
 }
 export function interpolateVillageMotion(base, next, t, out = {}) {
     out.x = base.x + (next.x - base.x) * t;
     out.y = base.y + (next.y - base.y) * t;
-    out.heading = normalizeHeading(villageHeading(base) +
-        headingDelta(villageHeading(base), next.heading ?? villageHeading(base)) * t);
+    out.heading = normalizeHeading(villageHeading(base) + motionHeadingDelta(base, next) * t);
     return out;
 }
 
@@ -95,19 +109,28 @@ function rectDistance(x, y, halfWidth, halfHeight) {
 
 export function hullDistance(base, point) {
     const { c, s } = orientation(base);
-    const dx = point.x - base.x, dy = point.y - base.y;
-    return rectDistance(dx * c + dy * s, -dx * s + dy * c, deckHalfWidth(base), deckHalfHeight(base));
+    const dx = point.x - base.x,
+        dy = point.y - base.y;
+    return rectDistance(
+        dx * c + dy * s,
+        -dx * s + dy * c,
+        deckHalfWidth(base),
+        deckHalfHeight(base),
+    );
 }
 export function hullSegmentDistance(base, x, y, tx, ty) {
-    const w = deckHalfWidth(base), h = deckHalfHeight(base);
-    const a = worldToLocal(base, x, y), b = worldToLocal(base, tx, ty);
+    const w = deckHalfWidth(base),
+        h = deckHalfHeight(base);
+    const a = worldToLocal(base, x, y),
+        b = worldToLocal(base, tx, ty);
     if (segmentTouchesRect(a.x, a.y, b.x, b.y, -w, -h, w, h)) return 0;
     return Math.min(
-        rectDistance(a.x, a.y, w, h), rectDistance(b.x, b.y, w, h),
-        pointSegmentDistance(-w,-h,a.x,a.y,b.x,b.y),
-        pointSegmentDistance(w,-h,a.x,a.y,b.x,b.y),
-        pointSegmentDistance(w,h,a.x,a.y,b.x,b.y),
-        pointSegmentDistance(-w,h,a.x,a.y,b.x,b.y),
+        rectDistance(a.x, a.y, w, h),
+        rectDistance(b.x, b.y, w, h),
+        pointSegmentDistance(-w, -h, a.x, a.y, b.x, b.y),
+        pointSegmentDistance(w, -h, a.x, a.y, b.x, b.y),
+        pointSegmentDistance(w, h, a.x, a.y, b.x, b.y),
+        pointSegmentDistance(-w, h, a.x, a.y, b.x, b.y),
     );
 }
 
@@ -139,8 +162,12 @@ export function hullExterior(base, point, clearance = 0, out = {}) {
 export function hullRayDistance(base, dx, dy) {
     const length = Math.hypot(dx, dy);
     const { c, s } = orientation(base);
-    return length ? Math.min(deckHalfWidth(base) / Math.abs((dx*c+dy*s)/length),
-        deckHalfHeight(base) / Math.abs((-dx*s+dy*c)/length)) : 0;
+    return length
+        ? Math.min(
+              deckHalfWidth(base) / Math.abs((dx * c + dy * s) / length),
+              deckHalfHeight(base) / Math.abs((-dx * s + dy * c) / length),
+          )
+        : 0;
 }
 
 function rectangle(left, top, right, bottom) {
@@ -154,7 +181,15 @@ function rectangle(left, top, right, bottom) {
 
 // Translate the core center to a point in configuration space. Expand map rectangles on each
 // axis. A circular landmark expands to two perpendicular strips and four round corners.
-export function createVillageTerrain({ width, height, blockedRects, landmarks, base, fixedPoint, axis = 'x' }) {
+export function createVillageTerrain({
+    width,
+    height,
+    blockedRects,
+    landmarks,
+    base,
+    fixedPoint,
+    axis = 'x',
+}) {
     const shape = villageShape(base);
     const radius = Math.hypot(shape.halfWidth, shape.halfHeight);
     // Three immutable route envelopes per expansion stage. Orientation changes never rebuild a grid.
@@ -202,34 +237,48 @@ export function createVillageTerrain({ width, height, blockedRects, landmarks, b
         return out;
     }
     // Authoritative contact uses the real oriented hull, not the pathfinder's route envelope.
-    const poseClear = (pose) => translationClear(pose, pose, pose, 0, width, height, blockedRects, landmarks);
-    const sweepClear = (from, to) => terrainSweepClear(from, to, width, height, blockedRects, landmarks);
-    function advancePose(from, desired, out) {
-        const angle = villageHeading(from);
-        const translated = { x: desired.x, y: desired.y, heading: angle };
+    const poseClear = (pose) =>
+        terrainTranslationClear(boxAt(pose), pose, pose, width, height, blockedRects, landmarks);
+    const sweepClear = (from, to) =>
+        terrainSweepClear(from, to, width, height, blockedRects, landmarks);
+    function reachablePose(from, desired) {
+        if (sweepClear(from, desired)) return desired;
+
+        // Prefer moving with the current heading, then try turning in place.
+        const translated = { x: desired.x, y: desired.y, heading: villageHeading(from) };
+        if (sweepClear(from, translated)) return translated;
+
         const turned = { x: from.x, y: from.y, heading: desired.heading };
-        let selected = desired;
-        if (!sweepClear(from, selected)) {
-            if (sweepClear(from, translated)) selected = translated;
-            else if (Math.abs(headingDelta(angle, desired.heading)) > CONTACT_SLOP && sweepClear(from, turned)) selected = turned;
-            else {
-                let low = 0, high = 1;
-                const sample = {};
-                for (let i = 0; i < 10; i++) {
-                    const mid = (low + high) / 2;
-                    interpolateVillageMotion(from, desired, mid, sample);
-                    if (sweepClear(from, sample)) low = mid;
-                    else high = mid;
-                }
-                selected = interpolateVillageMotion(from, desired, low);
-            }
+        // Eligibility uses the requested heading. The sweep resolves a null or missing heading.
+        const requestedTurn = headingDelta(villageHeading(from), desired.heading);
+        if (Math.abs(requestedTurn) > CONTACT_SLOP && sweepClear(from, turned)) {
+            return turned;
         }
-        out.x = selected.x; out.y = selected.y; out.heading = selected.heading;
+
+        let low = 0;
+        let high = 1;
+        const sample = {};
+        for (let i = 0; i < 10; i++) {
+            const mid = (low + high) / 2;
+            interpolateVillageMotion(from, desired, mid, sample);
+            if (sweepClear(from, sample)) low = mid;
+            else high = mid;
+        }
+        return interpolateVillageMotion(from, desired, low);
+    }
+    function advancePose(from, desired, out) {
+        const selected = reachablePose(from, desired);
+        out.x = selected.x;
+        out.y = selected.y;
+        out.heading = selected.heading;
         return out;
     }
     return {
         pointClear: (x, y) => segmentClear(x, y, x, y),
-        segmentClear, poseClear, sweepClear, advancePose,
+        segmentClear,
+        poseClear,
+        sweepClear,
+        advancePose,
         recover(x, y, out) {
             motion.x = x - halfWidth;
             motion.y = y - halfHeight;
@@ -314,56 +363,95 @@ function castHull(x, y, dx, dy, halfWidth, halfHeight, radius) {
 // fixed orientation case uses the existing exact cast; rotation is subdivided only
 // for candidates near the swept hull, with bounded corner travel per substep.
 function resolveLocalMotion(px, py, mx, my, halfWidth, halfHeight, radius, out) {
-    out.nx = 0; out.ny = 0;
+    out.nx = 0;
+    out.ny = 0;
     if (rectDistance(px, py, halfWidth, halfHeight) < radius - CONTACT_SLOP) {
         projectExterior(px, py, halfWidth, halfHeight, radius, localPoint);
-        const nx = localPoint.x - px, ny = localPoint.y - py;
+        const nx = localPoint.x - px,
+            ny = localPoint.y - py;
         const n = Math.hypot(nx, ny) || 1;
-        out.nx = nx/n; out.ny = ny/n;
-        px = localPoint.x; py = localPoint.y;
+        out.nx = nx / n;
+        out.ny = ny / n;
+        px = localPoint.x;
+        py = localPoint.y;
     }
     if (castHull(px, py, mx, my, halfWidth, halfHeight, radius)) {
         const { t, nx, ny } = contact;
-        px += mx*t; py += my*t;
-        const inward = mx*nx + my*ny;
-        mx = (mx-inward*nx)*(1-t); my = (my-inward*ny)*(1-t);
-        out.nx = nx; out.ny = ny;
+        px += mx * t;
+        py += my * t;
+        const inward = mx * nx + my * ny;
+        mx = (mx - inward * nx) * (1 - t);
+        my = (my - inward * ny) * (1 - t);
+        out.nx = nx;
+        out.ny = ny;
     }
-    out.x = px+mx; out.y = py+my;
-    if (rectDistance(out.x,out.y,halfWidth,halfHeight) < radius-CONTACT_SLOP) {
-        projectExterior(out.x,out.y,halfWidth,halfHeight,radius,localPoint);
-        out.x=localPoint.x; out.y=localPoint.y;
+    out.x = px + mx;
+    out.y = py + my;
+    if (rectDistance(out.x, out.y, halfWidth, halfHeight) < radius - CONTACT_SLOP) {
+        projectExterior(out.x, out.y, halfWidth, halfHeight, radius, localPoint);
+        out.x = localPoint.x;
+        out.y = localPoint.y;
     }
 }
-const unitLocalFrom = {}, unitLocalTo = {}, unitLocalResult = {};
-const unitPoseA = {}, unitPoseB = {}, unitWorld = {};
+const unitLocalFrom = {},
+    unitLocalTo = {},
+    unitLocalResult = {};
+const unitPoseA = {},
+    unitPoseB = {},
+    unitWorld = {};
 export function hullUnitMotion(base, nextBasePosition, from, to, radius, out) {
-    const w=deckHalfWidth(base), h=deckHalfHeight(base);
-    const delta=headingDelta(villageHeading(base), nextBasePosition.heading ?? villageHeading(base));
-    const steps=Math.max(1,Math.ceil(Math.hypot(w,h)*Math.abs(delta)/SWEEP_STEP));
-    const dx=(to.x-from.x)/steps, dy=(to.y-from.y)/steps;
-    let x=from.x,y=from.y,nx=0,ny=0;
-    for(let i=0;i<steps;i++) {
-        interpolateVillageMotion(base,nextBasePosition,i/steps,unitPoseA);
-        interpolateVillageMotion(base,nextBasePosition,(i+1)/steps,unitPoseB);
-        worldToLocal(unitPoseA,x,y,unitLocalFrom);
-        worldToLocal(unitPoseB,x+dx,y+dy,unitLocalTo);
-        resolveLocalMotion(unitLocalFrom.x,unitLocalFrom.y,
-            unitLocalTo.x-unitLocalFrom.x,unitLocalTo.y-unitLocalFrom.y,w,h,radius,unitLocalResult);
-        localToWorld(unitPoseB,unitLocalResult.x,unitLocalResult.y,unitWorld);
-        x=unitWorld.x; y=unitWorld.y;
-        if(unitLocalResult.nx||unitLocalResult.ny){
-            const {c,s}=orientation(unitPoseB);
-            nx=c*unitLocalResult.nx-s*unitLocalResult.ny;
-            ny=s*unitLocalResult.nx+c*unitLocalResult.ny;
+    const w = deckHalfWidth(base),
+        h = deckHalfHeight(base);
+    const delta = motionHeadingDelta(base, nextBasePosition);
+    const steps = Math.max(1, Math.ceil((Math.hypot(w, h) * Math.abs(delta)) / SWEEP_STEP));
+    const dx = (to.x - from.x) / steps,
+        dy = (to.y - from.y) / steps;
+    let x = from.x,
+        y = from.y,
+        nx = 0,
+        ny = 0;
+    for (let i = 0; i < steps; i++) {
+        interpolateVillageMotion(base, nextBasePosition, i / steps, unitPoseA);
+        interpolateVillageMotion(base, nextBasePosition, (i + 1) / steps, unitPoseB);
+        worldToLocal(unitPoseA, x, y, unitLocalFrom);
+        worldToLocal(unitPoseB, x + dx, y + dy, unitLocalTo);
+        resolveLocalMotion(
+            unitLocalFrom.x,
+            unitLocalFrom.y,
+            unitLocalTo.x - unitLocalFrom.x,
+            unitLocalTo.y - unitLocalFrom.y,
+            w,
+            h,
+            radius,
+            unitLocalResult,
+        );
+        localToWorld(unitPoseB, unitLocalResult.x, unitLocalResult.y, unitWorld);
+        x = unitWorld.x;
+        y = unitWorld.y;
+        if (unitLocalResult.nx || unitLocalResult.ny) {
+            const { c, s } = orientation(unitPoseB);
+            nx = c * unitLocalResult.nx - s * unitLocalResult.ny;
+            ny = s * unitLocalResult.nx + c * unitLocalResult.ny;
         }
     }
-    out.x=x; out.y=y; out.nx=nx; out.ny=ny;
+    out.x = x;
+    out.y = y;
+    out.nx = nx;
+    out.ny = ny;
     return out;
 }
-function hullSegmentClear(base,x,y,tx,ty,radius) {
-    const a=worldToLocal(base,x,y), b=worldToLocal(base,tx,ty);
-    return !castHull(a.x,a.y,b.x-a.x,b.y-a.y,deckHalfWidth(base),deckHalfHeight(base),radius);
+function hullSegmentClear(base, x, y, tx, ty, radius) {
+    const a = worldToLocal(base, x, y),
+        b = worldToLocal(base, tx, ty);
+    return !castHull(
+        a.x,
+        a.y,
+        b.x - a.x,
+        b.y - a.y,
+        deckHalfWidth(base),
+        deckHalfHeight(base),
+        radius,
+    );
 }
 
 export function hullDetour(base, from, goal, radius, segmentClear) {
@@ -377,8 +465,9 @@ export function hullDetour(base, from, goal, radius, segmentClear) {
     // route, and let the caller's terrain router handle a blocked segment beyond the hull.
     const paddingX = deckHalfWidth(base) + radius + 2;
     const paddingY = deckHalfHeight(base) + radius + 2;
-    const corners = rectangle(-paddingX, -paddingY, paddingX, paddingY)
-        .map(({x,y}) => localToWorld(base,x,y));
+    const corners = rectangle(-paddingX, -paddingY, paddingX, paddingY).map(({ x, y }) =>
+        localToWorld(base, x, y),
+    );
     let best = goal;
     let bestScore = Infinity;
     let bestClear = false;
@@ -419,100 +508,169 @@ export function hullDetour(base, from, goal, radius, segmentClear) {
 
 // Swept SAT for two translating OBBs at fixed angles. Each interval is the
 // time during which projected intervals overlap on one separating axis.
-function obbAxes(a,b) { return [[a.c,a.s],[-a.s,a.c],[b.c,b.s],[-b.s,b.c]]; }
-function extent(box,x,y) {
-    return box.w*Math.abs(x*box.c+y*box.s)+box.h*Math.abs(-x*box.s+y*box.c);
+function obbAxes(a, b) {
+    return [
+        [a.c, a.s],
+        [-a.s, a.c],
+        [b.c, b.s],
+        [-b.s, b.c],
+    ];
+}
+function projectedHalfExtent(box, x, y) {
+    return box.w * Math.abs(x * box.c + y * box.s) + box.h * Math.abs(-x * box.s + y * box.c);
 }
 function boxAt(base, heading = villageHeading(base), pad = 0) {
-    const angle=heading===villageHeading(base)?orientation(base):{c:Math.cos(heading),s:Math.sin(heading)};
-    return { c:angle.c,s:angle.s,w:deckHalfWidth(base)+pad,h:deckHalfHeight(base)+pad };
+    const { c, s } =
+        heading === villageHeading(base)
+            ? orientation(base)
+            : { c: Math.cos(heading), s: Math.sin(heading) };
+    return { c, s, w: deckHalfWidth(base) + pad, h: deckHalfHeight(base) + pad };
 }
-function sweptOverlap(a,b,dx,dy,mx,my) {
-    let enter=0,exit=1;
-    for(const [x,y] of obbAxes(a,b)){
-        const r=extent(a,x,y)+extent(b,x,y)-CONTACT_SLOP;
-        const p=dx*x+dy*y, v=mx*x+my*y;
-        if(Math.abs(v)<1e-12){if(Math.abs(p)>=r)return false;continue;}
-        const t0=(-r-p)/v,t1=(r-p)/v;
-        enter=Math.max(enter,Math.min(t0,t1));exit=Math.min(exit,Math.max(t0,t1));
-        if(enter>=exit)return false;
+function sweptOverlap(a, b, dx, dy, mx, my) {
+    let enter = 0;
+    let exit = 1;
+    for (const [x, y] of obbAxes(a, b)) {
+        const radius = projectedHalfExtent(a, x, y) + projectedHalfExtent(b, x, y) - CONTACT_SLOP;
+        const offset = dx * x + dy * y;
+        const motion = mx * x + my * y;
+        if (Math.abs(motion) < 1e-12) {
+            if (Math.abs(offset) >= radius) return false;
+            continue;
+        }
+        const t0 = (-radius - offset) / motion;
+        const t1 = (radius - offset) / motion;
+        enter = Math.max(enter, Math.min(t0, t1));
+        exit = Math.min(exit, Math.max(t0, t1));
+        if (enter >= exit) return false;
     }
-    return enter<exit;
+    return enter < exit;
 }
-function translationClear(base,from,to,pad,width,height,rects,circles) {
-    const box=boxAt(base,villageHeading(from),pad);
-    const ex=extent(box,1,0),ey=extent(box,0,1);
-    const minX=Math.min(from.x,to.x)-ex,maxX=Math.max(from.x,to.x)+ex;
-    const minY=Math.min(from.y,to.y)-ey,maxY=Math.max(from.y,to.y)+ey;
-    if(minX < -CONTACT_SLOP||minY < -CONTACT_SLOP||maxX > width+CONTACT_SLOP||maxY > height+CONTACT_SLOP)return false;
-    const mx=to.x-from.x,my=to.y-from.y;
-    for(const r of rects){
-        if(maxX<=r.x||minX>=r.x+r.w||maxY<=r.y||minY>=r.y+r.h)continue;
-        const obstacle={c:1,s:0,w:r.w/2,h:r.h/2};
-        if(sweptOverlap(box,obstacle,from.x-r.x-r.w/2,from.y-r.y-r.h/2,mx,my))return false;
+function terrainTranslationClear(box, from, to, width, height, rects, circles) {
+    const extentX = projectedHalfExtent(box, 1, 0);
+    const extentY = projectedHalfExtent(box, 0, 1);
+    const minX = Math.min(from.x, to.x) - extentX;
+    const maxX = Math.max(from.x, to.x) + extentX;
+    const minY = Math.min(from.y, to.y) - extentY;
+    const maxY = Math.max(from.y, to.y) + extentY;
+    if (
+        minX < -CONTACT_SLOP ||
+        minY < -CONTACT_SLOP ||
+        maxX > width + CONTACT_SLOP ||
+        maxY > height + CONTACT_SLOP
+    )
+        return false;
+
+    const mx = to.x - from.x;
+    const my = to.y - from.y;
+    for (const rect of rects) {
+        if (maxX <= rect.x || minX >= rect.x + rect.w || maxY <= rect.y || minY >= rect.y + rect.h)
+            continue;
+        const obstacle = { c: 1, s: 0, w: rect.w / 2, h: rect.h / 2 };
+        if (
+            sweptOverlap(
+                box,
+                obstacle,
+                from.x - rect.x - obstacle.w,
+                from.y - rect.y - obstacle.h,
+                mx,
+                my,
+            )
+        ) {
+            return false;
+        }
     }
-    for(const r of circles){
-        if(maxX<=r.x-r.r||minX>=r.x+r.r||maxY<=r.y-r.r||minY>=r.y+r.r)continue;
-        const dx=r.x-from.x,dy=r.y-from.y;
-        const x=dx*box.c+dy*box.s,y=-dx*box.s+dy*box.c;
-        const vx=-mx*box.c-my*box.s,vy=mx*box.s-my*box.c;
-        if(rectDistance(x,y,box.w,box.h)<r.r-CONTACT_SLOP||
-            rectDistance(x+vx,y+vy,box.w,box.h)<r.r-CONTACT_SLOP||
-            castHull(x,y,vx,vy,box.w,box.h,r.r))return false;
+    for (const { x: centerX, y: centerY, r } of circles) {
+        if (
+            maxX <= centerX - r ||
+            minX >= centerX + r ||
+            maxY <= centerY - r ||
+            minY >= centerY + r
+        )
+            continue;
+        const dx = centerX - from.x;
+        const dy = centerY - from.y;
+        const x = dx * box.c + dy * box.s;
+        const y = -dx * box.s + dy * box.c;
+        const vx = -mx * box.c - my * box.s;
+        const vy = mx * box.s - my * box.c;
+        if (
+            rectDistance(x, y, box.w, box.h) < r - CONTACT_SLOP ||
+            rectDistance(x + vx, y + vy, box.w, box.h) < r - CONTACT_SLOP ||
+            castHull(x, y, vx, vy, box.w, box.h, r)
+        )
+            return false;
     }
     return true;
 }
 // A rotating box is enclosed by its midpoint orientation plus the maximum
 // corner displacement. Recursive subdivision near contact reduces conservatism.
-function terrainSweepClear(base,to,width,height,rects,circles){
-    const radius=Math.hypot(deckHalfWidth(base),deckHalfHeight(base));
-    function test(a,b,depth){
-        const delta=headingDelta(a.heading,b.heading);
-        const mid=normalizeHeading(a.heading+delta/2);
-        const padding=2*radius*Math.sin(Math.abs(delta)/4);
-        const from={...a,heading:mid},next={...b,heading:mid};
-        if(translationClear(base,from,next,padding,width,height,rects,circles))return true;
-        if(Math.abs(delta)<1e-9||depth>=5)return false;
-        const middle=interpolateVillageMotion(a,b,.5);
-        return test(a,middle,depth+1)&&test(middle,b,depth+1);
+function terrainSweepClear(base, target, width, height, rects, circles) {
+    const radius = cornerRadius(base);
+    function test(from, to, depth) {
+        const delta = motionHeadingDelta(from, to);
+        const heading = normalizeHeading(villageHeading(from) + delta / 2);
+        const envelope = boxAt(base, heading, rotationSweepPadding(radius, delta));
+        if (terrainTranslationClear(envelope, from, to, width, height, rects, circles)) return true;
+        if (Math.abs(delta) < 1e-9 || depth >= 5) return false;
+
+        const middle = interpolateVillageMotion(from, to, 0.5);
+        return test(from, middle, depth + 1) && test(middle, to, depth + 1);
     }
-    // interpolateVillageMotion requires dimensions only for distance, not interpolation.
-    const a={x:base.x,y:base.y,heading:villageHeading(base)};
-    const b={x:to.x,y:to.y,heading:to.heading??a.heading};
-    return test(a,b,0);
+    return test(base, target, 0);
 }
-export function hullMotionClear(base,next,other,otherNext=other){
-    const ra=Math.hypot(deckHalfWidth(base),deckHalfHeight(base)),rb=Math.hypot(deckHalfWidth(other),deckHalfHeight(other));
-    const x=base.x-other.x,y=base.y-other.y,tx=next.x-otherNext.x,ty=next.y-otherNext.y;
-    if(pointSegmentDistance(0,0,x,y,tx,ty)>=ra+rb)return true;
-    const da=headingDelta(villageHeading(base),next.heading??villageHeading(base));
-    const db=headingDelta(villageHeading(other),otherNext.heading??villageHeading(other));
-    const steps=Math.max(1,Math.ceil(Math.max(ra*Math.abs(da),rb*Math.abs(db))/SWEEP_STEP));
-    for(let i=0;i<steps;i++){
-        const f=i/steps,g=(i+1)/steps,m=(f+g)/2;
-        const a=boxAt(base,villageHeading(base)+da*m,2*ra*Math.sin(Math.abs(da)/(4*steps)));
-        const b=boxAt(other,villageHeading(other)+db*m,2*rb*Math.sin(Math.abs(db)/(4*steps)));
-        if(sweptOverlap(a,b,x+(tx-x)*f,y+(ty-y)*f,(tx-x)/steps,(ty-y)/steps))return false;
+export function hullMotionClear(base, next, other, otherNext = other) {
+    const radius = cornerRadius(base);
+    const otherRadius = cornerRadius(other);
+    const x = base.x - other.x;
+    const y = base.y - other.y;
+    const tx = next.x - otherNext.x;
+    const ty = next.y - otherNext.y;
+    if (pointSegmentDistance(0, 0, x, y, tx, ty) >= radius + otherRadius) return true;
+
+    const delta = motionHeadingDelta(base, next);
+    const otherDelta = motionHeadingDelta(other, otherNext);
+    const cornerTravel = Math.max(radius * Math.abs(delta), otherRadius * Math.abs(otherDelta));
+    const steps = Math.max(1, Math.ceil(cornerTravel / SWEEP_STEP));
+    const padding = rotationSweepPadding(radius, delta, steps);
+    const otherPadding = rotationSweepPadding(otherRadius, otherDelta, steps);
+    const mx = tx - x;
+    const my = ty - y;
+    for (let i = 0; i < steps; i++) {
+        const from = i / steps;
+        const to = (i + 1) / steps;
+        const middle = (from + to) / 2;
+        const a = boxAt(base, villageHeading(base) + delta * middle, padding);
+        const b = boxAt(other, villageHeading(other) + otherDelta * middle, otherPadding);
+        if (sweptOverlap(a, b, x + mx * from, y + my * from, mx / steps, my / steps)) return false;
     }
     return true;
 }
-export function hullsCanPass(base,from,to,otherBase) {
-    return hullMotionClear({...base,...from}, {...base,...to}, otherBase);
+export function hullsCanPass(base, from, to, otherBase) {
+    return hullMotionClear({ ...base, ...from }, { ...base, ...to }, otherBase);
 }
 
 export function hullSeparation(base, otherBase) {
-    const dx=base.x-otherBase.x,dy=base.y-otherBase.y;
-    const radius=Math.hypot(deckHalfWidth(base),deckHalfHeight(base))+
-        Math.hypot(deckHalfWidth(otherBase),deckHalfHeight(otherBase));
-    if(dx*dx+dy*dy>=radius*radius)return null;
-    const a=boxAt(base),b=boxAt(otherBase);
-    let overlap=Infinity,nx=0,ny=0;
+    const dx = base.x - otherBase.x,
+        dy = base.y - otherBase.y;
+    const radius = cornerRadius(base) + cornerRadius(otherBase);
+    if (dx * dx + dy * dy >= radius * radius) return null;
+    const a = boxAt(base),
+        b = boxAt(otherBase);
+    let overlap = Infinity,
+        nx = 0,
+        ny = 0;
     // Axis order preserves the old Y preference for equal penetration.
-    const axes=[...obbAxes(a,b)].reverse();
-    for(const [x,y] of axes){
-        const p=dx*x+dy*y,r=extent(a,x,y)+extent(b,x,y)-Math.abs(p);
-        if(r<=CONTACT_SLOP)return null;
-        if(r<overlap){overlap=r;const sign=p<0?-1:1;nx=x*sign;ny=y*sign;}
+    const axes = obbAxes(a, b).reverse();
+    for (const [x, y] of axes) {
+        const p = dx * x + dy * y,
+            r = projectedHalfExtent(a, x, y) + projectedHalfExtent(b, x, y) - Math.abs(p);
+        if (r <= CONTACT_SLOP) return null;
+        if (r < overlap) {
+            overlap = r;
+            const sign = p < 0 ? -1 : 1;
+            nx = x * sign;
+            ny = y * sign;
+        }
     }
-    return {x:nx*overlap,y:ny*overlap};
+    return { x: nx * overlap, y: ny * overlap };
 }
