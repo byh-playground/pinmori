@@ -1,9 +1,11 @@
-import { SeededPRNG } from '@gamekit/deterministic';
+import { SeededPRNG, statelessRandom } from '@gamekit/deterministic';
 
 export const DUEL = Object.freeze({
-    width: 4000,
-    height: 4000,
-    spawnInset: 600,
+    spawnInsetRatio: 0.25,
+    spawnSearchRadius: 1000,
+    villageClearance: 250,
+    supplyClearance: 25,
+    starterSupplyDistance: 400,
     initialParts: 100,
     initialEnergy: 50,
     initialWorkers: 5,
@@ -15,7 +17,7 @@ export const DUEL = Object.freeze({
     neutralNormalChance: 0.25,
     neutralStrongChance: 0.25,
     neutralClearance: 450,
-    neutralSpawnInset: 350,
+    neutralSupplySpread: 500,
     unitSight: 500,
     villageSight: 650,
     zone: {
@@ -31,64 +33,79 @@ export const DUEL = Object.freeze({
     },
 });
 
-export const DUEL_MAP = Object.freeze({
-    width: DUEL.width,
-    height: DUEL.height,
-    boards: [{ id: 0, name: '대전 기판', x: 0, y: 0, w: DUEL.width, h: DUEL.height }],
-    bridges: [],
-    landmarks: [],
-});
-
-const center = { x: DUEL.width / 2, y: DUEL.height / 2 };
-const initialRadius = Math.hypot(center.x, center.y);
-const opposite = ({ x, y }) => ({ x: DUEL.width - x, y: DUEL.height - y });
+export const selectDuelBoard = (seed, count) => new SeededPRNG(statelessRandom(seed, 1)).nextInt(count);
+export const mirrorDuelPoint = ({ x, y }, { width, height }) => ({ x: width - x, y: height - y });
+const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const farFrom = (p, others, clearance) =>
-    others.every((q) => Math.hypot(p.x - q.x, p.y - q.y) >= clearance);
+    others.every((q) => distance(p, q) >= clearance);
 
-export function createDuelLayout(seed) {
+export function createDuelLayout(seed, map, field) {
+    const { width, height } = map;
     const rng = new SeededPRNG(seed >>> 0);
     const randomInt = (min, max) => min + rng.nextInt(max - min + 1);
-    const first = {
-        x: DUEL.spawnInset,
-        y: rng.nextInt(2) ? DUEL.spawnInset : DUEL.height - DUEL.spawnInset,
+    const opposite = (point) => mirrorDuelPoint(point, map);
+    const clear = (p, radius) => field.pointClear(p.x, p.y, radius);
+    const connected = (a, b) =>
+        field.segmentClear(a.x, a.y, b.x, b.y, DUEL.supplyClearance, null, true, 0);
+    function place(sample, accepts, label) {
+        for (let attempt = 0; attempt < 128; attempt++) {
+            const point = sample();
+            if (accepts(point) && accepts(opposite(point))) return point;
+        }
+        throw new Error(`대전 ${label} 배치 실패`);
+    }
+    const offset = ({ x, y }, spread) => ({
+        x: x + randomInt(-spread, spread), y: y + randomInt(-spread, spread),
+    });
+    const spawnAnchor = {
+        x: Math.round(width * DUEL.spawnInsetRatio),
+        y: Math.round(height * (rng.nextInt(2) ? DUEL.spawnInsetRatio : 1 - DUEL.spawnInsetRatio)),
     };
+    // Starts are inside the first safe circle, with room to turn and deploy.
+    const first = place(() => offset(spawnAnchor, DUEL.spawnSearchRadius),
+        (p) => clear(p, DUEL.villageClearance), '플레이어');
     const players = [first, opposite(first)];
     if (rng.nextInt(2)) players.reverse();
-    const pairs = [];
     const side = DUEL.depositsPerAxis;
-    const stepX = DUEL.width / side;
-    const stepY = DUEL.height / side;
+    const stepX = width / side;
+    const stepY = height / side;
+    const firstHalf = first.y < height / 2 ? first : opposite(first);
+    // Replace the nearest grid cell's pair so the existing worker reach works on the larger board.
+    const starterIndex = Math.floor(firstHalf.y / stepY) * side + Math.floor(firstHalf.x / stepX);
+    const starter = place(() => {
+        const angle = rng.nextInt(360) * Math.PI / 180;
+        return {
+            x: firstHalf.x + Math.round(Math.cos(angle) * DUEL.starterSupplyDistance),
+            y: firstHalf.y + Math.round(Math.sin(angle) * DUEL.starterSupplyDistance),
+        };
+    }, (p) => clear(p, DUEL.supplyClearance) &&
+        players.some((spawn) => distance(p, spawn) <= DUEL.starterSupplyDistance + 1 && connected(spawn, p)), '시작 부품');
+    const pairs = [];
     for (let row = 0; row < side / 2; row++) {
         for (let col = 0; col < side; col++) {
-            const p = {
-                x: Math.round((col + 0.5) * stepX) + randomInt(-DUEL.depositJitter, DUEL.depositJitter),
-                y: Math.round((row + 0.5) * stepY) + randomInt(-DUEL.depositJitter, DUEL.depositJitter),
-            };
-            // Keep the fixed number and mirror a deterministic fallback when the spawn is too close.
-            if (!farFrom(p, players, 230)) {
-                p.x = Math.round((col + 0.5) * stepX);
-                p.y = Math.round((row + 0.5) * stepY);
+            if (row * side + col === starterIndex) {
+                pairs.push(starter);
+                continue;
             }
-            pairs.push(p, opposite(p));
+            const anchor = {
+                x: Math.round((col + 0.5) * stepX), y: Math.round((row + 0.5) * stepY),
+            };
+            const point = place(() => offset(anchor, DUEL.depositJitter),
+                (p) => clear(p, DUEL.supplyClearance) && farFrom(p, players, DUEL.villageClearance), '부품');
+            pairs.push(point);
         }
     }
+    const deposits = pairs.flatMap((p) => [p, opposite(p)]);
     const candidates = [];
     for (let i = 0; i < DUEL.neutralCandidatesPerHalf; i++) {
-        const inset = DUEL.neutralSpawnInset;
-        const colWidth = (DUEL.width - 2 * inset) / DUEL.neutralCandidatesPerHalf;
-        const left = Math.ceil(inset + i * colWidth);
-        const right = Math.floor(inset + (i + 1) * colWidth - 1);
-        let p;
-        for (let attempt = 0; attempt < 200; attempt++) {
-            const point = { x: randomInt(left, right), y: randomInt(inset, center.y - inset) };
-            if (farFrom(point, [...players, ...candidates.flatMap((c) => [c, opposite(c)])], DUEL.neutralClearance)
-                && farFrom(point, pairs, 180)
-                && farFrom(point, [opposite(point)], DUEL.neutralClearance)) {
-                p = point;
-                break;
-            }
-        }
-        if (!p) throw new Error('대전 중립 마을 스폰 후보 생성 실패');
+        const band = width / DUEL.neutralCandidatesPerHalf;
+        const local = pairs.filter((p, index) => index !== starterIndex && p.x >= i * band && p.x < (i + 1) * band);
+        const occupied = [...players, ...candidates.flatMap((p) => [p, opposite(p)])];
+        const p = place(() => offset(local[rng.nextInt(local.length)], DUEL.neutralSupplySpread), (point) =>
+            clear(point, DUEL.villageClearance) && farFrom(point, occupied, DUEL.neutralClearance) &&
+            farFrom(point, deposits, DUEL.villageClearance) &&
+            deposits.some((node) => distance(point, node) <= Math.SQRT2 * DUEL.neutralSupplySpread &&
+                connected(point, node)), '중립 마을');
         const roll = rng.nextInt(10000) / 10000;
         const kind = roll < DUEL.neutralNormalChance
             ? 'normal'
@@ -99,7 +116,7 @@ export function createDuelLayout(seed) {
         candidates[rng.nextInt(candidates.length)].kind = 'strong';
     return {
         players,
-        deposits: pairs.map((p) => ({ ...p, parts: DUEL.depositParts })),
+        deposits: deposits.map((p) => ({ ...p, parts: DUEL.depositParts })),
         neutrals: candidates.filter((p) => p.kind).flatMap((p) => [
             { ...p }, { ...opposite(p), kind: p.kind },
         ]),
@@ -107,7 +124,9 @@ export function createDuelLayout(seed) {
     };
 }
 
-export function duelZone(elapsedMs) {
+export function duelZone(elapsedMs, { width, height }) {
+    const center = { x: width / 2, y: height / 2 };
+    const initialRadius = Math.hypot(center.x, center.y);
     let radius = initialRadius;
     let damagePerSecond = 0;
     let nextRadius = null;

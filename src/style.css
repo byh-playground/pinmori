@@ -3147,8 +3147,8 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
 #expedition-tab { overflow-y: auto; }
 
 
-/* Campaign minimap: reuse the same SVG in compact and expanded mode. */
-body.campaign-map:not(.map-open) #hud .minimap-wrap {
+/* Reuse the board SVG in compact and expanded mode. */
+body.board-map:not(.map-open) #hud .minimap-wrap {
     width: 104px;
     height: auto;
     padding: 5px;
@@ -3156,7 +3156,7 @@ body.campaign-map:not(.map-open) #hud .minimap-wrap {
     background: var(--surface);
     border-radius: 12px;
 }
-body.campaign-map:not(.map-open) #hud .minimap-heading {
+body.board-map:not(.map-open) #hud .minimap-heading {
     display: block;
     margin: 0 0 3px;
     font-size: 10px;
@@ -3165,32 +3165,32 @@ body.campaign-map:not(.map-open) #hud .minimap-heading {
     white-space: nowrap;
     text-overflow: ellipsis;
 }
-body.campaign-map:not(.map-open) #hud .minimap-heading b { display: none; }
-body.campaign-map:not(.map-open) #hud #minimap {
+body.board-map:not(.map-open) #hud .minimap-heading b { display: none; }
+body.board-map:not(.map-open) #hud #minimap {
     display: block;
     width: 100%;
     height: 92px;
     border-radius: 6px;
     pointer-events: none;
 }
-body.campaign-map:not(.map-open) #hud .map-tools { position: absolute; inset: 0; z-index: 1; }
-body.campaign-map:not(.map-open) #hud #minimap-toggle {
+body.board-map:not(.map-open) #hud .map-tools { position: absolute; inset: 0; z-index: 1; }
+body.board-map:not(.map-open) #hud #minimap-toggle {
     width: 100%;
     height: 100%;
     opacity: 0;
 }
-body.campaign-map:not(.map-open) #hud #minimap-toggle:focus-visible {
+body.board-map:not(.map-open) #hud #minimap-toggle:focus-visible {
     opacity: 1;
     outline: 2px solid var(--primary);
     background: transparent;
     align-items: flex-end;
 }
-body.campaign-map:not(.map-open) .time-controls {
+body.board-map:not(.map-open) .time-controls {
     bottom: calc(var(--hud-floor) + 190px);
     flex-direction: row;
 }
 #map-direction { display: none; }
-body.campaign-map:not(.map-open) #map-direction:not([hidden]) {
+body.board-map:not(.map-open) #map-direction:not([hidden]) {
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -3201,22 +3201,22 @@ body.campaign-map:not(.map-open) #map-direction:not([hidden]) {
 }
 #map-direction-arrow { font-size: 22px; display: block; color: #26778b; }
 #map-direction-number { font: 700 10px 'Outfit', sans-serif; }
-body.campaign-map.map-open #hud .minimap-wrap {
+body.board-map.map-open #hud .minimap-wrap {
     width: min(306px, calc(100vw - 16px));
     max-height: calc(100dvh - var(--hud-floor) - 86px);
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 8px 10px 12px;
 }
-body.campaign-map.map-open #hud #minimap {
+body.board-map.map-open #hud #minimap {
     height: auto;
     aspect-ratio: 1;
     max-height: min(270px, 40dvh);
     background: #182f32;
 }
-body.campaign-map.map-open #hud .minimap-heading { font-size: 12px; }
-body.campaign-map.map-open #hud .minimap-wrap > p { font-size: 11px; margin: 4px 0; }
-body.campaign-map.map-open #hud [data-portal-to] { cursor: pointer; }
+body.board-map.map-open #hud .minimap-heading { font-size: 12px; }
+body.board-map.map-open #hud .minimap-wrap > p { font-size: 11px; margin: 4px 0; }
+body.board-map.map-open #hud [data-portal-to] { cursor: pointer; }
 .map-legend { display: flex; flex-wrap: wrap; gap: 5px 10px; font-size: 10px; color: var(--muted); margin: 6px 0 8px; }
 .map-legend > span { display: flex; align-items: center; gap: 4px; }
 .map-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #d8f8b6; border: 1px solid #627b52; }
@@ -3243,8 +3243,8 @@ body.campaign-map.map-open #hud [data-portal-to] { cursor: pointer; }
 .map-portal-go { background: var(--primary); color: white; min-width: 60px; text-align: center; font-weight: 700; font-size: 12px; }
 .map-portal-go:disabled { opacity: .55; }
 @media (max-height: 480px) {
-    body.campaign-map:not(.map-open) .time-controls { bottom: calc(var(--hud-floor) + 66px); right: 120px; flex-direction: column; }
-    body.campaign-map.map-open #hud #minimap { max-height: 42dvh; }
+    body.board-map:not(.map-open) .time-controls { bottom: calc(var(--hud-floor) + 66px); right: 120px; flex-direction: column; }
+    body.board-map.map-open #hud #minimap { max-height: 42dvh; }
 }
 
 /* Map symbols are informational except the explicit portal hit targets. */
@@ -3254,5 +3254,5 @@ body.campaign-map.map-open #hud [data-portal-to] { cursor: pointer; }
 #minimap [data-map-camera],
 #minimap [data-map-resources],
 #minimap [data-map-enemies] { pointer-events: none; }
-body.campaign-map.map-open #hud #minimap-toggle { display: none; }
-body.campaign-map.map-open #guide-ring { visibility: hidden; }
+body.board-map.map-open #hud #minimap-toggle { display: none; }
+body.board-map.map-open #guide-ring { visibility: hidden; }

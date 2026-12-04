@@ -1,12 +1,14 @@
 // Board storage and runtime selection are independent of the presentation camera.
 // Only the selected processing board exposes its local arrays to the existing simulation.
 import { WORLD_LINKS, WORLD_ROSTERS, SETTLEMENTS, GATES } from '@game/content';
-import { OPEN_WORLD, makeBoardDefinition, createEcology, activeChunks, chunkAt, chunkWithinRadius, onBoard, wakeChunks, putSleeping, reveal, discoveredAt, localPortals } from '@game/world-ecology';
+import { OPEN_WORLD, makeBoardDefinition, makeBoardTerrain, createEcology, activeChunks, chunkAt, chunkWithinRadius, onBoard, wakeChunks, putSleeping, reveal, discoveredAt, localPortals } from '@game/world-ecology';
 
 const processing = new WeakMap();
 const definitions = new WeakMap();
 const configByWorld = new WeakMap();
 const fixedSites = [...GATES.map((s, gate) => ({ ...s, gate, key: 'gate-' + gate })), ...SETTLEMENTS.filter(s => s.giant)];
+export const campaignBoardMap = (seed, id, config) =>
+    makeBoardTerrain(seed, id, config.boards, WORLD_LINKS, fixedSites).map;
 const localFields = ['units', 'nodes', 'villages', 'projectiles', 'effects', 'combatAlerts', 'aiAcc'];
 const worldOf = state => state.world ?? state;
 export const isOpenCampaign = state => !!worldOf(state)?.openWorld;

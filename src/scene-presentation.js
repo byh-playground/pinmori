@@ -6,9 +6,9 @@ import { playerNeighborhood } from '@game/campaign-runtime';
 // Keep the authority's exact circular sight rule, using the positions in one
 // presentation frame. Hidden actors retain their interpolation tracks.
 export class DuelFrameVisibility {
-    constructor() {
+    constructor({ width, height }) {
         this.grid = new UniformGrid({
-            width: DUEL.width, height: DUEL.height, cellSize: DUEL.unitSight, outside: 'clamp',
+            width, height, cellSize: DUEL.unitSight, outside: 'clamp',
         });
         this.viewer = { id: 0, base: null };
         this.observers = [];

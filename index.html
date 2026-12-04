@@ -507,27 +507,29 @@
                     <label for="motion-toggle" data-t="reducedMotion">화면 흔들림 줄이기</label
                     ><input id="motion-toggle" type="checkbox" />
                 </div>
-                <div class="setting-row">
-                    <label for="guide-toggle" data-t="firstGuide">첫 원정 안내</label
-                    ><input id="guide-toggle" type="checkbox" />
+                <div id="expedition-settings">
+                    <div class="setting-row">
+                        <label for="guide-toggle" data-t="firstGuide">첫 원정 안내</label
+                        ><input id="guide-toggle" type="checkbox" />
+                    </div>
+                    <div class="settings-separator"></div>
+                    <div class="setting-row">
+                        <span data-t="saveProgress">원정 기록</span
+                        ><button id="save-button" class="small-button" data-t="saveNow">
+                            지금 저장
+                        </button>
+                    </div>
+                    <div class="two-buttons">
+                        <button id="export-button" class="secondary" data-t="export">
+                            기록 내보내기</button
+                        ><button id="import-button" class="secondary" data-t="import">
+                            기록 불러오기</button
+                        ><input id="import-file" type="file" accept="application/json,.json" hidden />
+                    </div>
+                    <p id="storage-note" class="small muted">
+                        지금 저장을 누르면 원정 기록과 설정을 이 브라우저에 보관합니다.
+                    </p>
                 </div>
-                <div class="settings-separator"></div>
-                <div class="setting-row">
-                    <span data-t="saveProgress">원정 기록</span
-                    ><button id="save-button" class="small-button" data-t="saveNow">
-                        지금 저장
-                    </button>
-                </div>
-                <div class="two-buttons">
-                    <button id="export-button" class="secondary" data-t="export">
-                        기록 내보내기</button
-                    ><button id="import-button" class="secondary" data-t="import">
-                        기록 불러오기</button
-                    ><input id="import-file" type="file" accept="application/json,.json" hidden />
-                </div>
-                <p id="storage-note" class="small muted">
-                    지금 저장을 누르면 원정 기록과 설정을 이 브라우저에 보관합니다.
-                </p>
                 <details id="performance-details" class="performance-details">
                     <summary data-t="performanceTitle">끊김 진단</summary>
                     <p data-t="performanceHint">
