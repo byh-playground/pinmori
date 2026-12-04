@@ -12,7 +12,7 @@ import { DEPOSITS, PORTAL } from '@game/content';
 import { villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
 import { createFacePainter, projectedAxes, visibleSides } from './facility-face-probe.js';
 import { CAMPAIGN_BOSS } from './campaign-encounters.js';
-import { BOSS_SHOCKWAVE_EFFECT } from './boss-patterns.js';
+import { BOSS_PATTERN_EFFECT, bossPatternGeometry, bossPatternSpec } from './boss-patterns.js';
 import {
     ART_ATLAS,
     CELL,
@@ -41,6 +41,12 @@ const danger = '#ff7f8b';
 const sunlight = '#ffda8b';
 const cyan = '#99fbec';
 const BOSS_ART = { dark: '#4f2c28', amber: '#ffad58', hot: '#fff1b8' };
+const BOSS_PATTERN_ART = {
+    fan: { dark: '#253b29', accent: '#d7f679', hot: '#f9ffc5', impactOutline: 0.8 },
+    line: { dark: '#173b51', accent: '#71e7ff', hot: '#e2fbff' },
+    mark: { dark: '#482651', accent: '#f0acff', hot: '#fff0ff' },
+};
+const FLOOR_YAW = Math.atan2(YAW_SIN, YAW_COS);
 const FACTION_COLORS = ['#91e6c7', '#ff8c92', '#ffb06f', '#c1a3ff', '#85d8f0'];
 const factionColor = (id = 0) => FACTION_COLORS[id % FACTION_COLORS.length];
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
@@ -56,7 +62,21 @@ const groundThreat = (special) =>
     special?.phase === 'warning' && (special.kind === 'charger' || special.kind === 'fuse');
 const battleUnderlay = (effect) =>
     effect.type === 'hit' || effect.type === 'kill' ||
-    effect.attackKind === 'fuse' || effect.attackKind === 'charger' || effect.attackKind === BOSS_SHOCKWAVE_EFFECT;
+    effect.attackKind === 'fuse' || effect.attackKind === 'charger' || effect.attackKind === BOSS_PATTERN_EFFECT;
+
+function traceArc(ctx, radius, start, end) {
+    ctx.moveTo(Math.cos(start) * radius, Math.sin(start) * radius);
+    ctx.arc(0, 0, radius, start, end);
+}
+
+function strokeBossPath(ctx, { dark, accent }, width) {
+    ctx.strokeStyle = dark;
+    ctx.lineWidth = width + 2;
+    ctx.stroke();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = width;
+    ctx.stroke();
+}
 
 function effectDuration(effect) {
     if (effect.type === 'hit') return Math.min(effect.durationMs, HIT_SPARK_MS);
@@ -146,6 +166,9 @@ class UnitPose extends RenderObject {
         'special.remainingMs': this.COUNTDOWN_MS,
         'bossAction.id': this.STATE_KEY,
         'bossAction.radius': this.STEP,
+        'bossAction.x': this.STEP,
+        'bossAction.y': this.STEP,
+        'bossAction.angle': this.STEP,
         'bossAction.durationMs': this.STEP,
         'bossAction.remainingMs': this.COUNTDOWN_MS,
         'impact.vxFP': this.LINEAR,
@@ -217,6 +240,7 @@ class EffectPose extends RenderObject {
         buildingId: this.STEP,
         hop: this.STEP,
         attackKind: this.STEP,
+        patternId: this.STEP,
         dir: this.STEP,
     };
 }
@@ -353,6 +377,7 @@ export class GameRenderer {
         this.focusTarget = { ...initialCenter };
         this.renderList = [];
         this.overlayEffects = [];
+        this.bossWarnings = [];
         this.fuseWaves = new Map();
         this.map = { width: CONFIG.worldWidth, height: CONFIG.boards[0].h };
         this.duelMode = false;
@@ -1391,11 +1416,16 @@ export class GameRenderer {
     }
 
     drawBossActionWarning(unit) {
-        const { x, y, bossAction } = unit;
-        const { radius } = bossAction;
-        const progress = phaseProgress(bossAction);
-        const point = project(x, y);
-        if (!this.visible(point.x, point.y, radius + 12)) return;
+        const area = bossPatternGeometry(unit, unit.bossAction);
+        if (!area) return;
+        const point = project(area.x, area.y);
+        if (!this.visible(point.x, point.y, area.radius + (area.width ?? 0) + 20)) return;
+        const progress = phaseProgress(unit.bossAction);
+        if (area.shape === 'burst') this.drawBossBurstWarning(point, area.radius, progress);
+        else this.drawBossArea(point, area, progress, false);
+    }
+
+    drawBossBurstWarning(point, radius, progress) {
         const ctx = this.ctx;
         const stroke = 2.5 / this.camera.zoom;
         ctx.save();
@@ -1403,16 +1433,8 @@ export class GameRenderer {
         ctx.scale(1, PITCH_SIN);
         ctx.beginPath();
         ctx.arc(0, 0, radius, 0, TAU);
-        ctx.fillStyle = BOSS_ART.amber;
-        ctx.globalAlpha = 0.07 + progress * 0.09;
-        ctx.fill();
         ctx.globalAlpha = 0.95;
-        ctx.strokeStyle = BOSS_ART.dark;
-        ctx.lineWidth = stroke + 2;
-        ctx.stroke();
-        ctx.strokeStyle = BOSS_ART.amber;
-        ctx.lineWidth = stroke;
-        ctx.stroke();
+        strokeBossPath(ctx, { dark: BOSS_ART.dark, accent: BOSS_ART.amber }, stroke);
         if (progress > 0) {
             ctx.strokeStyle = BOSS_ART.hot;
             ctx.lineWidth = stroke + 1;
@@ -1432,6 +1454,134 @@ export class GameRenderer {
         }
         ctx.stroke();
         ctx.restore();
+    }
+
+    drawBossArea(point, area, progress, impact) {
+        const { shape, radius, angle, width, halfAngle } = area;
+        const art = BOSS_PATTERN_ART[shape];
+        if (!art) return;
+        const ctx = this.ctx;
+        const stroke = 2.5 / this.camera.zoom;
+        const fade = 1 - progress;
+        ctx.save();
+        ctx.translate(point.x, point.y);
+        ctx.scale(1, PITCH_SIN);
+        if (shape !== 'mark') ctx.rotate(angle - FLOOR_YAW);
+        ctx.globalAlpha = impact ? (art.impactOutline ?? 0.6) * fade : 0.96;
+        if (shape === 'fan') this.drawBossFan(radius, halfAngle, art, stroke, progress, impact);
+        else if (shape === 'line') this.drawBossLine(radius, width, art, stroke, progress, impact);
+        else this.drawBossMark(radius, art, stroke, progress, impact);
+        ctx.restore();
+    }
+
+    drawBossFan(radius, halfAngle, art, stroke, progress, impact) {
+        const ctx = this.ctx;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, radius, -halfAngle, halfAngle);
+        ctx.closePath();
+        strokeBossPath(ctx, art, stroke);
+
+        if (impact) {
+            const front = this.reducedMotion ? 1 : 0.34 + 0.66 * (1 - (1 - progress) ** 3);
+            ctx.globalAlpha = 1 - progress;
+            ctx.beginPath();
+            traceArc(ctx, radius * front, -halfAngle, halfAngle);
+            strokeBossPath(ctx, { dark: art.dark, accent: art.hot }, 2 * stroke);
+        }
+        const rim = impact ? radius * 0.94 : radius;
+        ctx.beginPath();
+        for (let i = 1; i < 7; i += 1) {
+            const angle = -halfAngle + (2 * halfAngle * i) / 7;
+            const x = Math.cos(angle);
+            const y = Math.sin(angle);
+            ctx.moveTo(x * (rim - 12), y * (rim - 12));
+            ctx.lineTo(x * (rim + 4), y * (rim + 4));
+        }
+        if (!impact && progress > 0) {
+            traceArc(ctx, radius - 8, -halfAngle, -halfAngle + 2 * halfAngle * progress);
+        }
+        ctx.strokeStyle = art.hot;
+        ctx.lineWidth = impact ? stroke * 1.35 : stroke;
+        ctx.stroke();
+    }
+
+    drawBossLine(length, halfWidth, art, stroke, progress, impact) {
+        const ctx = this.ctx;
+        ctx.beginPath();
+        ctx.moveTo(0, -halfWidth);
+        ctx.lineTo(length, -halfWidth);
+        ctx.arc(length, 0, halfWidth, -Math.PI / 2, Math.PI / 2);
+        ctx.lineTo(0, halfWidth);
+        ctx.arc(0, 0, halfWidth, Math.PI / 2, 3 * Math.PI / 2);
+        ctx.closePath();
+        strokeBossPath(ctx, art, stroke);
+
+        const tooth = Math.min(14, halfWidth * 0.64);
+        const fade = 1 - progress;
+        const chevron = (x) => {
+            ctx.moveTo(x - tooth, -tooth);
+            ctx.lineTo(x, 0);
+            ctx.lineTo(x - tooth, tooth);
+        };
+        ctx.beginPath();
+        for (const fraction of [0.3, 0.57, 0.84]) chevron(length * fraction);
+        ctx.strokeStyle = art.hot;
+        ctx.lineWidth = stroke;
+        ctx.stroke();
+
+        ctx.beginPath();
+        if (impact) {
+            const front = this.reducedMotion ? 1 : 0.24 + 0.76 * (1 - fade ** 3);
+            const tip = length * front;
+            const trail = Math.max(0, tip - length * 0.54);
+            ctx.globalAlpha = fade;
+            ctx.moveTo(trail, -halfWidth);
+            ctx.lineTo(tip, -halfWidth);
+            ctx.moveTo(trail, halfWidth);
+            ctx.lineTo(tip, halfWidth);
+            strokeBossPath(ctx, art, 1.6 * stroke);
+            ctx.beginPath();
+            ctx.moveTo(tip - 1.4 * tooth, -halfWidth * 0.78);
+            ctx.lineTo(tip, 0);
+            ctx.lineTo(tip - 1.4 * tooth, halfWidth * 0.78);
+            strokeBossPath(ctx, { dark: art.dark, accent: art.hot }, 2 * stroke);
+        } else {
+            ctx.moveTo(0, halfWidth - 6);
+            ctx.lineTo(length * progress, halfWidth - 6);
+            ctx.moveTo(0, 6 - halfWidth);
+            ctx.lineTo(length * progress, 6 - halfWidth);
+            ctx.stroke();
+        }
+    }
+
+    drawBossMark(radius, art, stroke, progress, impact) {
+        const ctx = this.ctx;
+        const gap = Math.PI / 16;
+        const quadrant = Math.PI / 2;
+        const fade = 1 - progress;
+        const outer = impact && !this.reducedMotion ? radius * (0.46 + 0.54 * (1 - fade ** 3)) : radius;
+        if (impact) ctx.globalAlpha = fade;
+        ctx.beginPath();
+        for (let i = 0; i < 4; i += 1) {
+            traceArc(ctx, outer, quadrant * i + gap, quadrant * (i + 1) - gap);
+        }
+        strokeBossPath(ctx, art, impact ? stroke * 2.1 : stroke);
+
+        ctx.beginPath();
+        const length = impact ? Math.max(14, outer * 0.42) : 19;
+        for (let i = 0; i < 4; i += 1) {
+            const angle = quadrant * i;
+            const x = Math.cos(angle);
+            const y = Math.sin(angle);
+            ctx.moveTo(x * 5, y * 5);
+            ctx.lineTo(x * length, y * length);
+            if (!impact) {
+                const inner = radius * (0.82 - 0.36 * progress);
+                traceArc(ctx, inner, angle - gap, angle + gap);
+            }
+        }
+        strokeBossPath(ctx, { dark: art.dark, accent: art.hot }, stroke);
     }
 
     drawChargeLane(special, radius, progress) {
@@ -2368,7 +2518,8 @@ export class GameRenderer {
         const turret =
             TURRET_ART[effect.turret] ??
             (effect.type === 'turret-arc' ? TURRET_ART.coilTurret : null);
-        const margin = effect.attackKind === BOSS_SHOCKWAVE_EFFECT ? effect.radius + 40 : turret ? 320 : 190;
+        const bossPattern = effect.attackKind === BOSS_PATTERN_EFFECT && bossPatternSpec(effect.patternId);
+        const margin = bossPattern ? effect.radius + (bossPattern.width ?? 0) + 40 : turret ? 320 : 190;
         if (!this.visible(p.x, p.y, margin)) {
             const beam = ['turret-arc', 'pierce', 'repair-beam'].includes(effect.type);
             const groundWave = effect.attackKind === 'fuse' && height > 0 &&
@@ -2601,8 +2752,10 @@ export class GameRenderer {
 
     drawSpecialEffect(effect, progress, point) {
         const { type, attackKind, x, y, z = 0, dir, radius } = effect;
-        if (attackKind === BOSS_SHOCKWAVE_EFFECT) {
-            this.drawBossShockwave(effect, progress, point);
+        if (attackKind === BOSS_PATTERN_EFFECT) {
+            const pattern = bossPatternSpec(effect.patternId);
+            if (pattern?.shape === 'burst') this.drawBossShockwave(effect, progress, point);
+            else if (pattern) this.drawBossArea(point, { ...pattern, radius, angle: dir }, progress, true);
             return;
         }
         if (attackKind === 'fuse') {
@@ -2758,11 +2911,13 @@ export class GameRenderer {
         );
         const list = this.renderList;
         list.length = 0;
+        const bossWarnings = this.bossWarnings;
+        bossWarnings.length = 0;
         let visibleUnits = 0;
         for (const unit of state.units) {
             if (!presentUnit(unit)) continue;
             const height = unit.z ?? 0;
-            if (unit.bossAction?.radius > 0) this.drawBossActionWarning(unit);
+            if (unit.bossAction?.radius > 0) bossWarnings.push(unit);
             if (groundThreat(unit.special)) this.drawSpecialWarning(unit);
             const p = project(unit.x, unit.y);
             const margin = unit.boss ? 58 * CAMPAIGN_BOSS.scale : 44;
@@ -2782,6 +2937,8 @@ export class GameRenderer {
             visibleUnits += 1;
             list.push({ kind: 'unit', p, item: unit });
         }
+        // Keep the independent warning outlines legible over native translucent ground markers.
+        for (const unit of bossWarnings) this.drawBossActionWarning(unit);
 
         const base = state.base;
         const p = project(base.x, base.y + 34);
