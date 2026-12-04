@@ -177,11 +177,13 @@ const TIMING = Object.freeze({
     maxRenderDeltaMs: 60,
 });
 
+export const MAX_VILLAGE_UNITS = 300;
+
 export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.22.0',
+    version: '0.23.0',
     units: {
         worker: {
             name: '일꾼',
@@ -264,7 +266,7 @@ export const CONFIG = {
         },
         housing: {
             name: '메모리 주거동',
-            description: '병력 정원 +25 (최대 500)',
+            description: `병력 정원 +25 (최대 ${MAX_VILLAGE_UNITS})`,
             w: 1,
             h: 2,
             cost: { parts: 50, energy: 0 },
@@ -447,7 +449,7 @@ export const CONFIG = {
         },
         megacity: {
             name: '초고밀도 집적',
-            description: '10×6 건설 격자 · 기본 병력 정원 500 · 코어 체력 +2000',
+            description: `10×6 건설 격자 · 기본 병력 정원 ${MAX_VILLAGE_UNITS} · 코어 체력 +2000`,
             cost: { parts: 250, energy: 0 },
             requires: ['expansion', 'industry'],
             board: 1,
@@ -687,9 +689,9 @@ const energyCapacity = (power) =>
 function hullExtent(base, dx, dy) {
     return hullRayDistance(base, dx || (dy ? 0 : 1), dy);
 }
-const stageCapacity = (stage) => [25, 100, 500][stage];
+const stageCapacity = (stage) => [25, 100, MAX_VILLAGE_UNITS][stage];
 const capacity = (state, additionalHousing = 0, stage = state.base.stage) =>
-    Math.min(500, stageCapacity(stage) + 25 * (countBuilt(state, 'housing') + additionalHousing));
+    Math.min(MAX_VILLAGE_UNITS, stageCapacity(stage) + 25 * (countBuilt(state, 'housing') + additionalHousing));
 export function getExpansionCapacity(state) {
     return { cap: capacity(state), nextCap: capacity(state, 0, 1) };
 }
@@ -1053,10 +1055,11 @@ function mergePlan(state, type) {
     }
     const growth = batch.count - recipeSize(batch);
     const population = populationOf(counts);
-    // A whole batch may cross the cap once. At over-cap, only non-growing conversions are legal.
+    // A batch can cross the local stage quota once, within the absolute village limit.
     if (growth > 0) {
         const room = capacity(state) - population;
-        const batches = room < 0 ? 0 : Math.floor(room / growth) + 1;
+        const hardLimitBatches = Math.max(0, Math.floor((MAX_VILLAGE_UNITS - population) / growth));
+        const batches = room < 0 ? 0 : Math.min(Math.floor(room / growth) + 1, hardLimitBatches);
         possible = Math.min(possible, batches);
         if (!batches) reason = '정원 초과 · 인구가 늘어나는 합성은 대기합니다.';
     }
@@ -1840,7 +1843,7 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
             makeBuilding(state, 'repair', 7, 4),
             makeBuilding(state, 'factory', 4, 0),
         );
-        const count = clamp(Math.floor(armySize), 20, 500);
+        const count = clamp(Math.floor(armySize), 20, MAX_VILLAGE_UNITS);
         for (let i = 0; i < count; i++) {
             const type = [
                 'melee',
