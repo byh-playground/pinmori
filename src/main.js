@@ -27,6 +27,7 @@ import { OPEN_WORLD, chunkAt } from '@game/world-ecology';
 import { simulationChunks } from '@game/campaign-runtime';
 import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
+import { createLocalDuel } from '@game/duel-local';
 import { openDuelRoom, duelConnectionError, DUEL_NETWORK_VERSION, DUEL_CONNECTION } from '@game/duel-net';
 import { villageHeading, hullFarthestDistance } from '@game/village-footprint';
 import { BASIC_TYPES, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS, TUNING_STEP } from '@game/content';
@@ -138,6 +139,8 @@ const EN = {
     heroDescription: 'Grow a walking chip village and fuse units.',
     continue: 'Continue expedition',
     newGame: 'New expedition',
+    duelAI: 'Play against AI',
+    duelFriend: 'Play a friend',
     installApp: 'Install app',
     homeHint: 'Desktop · mouse & keyboard / Mobile · touch',
     population: 'Units',
@@ -514,6 +517,8 @@ let duelRoom = null, duelActive = null, duelAbort = null, duelExit = null;
 let duelStatus = null, duelRequest = null, duelStartedAt = 0;
 const duelLog = [];
 const duelMode = () => state?.mode === 'duel';
+const localDuelMode = () => duelActive?.local === true;
+const duelConnectionOpen = () => duelRoom?.room.state === 'open' && duelRoom.interruptedAt === null;
 const usesBoardMinimap = () => Boolean(state?.openWorld || duelMode());
 const minimapBoardId = () => state.duel?.boardId ??
     (state.mode === 'campaign' ? getCampaignBoard(state) : state.unlockedBoard);
@@ -977,8 +982,7 @@ const navigation = createNavigation({
 });
 function scenePaused() {
     if (duelMode()) return modalOpen || document.hidden || state.status !== 'playing'
-        || duelRoom?.room.state !== 'open' || duelRoom.interruptedAt !== null
-        || duelActive?.session.status !== 'running' || !!duelExit;
+        || !!duelExit || (!localDuelMode() && (!duelConnectionOpen() || duelActive?.session.status !== 'running'));
     return paused || modalOpen || document.hidden || state?.status !== 'playing';
 }
 function releaseControls() {
@@ -1219,7 +1223,7 @@ function issue(command) {
         document.hidden
     )
         return;
-    if (duelMode()) {
+    if (duelMode() && !localDuelMode()) {
         if (!scenePaused()) duelActive?.command(command);
         return;
     }
@@ -1347,7 +1351,8 @@ function playWorldCues(current, shown, frame) {
         });
     }
     cueQueue.setPresentationActive(true);
-    const confirmed = duelMode() ? Math.min(current.tick, duelActive.session.confirmedTick + 1) : current.tick;
+    const confirmed = duelMode() && !localDuelMode()
+        ? Math.min(current.tick, duelActive.session.confirmedTick + 1) : current.tick;
     // Only visible, confirmed effects enter the one-shot journal. Predicted sounds cannot be unplayed.
     if (confirmed >= 0) {
         for (const effect of shown.effects) {
@@ -1630,13 +1635,14 @@ function updateMission(view) {
         const zone = duelZone(state.elapsedMs, map);
         const name = boardName(map.boards[0]);
         setText($('region'), name);
-        setText($('objective'), tr('상대 코어를 파괴하세요', 'Destroy the opposing core'));
+        setText($('objective'), localDuelMode() ? tr('AI 코어를 파괴하세요', 'Destroy the AI core')
+            : tr('상대 코어를 파괴하세요', 'Destroy the opposing core'));
         setText($('objective-detail'), tr('광맥을 채집하고 자기장 안으로 이동하세요.', 'Gather parts and stay inside the safe zone.'));
         setText($('map-region'), name);
         setText($('duel-clock'), clockText(state.elapsedMs));
         const danger = hullFarthestDistance(state.base,zone)>zone.radius;
-        const pausedForConnection = duelRoom?.room.state !== 'open' || duelRoom?.interruptedAt !== null
-            || duelActive?.session.status !== 'running';
+        const pausedForConnection = !localDuelMode()
+            && (!duelConnectionOpen() || duelActive?.session.status !== 'running');
         setText($('duel-zone-status'), pausedForConnection
             ? duelStatus?.phase === 'reconnecting' ? '연결 복구 대기 · ' + clockText(duelStatus.reconnectMs ?? DUEL_CONNECTION.reconnectMs) : '게임 상태 동기화 중'
             : danger ? '과전류 영역 · 코어 피해'
@@ -3660,7 +3666,7 @@ function renderDuelStatus(info = duelStatus) {
     $('duel-reset-peer').hidden = !host || !duelRoom || !!duelActive || !['negotiating', 'lobby', 'reconnecting'].includes(phase);
     $('duel-create').disabled = !showInputs || !!duelAbort;
     $('duel-join').disabled = !showInputs || !!duelAbort;
-    $('duel-close').textContent = connecting || lobby ? '연결 취소 / 나가기' : '닫기';
+    setText($('duel-close'), connecting || lobby ? tr('연결 취소', 'Cancel connection') : tr('뒤로', 'Back'));
     $('duel-lobby').classList.toggle('connection-failed', failed);
     $('duel-status-card').setAttribute('aria-busy', String(connecting));
     if (hasCode) setText($('duel-room-code'), info.code);
@@ -3687,7 +3693,7 @@ function renderDuelStatus(info = duelStatus) {
         + ' · RTC ' + (info.rtcState ?? '대기') + ' · ICE ' + (info.iceState ?? '대기') : '연결 전');
     if (issue?.code === 'version-mismatch' && !failed)
         setText($('duel-status-detail'), '상대 게임 버전이 달라요. 두 기기를 새로고침해 주세요.');
-    if (resultShown && duelActive) {
+    if (resultShown && duelActive && !localDuelMode()) {
         $('result-primary').disabled = !!info?.ready || info?.state !== 'open' || !!duelExit;
         if (failed) {
             $('result-primary').hidden = true;
@@ -3703,17 +3709,33 @@ function renderDuelStatus(info = duelStatus) {
     }
 }
 
-function showDuelLobby() {
+function setDuelMenuVisible(visible) {
+    $('duel-lobby').hidden = !visible;
+    $('home').inert = visible;
+    $('world').inert = visible;
+}
+
+function showDuelMenu(online = false) {
     modalOpen = true;
-    $('duel-lobby').hidden = false;
-    $('duel-join-code').value = new URL(location.href).searchParams.get('duel') ?? '';
-    $('duel-copy-fallback').hidden = true;
-    $('duel-input-error').hidden = true;
-    setText($('duel-copy-note'), '');
+    setDuelMenuVisible(true);
+    $('duel-options').hidden = online;
+    $('duel-online').hidden = !online;
     duelStatus = null;
     duelRequest = null;
     duelLog.length = 0;
+    setText($('duel-title'), online ? tr('친구와 대전', 'Play a friend') : tr('1대1 대전', '1 vs 1'));
+    if (!online) {
+        setText($('duel-close'), tr('닫기', 'Close'));
+        $('duel-ai').focus();
+        return;
+    }
+    const code = new URL(location.href).searchParams.get('duel') ?? '';
+    $('duel-join-code').value = code;
+    $('duel-copy-fallback').hidden = true;
+    $('duel-input-error').hidden = true;
+    setText($('duel-copy-note'), '');
     renderDuelStatus();
+    $(code ? 'duel-join-code' : 'duel-create').focus();
 }
 
 function closeDuel({ preserveStatus = false } = {}) {
@@ -3734,7 +3756,7 @@ function closeDuel({ preserveStatus = false } = {}) {
         loop = createGameLoop();
         loop.start();
     }
-    if (!preserveStatus) $('duel-lobby').hidden = true;
+    if (!preserveStatus) setDuelMenuVisible(false);
     $('duel-connection-overlay').hidden = true;
     $('duel-hud').hidden = true;
     $('duel-create').disabled = false;
@@ -3820,6 +3842,12 @@ function leaveDuelMatch() {
     navigate('main');
 }
 
+function startLocalDuel() {
+    void audio.unlock().catch(() => {});
+    beginDuelRound(createLocalDuel());
+    $('world').focus();
+}
+
 function beginDuelRound(active) {
     preview?.scenario.dispose();
     preview = null;
@@ -3833,10 +3861,11 @@ function beginDuelRound(active) {
     modalOpen = false;
     paused = false;
     speed = 1;
+    session.pace = 1;
     resultShown = false;
     follow = true;
     selectedCommand = DEFAULT_COMMAND;
-    $('duel-lobby').hidden = true;
+    setDuelMenuVisible(false);
     $('result-overlay').hidden = true;
     $('result-primary').hidden = false;
     $('result-primary').disabled = false;
@@ -3847,7 +3876,7 @@ function beginDuelRound(active) {
     navigate('play');
     updateCommandBar();
     updateHUD();
-    loop = createGameLoop(active);
+    loop = createGameLoop(active.local ? null : active);
     loop.start();
 }
 
@@ -3861,26 +3890,32 @@ function showDuelResult() {
     releaseControls();
     const result = duelActive.confirmedResult;
     const title = duelExit ? (duelExit.peerLeft ? '승리 · 상대 이탈' : '연결 실패')
-        : result === 'draw' ? '무승부' : result === duelActive.index ? '승리' : '패배';
+        : result === 'draw' ? tr('무승부', 'Draw') : result === duelActive.index ? tr('승리', 'Victory') : tr('패배', 'Defeat');
     setIcon('result-symbol', 'flag');
-    setText($('result-kicker'), '1 VS 1');
+    setText($('result-kicker'), localDuelMode() ? tr('AI와 대전', 'Vs AI') : '1 VS 1');
     setText($('result-title'), title);
-    setText($('result-description'), duelExit?.message ?? '양측이 동의하면 새로운 전장에서 다시 대전합니다.');
+    const description = localDuelMode()
+        ? tr('다시 대전하면 기판을 새로 고릅니다.', 'A circuit board is drawn again for the rematch.')
+        : '양측이 동의하면 새로운 전장에서 다시 대전합니다.';
+    setText($('result-description'), duelExit?.message ?? description);
     $('result-stats').innerHTML = `<div><strong>${state.stats.kills}</strong><small>적 처치</small></div><div><strong>${state.stats.produced}</strong><small>생산</small></div><div><strong>${clockText(state.elapsedMs)}</strong><small>경기 시간</small></div>`;
     $('result-primary').hidden = !!duelExit;
     $('result-primary').disabled = false;
-    setText($('result-primary'), '재대전 준비');
-    $('result-primary').onclick = () => {
+    setText($('result-primary'), localDuelMode() ? tr('AI와 다시 대전', 'Play the AI again') : '재대전 준비');
+    $('result-primary').onclick = localDuelMode() ? startLocalDuel : () => {
         if (prepareDuelReady()) {
             $('result-primary').disabled = true;
             setText($('result-primary'), '상대 준비 대기');
         }
     };
     $('result-overlay').hidden = false;
+    $(duelExit ? 'result-menu' : 'result-primary').focus();
 }
 
 function bindButtons() {
-    $('duel-button').onclick = showDuelLobby;
+    $('duel-button').onclick = () => showDuelMenu();
+    $('duel-ai').onclick = startLocalDuel;
+    $('duel-friend').onclick = () => showDuelMenu(true);
     $('duel-create').onclick = () => connectDuel('host');
     $('duel-join').onclick = () => connectDuel('join');
     $('duel-join-code').addEventListener('keydown', (event) => {
@@ -3890,7 +3925,17 @@ function bindButtons() {
         }
     });
     $('duel-ready').onclick = prepareDuelReady;
-    $('duel-close').onclick = () => { closeDuel(); modalOpen = false; };
+    $('duel-close').onclick = () => {
+        const fromOnline = !$('duel-online').hidden;
+        closeDuel();
+        if (fromOnline) {
+            showDuelMenu();
+            $('duel-friend').focus();
+        } else {
+            modalOpen = false;
+            $('duel-button').focus();
+        }
+    };
     $('duel-retry').onclick = () => {
         if (duelRequest) void connectDuel(duelRequest.role, duelRequest.code);
     };
@@ -4219,7 +4264,8 @@ const session = {
         const previousTick = state?.tick;
         if (state?.mode === 'showcase' && preview) preview.scenario.step();
         else if (state) {
-            stepGame(state, pending.splice(0), CONFIG.timing.simulationStepMs,
+            if (localDuelMode()) duelActive.advance(pending.splice(0));
+            else stepGame(state, pending.splice(0), CONFIG.timing.simulationStepMs,
                 state.openWorld ? simulationProfile : null);
             handleEvents(state);
         }
@@ -4334,8 +4380,7 @@ function createGameLoop(online = null) {
         },
         getInput: () => online ? neutral : {},
         canAdvance: () => online
-            ? duelRoom?.room.state === 'open' && duelRoom.interruptedAt === null
-                && !duelExit && online.confirmedResult === null
+            ? duelConnectionOpen() && !duelExit && online.confirmedResult === null
             : Boolean(state) && !scenePaused(),
         onAdvance: (result, submission, tickTimeMs) => {
             if (result.status !== 'advanced') return;
@@ -4412,7 +4457,7 @@ async function boot() {
         await debug.done;
     } else {
         loop.start();
-        if (new URL(location.href).searchParams.has('duel')) showDuelLobby();
+        if (new URL(location.href).searchParams.has('duel')) showDuelMenu(true);
     }
     // Read-only diagnostics; gameplay remains controlled through the actual UI/command path.
     window.__pinVillage = {
@@ -4427,6 +4472,8 @@ async function boot() {
             basePosition: state?.base ? {x:state.base.x,y:state.base.y,heading:villageHeading(state.base)} : null,
             audio: audio.snapshot(),
             mode: state.mode,
+            duelOpponent: duelMode() ? (localDuelMode() ? 'ai' : 'friend') : null,
+            duelBoard: state?.duel?.boardId ?? null,
             tick: state.tick,
             saveBlocked: Boolean(saveIssue),
         }),

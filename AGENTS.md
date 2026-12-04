@@ -2,7 +2,7 @@
 
 작업 전에 [BLOOM 공통 개발 규칙](https://github.com/byh-playground/bloom-reference/blob/main/AGENTS.md)을 전체 읽고, [GameKit 모듈 색인](https://github.com/byh-playground/bloom-gamekit#하려는-일--모듈)을 확인한다. 이 문서는 핀모리 고유 사항만 기록한다.
 
-- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.15.0`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
+- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.15.1`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
 - 권위 상태와 게임 규칙은 `src/sim.js`, 콘텐츠 수치 및 병종 기준/역할 배율(`UNIT_BASE`/`UNIT_STATS`)은 `src/content.js`, 마을 외곽 계산은 `src/village-footprint.js`가 각각 소유한다. AI-008에 따라 확정된 수치와 내부 물리 정밀도를 보존하고, 사용자 표시 반올림을 시뮬레이션에 적용하지 않는다. 입력과 렌더는 판정을 중복하지 않는다.
 - 실행 원본은 루트 `index.html`, `src/`, `assets/`다. GitHub Pages는 `main /` 원본을 직접 공개한다. 게임 번들·HTML 재생성·배포용 빌드는 없다. [PWA.md](PWA.md)의 `npm run pwa:build` 및 `npm run pwa:check`는 PWA 메타·아이콘·worker만 생성·대조한다.
 - 외부 GameKit은 루트 `index.html` import map의 **고정 배포 SHA**를 사용한다. CDN 의존성을 임의로 최신 브랜치 주소로 바꾸지 않는다.
@@ -17,6 +17,8 @@
 - 작업 브랜치 → PR → 검증 → `main` 머지 순서를 적용한다. CI는 정적·문법 검사만 실행하고 게임을 빌드하여 배포하지 않는다. 릴리즈 태그는 공통 규칙의 불변 태그 정책을 따른다.
 
 - 대전은 시드로 고른 캠페인 기판 하나를 사용한다. 지형 생성은 `src/world-ecology.js`, 대전 배치·자기장·시야는 `src/duel-rules.js`, GameKit 룸·롤백 접속은 `src/duel-net.js`에서 관리한다. 원정과 대전의 전투·성장·이동 판정은 `src/sim.js`를 공유한다.
+
+- AI 대전은 `src/duel-local.js`에서 로컬 경기와 AI를 연결한다. `src/duel-ai.js`는 일반 대전 명령을 선택하고, 지형·시야·자원·전투 판정은 공통 대전 시뮬레이션을 사용한다.
 
 - 대전의 제품 UI 버전과 네트워크 호환성 버전은 구분한다. 게임 규칙·명령/스냅샷/네트워크 호환이 깨지면 `src/duel-net.js`의 `DUEL_NETWORK_VERSION`을 갱신한다. 연결 상태는 GameKit의 실제 이벤트를 표시하며 실패 원인을 기록한다.
 

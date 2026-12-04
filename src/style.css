@@ -3102,9 +3102,9 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
     white-space: nowrap; pointer-events: none; }
 #duel-hud[hidden] { display: none; }
 #duel-hud.danger { color: #923e4d; background: #fff0ed; }
-.duel-dialog { display: grid; gap: 12px; padding: 22px; }
+.duel-dialog, .duel-online { display: grid; gap: 12px; }
+.duel-dialog { padding: 22px; }
 .duel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.duel-heading .eyebrow { color: var(--muted); font-size: 10px; letter-spacing: .12em; margin: 0 0 4px; }
 .duel-version { color: var(--muted); font-size: 11px; padding-top: 4px; }
 .duel-actions { display: grid; gap: 8px; }
 .duel-actions label { font-size: 12px; color: var(--muted); font-weight: 600; }
