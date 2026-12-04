@@ -1346,7 +1346,7 @@ export class GameRenderer {
             this.ring(targetX, targetY, 8, '#e5d6ff', 1.6);
             return;
         }
-        if (kind === 'charger') this.drawChargeLane(special, progress);
+        if (kind === 'charger') this.drawChargeLane(special, unit.radius, progress);
         else if (kind === 'artillery')
             this.drawRadialThreat(targetX, targetY, radius, kind, progress);
         else if (kind === 'fuse') {
@@ -1357,31 +1357,34 @@ export class GameRenderer {
         } else this.drawRadialThreat(special.originX, special.originY, radius, kind, progress);
     }
 
-    drawChargeLane(special, progress) {
-        const { originX, originY, targetX, targetY, width, angle } = special;
+    drawChargeLane(special, radius, progress) {
+        const { originX, originY, targetX, targetY } = special;
+        const dx = targetX - originX;
+        const dy = targetY - originY;
+        const angle = dx || dy ? Math.atan2(dy, dx) : special.angle;
         const point = project(originX, originY);
         if (
             !this.visible(
                 point.x,
                 point.y,
-                Math.hypot(targetX - originX, targetY - originY) + width,
+                Math.hypot(dx, dy) + radius * 2,
             )
         )
             return;
         const { accent, hot } = SPECIAL_ART.charger;
-        const nx = (-Math.sin(angle) * width) / 2;
-        const ny = (Math.cos(angle) * width) / 2;
+        const nx = -Math.sin(angle) * radius;
+        const ny = Math.cos(angle) * radius;
         const at = (t, side) => [
-            originX + (targetX - originX) * t + nx * side,
-            originY + (targetY - originY) * t + ny * side,
+            originX + dx * t + nx * side,
+            originY + dy * t + ny * side,
             0,
         ];
         const cap = (x, y, start) =>
             Array.from({ length: 7 }, (_, i) => {
                 const direction = angle + start + (i * Math.PI) / 6;
                 return [
-                    x + (Math.cos(direction) * width) / 2,
-                    y + (Math.sin(direction) * width) / 2,
+                    x + Math.cos(direction) * radius,
+                    y + Math.sin(direction) * radius,
                     0,
                 ];
             });
@@ -1937,20 +1940,23 @@ export class GameRenderer {
         const phase = idPhase(unit.id);
         const height = unit.z ?? 0;
         const flying = airborne(unit);
+        const chargePhase = unit.special?.phase === 'charge';
         const walking =
-            unit.action === 'walk' || unit.action === 'haul' || unit.action === 'return';
+            !chargePhase && (unit.action === 'walk' || unit.action === 'haul' || unit.action === 'return');
         const specialArt = SPECIAL_ART[unit.type];
         const magnitude = specialArt?.scale ?? 0.76;
-        const charging = !flying && unit.special?.phase === 'charge';
+        const knocked = Boolean(unit.impact);
+        const vxFP = unit.impact?.vxFP ?? 0;
+        const vyFP = unit.impact?.vyFP ?? 0;
+        const velocity = knocked ? Math.hypot(vxFP, vyFP) : 0;
+        const charging = unit.hp > 0 && !flying && !(unit.hitStopMs > 0) &&
+            chargePhase && velocity >= FP * CONFIG.impact.settleSpeed;
         const windup = unit.special?.phase === 'warning';
         const windupFraction = windup ? phaseProgress(unit.special) : 0;
-        const knocked = Boolean(unit.impact);
         let tilt = 0;
-        if (!this.reducedMotion && knocked) {
-            const { vxFP, vyFP } = unit.impact;
+        if (!this.reducedMotion && knocked && !charging) {
             const impactCurve = Math.sin(Math.PI * phaseProgress(unit.impact));
             const travel = project(vxFP, vyFP);
-            const velocity = Math.hypot(vxFP, vyFP);
             const strength = clamp(velocity / (FP * CONFIG.impact.staggerSpeed), 0, 3);
             tilt = (travel.x / (velocity || 1)) * impactCurve * 0.12 * strength;
         }
@@ -1961,13 +1967,14 @@ export class GameRenderer {
                 ? clamp(unit.hitMs / 120, 0, 1)
                 : 0;
         const squash = 1 + 0.085 * recoil;
-        const dir = charging ? unit.special.angle : Number.isFinite(unit.dir) ? unit.dir : 0;
+        const dir = charging ? Math.atan2(vyFP, vxFP) : Number.isFinite(unit.dir) ? unit.dir : 0;
         const heading = project(Math.cos(dir), Math.sin(dir));
         if (charging && !this.reducedMotion) {
-            tilt += heading.x * 0.16;
-            this.drawChargeTracks(unit, dir, specialArt?.accent ?? factionColor(unit.factionId));
+            const trail = Math.min(37, velocity * CONFIG.timing.simulationStepMs / (FP * 1000));
+            tilt += heading.x * 0.16 * (trail / 37);
+            this.drawChargeTracks(unit, dir, trail, specialArt?.accent ?? factionColor(unit.factionId));
         }
-        const lunge = attack && !knocked && !flying ? Math.min(6, unit.attackMs / 26) : 0;
+        const lunge = attack && !knocked && !flying && !chargePhase ? Math.min(6, unit.attackMs / 26) : 0;
         const stride = lunge - recoil * 2.5;
         const body = height > 0 ? project(unit.x, unit.y, height) : point;
         const sx = body.x + heading.x * stride;
@@ -2034,7 +2041,7 @@ export class GameRenderer {
         return `unit:${unit.type}:${motion}:${index}${unit.side ? ':enemy' : ''}`;
     }
 
-    drawChargeTracks(unit, dir, color) {
+    drawChargeTracks(unit, dir, length, color) {
         const ux = Math.cos(dir);
         const uy = Math.sin(dir);
         this.ctx.globalAlpha = 0.62;
@@ -2043,8 +2050,8 @@ export class GameRenderer {
             const y = unit.y + ux * unit.radius * 0.48 * offset;
             this.lineWorld(
                 [
-                    [x - ux * 37, y - uy * 37, 0],
-                    [x - ux * 8, y - uy * 8, 1],
+                    [x - ux * length, y - uy * length, 0],
+                    [x - ux * length * 0.22, y - uy * length * 0.22, 1],
                 ],
                 color,
                 2.2,
