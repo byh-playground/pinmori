@@ -1,6 +1,7 @@
 import { CONFIG, createGame, stepGame, serializeDuel, restoreDuel, duelPlayer } from '@game/sim';
 import { tickTime } from '@gamekit/deterministic';
 import { createSession, profiles } from '@gamekit/rollback';
+import { PresentationEventQueue } from '@gamekit/presentation-events';
 import { createNostrRoom } from '@gamekit/transport';
 import { afterNextPaint } from './duel-preparation.js';
 
@@ -51,12 +52,19 @@ const commandTypes = new Set([
 
 export function createDuelSession({ seed, sessionId, localPlayerId, transport, clock, onEvent }) {
     let world = createGame({ mode: 'duel', seed });
+    const index = localPlayerId === 'a' ? 0 : 1;
+    const confirmedResearch = [];
+    const recoveringResearch = [];
+    const researchFeedback = new PresentationEventQueue({
+        adapters: { research: { start: ({ payload }) => { confirmedResearch.push(payload); } } },
+    });
     const adapter = {
         saveInto(out) {
             out.write(encoder.encode(serializeDuel(world)));
         },
         load(bytes) {
             world = restoreDuel(decoder.decode(bytes));
+            recoveringResearch.length = 0;
         },
         validateSnapshot(bytes, context) {
             try {
@@ -66,7 +74,7 @@ export function createDuelSession({ seed, sessionId, localPlayerId, transport, c
                 return false;
             }
         },
-        step({ tick, inputs }) {
+        step({ tick, inputs, recovering, replaying }) {
             if (world.tick !== tick) throw new Error('대전 시뮬레이션 틱 불일치');
             const commands = [];
             for (const frame of inputs) {
@@ -81,15 +89,42 @@ export function createDuelSession({ seed, sessionId, localPlayerId, transport, c
                 }
             }
             stepGame(world, commands);
+            if (replaying || !commands.some((command) => command.type === 'research' && command.playerIndex === index)) return;
+            const villageId = duelPlayer(world, index).id;
+            for (const event of world.events) {
+                if (event.type !== 'research' || event.villageId !== villageId || event.tick !== tick) continue;
+                const feedback = {
+                    tick, sequence: event.level, entityId: event.researchId, generation: 0,
+                    kind: 'research', payload: event, durationMs: 0,
+                };
+                if (recovering) recoveringResearch.push(feedback);
+                else if (tick > researchFeedback.confirmedTick) researchFeedback.emit(feedback);
+            }
         },
     };
     const session = createSession({
         players: ['a', 'b'], localPlayerId, authorityPlayerId: 'a',
         sessionId, simulationVersion: DUEL_NETWORK_VERSION,
-        seed, inputSize: 1, profile, adapter, clock, onEvent,
+        seed, inputSize: 1, profile, adapter, clock,
+        onEvent(event) {
+            const firstUnconfirmed = researchFeedback.confirmedTick + 1;
+            if (event.type === 'rollback') {
+                researchFeedback.beginRollback(Math.max(event.from, firstUnconfirmed));
+            } else if (event.type === 'reconciled') {
+                researchFeedback.endRollback();
+            } else if (event.type === 'recovered') {
+                const from = Math.max(event.from, firstUnconfirmed);
+                researchFeedback.beginRollback(from);
+                for (const feedback of recoveringResearch) {
+                    if (feedback.tick >= from) researchFeedback.emit(feedback);
+                }
+                researchFeedback.endRollback();
+                recoveringResearch.length = 0;
+            }
+            onEvent?.(event);
+        },
     });
     session.attachTransport(localPlayerId === 'a' ? 'b' : 'a', transport);
-    const index = localPlayerId === 'a' ? 0 : 1;
     return {
         session, index,
         get world() { return world; },
@@ -102,7 +137,16 @@ export function createDuelSession({ seed, sessionId, localPlayerId, transport, c
             if (world.status !== 'playing' || !commandTypes.has(command?.type)) return;
             return session.queueCommand(encode(command));
         },
-        close() { session.close(); },
+        drainConfirmedResearch(present) {
+            if (session.failure || session.resimulating) return;
+            const through = Math.min(session.confirmedTick, session.tick - 1);
+            if (through >= 0) researchFeedback.confirmThrough(through);
+            if (confirmedResearch.length) confirmedResearch.splice(0).forEach(present);
+        },
+        close() {
+            session.close();
+            researchFeedback.dispose();
+        },
     };
 }
 

@@ -1,0 +1,87 @@
+const POSITIONS = {
+    expansion: { x: 24, y: 52 },
+    industry: { x: 124, y: 52 },
+    megacity: { x: 224, y: 52 },
+    serviceTuning: { x: 328, y: 52 },
+    logistics: { x: 24, y: 128 },
+    gridTuning: { x: 224, y: 128 },
+    ranged: { x: 24, y: 228 },
+    supportWeapons: { x: 124, y: 204 },
+    overclock: { x: 124, y: 280 },
+    durability: { x: 224, y: 280 },
+    'unitTraining-ranged': { x: 224, y: 204 },
+    reinforcedArmor: { x: 328, y: 280 },
+    focusedFire: { x: 428, y: 236 },
+    attackTuning: { x: 532, y: 224 },
+    hullTuning: { x: 428, y: 312 },
+    shields: { x: 24, y: 420 },
+    'unitTraining-shield': { x: 112, y: 420 },
+    artillery: { x: 224, y: 420 },
+    'unitTraining-artillery': { x: 312, y: 420 },
+    piercer: { x: 424, y: 420 },
+    'unitTraining-piercer': { x: 512, y: 420 },
+    charger: { x: 24, y: 496 },
+    'unitTraining-charger': { x: 112, y: 496 },
+    electric: { x: 224, y: 496 },
+    'unitTraining-electric': { x: 312, y: 496 },
+    repair: { x: 424, y: 496 },
+    'unitTraining-repair': { x: 512, y: 496 },
+    bomber: { x: 24, y: 572 },
+    'unitTraining-bomber': { x: 112, y: 572 },
+    'unitTraining-worker': { x: 264, y: 572 },
+    'unitTraining-melee': { x: 464, y: 572 },
+};
+
+// Keep the approved port directions and route ordering; GameKit derives the actual geometry.
+const PORTS = [
+    { from: 'shields', to: 'unitTraining-shield', fromSide: 'right', toSide: 'left' },
+    { from: 'artillery', to: 'unitTraining-artillery', fromSide: 'right', toSide: 'left' },
+    { from: 'piercer', to: 'unitTraining-piercer', fromSide: 'right', toSide: 'left' },
+    { from: 'charger', to: 'unitTraining-charger', fromSide: 'right', toSide: 'left' },
+    { from: 'electric', to: 'unitTraining-electric', fromSide: 'right', toSide: 'left' },
+    { from: 'repair', to: 'unitTraining-repair', fromSide: 'right', toSide: 'left' },
+    { from: 'bomber', to: 'unitTraining-bomber', fromSide: 'right', toSide: 'left' },
+    { from: 'expansion', to: 'industry', fromSide: 'right', toSide: 'left' },
+    { from: 'industry', to: 'megacity', fromSide: 'right', toSide: 'left' },
+    { from: 'durability', to: 'reinforcedArmor', fromSide: 'right', toSide: 'left' },
+    { from: 'megacity', to: 'serviceTuning', fromSide: 'right', toSide: 'left' },
+    { from: 'focusedFire', to: 'attackTuning', fromSide: 'right', toSide: 'left' },
+    { from: 'ranged', to: 'supportWeapons', fromSide: 'right', toSide: 'left' },
+    { from: 'reinforcedArmor', to: 'hullTuning', fromSide: 'right', toSide: 'left' },
+    { from: 'reinforcedArmor', to: 'focusedFire', fromSide: 'top', toSide: 'left' },
+    { from: 'ranged', to: 'overclock', fromSide: 'right', toSide: 'left' },
+    { from: 'industry', to: 'gridTuning', fromSide: 'bottom', toSide: 'top' },
+    { from: 'expansion', to: 'megacity', fromSide: 'top', toSide: 'top' },
+    { from: 'ranged', to: 'unitTraining-ranged', fromSide: 'top', toSide: 'top' },
+    { from: 'ranged', to: 'durability', fromSide: 'bottom', toSide: 'bottom' },
+    { from: 'overclock', to: 'focusedFire', fromSide: 'bottom', toSide: 'top' },
+    { from: 'logistics', to: 'serviceTuning', fromSide: 'right', toSide: 'top' },
+    { from: 'expansion', to: 'reinforcedArmor', fromSide: 'bottom', toSide: 'top' },
+];
+
+const PAIR_REGIONS = ['shields', 'artillery', 'piercer', 'charger', 'electric', 'repair', 'bomber'].map(
+    (id) => ({
+        label: '',
+        x: POSITIONS[id].x - 5,
+        y: POSITIONS[id].y - 4,
+        width: 163,
+        height: 72,
+        tone: 'pair',
+    }),
+);
+
+export function researchTreeLayout(translate) {
+    return {
+        width: 620,
+        height: 664,
+        nodeSize: 64,
+        minSpacing: 14,
+        positions: POSITIONS,
+        ports: PORTS,
+        regions: [
+            { label: translate('핵심 연구', 'Core research'), x: 8, y: 8, width: 604, height: 376, tone: 'core' },
+            { label: translate('병종 발견과 특화', 'Discoveries and training'), x: 8, y: 392, width: 604, height: 264, tone: 'unit' },
+            ...PAIR_REGIONS,
+        ],
+    };
+}
