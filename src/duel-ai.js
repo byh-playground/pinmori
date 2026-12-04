@@ -1,5 +1,5 @@
 import { canResearch, duelPlayer, duelVisible, getBuildPreview, getWorldMap } from '@game/sim';
-import { DUEL, duelZone } from '@game/duel-rules';
+import { duelZone } from '@game/duel-rules';
 import { hasSalvage } from '@game/salvage';
 import { hullFarthestDistance } from '@game/village-footprint';
 
@@ -7,6 +7,7 @@ const AI_PLAYER = 1;
 const TACTICS = {
     intervalMs: 1000,
     openingMs: 30000,
+    openingSupplyRadius: 650,
     stormLookaheadMs: 20000,
     stormMargin: 100,
     moveLeg: 2000,
@@ -14,6 +15,8 @@ const TACTICS = {
     movementSampleDistance: 25,
     retryAfterMs: 8000,
     retryAngles: [0, Math.PI / 6, -Math.PI / 6, Math.PI / 3, -Math.PI / 3],
+    unitPursuitRadius: 1300,
+    neutralLaneHalfWidth: 650,
     neutralBypass: 2000,
     neutralStandOff: 500,
 };
@@ -56,7 +59,7 @@ function attackTarget(world, player) {
     const canTarget = (target) => target.hp > 0 && duelVisible(world, AI_PLAYER, target);
     if (canTarget(opponent.base)) return opponent.base;
     let closest = null;
-    let nearest = DUEL.villageSight * 2;
+    let nearest = TACTICS.unitPursuitRadius;
     for (const unit of world.units) {
         if (unit.villageId !== opponent.id || !canTarget(unit)) continue;
         const range = distance(player.base, unit);
@@ -75,7 +78,7 @@ function neutralBypass(world, base, zone, towardCenter) {
         const dy = target.y - base.y;
         return (
             dx * towardCenter.x + dy * towardCenter.y > 0 &&
-            Math.abs(dx * left.x + dy * left.y) < DUEL.villageSight &&
+            Math.abs(dx * left.x + dy * left.y) < TACTICS.neutralLaneHalfWidth &&
             target.hp > 0 &&
             duelVisible(world, AI_PLAYER, target)
         );
@@ -175,7 +178,7 @@ export function createDuelAI() {
         const gathering =
             elapsedMs < TACTICS.openingMs &&
             world.nodes.some(
-                (node) => hasSalvage(node) && distance(node, player.base) <= DUEL.villageSight,
+                (node) => hasSalvage(node) && distance(node, player.base) <= TACTICS.openingSupplyRadius,
             );
         // Save the first few deliveries for the opening facilities and ranged research.
         const reserveParts = gathering && !player.research.ranged && !target;

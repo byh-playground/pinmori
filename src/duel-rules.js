@@ -18,8 +18,8 @@ export const DUEL = Object.freeze({
     neutralStrongChance: 0.25,
     neutralClearance: 450,
     neutralSupplySpread: 500,
-    unitSight: 500,
-    villageSight: 650,
+    unitSight: 1800,
+    villageSight: 1950,
     zone: {
         warningMs: 30000,
         damageIntervalMs: 1000,

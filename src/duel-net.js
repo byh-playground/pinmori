@@ -4,7 +4,7 @@ import { createSession, profiles } from '@gamekit/rollback';
 import { createNostrRoom } from '@gamekit/transport';
 
 const time = tickTime({ tickRate: CONFIG.tickRate });
-export const DUEL_NETWORK_VERSION = 'pinmori-duel12';
+export const DUEL_NETWORK_VERSION = 'pinmori-duel13';
 export const DUEL_CONNECTION = Object.freeze({
     hostWaitMs: 3600000,
     guestFindMs: 30000,
