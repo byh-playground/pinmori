@@ -40,6 +40,8 @@ const initialCenter = { x: 614, y: 835 };
 const danger = '#ff7f8b';
 const sunlight = '#ffda8b';
 const cyan = '#99fbec';
+const BAR_BORDER = '#23323c';
+const BAR_EMPTY = '#6a5857';
 const BOSS_ART = { dark: '#4f2c28', amber: '#ffad58', hot: '#fff1b8' };
 const BOSS_PATTERN_ART = {
     fan: { dark: '#253b29', accent: '#d7f679', hot: '#f9ffc5', impactOutline: 0.8 },
@@ -49,6 +51,11 @@ const BOSS_PATTERN_ART = {
 const FLOOR_YAW = Math.atan2(YAW_SIN, YAW_COS);
 const FACTION_COLORS = ['#91e6c7', '#ff8c92', '#ffb06f', '#c1a3ff', '#85d8f0'];
 const factionColor = (id = 0) => FACTION_COLORS[id % FACTION_COLORS.length];
+const UNIT_FRAME_KEYS = Object.fromEntries(Object.keys(CONFIG.units).map(type => [type,
+    ['', ':enemy'].map(side => Object.fromEntries(['idle', 'hurt', 'attack', 'walk'].map(motion => [motion,
+        Array.from({ length: motion === 'walk' ? 6 : 4 }, (_, i) => `unit:${type}:${motion}:${i}${side}`),
+    ]))),
+]));
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const phaseProgress = ({ remainingMs, durationMs }) => clamp(1 - remainingMs / durationMs, 0, 1);
 const airborne = (unit) => unit.z > 0 || unit.impact?.vzFP > 0;
@@ -143,7 +150,6 @@ class UnitPose extends RenderObject {
         villageId: this.STEP,
         hp: this.STEP,
         maxHp: this.STEP,
-        boss: this.STEP,
         radius: this.STEP,
         action: this.STEP,
         board: this.STEP,
@@ -153,6 +159,16 @@ class UnitPose extends RenderObject {
         attackMs: this.DECAY,
         hitMs: this.DECAY,
         hitStopMs: this.STEP,
+        'impact.vxFP': this.LINEAR,
+        'impact.vyFP': this.LINEAR,
+        'impact.vzFP': this.STEP,
+        'impact.durationMs': this.STEP,
+        'impact.remainingMs': this.COUNTDOWN_MS,
+    };
+}
+class AbilityUnitPose extends UnitPose {
+    static renderSchema = {
+        ...UnitPose.renderSchema,
         'special.kind': this.STEP,
         'special.phase': this.STATE_KEY,
         'special.originX': this.LINEAR,
@@ -164,6 +180,13 @@ class UnitPose extends RenderObject {
         'special.angle': this.STEP,
         'special.durationMs': this.STEP,
         'special.remainingMs': this.COUNTDOWN_MS,
+        fuseQueued: this.STEP,
+    };
+}
+class BossUnitPose extends AbilityUnitPose {
+    static renderSchema = {
+        ...AbilityUnitPose.renderSchema,
+        boss: this.STEP,
         'bossAction.id': this.STATE_KEY,
         'bossAction.radius': this.STEP,
         'bossAction.x': this.STEP,
@@ -171,13 +194,11 @@ class UnitPose extends RenderObject {
         'bossAction.angle': this.STEP,
         'bossAction.durationMs': this.STEP,
         'bossAction.remainingMs': this.COUNTDOWN_MS,
-        'impact.vxFP': this.LINEAR,
-        'impact.vyFP': this.LINEAR,
-        'impact.vzFP': this.STEP,
-        'impact.durationMs': this.STEP,
-        'impact.remainingMs': this.COUNTDOWN_MS,
-        fuseQueued: this.STEP,
     };
+}
+function unitPoseType(unit) {
+    if (unit.boss) return BossUnitPose;
+    return CONFIG.units[unit.type]?.special ? AbilityUnitPose : UnitPose;
 }
 class LootPose extends RenderObject {
     static renderSchema = {
@@ -386,11 +407,16 @@ export class GameRenderer {
         this.carrierLabelIds = new Set();
         this.projectedPoint = {};
         this.buildingPoint = {};
+        this.actorDirection = {};
+        this.worldTransform = null;
         this.polygonFans = [];
         this.spriteCoordinates = new WeakMap();
         this.spriteQuad = { localRects: new Float32Array(4) };
         this.spriteMatrix = [1, 0, 0, 1, 0, 0];
-        this.primitiveColors = new Map();
+        this.primitiveColors = new Map([
+            [BAR_BORDER, [0x23 / 255, 0x32 / 255, 0x3c / 255]],
+            [BAR_EMPTY, [0x6a / 255, 0x58 / 255, 0x57 / 255]],
+        ]);
         this.primitive = { matrix: [1, 0, 0, 1, 0, 0], color: [0, 0, 0, 1], params: [0, 0, 0, 0] };
         this.lineEndPoint = {};
         this.captureEntities = [];
@@ -527,7 +553,7 @@ export class GameRenderer {
             }
         }
         for (const unit of state.units)
-            if (presentUnit(unit) && this.onScene(state, unit)) this.queuePose(unit, UnitPose, 'unit:');
+            if (presentUnit(unit) && this.onScene(state, unit)) this.queuePose(unit, unitPoseType(unit), 'unit:');
         for (const node of state.nodes)
             if (presentSalvage(node) && this.onScene(state, node))
                 this.queuePose(node, LootPose, 'loot:');
@@ -554,7 +580,7 @@ export class GameRenderer {
         if (!discontinuity) {
             for (const sample of getPresentationEnds(state)) {
                 if (!this.onScene(state, sample.source)) continue;
-                const type = sample.kind === 'unit' ? UnitPose : sample.kind === 'shot' ? ShotPose : EffectPose;
+                const type = sample.kind === 'unit' ? unitPoseType(sample.source) : sample.kind === 'shot' ? ShotPose : EffectPose;
                 this.queuePose(sample.source, type, sample.kind + ':', undefined, sample);
             }
         }
@@ -1025,8 +1051,8 @@ export class GameRenderer {
         quad.alpha = ctx.globalAlpha;
         quad.matrix = undefined;
         if (transformed) {
-            const cos = Math.cos(tilt);
-            const sin = Math.sin(tilt);
+            const cos = tilt ? Math.cos(tilt) : 1;
+            const sin = tilt ? Math.sin(tilt) : 0;
             const sign = flip ? -1 : 1;
             const matrix = this.spriteMatrix;
             matrix[0] = sign * cos;
@@ -1067,12 +1093,16 @@ export class GameRenderer {
             rgb = [(hex >> 16) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
             this.primitiveColors.set(color, rgb);
         }
+        this.setPrimitivePaint(rgb, alpha);
+        return true;
+    }
+
+    setPrimitivePaint(rgb, alpha) {
         const out = this.primitive.color;
         out[0] = rgb[0];
         out[1] = rgb[1];
         out[2] = rgb[2];
         out[3] = alpha;
-        return true;
     }
 
     submitFilledPrimitive(kind, x, y, halfWidth, halfHeight, transform) {
@@ -1090,8 +1120,8 @@ export class GameRenderer {
         this.ctx.vector.drawPrimitive(this.primitive);
     }
 
-    submitSolidLine(from, to, size) {
-        const { a, b, c, d, e, f } = this.ctx.getTransform();
+    submitSolidLine(from, to, size, transform) {
+        const { a, b, c, d, e, f } = transform ?? this.ctx.getTransform();
         const ax = a * from.x + c * from.y + e;
         const ay = b * from.x + d * from.y + f;
         const bx = a * to.x + c * to.y + e;
@@ -1131,14 +1161,14 @@ export class GameRenderer {
         this.ctx.fillTriangleFan(fan, color);
     }
 
-    lineWorld(points, color, size, pose = null) {
+    lineWorld(points, color, size, pose = null, transform = null) {
         const ctx = this.ctx;
         const [x, y, z] = points[0];
         const point = pose ? this.deckProject(pose,x,y,z,this.projectedPoint) : project(x, y, z, this.projectedPoint);
         if (points.length === 2 && ctx.lineCap === 'butt' && !ctx.getLineDash().length && this.primitivePaint(color)) {
             const [tx, ty, tz] = points[1];
             const end = pose ? this.deckProject(pose,tx,ty,tz,this.lineEndPoint) : project(tx,ty,tz,this.lineEndPoint);
-            this.submitSolidLine(point, end, size);
+            this.submitSolidLine(point, end, size, transform);
             return;
         }
         ctx.strokeStyle = color;
@@ -1232,15 +1262,15 @@ export class GameRenderer {
             // Alternating trace routes distinguish boards without drawing the whole map.
             const alt=(Math.floor(x/step)+Math.floor(y/step))%2;
             if(theme.motif==='bus') {
-                this.lineWorld([[x,y+step*.25,0],[x+step,y+step*.25,0]],theme.trace,2);
+                this.lineWorld([[x,y+step*.25,0],[x+step,y+step*.25,0]],theme.trace,2,null,this.worldTransform);
                 this.lineWorld([[x,y+step*.5,0],[x+step*.55,y+step*.5,0],[x+step*.8,y+step*.75,0],[x+step,y+step*.75,0]],theme.trace,2);
             } else if(theme.motif==='pins') {
                 this.lineWorld([[x+step*.25,y,0],[x+step*.25,y+step*.3,0],[x+step*.5,y+step*.5,0],[x+step*.5,y+step,0]],theme.trace,2);
-                this.lineWorld([[x+step*.75,y,0],[x+step*.75,y+step,0]],theme.trace,2);
+                this.lineWorld([[x+step*.75,y,0],[x+step*.75,y+step,0]],theme.trace,2,null,this.worldTransform);
             } else {
                 const at=alt?.25:.75;
                 this.lineWorld([[x,y+step/2,0],[x+step*.5,y+step/2,0],[x+step*.75,y+step*at,0],[x+step,y+step*at,0]],theme.trace,2);
-                this.lineWorld([[x+step/2,y,0],[x+step/2,y+step*.3,0]],theme.trace,2);
+                this.lineWorld([[x+step/2,y,0],[x+step/2,y+step*.3,0]],theme.trace,2,null,this.worldTransform);
             }
             this.worldRect(x+step*.5-5,y+step*.3-5,x+step*.5+5,y+step*.3+5,0,theme.pad);
         }
@@ -1880,7 +1910,7 @@ export class GameRenderer {
                         [b.x - b.w / 2, b.y, b.z],
                     ],
                     s === 2 ? '#d5dddd' : '#fff8ef',
-                    0.85, pose,
+                    0.85, pose, this.worldTransform,
                 );
             }
             if (moving && side > 0 && swing < 1.1) {
@@ -2243,32 +2273,31 @@ export class GameRenderer {
         }
     }
 
-    bar(x, y, width, fraction, color, height = 5) {
+    bar(x, y, width, fraction, color, height = 5, worldTransform = null) {
         const ctx = this.ctx;
         const bp = x - width / 2;
         const valueWidth = width * clamp(fraction, 0, 1);
         if (this.primitivePaint(color)) {
-            const transform = ctx.getTransform();
+            const transform = worldTransform ?? ctx.getTransform();
             const cy = y + height / 2;
-            this.primitivePaint('#23323c');
+            const alpha = ctx.globalAlpha;
+            this.setPrimitivePaint(this.primitiveColors.get(BAR_BORDER), alpha);
             this.submitFilledPrimitive(1, x, cy, width / 2 + 1, height / 2 + 1, transform);
-            this.primitivePaint('#6a5857');
+            this.setPrimitivePaint(this.primitiveColors.get(BAR_EMPTY), alpha);
             this.submitFilledPrimitive(1, x, cy, width / 2, height / 2, transform);
-            this.primitivePaint(color);
+            this.setPrimitivePaint(this.primitiveColors.get(color), alpha);
             this.submitFilledPrimitive(1, bp + valueWidth / 2, cy, valueWidth / 2, height / 2, transform);
             return;
         }
-        ctx.fillStyle = '#23323c';
+        ctx.fillStyle = BAR_BORDER;
         ctx.fillRect(bp - 1, y - 1, width + 2, height + 2);
-        ctx.fillStyle = '#6a5857';
+        ctx.fillStyle = BAR_EMPTY;
         ctx.fillRect(bp, y, width, height);
         ctx.fillStyle = color;
         ctx.fillRect(bp, y, valueWidth, height);
     }
 
-    drawUnitGroundMarks(unit, point, height) {
-        const specialArt = SPECIAL_ART[unit.type];
-        const magnitude = unitScale(unit);
+    drawUnitGroundMarks(unit, point, height, specialArt = SPECIAL_ART[unit.type], magnitude = unitScale(unit)) {
         const clearance = Math.min(1, height / 90);
         this.ctx.globalAlpha = 1 - clearance * 0.64;
         this.sprite(
@@ -2289,7 +2318,7 @@ export class GameRenderer {
         const alpha = (unit.side === 0 ? 0.43 : 0.7) * (1 - clearance * 0.52);
         const radius = unit.boss ? unit.radius : 9.8;
         if (this.primitivePaint(color, alpha)) {
-            this.submitFilledPrimitive(0, point.x, point.y + 1, radius, radius * PITCH_SIN, ctx.getTransform());
+            this.submitFilledPrimitive(0, point.x, point.y + 1, radius, radius * PITCH_SIN, this.worldTransform ?? ctx.getTransform());
             ctx.globalAlpha = 1;
             return;
         }
@@ -2321,7 +2350,7 @@ export class GameRenderer {
         let tilt = 0;
         if (!this.reducedMotion && knocked && !charging) {
             const impactCurve = Math.sin(Math.PI * phaseProgress(unit.impact));
-            const travel = project(vxFP, vyFP);
+            const travel = project(vxFP, vyFP, 0, this.actorDirection);
             const strength = clamp(velocity / (FP * CONFIG.impact.staggerSpeed), 0, 3);
             tilt = (travel.x / (velocity || 1)) * impactCurve * 0.12 * strength;
         }
@@ -2333,16 +2362,15 @@ export class GameRenderer {
                 : 0;
         const squash = 1 + 0.085 * recoil;
         const dir = charging ? Math.atan2(vyFP, vxFP) : Number.isFinite(unit.dir) ? unit.dir : 0;
-        const heading = project(Math.cos(dir), Math.sin(dir));
+        const heading = project(Math.cos(dir), Math.sin(dir), 0, this.actorDirection);
         if (charging && !this.reducedMotion)
             tilt += heading.x * 0.16 * (chargeTrailLength(velocity) / 37);
         const lunge = attack && !knocked && !flying && !chargePhase ? Math.min(6, unit.attackMs / 26) : 0;
         const stride = lunge - recoil * 2.5;
-        const body = height > 0 ? project(unit.x, unit.y, height) : point;
-        const sx = body.x + heading.x * stride;
-        const sy = body.y + heading.y * stride;
+        const sx = point.x + heading.x * stride;
+        const sy = (height > 0 ? point.y - height * PITCH_COS : point.y) + heading.y * stride;
         // Airborne ground marks were painted with the floor; grounded ones keep their normal depth order.
-        if (height === 0) this.drawUnitGroundMarks(unit, point, 0);
+        if (height === 0) this.drawUnitGroundMarks(unit, point, 0, specialArt, magnitude);
         const asset = this.unitFrame(unit, walking || charging, attack, hit, now + phase * 97, flying);
         const flip = heading.x < -0.24;
         if (unit.hp <= 0) this.ctx.globalAlpha = 0.58;
@@ -2368,12 +2396,13 @@ export class GameRenderer {
                 unit.hp / unit.maxHp,
                 unit.side ? factionColor(unit.factionId ?? 1) : '#93e9b9',
                 2,
+                this.worldTransform,
             );
         }
     }
 
     drawBossHealth(x, y, fraction) {
-        this.bar(x, y, 54, fraction, BOSS_ART.amber, 5);
+        this.bar(x, y, 54, fraction, BOSS_ART.amber, 5, this.worldTransform);
         const { dark, hot } = BOSS_ART;
         this.painter.quad(x - 6, y - 8, x, y - 14, x + 6, y - 8, x, y - 2, dark);
         this.painter.quad(x - 3.5, y - 8, x, y - 11.5, x + 3.5, y - 8, x, y - 4.5, hot);
@@ -2403,7 +2432,8 @@ export class GameRenderer {
                 index = Math.floor((clock % 480) / 80);
             } else index = Math.floor((clock % 1200) / 300);
         }
-        return `unit:${unit.type}:${motion}:${index}${unit.side ? ':enemy' : ''}`;
+        return UNIT_FRAME_KEYS[unit.type]?.[unit.side ? 1 : 0][motion][index] ??
+            `unit:${unit.type}:${motion}:${index}${unit.side ? ':enemy' : ''}`;
     }
 
     drawChargeTracks(unit, dir, length, color) {
@@ -3012,6 +3042,7 @@ export class GameRenderer {
         )
             return;
         this.viewport.applyToContext(this.ctx);
+        this.worldTransform = this.ctx.getTransform();
         if (this.openBoard) this.drawBoardFloor(state);
         else this.layFloor();
         if (this.duelMode) this.drawDuelZone(now);
@@ -3105,6 +3136,7 @@ export class GameRenderer {
         for (const projectile of state.projectiles) this.drawProjectile(projectile);
         for (const effect of this.overlayEffects) this.drawEffect(effect);
         const deviceStats = this.ctx.endFrame();
+        this.worldTransform = null;
         // Input can arrive after a pan or a fixed tick, before that change is painted.
         this.deckPickView.setViewport(this.viewport).setCamera(this.viewport.camera);
         Object.assign(this.deckPickFrame, {
