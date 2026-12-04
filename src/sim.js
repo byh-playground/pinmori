@@ -57,6 +57,7 @@ import {
     ACTIVE,
     DYNAMIC,
     PAIRS,
+    VERTICAL,
     SEPARATE,
     SOFT,
     SOLID,
@@ -176,7 +177,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.17.3',
+    version: '0.18.0',
     units: {
         worker: {
             name: '일꾼',
@@ -523,6 +524,9 @@ export const CONFIG = {
         durationMs: 350, halfLifeMs: 175, contactMs: 200, maxSpeed: 320, settleSpeed: 5,
         restitution: 0.5, staggerSpeed: 45, hitStopMs: 100, hitStopCooldownMs: 300,
         referenceDamage: UNIT_BASE.damage, maxStrength: 2.5, edgeStrength: 0.25, recoilFraction: 0.2,
+        // Like Rice, Beans & Boom!, a strong contact launches at the same ground/lift
+        // ratio regardless of mass. Pinmori caps the speed for its own combat spacing.
+        launch: { gravity: 1000, liftRatio: 0.625, airDrag: 0.4, maxSpeed: 560, burstGain: 2 },
         profiles: {
             melee: { mass: 1, speed: 120 },
             projectile: { mass: 0.5, speed: 160 },
@@ -1362,6 +1366,7 @@ function effect(state, type, x, y, details = {}) {
         type,
         x,
         y,
+        z: 0,
         ageMs: 0,
         durationMs: 400,
         ...(state.world && {
@@ -1387,6 +1392,7 @@ function addUnit(state, type, side, x, y, extra = {}) {
         type,
         x,
         y,
+        z: 0,
         hp: maxHp,
         maxHp,
         radius: def.radius,
@@ -1651,6 +1657,7 @@ function initializeOpenBoard(state, id, player = null, army = null, preferred = 
                 army.forEach((u,i) => {
                     Object.assign(u, plan.positions[i], { boardId: id, homeX: plan.positions[i].x, homeY: plan.positions[i].y, targetId: null, nodeId: null, action: 'return' });
                     delete u.campId; delete u.board; delete u.special; delete u.fuseQueued; delete u.impact;
+                    u.z = 0;
                     delete u.hitStopMs; delete u.hitStopCooldownMs;
                     record.units.push(u);
                 });
@@ -1710,6 +1717,7 @@ function restoreLegacyStronghold(state, site, saved) {
         Object.assign(u, plan.positions[i], { boardId: v.boardId, homeX: plan.positions[i].x, homeY: plan.positions[i].y,
             targetId: null, nodeId: null, action: 'return' });
         delete u.special; delete u.fuseQueued; delete u.impact; delete u.hitStopMs; delete u.hitStopCooldownMs;
+        u.z = 0;
         state.units.push(u);
     });
 }
@@ -1942,6 +1950,7 @@ export function restoreDuel(snapshot) {
     const validUnitOwner = (unit) => {
         if (unit.villageId != null) return !unit.spawnOrigin && owners.get(unit.villageId)?.factionId === unit.factionId;
         const origin = unit.spawnOrigin;
+        if (!origin && isAirborneCorpse(unit)) return true;
         const group = ecology.groups[origin?.groupId];
         return unit.factionId === 1 && !!group && origin.boardId === definition.boardId &&
             group.zoneId === origin.zoneId && group.generation === origin.generation &&
@@ -1965,6 +1974,10 @@ export function restoreDuel(snapshot) {
             Math.abs(v.base.heading)>Math.PI || v.base.x < 0 || v.base.x > width
             || v.base.y < 0 || v.base.y > height))
         throw new Error('대전 스냅샷의 소유권 또는 위치가 잘못되었습니다.');
+    for (const unit of units) {
+        validateUnitAltitude(unit);
+        unit.z ??= 0;
+    }
     validateCombatAlerts(state);
     state.combatAlerts ??= {};
     for (const v of villages) attachVillage(state, v);
@@ -2090,6 +2103,11 @@ function runtime(state) {
         connectors: [],
         formationPositions: new WeakMap(),
         live: [],
+        liveIndices: [],
+        deadImpacts: [],
+        landings: new Map(),
+        landedThisTick: new Set(),
+        fuseFlightStarts: new Map(),
         playerCombat: [],
         idMap: new Map(),
         flowKeys: new Map(),
@@ -2798,7 +2816,7 @@ function updatePortalTravel(state) {
     }
     setBaseDestination(state.base);
     if (state.elapsedMs < portal.retryAtMs && portal.waiting) return;
-    if (state.units.some(u => owned(state,u) && u.hp <= 0 && awaitingFuseBurst(u))) return;
+    if (state.units.some(u => owned(state,u) && (isAirborne(u) || (u.hp <= 0 && awaitingFuseBurst(u))))) return;
     initializeOpenBoard(state, portal.to);
     const army = state.units.filter((u) => owned(state, u) && u.hp > 0);
     const plan = portalPlacement(state, portal, army);
@@ -2845,6 +2863,7 @@ function relocatePortalArmy(state, army, plan) {
         });
         delete unit.special;
         delete unit.impact;
+        unit.z = 0;
         delete unit.hitStopMs;
         delete unit.hitStopCooldownMs;
         delete unit.fuseQueued;
@@ -3286,6 +3305,8 @@ function buildSpatial(state, rt) {
     rt.spatial.clear();
     rt.idMap.clear();
     rt.live.length = 0;
+    rt.liveIndices.length = 0;
+    rt.deadImpacts.length = 0;
     rt.playerCombat.length = 0;
     rt.unitFactions = 0;
     rt.bodyFactions = 0;
@@ -3297,13 +3318,17 @@ function buildSpatial(state, rt) {
     for (const guards of rt.campGuards.values()) guards.length = 0;
     for (let i = 0; i < state.units.length; i++) {
         const unit = state.units[i];
-        if (unit.hp <= 0) continue;
+        if (unit.hp <= 0) {
+            if (isAirborne(unit) || (awaitingFuseBurst(unit) && unit.impact)) rt.deadImpacts.push(unit);
+            continue;
+        }
         const factionBit = 1 << unit.factionId;
         rt.unitFactions |= factionBit;
         if (unit.hp < unit.maxHp) rt.woundedFactions |= factionBit;
         rt.spatial.insert(i, unit.x, unit.y, unit.factionId);
         rt.idMap.set(unit.id, unit);
         rt.live.push(unit);
+        rt.liveIndices.push(i);
         if (unit.villageId != null && CONFIG.units[unit.type].damage > 0)
             rt.playerCombat.push(unit);
         if (unit.campId) {
@@ -4171,6 +4196,24 @@ function staggered(unit) {
     const impact = unit.impact;
     return !!impact && Math.hypot(impact.vxFP, impact.vyFP) >= CONFIG.impact.staggerSpeed * FP;
 }
+function isAirborne(unit) {
+    return (unit.z ?? 0) > 0 || (unit.impact?.vzFP ?? 0) > 0;
+}
+function sharesBodyHeight(a, b) {
+    const za = a.z ?? 0, zb = b.z ?? 0;
+    return za < zb + 2 * b.radius && zb < za + 2 * a.radius;
+}
+function advanceVerticalImpact(unit, dtMs) {
+    const impact = unit.impact;
+    const height = Math.round((unit.z ?? 0) * FP) + Math.round(impact.vzFP * dtMs / 1000);
+    unit.z = Math.max(0, height) / FP;
+    impact.vzFP -= Math.round(CONFIG.impact.launch.gravity * FP * dtMs / 1000);
+    if (unit.z > 0 || impact.vzFP > 0) return false;
+    delete impact.vzFP;
+    impact.remaining = Math.max(impact.remaining, TIME.start(CONFIG.impact.contactMs));
+    impact.remainingMs = TIME.remainingMs(impact.remaining);
+    return true;
+}
 function portalYieldGoal(state, rt, unit, baseDesired) {
     const base = state.base;
     const next = { ...base, ...baseDesired };
@@ -4199,7 +4242,7 @@ function portalYieldGoal(state, rt, unit, baseDesired) {
 function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
     const def = CONFIG.units[unit.type];
     // Local hit stop suspends this unit's own action, never the world or passive contacts.
-    if (unit.hitStopMs > 0) return unit;
+    if (unit.hitStopMs > 0 || isAirborne(unit)) return unit;
     if (unit.special?.phase === 'charge') {
         const { targetX, targetY, angle } = unit.special;
         const chargeSpeed = (def.special.distance * 1000) / def.special.chargeMs;
@@ -4232,18 +4275,22 @@ function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
         : desiredStep(rt, unit, navigationGoal, speed, dtMs);
 }
 
-function writeImpactMotion(unit, bodies, index, decay) {
+function writeImpactMotion(unit, bodies, index, decay, airDecay) {
     const { contactMs, maxSpeed, settleSpeed } = CONFIG.impact;
     const durationMs = unit.impact?.durationMs ?? contactMs;
-    const remaining = TIME.advance(unit.impact?.remaining ?? TIME.start(durationMs));
+    const airborne = isAirborne(unit);
+    const ticks = TIME.advance(unit.impact?.remaining ?? TIME.start(durationMs));
+    const remaining = airborne ? Math.max(1, ticks) : ticks;
     const vx = bodies.ivx[index];
     const vy = bodies.ivy[index];
     const speed = Math.hypot(vx, vy);
-    if (TIME.done(remaining) || speed < settleSpeed * FP) {
+    if (!airborne && (TIME.done(remaining) || speed < settleSpeed * FP)) {
         delete unit.impact;
         return;
     }
-    const scale = Math.min(decay, (maxSpeed * FP) / speed);
+    const scale = airborne
+        ? Math.min(airDecay, CONFIG.impact.launch.maxSpeed * FP / (speed || 1))
+        : Math.min(decay, (maxSpeed * FP) / (speed || 1));
     const impact = (unit.impact ??= {});
     impact.vxFP = Math.round(vx * scale);
     impact.vyFP = Math.round(vy * scale);
@@ -4338,6 +4385,10 @@ function limitVillagePush(state, bases, motions, rt, bodies) {
 }
 function moveBodies(state, rt, dtMs) {
     const live = rt.live;
+    const movers = rt.deadImpacts.length ? live.concat(rt.deadImpacts) : live;
+    rt.landings.clear();
+    rt.landedThisTick.clear();
+    rt.fuseFlightStarts.clear();
     const bases = state.villages;
     const motions = [];
     for (const v of bases) {
@@ -4354,19 +4405,28 @@ function moveBodies(state, rt, dtMs) {
     }
     separateVillagePositions(bases, motions, rt);
     rt.movementHulls = bases.map(({ base }) => ({ base, ...villageBounds(base) }));
-    const bodies = rt.solver.begin(live.length, dtMs / 1000);
+    const bodies = rt.solver.begin(movers.length, dtMs / 1000);
     const decay = Math.pow(0.5, dtMs / CONFIG.impact.halfLifeMs);
+    const airDecay = Math.max(0, 1 - CONFIG.impact.launch.airDrag * dtMs / 1000);
     const hasImpulse = live.some((unit) => unit.impact);
-    for (let i = 0; i < live.length; i++) {
-        const unit = live[i];
-        const v = villageOf(state, unit);
-        const desired = desiredUnitMotion(
-            v,
-            rt,
-            unit,
-            motions[bases.indexOf(v)] ?? motions[0],
-            dtMs,
-        );
+    for (let i = 0; i < movers.length; i++) {
+        const unit = movers[i];
+        const dead = i >= live.length;
+        const inFlight = isAirborne(unit);
+        if (inFlight) {
+            const { z, impact } = unit;
+            const vzFP = impact.vzFP;
+            if (awaitingFuseBurst(unit)) rt.fuseFlightStarts.set(unit.id, { ...unit, impact: { ...impact } });
+            if (advanceVerticalImpact(unit, dtMs)) {
+                rt.landedThisTick.add(unit.id);
+                if (dead) rt.landings.set(unit.id, { ...unit, z, impact: { ...impact, vzFP } });
+            }
+        }
+        let desired = unit;
+        if (!dead && !inFlight) {
+            const owner = villageOf(state, unit);
+            desired = desiredUnitMotion(owner, rt, unit, motions[bases.indexOf(owner)] ?? motions[0], dtMs);
+        }
         const impact = unit.impact;
         bodies.x[i] = Math.round(unit.x * FP);
         bodies.y[i] = Math.round(unit.y * FP);
@@ -4384,16 +4444,17 @@ function moveBodies(state, rt, dtMs) {
         // The existing spatial/contact solver handles both hostile contacts and friendly impulse transfers.
         // Do not turn peaceful formation movement into solid-body combat.
         const pairs = hasImpulse || (rt.bodyFactions & HOSTILE_MASKS[unit.factionId]) ? PAIRS : 0;
-        bodies.flags[i] = ACTIVE | pairs | SEPARATE | (impact ? DYNAMIC : 0);
-        bodies.z[i] = 0;
+        const z = unit.z ?? 0;
+        bodies.flags[i] = ACTIVE | (dead ? 0 : pairs | SEPARATE) | (impact ? DYNAMIC : 0) | (z > 0 ? VERTICAL : 0);
+        bodies.z[i] = z;
     }
     while (rt.solver.next(rt.contact)) rt.solver.resolve(rt.contact);
     rt.solver.end();
     rt.solver.separate();
     limitVillagePush(state, bases, motions, rt, bodies);
     const hullTravel = bases.map(({ base }, i) => hullTravelDistance(base, motions[i]));
-    for (let i = 0; i < live.length; i++) {
-        const unit = live[i];
+    for (let i = 0; i < movers.length; i++) {
+        const unit = movers[i];
         let endpoint = { x: bodies.x[i] / FP, y: bodies.y[i] / FP };
         let reach = unit.radius + DISTANCE(unit, endpoint);
         for (let j = 0; j < bases.length; j++) {
@@ -4409,9 +4470,12 @@ function moveBodies(state, rt, dtMs) {
             endpoint = unitHullContact(rt, base, next, unit, endpoint, bodies, i);
             reach = unit.radius + DISTANCE(unit, endpoint);
         }
-        unit.x = Math.round(endpoint.x * FP) / FP;
-        unit.y = Math.round(endpoint.y * FP) / FP;
-        if (bodies.flags[i] & DYNAMIC) writeImpactMotion(unit, bodies, i, decay);
+        const x = Math.round(endpoint.x * FP) / FP;
+        const y = Math.round(endpoint.y * FP) / FP;
+        if (i < live.length && (x !== unit.x || y !== unit.y)) rt.spatial.move(rt.liveIndices[i], x, y);
+        unit.x = x;
+        unit.y = y;
+        if (bodies.flags[i] & DYNAMIC) writeImpactMotion(unit, bodies, i, decay, airDecay);
     }
     for (let i = 0; i < bases.length; i++) {
         const v=bases[i],base=v.base,next=motions[i];
@@ -4461,11 +4525,14 @@ function damage(state, target, amount, source, contact = null) {
     const impactStrength = actual > 0 ? applyStrikeImpact(target, amount, source, contact) : 0;
     target.hp -= actual;
     target.lastHitFaction = source?.factionId ?? source?.side ?? 0;
-    if (target.hp <= 0 && CONFIG.units[target.type]?.special?.kind === 'fuse' && !target.special)
-        target.fuseQueued = true;
+    if (target.hp <= 0 && target.special?.kind !== 'fuse') {
+        delete target.special;
+        if (CONFIG.units[target.type]?.special?.kind === 'fuse') target.fuseQueued = true;
+    }
     if (target === state.base) state.base.hitMs = 150;
     else target.hitMs = 120;
     effect(state, 'hit', target.x, target.y, {
+        z: target.z ?? 0,
         side: source?.side || 0,
         value: Math.round(actual),
         impactStrength,
@@ -4781,13 +4848,15 @@ function applyStrikeImpact(target, amount, source, contact) {
         dy = target.y - (source.originY ?? source.y);
     }
     const angle = Math.hypot(dx, dy) < 1 / FP ? (target.id * FOLLOW.goldenAngle) % (Math.PI * 2) : Math.atan2(dy, dx);
+    const impactDistance = contact?.heightGap ? Math.hypot(distance, contact.heightGap) : distance;
     const falloff = contact?.radius
-        ? Math.max(CONFIG.impact.edgeStrength, 1 - distance / (contact.radius + target.radius))
+        ? Math.max(CONFIG.impact.edgeStrength, 1 - impactDistance / (contact.radius + target.radius))
         : 1;
     const mass = profile.mass * (kind === 'melee' || kind === 'charge' ? impactMass(source) : 1);
-    const impulse = collisionImpulse(mass, contact?.speed ?? profile.speed, impactMass(target), strength * falloff);
+    const gain = kind === 'burst' ? CONFIG.impact.launch.burstGain : 1;
+    const impulse = collisionImpulse(mass, contact?.speed ?? profile.speed, impactMass(target), strength * falloff * gain);
     if (impulse > 0) {
-        kick(target, angle, impulse);
+        kick(target, angle, impulse, kind === 'charge' || kind === 'burst');
         hitStopUnit(target);
         if (contact?.recoil && !source.isCore && Object.hasOwn(CONFIG.units, source.type)) {
             kick(source, angle + Math.PI, impulse * CONFIG.impact.recoilFraction);
@@ -4797,7 +4866,7 @@ function applyStrikeImpact(target, amount, source, contact) {
     return strength;
 }
 
-function kick(unit, angle, impulse) {
+function kick(unit, angle, impulse, launch = false) {
     const previous = unit.impact;
     const durationMs = CONFIG.impact.durationMs;
     // Repeated contacts retain momentum but do not endlessly restart a full stagger.
@@ -4808,10 +4877,19 @@ function kick(unit, angle, impulse) {
     const push = (impulse * FP) / mass;
     const vx = (previous?.vxFP ?? 0) + Math.cos(angle) * push;
     const vy = (previous?.vyFP ?? 0) + Math.sin(angle) * push;
-    const scale = Math.min(1, (CONFIG.impact.maxSpeed * FP) / (Math.hypot(vx, vy) || 1));
+    const maxSpeed = launch || isAirborne(unit) ? CONFIG.impact.launch.maxSpeed : CONFIG.impact.maxSpeed;
+    const scale = Math.min(1, (maxSpeed * FP) / (Math.hypot(vx, vy) || 1));
+    let vzFP = previous?.vzFP;
+    if (launch) {
+        const { liftRatio, maxSpeed: launchMaxSpeed } = CONFIG.impact.launch;
+        const liftLimit = Math.round(launchMaxSpeed * FP * liftRatio);
+        const lift = Math.round(Math.min(push, launchMaxSpeed * FP) * liftRatio);
+        vzFP = Math.min(liftLimit, (vzFP ?? 0) + lift);
+    }
     unit.impact = {
         vxFP: Math.round(vx * scale),
         vyFP: Math.round(vy * scale),
+        ...(vzFP !== undefined && { vzFP }),
         remainderX: previous?.remainderX ?? 0,
         remainderY: previous?.remainderY ?? 0,
         remaining,
@@ -4824,6 +4902,15 @@ function attackEffect(state, type, attackKind, sourceId, x, y, details) {
     effect(state, type, x, y, { attackKind, sourceId, side: 1, ...details });
 }
 
+function blastHeightGap(origin, target) {
+    const height = origin.z ?? 0;
+    const bottom = target.z ?? 0;
+    return Math.max(bottom - height, height - bottom - (target.isCore ? 0 : 2 * target.radius), 0);
+}
+function blastReach(radius, heightGap) {
+    return Math.sqrt(Math.max(0, radius * radius - heightGap * heightGap));
+}
+
 function blastAt(state, rt, origin, profile, source, sourceId) {
     const { blastRadius: radius, damage: amount, impulse, kind } = profile;
     const fuse = kind === 'fuse';
@@ -4833,20 +4920,24 @@ function blastAt(state, rt, origin, profile, source, sourceId) {
         if (
             !target ||
             (!fuse && !hostile(source, target)) ||
-            target.hp <= 0 ||
-            !canStrike(rt, origin, target, radius + target.radius)
+            target.hp <= 0
         )
             continue;
+        const heightGap = blastHeightGap(origin, target);
+        if (heightGap > radius || !canStrike(rt, origin, target, blastReach(radius, heightGap) + target.radius)) continue;
         if (fuse && CONFIG.units[target.type].special?.kind === 'fuse' && !target.special)
             target.fuseQueued = true;
         damage(state, target, amount, source, {
-            kind: fuse ? 'burst' : 'area', origin, radius, speed: impulse,
+            kind: fuse ? 'burst' : 'area', origin, radius, speed: impulse, heightGap,
         });
     }
-    for (const v of state.villages)
-        if (hostile(source, v) && canStrike(rt, origin, v.base, radius))
+    for (const v of state.villages) {
+        const heightGap = blastHeightGap(origin, v.base);
+        if (heightGap <= radius && hostile(source, v) && canStrike(rt, origin, v.base, blastReach(radius, heightGap)))
             damage(state, v.base, amount, source);
+    }
     attackEffect(state, 'special-impact', kind, sourceId, origin.x, origin.y, {
+        z: origin.z ?? 0,
         side: source.side,
         radius,
         durationMs: 520,
@@ -4879,23 +4970,36 @@ function specialPhase(unit, phase, durationMs) {
     attack.remainingMs = durationMs;
 }
 
+function chargeRunEnd(state, rt, unit, angle, distance) {
+    const { x, y, radius } = unit;
+    rt.surface.advance(x, y, x + Math.cos(angle) * distance, y + Math.sin(angle) * distance,
+        radius, null, false, rt.motion);
+    let end = { x: rt.motion.x, y: rt.motion.y };
+    // Static terrain and the currently occupied village hulls use the same sweeps as movement.
+    for (const { base } of state.villages) {
+        if (hullSegmentDistance(base, x, y, end.x, end.y) < radius)
+            end = unitHullContact(rt, base, base, unit, end);
+    }
+    return end;
+}
+
+function updateChargeLane(state, rt, unit, profile) {
+    const attack = unit.special;
+    const end = chargeRunEnd(state, rt, unit, attack.angle, profile.distance);
+    attack.originX = unit.x;
+    attack.originY = unit.y;
+    attack.targetX = end.x;
+    attack.targetY = end.y;
+}
+
 function beginSpecial(state, rt, unit, profile, target) {
     const angle = target ? Math.atan2(target.y - unit.y, target.x - unit.x) : unit.dir;
     let targetX = target?.x ?? unit.x;
     let targetY = target?.y ?? unit.y;
     if (profile.kind === 'charger') {
-        rt.surface.advance(
-            unit.x,
-            unit.y,
-            unit.x + Math.cos(angle) * profile.distance,
-            unit.y + Math.sin(angle) * profile.distance,
-            unit.radius,
-            null,
-            false,
-            rt.motion,
-        );
-        targetX = rt.motion.x;
-        targetY = rt.motion.y;
+        const end = chargeRunEnd(state, rt, unit, angle, profile.distance);
+        targetX = end.x;
+        targetY = end.y;
         if (Math.hypot(targetX - unit.x, targetY - unit.y) < 1) return false;
     }
     const tellMs = unit.fuseQueued ? profile.chainTellMs : profile.tellMs;
@@ -4932,20 +5036,36 @@ function beginSpecial(state, rt, unit, profile, target) {
 
 function releaseSpecial(state, rt, unit, profile) {
     const attack = unit.special;
-    const { angle, targetX, targetY } = attack;
     if (profile.kind === 'fuse') {
         // 자발적인 자폭은 비치명적인 마지막 피해만으로 처치 보상을 만들지 않는다.
         if (unit.hp > 0) delete unit.lastHitFaction;
         unit.hp = 0;
         delete unit.special;
         const multiplier = hasBoardEcology(state) || (unit.villageId != null && playerOwned(villageOf(state, unit))) ? unitDamageMultiplier(state, unit) : 1;
-        blastAt(state, rt, { x: targetX, y: targetY },
+        blastAt(state, rt, { x: unit.x, y: unit.y, z: unit.z ?? 0 },
             { ...profile, damage: profile.damage * multiplier }, unit, unit.id);
-        
+        // The body is consumed by its own blast at this exact position and height.
+        const start = rt.fuseFlightStarts.get(unit.id);
+        if (start) {
+            recordPresentationEnd(state, 'unit', { ...unit }, start,
+                state.elapsedMs - TIME.stepMs, state.elapsedMs);
+            rt.landings.delete(unit.id);
+        }
+        // Keep the consumed body's altitude for this tick's defeat effects.
+        delete unit.impact;
         return;
     }
+    if (profile.kind === 'charger') {
+        updateChargeLane(state, rt, unit, profile);
+        if (Math.hypot(attack.targetX - unit.x, attack.targetY - unit.y) < 1) {
+            specialPhase(unit, 'recover', profile.recoverMs);
+            return;
+        }
+    }
+    const { angle, targetX, targetY } = attack;
     unit.specialCooldown = TIME.start(profile.cooldownMs);
     attackEffect(state, 'special-launch', profile.kind, unit.id, unit.x, unit.y, {
+        z: unit.z ?? 0,
         side: unit.side,
         tx: targetX,
         ty: targetY,
@@ -5024,7 +5144,8 @@ function releaseSpecial(state, rt, unit, profile) {
 }
 
 function ramHits(state, rt, unit, profile) {
-    const { originX, originY, lastX, lastY, targetX, targetY, width, angle, hitIds } = unit.special;
+    const { lastX, lastY, width, angle, hitIds } = unit.special;
+    if (lastX === unit.x && lastY === unit.y) return;
     const pad = width / 2 + MAX_ACTOR_RADIUS;
     rt.spatial.queryRect(
         Math.min(lastX, unit.x) - pad,
@@ -5046,8 +5167,8 @@ function ramHits(state, rt, unit, profile) {
         if (
             target.hp <= 0 ||
             hitIds.includes(id) ||
+            (!isBase && !sharesBodyHeight(unit, target)) ||
             distanceToAttackSegment(target, lastX, lastY, unit.x, unit.y) > reach ||
-            distanceToAttackSegment(target, originX, originY, targetX, targetY) > reach ||
             !rt.field.segmentClear(unit.x, unit.y, target.x, target.y, 0, null, true, 0)
         )
             continue;
@@ -5065,6 +5186,7 @@ function ramHits(state, rt, unit, profile) {
     unit.special.lastY = unit.y;
     if (hit)
         attackEffect(state, 'special-impact', 'charger', unit.id, hit.x, hit.y, {
+            z: hit.z ?? 0,
             dir: angle,
             side: unit.side,
             radius: width / 2,
@@ -5083,7 +5205,10 @@ function updateSpecialAttacks(state, rt) {
             attack.originX = attack.targetX = unit.x;
             attack.originY = attack.targetY = unit.y;
         }
-        if (unit.hitStopMs > 0 && attack.kind !== 'fuse') {
+        if (attack.phase === 'warning' && attack.kind === 'charger' &&
+            (attack.originX !== unit.x || attack.originY !== unit.y)) updateChargeLane(state, rt, unit, profile);
+        const landingCharge = attack.phase === 'charge' && rt.landedThisTick.has(unit.id);
+        if ((unit.hitStopMs > 0 || isAirborne(unit) || landingCharge) && attack.kind !== 'fuse') {
             if (attack.phase === 'charge') { attack.lastX = unit.x; attack.lastY = unit.y; }
             continue;
         }
@@ -5107,13 +5232,14 @@ function updateSpecialAttacks(state, rt) {
         if (unit.fuseQueued) beginSpecial(state, rt, unit, CONFIG.units[unit.type].special, null);
     for (const unit of rt.live) {
         const profile = shapedAttack(unit.type, abilityTier(state, unit));
-        if (!profile || unit.hp <= 0 || unit.special || unit.specialCooldown || staggered(unit) || unit.hitStopMs > 0 ||
+        if (!profile || unit.hp <= 0 || unit.special || unit.specialCooldown || staggered(unit) || isAirborne(unit) || unit.hitStopMs > 0 ||
             (unit.villageId != null && !TIME.done(villageOf(state, unit).recallRemaining)))
             continue;
         const target = combatTarget(state, rt, unit);
         const fuse = profile.kind === 'fuse';
         const reach = profile.range;
-        if (!target || (profile.minRange && DISTANCE(unit, target) < profile.minRange)) continue;
+        if (!target || (fuse && !target.isCore && !sharesBodyHeight(unit, target)) ||
+            (profile.minRange && DISTANCE(unit, target) < profile.minRange)) continue;
         if (!canStrike(rt, unit, target, reach)) continue;
         beginSpecial(state, rt, unit, profile, fuse ? null : target);
     }
@@ -5150,7 +5276,7 @@ function updateCombat(state, rt, dtMs) {
     locks.clear();
     for (const unit of rt.live) {
         const stopped = unit.hitStopMs > 0;
-        const stagger = staggered(unit);
+        const stagger = staggered(unit) || isAirborne(unit);
         if (stopped || stagger) locks.set(unit.id, stopped ? 1 : 2);
     }
     for (const unit of rt.live) {
@@ -5195,6 +5321,7 @@ function updateCombat(state, rt, dtMs) {
             if (
                 target &&
                 hostile(unit, target) &&
+                (def.range > 50 || target.isCore || sharesBodyHeight(unit, target)) &&
                 !(unit.villageId != null && !TIME.done(villageOf(state, unit).recallRemaining))
             ) {
                 const reach = unitRange(state, unit) + unit.radius + (target.isCore ? 0 : target.radius);
@@ -5254,6 +5381,10 @@ function awaitingFuseBurst(unit) {
     return unit.fuseQueued || unit.special?.kind === 'fuse';
 }
 
+function isAirborneCorpse(unit) {
+    return unit.hp <= 0 && unit.rewarded === true && unit.impact?.vzFP !== undefined && isAirborne(unit);
+}
+
 function pruneSalvage(state) {
     const exhausted = new Set();
     state.nodes = state.nodes.filter((node) => {
@@ -5274,13 +5405,18 @@ function dropUnitLoot(state, unit) {
     addNode(state, unit.x, unit.y, unit.loot ?? (hasBoardEcology(state) ? worldLoot(level, baseLoot) : baseLoot));
 }
 
-function cleanDeaths(state) {
+function cleanDeaths(state, rt) {
     const ecology = hasBoardEcology(state) ? boardRecord(state).ecology : null;
     for (const unit of state.units) {
         if (unit.hp > 0 || unit.rewarded || awaitingFuseBurst(unit)) continue;
         unit.rewarded = true;
-        if (unit.spawnOrigin && ecology)
+        delete unit.special;
+        if (unit.spawnOrigin && ecology) {
             fieldDeath(boardDefinition(state), ecology, unit.spawnOrigin, unit.id, state.elapsedMs);
+            // The population slot is free as soon as the kill is credited. Only
+            // the body remains until landing, and no longer owns that spawn slot.
+            if (isAirborneCorpse(unit)) delete unit.spawnOrigin;
+        }
         if (unit.type === 'worker') dropWorkerCargo(state, unit);
         if (state.mode === 'duel') {
             const victim = state.villages.find((v) => v.id === unit.villageId);
@@ -5300,6 +5436,7 @@ function cleanDeaths(state) {
             dropUnitLoot(state, unit);
         } else state.stats.losses++;
         effect(state, 'kill', unit.x, unit.y, {
+            z: unit.z ?? 0,
             side: unit.side,
             radius: unit.radius,
             durationMs: 600,
@@ -5307,7 +5444,13 @@ function cleanDeaths(state) {
         if (periodDue(state, TIMING.killSoundIntervalMs))
             event(state, 'kill', '', { x: unit.x, y: unit.y, side: unit.side });
     }
-    state.units = state.units.filter((unit) => unit.hp > 0 || awaitingFuseBurst(unit));
+    state.units = state.units.filter((unit) => {
+        if (unit.hp > 0 || awaitingFuseBurst(unit) || isAirborneCorpse(unit)) return true;
+        const start = rt.landings.get(unit.id);
+        if (start) recordPresentationEnd(state, 'unit', { ...unit }, start,
+            state.elapsedMs - TIME.stepMs, state.elapsedMs);
+        return false;
+    });
     pruneSalvage(state);
     if (state.mode === 'duel') {
         const [a, b] = state.duel.playerIds.map((id) => state.villages.find((v) => v.id === id));
@@ -5346,7 +5489,12 @@ function cleanDeaths(state) {
         }
         for (const unit of state.units)
             if (owned(v, unit) && unit.type === 'worker') dropWorkerCargo(state, unit);
-        state.units = state.units.filter((u) => u.villageId !== v.id);
+        state.units = state.units.filter((unit) => {
+            if (unit.villageId !== v.id) return true;
+            if (!isAirborneCorpse(unit)) return false;
+            unit.villageId = null;
+            return true;
+        });
         const guns = new Set(v.buildings.map((b) => b.id));
         state.projectiles = state.projectiles.filter((p) => !guns.has(p.buildingId));
         if (ecology) ecology.dormantProjectiles = ecology.dormantProjectiles.filter((p) => !guns.has(p.buildingId));
@@ -5448,7 +5596,7 @@ function stepBoard(state, dtMs, profile) {
     // Newly hit units retain the full stop into the next step.
     for (const unit of stopped) unit.hitStopMs = Math.max(0, unit.hitStopMs - dtMs);
     if (state.mode === 'duel') updateDuelZone(state);
-    cleanDeaths(state);
+    cleanDeaths(state, rt);
     if (chunks) settleNeighborhood(state, (u) => assignWorkerNode(state, u));
     mark('simCleanup');
 }
@@ -5694,7 +5842,24 @@ function assertRemaining(value, name, maxMs, minimum = 0) {
     if (!Number.isInteger(value)) throw new Error(`저장 데이터 오류: ${name}`);
 }
 
+function validateUnitAltitude(unit) {
+    const z = unit.z === undefined ? 0 : unit.z;
+    assertFinite(z, 'unit.z', 0, Number.MAX_SAFE_INTEGER / FP);
+    if (Math.abs(z * FP - Math.round(z * FP)) > 1e-6)
+        throw new Error('저장된 공중 높이가 잘못되었습니다.');
+    const vzFP = unit.impact?.vzFP;
+    if (vzFP !== undefined) {
+        const maxLift = Math.round(CONFIG.impact.launch.maxSpeed * FP * CONFIG.impact.launch.liftRatio);
+        assertFinite(vzFP, 'impact.vzFP', Number.MIN_SAFE_INTEGER, maxLift);
+        if (!Number.isSafeInteger(vzFP) || (z === 0 && vzFP <= 0))
+            throw new Error('저장된 수직 속도가 잘못되었습니다.');
+    } else if (z > 0) {
+        throw new Error('저장된 공중 병력의 충격 상태가 없습니다.');
+    }
+}
+
 function validateEnemyAction(unit, nextId, maxX = CONFIG.worldWidth, maxY = 1500) {
+    validateUnitAltitude(unit);
     const tier = unit.special?.tier ?? 0;
     if (!Number.isInteger(tier) || tier < 0 || tier > UNIT_GROWTH.specialtyTierCap * 2)
         throw new Error('저장된 행동 등급이 잘못되었습니다.');
@@ -5752,7 +5917,7 @@ function validateEnemyAction(unit, nextId, maxX = CONFIG.worldWidth, maxY = 1500
             ![CONFIG.impact.durationMs, CONFIG.impact.contactMs].includes(impact.durationMs)
         )
             throw new Error('저장된 충격 상태가 잘못되었습니다.');
-        const maximum = CONFIG.impact.maxSpeed * FP;
+        const maximum = (isAirborne(unit) ? CONFIG.impact.launch.maxSpeed : CONFIG.impact.maxSpeed) * FP;
         for (const axis of ['vxFP', 'vyFP']) {
             assertFinite(impact[axis], axis, -maximum, maximum);
             if (!Number.isInteger(impact[axis]))
@@ -6593,12 +6758,16 @@ function restoreOpenCampaign(snapshot) {
         for (const u of units) {
             register(u.id);
             const owner=owners.get(u.villageId);
+            const detachedCorpse = isAirborneCorpse(u) && !u.spawnOrigin;
             if (u.boardId!==id || u.hp>u.maxHp || !FACTIONS[u.factionId] ||
-                (u.villageId!==null ? (!owner || owner.factionId!==u.factionId || u.spawnOrigin) : (!u.spawnOrigin || u.factionId!==1))) fail();
+                (u.villageId!==null
+                    ? (!owner || owner.factionId!==u.factionId || u.spawnOrigin)
+                    : (!detachedCorpse && (!u.spawnOrigin || u.factionId!==1)))) fail();
         }
         for (const [key,list] of Object.entries(ec.sleeping)) {
             if (!Array.isArray(list)) fail();
-            for (const u of list) if (!u.spawnOrigin || (u.hp <= 0 && !awaitingFuseBurst(u)) ||
+            for (const u of list) if ((!u.spawnOrigin && !isAirborneCorpse(u)) ||
+                (u.hp <= 0 && !awaitingFuseBurst(u) && !isAirborneCorpse(u)) ||
                 String(chunkAt(u.x,u.y))!==key) fail();
         }
         let occupied=0;
@@ -6634,6 +6803,7 @@ function restoreOpenCampaign(snapshot) {
         for (const shot of shots) { register(shot.id); if(shot.boardId!==id) fail(); }
         validateSnapshot({...state,...player,openWorld:data,buildings:[],queue:[],units,nodes:record.nodes,projectiles:shots,
             aiAcc:record.aiAcc,allBuildings:villages.flatMap(v=>v.buildings),boardDepositDefs:def.deposits});
+        for (const unit of units) unit.z ??= 0;
         validateCombatAlerts(state);
         restoreWorkerAssignments(state);
         if (migrate) {
@@ -6679,6 +6849,7 @@ export function restoreGame(snapshot) {
     state.events = [];
     state.combatAlerts ??= {};
     for (const unit of state.units) {
+        unit.z ??= 0;
         if (unit.turretProvoked) {
             // Carry over the old counter-battery flag once, then use the shared alert model.
             recordCombatAlert(state, unit, state.base);
