@@ -541,41 +541,53 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
     return `<g data-asset="${type}" data-footprint="${footprint}">${result}</g>`;
 }
 
-function capacitor(color) {
+function capacitor(color, surface = false) {
+    const heightScale = surface ? 0.67 : 1;
     const radius = 17;
-    const bottom = project(0, 0, 4).y;
-    const top = project(0, 0, 57).y;
+    const bottom = project(0, 0, 4 * heightScale).y;
+    const top = project(0, 0, 57 * heightScale).y;
+    const shadow = surface ? project(0, 3) : { x: 2, y: 2 };
     const ry = radius * PITCH_SIN;
-    return `${oval(2, 2, 24, 24 * PITCH_SIN, fill('shadow'))}
+    const rimHeight = 4 * heightScale;
+    return `${oval(shadow.x, shadow.y, 24, 24 * PITCH_SIN, fill('shadow'))}
         ${oval(0, 0, 19, 19 * PITCH_SIN, '#b1a584')}
         ${oval(0, bottom, 18, 18 * PITCH_SIN, '#b5c6c6')}
         ${path(`M${-radius} ${top}H${radius}V${bottom}a${radius} ${ry} 0 0 1 ${-radius * 2} 0Z`, fill(color))}
-        ${path(`M${-radius} ${bottom - 4}a${radius} ${ry} 0 0 0 ${radius * 2} 0v4a${radius} ${ry} 0 0 1 ${-radius * 2} 0z`, fill('chrome'))}
+        ${path(`M${-radius} ${bottom - rimHeight}a${radius} ${ry} 0 0 0 ${radius * 2} 0v${rimHeight}a${radius} ${ry} 0 0 1 ${-radius * 2} 0z`, fill('chrome'))}
         ${oval(0, top, radius, ry, fill('chrome'))}${oval(0, top - 1, 13, 13 * PITCH_SIN, '#cfdee0')}
-        ${topSurface(0, 0, 58, line('M-7 0H7M0 -7V7', '#738794', 1.1))}
-        ${line(`M-9 ${top + 10}v20`, '#b0e4ee', 2.3, 'opacity=".75"')}
-        ${path(`M8 ${top + 12}l5-3v29l-5 3z`, '#edf6db', 'opacity=".65"')}`;
+        ${topSurface(0, 0, 58 * heightScale, line('M-7 0H7M0 -7V7', '#738794', 1.1))}
+        ${line(`M-9 ${top + 10 * heightScale}v${20 * heightScale}`, '#b0e4ee', 2.3, 'opacity=".75"')}
+        ${path(`M8 ${top + 12 * heightScale}l5 ${-3 * heightScale}v${29 * heightScale}l-5 ${3 * heightScale}z`, '#edf6db', 'opacity=".65"')}`;
 }
 
-function led(color, glow) {
-    const bottom = project(0, 0, 6).y;
-    const top = project(0, 0, 36).y;
+function led(color, glow, surface = false) {
+    const heightScale = surface ? 0.74 : 1;
+    const bottom = project(0, 0, 6 * heightScale).y;
+    const top = project(0, 0, 36 * heightScale).y;
+    const capCurve = top + 8 * heightScale;
+    const capRise = top - 7 * heightScale;
     return (
         shadow3(31, 31, 0.25) +
-        box3(0, 0, 0, 30, 30, 4, '#c5af7b', '#847963', '#69716e') +
+        box3(0, 0, 0, 30, 30, 4 * heightScale, '#c5af7b', '#847963', '#69716e') +
         oval(0, bottom, 14, 14 * PITCH_SIN, '#dec18a') +
         path(
-            `M-11 ${bottom}V${top + 8}C-11 ${top - 7} 11 ${top - 7} 11 ${top + 8}V${bottom}Q0 ${bottom + 12} -11 ${bottom}Z`,
+            `M-11 ${bottom}V${capCurve}C-11 ${capRise} 11 ${capRise} 11 ${capCurve}V${bottom}Q0 ${bottom + 12 * heightScale} -11 ${bottom}Z`,
             fill(color),
         ) +
-        oval(0, bottom - 4, 23, 20, fill(glow)) +
-        line(`M-5 ${top + 4}v12`, '#ffffec', 2.7, 'opacity=".8"') +
-        oval(-3, top + 2, 2.3, 2.3, '#fffbe4') +
-        line(`M1 ${bottom - 1}v-12l5-3`, '#fff2c5', 1.6, 'opacity=".8"')
+        oval(0, bottom - 4 * heightScale, 23, surface ? 23 * PITCH_SIN : 20, fill(glow)) +
+        line(`M-5 ${top + 4 * heightScale}v${12 * heightScale}`, '#ffffec', 2.7, 'opacity=".8"') +
+        oval(-3, top + 2 * heightScale, 2.3, 2.3 * heightScale, '#fffbe4') +
+        line(
+            `M1 ${bottom - heightScale}v${-12 * heightScale}l5 ${-3 * heightScale}`,
+            '#fff2c5',
+            1.6,
+            'opacity=".8"',
+        )
     );
 }
 
-function resistor() {
+function resistor(surface = false) {
+    const heightScale = surface ? 0.79 : 1;
     const bodyRadius = 9;
     const centerZ = 15;
     const segments = Array.from({ length: 8 }, (_, i) => {
@@ -583,53 +595,45 @@ function resistor() {
             b = ((i + 1) * Math.PI) / 4;
         const p = [Math.cos(a) * bodyRadius, centerZ + Math.sin(a) * bodyRadius];
         const q = [Math.cos(b) * bodyRadius, centerZ + Math.sin(b) * bodyRadius];
-        return { p, q, depth: (p[0] + q[0]) / 2, light: (p[1] + q[1]) / 2 - centerZ };
+        return {
+            p: [p[0], p[1] * heightScale],
+            q: [q[0], q[1] * heightScale],
+            depth: (p[0] + q[0]) / 2,
+            light: (p[1] + q[1]) / 2 - centerZ,
+        };
     }).sort((a, b) => a.depth - b.depth);
     let art = shadow3(90, 19, 0.22);
     for (const side of [-1, 1]) {
         const wire = [
-            [side * 48, 0, 1],
-            [side * 37, 0, 1],
-            [side * 30, 0, 15],
-            [side * 22, 0, 15],
+            [side * 48, 0, heightScale],
+            [side * 37, 0, heightScale],
+            [side * 30, 0, centerZ * heightScale],
+            [side * 22, 0, centerZ * heightScale],
         ];
-        art += line3(wire, '#687e8c', 4) + line3(wire, '#e6efdf', 2.1);
-        art += topSurface(side * 48, 0, 0, oval(0, 0, 8, 8, '#d1aa61'));
+        const leads = line3(wire, '#687e8c', 4) + line3(wire, '#e6efdf', 2.1);
+        const pad = topSurface(side * 48, 0, 0, oval(0, 0, 8, 8, '#d1aa61'));
+        art += surface ? pad + leads : leads + pad;
     }
     for (const { p, q, light } of segments) {
+        const drawFace = (left, right, fill) =>
+            polygon3([[left, ...p], [right, ...p], [right, ...q], [left, ...q]], fill);
         const color = light > 4 ? '#efd29b' : light > 0 ? '#d6ac71' : '#a87d53';
-        art += polygon3(
-            [
-                [-27, ...p],
-                [27, ...p],
-                [27, ...q],
-                [-27, ...q],
-            ],
-            color,
-        );
+        art += drawFace(-27, 27, color);
         for (const [x, color] of [
             [-17, '#9c6258'],
             [-6, '#587a70'],
             [5, '#94604e'],
             [20, '#f5d87c'],
         ]) {
-            art += polygon3(
-                [
-                    [x, ...p],
-                    [x + 4, ...p],
-                    [x + 4, ...q],
-                    [x, ...q],
-                ],
-                color,
-            );
+            art += drawFace(x, x + 4, color);
         }
     }
     return (
         art +
         line3(
             [
-                [-23, -4, 22],
-                [22, -4, 22],
+                [-23, -4, 22 * heightScale],
+                [22, -4, 22 * heightScale],
             ],
             '#fff0bf',
             1.1,
@@ -638,17 +642,20 @@ function resistor() {
     );
 }
 
-function fixedChip() {
-    let art = shadow3(80, 54, 0.38) + box3(0, 0, 0, 80, 54, 3, '#c19c55', '#8d6f40', '#78643e');
+function fixedChip(surface = false) {
+    const heightScale = surface ? 0.78 : 1;
+    let art =
+        shadow3(80, 54, 0.38) +
+        box3(0, 0, 0, 80, 54, 3 * heightScale, '#c19c55', '#8d6f40', '#78643e');
     function pins(side) {
         return range(6, (i) => {
             const x = -31 + i * 12.4;
             const y = side * 17;
             const segments = [
-                [x, y, 14],
-                [x, y + side * 8, 14],
-                [x, y + side * 13, 3],
-                [x, y + side * 19, 1],
+                [x, y, 14 * heightScale],
+                [x, y + side * 8, 14 * heightScale],
+                [x, y + side * 13, 3 * heightScale],
+                [x, y + side * 19, heightScale],
             ];
             return segments
                 .slice(0, -1)
@@ -678,8 +685,13 @@ function fixedChip() {
         });
     }
     art += pins(-1);
-    art += box3(0, 0, 5, 73, 36, 15, '#505f72', '#29364a', '#334354');
-    art += topSurface(0, 0, 20.1, chipIcon(0, 0, 1.1, '#d7d6bc') + oval(-28, 0, 3, 3, '#96a3a7'));
+    art += box3(0, 0, 5 * heightScale, 73, 36, 15 * heightScale, '#505f72', '#29364a', '#334354');
+    art += topSurface(
+        0,
+        0,
+        20.1 * heightScale,
+        chipIcon(0, 0, 1.1, '#d7d6bc') + oval(-28, 0, 3, 3, '#96a3a7'),
+    );
     art += pins(1);
     return art;
 }
@@ -697,36 +709,21 @@ function crate(heavy = false) {
     );
 }
 
-function tree() {
-    return (
-        shadow3(17, 17, 0.22) +
-        box3(0, 0, 0, 17, 17, 5, '#d2b785', '#9f7d59', '#84644f') +
-        line3(
-            [
-                [0, 0, 5],
-                [0, 0, 17],
-            ],
-            '#805c40',
-            3,
-        ) +
-        box3(0, 0, 14, 22, 22, 12, '#dce998', '#9fb958', '#729945') +
-        box3(0, 0, 26, 15, 15, 9, '#e8efb2', '#b5d075', '#86ad54')
-    );
-}
-
-function spool() {
+function spool(surface = false) {
+    const heightScale = surface ? 0.77 : 1;
     const radius = 19;
-    const bottom = project(0, 0, 4).y;
-    const top = project(0, 0, 30).y;
+    const bottom = project(0, 0, 4 * heightScale).y;
+    const top = project(0, 0, 30 * heightScale).y;
+    const shadow = surface ? project(0, 3) : { x: 2, y: 2 };
     const ry = radius * PITCH_SIN;
     return (
-        oval(2, 2, 29, 29 * PITCH_SIN, fill('shadow')) +
+        oval(shadow.x, shadow.y, 29, 29 * PITCH_SIN, fill('shadow')) +
         oval(0, 0, 22, 22 * PITCH_SIN, '#a1a995') +
         oval(0, bottom, 22, 22 * PITCH_SIN, '#697c80') +
         path(`M-17 ${top}H17V${bottom}a17 ${17 * PITCH_SIN} 0 0 1 -34 0Z`, fill('brass')) +
         range(4, (i) =>
             path(
-                `M-17 ${top + 3 + i * 4}a17 ${17 * PITCH_SIN} 0 0 0 34 0`,
+                `M-17 ${top + (3 + i * 4) * heightScale}a17 ${17 * PITCH_SIN} 0 0 0 34 0`,
                 'none',
                 'stroke="#927443" stroke-width="1"',
             ),
@@ -762,6 +759,16 @@ const partsMark = `<circle r="11" fill="#fff6cf" stroke="#583f26" stroke-width="
 const energyMark = `<circle r="11" fill="#155657" stroke="#d3fff0" stroke-width="1.7"/>
     <path d="M1-8-6 2h5l-1 6L7-3H2l2-5Z" fill="#a8ffe7"/>`;
 const SPRITES = {
+    // Surface mounts use their own world height with the full board projection.
+    'surface:fixedChip': [-61, -65, 132, 112, fixedChip(true)],
+    'surface:resistor': [-60, -48, 120, 86, resistor(true)],
+    'surface:spool': [-37, -42, 74, 68, spool(true)],
+    'surface:capBlue': [-29, -59, 63, 84, capacitor('cobalt', true)],
+    'surface:capTeal': [-29, -59, 63, 84, capacitor('turquoise', true)],
+    'surface:capPink': [-29, -59, 63, 84, capacitor('salmon', true)],
+    'surface:ledGreen': [-31, -47, 69, 70, led('glass-cyan', 'mint-glow', true)],
+    'surface:ledPink': [-31, -47, 69, 70, led('glass-pink', 'red-glow', true)],
+    'surface:ledAmber': [-31, -47, 69, 70, led('glass-amber', 'amber-glow', true)],
     partsMark: [-14, -14, 28, 28, partsMark],
     energyMark: [-14, -14, 28, 28, energyMark],
     shadow: [-34, -12, 68, 24, oval(0, 0, 34, 12, fill('shadow'))],
@@ -790,7 +797,6 @@ const SPRITES = {
     fixedChip: [-61, -65, 132, 112, fixedChip()],
     crate: [-27, -45, 58, 70, crate()],
     heavyCrate: [-27, -45, 58, 70, crate(true)],
-    tree: [-23, -41, 46, 58, tree()],
     spool: [-37, -42, 74, 68, spool()],
 };
 
