@@ -143,7 +143,7 @@ function starterHomes(seed, boardId, start, portals, strongholds, field) {
     return homes;
 }
 
-export function makeBoardDefinition(seed, boardId, boards, links, rosters, fixedSites = [], generationVersion = C.generationVersion) {
+export function makeBoardTerrain(seed, boardId, boards, links, fixedSites) {
     if (!Number.isInteger(boardId) || !boards[boardId]) throw new RangeError('Invalid board ID');
     const portals = localPortals(boardId, links);
     const entry = portals[0] ?? { x: 2500, y: 2500 };
@@ -151,20 +151,8 @@ export function makeBoardDefinition(seed, boardId, boards, links, rosters, fixed
     const strongholds = fixedSites.filter(s => s.board === boardId).map(site => ({
         ...site, ...portalPoint([site.x - boards[boardId].x, site.y]),
     }));
-    const starter = generationVersion >= 2 && boardId === 0;
     const reserved = [...portals, start];
     const noLandmarks = [...reserved, ...strongholds];
-    const safeZones = new Set(reserved.map(p => zoneAt(p.x, p.y)));
-    // A seed-defined connected-looking ordering, with required entry zones first.
-    const anchor = zoneCenter([...safeZones][0]);
-    const order = Array.from({ length: Z * Z }, (_, id) => id)
-        .sort((a, b) => Number(safeZones.has(b)) - Number(safeZones.has(a)) ||
-            distance2(zoneCenter(a), anchor) - distance2(zoneCenter(b), anchor) ||
-            statelessRandom(seed ^ boardId, a) - statelessRandom(seed ^ boardId, b) || a - b);
-    const tiers = new Array(Z * Z);
-    order.forEach((id, i) => { tiers[id] = Math.floor(i / (Z * Z / C.levelRanges.length)); });
-    const pool = rosters[boardId].filter(type => type !== 'worker' && type !== 'repair');
-    const zones = Array.from({ length: Z * Z }, (_, id) => ({ ...zoneBounds(id), tier: tiers[id], pool }));
     const fixed = [
         { x: 10000, y: 10000 }, { x: 30000, y: 10000 },
         { x: 10000, y: 30000 }, { x: 30000, y: 30000 },
@@ -185,6 +173,30 @@ export function makeBoardDefinition(seed, boardId, boards, links, rosters, fixed
         landmarks.push({ ...p, asset: assets[rng.nextInt(assets.length)], r: C.landmarkRadius, scale: 1.5 });
     }
     landmarks.forEach((p, id) => { p.id = id; p.boardId = boardId; });
+    const map = {
+        width: C.boardSize, height: C.boardSize,
+        boards: [{ ...boards[boardId], x: 0, y: 0, w: C.boardSize, h: C.boardSize }],
+        bridges: [], landmarks,
+    };
+    return { map, portals, start, strongholds, reserved, noLandmarks };
+}
+
+export function makeBoardDefinition(seed, boardId, boards, links, rosters, fixedSites = [], generationVersion = C.generationVersion) {
+    const { map, portals, start, strongholds, reserved, noLandmarks } =
+        makeBoardTerrain(seed, boardId, boards, links, fixedSites);
+    const { landmarks } = map;
+    const starter = generationVersion >= 2 && boardId === 0;
+    const safeZones = new Set(reserved.map(p => zoneAt(p.x, p.y)));
+    // A seed-defined connected-looking ordering, with required entry zones first.
+    const anchor = zoneCenter([...safeZones][0]);
+    const order = Array.from({ length: Z * Z }, (_, id) => id)
+        .sort((a, b) => Number(safeZones.has(b)) - Number(safeZones.has(a)) ||
+            distance2(zoneCenter(a), anchor) - distance2(zoneCenter(b), anchor) ||
+            statelessRandom(seed ^ boardId, a) - statelessRandom(seed ^ boardId, b) || a - b);
+    const tiers = new Array(Z * Z);
+    order.forEach((id, i) => { tiers[id] = Math.floor(i / (Z * Z / C.levelRanges.length)); });
+    const pool = rosters[boardId].filter(type => type !== 'worker' && type !== 'repair');
+    const zones = Array.from({ length: Z * Z }, (_, id) => ({ ...zoneBounds(id), tier: tiers[id], pool }));
     const field = new ObstacleField({ width: C.boardSize, height: C.boardSize, fixedPoint: 100, circles: landmarks });
     // For circular obstacles only cells in their expanded bounds can be blocked.
     const cells = C.boardSize / C.pathCell;
@@ -276,7 +288,7 @@ export function makeBoardDefinition(seed, boardId, boards, links, rosters, fixed
     return {
         boardId, seed: seed >>> 0, generationVersion, starter, start, portals, reserved,
         zones, groups, villages, deposits, allocation, strongholds,
-        map: { width: C.boardSize, height: C.boardSize, boards: [{ ...boards[boardId], x: 0, y: 0, w: C.boardSize, h: C.boardSize }], bridges: [], landmarks },
+        map,
     };
 }
 

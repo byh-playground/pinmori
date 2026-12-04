@@ -28,7 +28,8 @@ import {
 const TAU = Math.PI * 2;
 // sim이 공격 순간에 주는 attackMs. 이 동안 타격 전후 장면을 보인다.
 const ATTACK_SHOWN_MS = 180;
-const FOG_CELL = 200;
+const DUEL_FOG_LIGHT = 0.64;
+const DUEL_ZONE_EDGE_TOLERANCE = 2;
 const initialCenter = { x: 614, y: 835 };
 const danger = '#ff7f8b';
 const sunlight = '#ffda8b';
@@ -318,8 +319,6 @@ export class GameRenderer {
         this.renderList = [];
         this.map = { width: CONFIG.worldWidth, height: CONFIG.boards[0].h };
         this.duelMode = false;
-        this.fogCells = [];
-        this.frameVisibility = new DuelFrameVisibility();
         this.campaignVisibility = new CampaignFrameVisibility();
         this.lootLabelIds = new Set();
         this.carrierLabelIds = new Set();
@@ -391,17 +390,24 @@ export class GameRenderer {
         this.map = getWorldMap(state);
         this.duelMode = state.mode === 'duel';
         this.openCampaign = !!state.openWorld;
-        if (this.openCampaign && this.sceneryMap !== this.map) {
+        this.openBoard = this.openCampaign || this.duelMode ? this.map.boards[0] : null;
+        if (this.duelMode && this.visibilityMap !== this.map) {
+            this.visibilityMap = this.map;
+            this.frameVisibility = new DuelFrameVisibility(this.map);
+        }
+        if (this.openBoard && this.sceneryMap !== this.map) {
             this.sceneryMap = this.map;
-            this.campaignScenery = this.map.landmarks.map(item=>({kind:'scenery',item,p:project(item.x,item.y)}));
-            const definition = boardDefinition(state);
-            const reserved = [
-                {...definition.start, clearance: 250},
-                ...definition.portals.map(p=>({...p,clearance:PORTAL.radius+250})),
-                ...definition.strongholds.map(p=>({...p,clearance:350})),
-                ...definition.deposits.map(p=>({...p,clearance:100})),
-            ];
-            this.surfaceDetails = new SurfaceDetails(state.seed,definition.boardId,this.map,reserved);
+            this.boardScenery = this.map.landmarks.map((item) => ({
+                kind: 'scenery', item, p: project(item.x, item.y),
+            }));
+            const definition = this.openCampaign ? boardDefinition(state) : null;
+            const reserved = definition ? [
+                { ...definition.start, clearance: 250 },
+                ...definition.portals.map((p) => ({ ...p, clearance: PORTAL.radius + 250 })),
+                ...definition.strongholds.map((p) => ({ ...p, clearance: 350 })),
+                ...definition.deposits.map((p) => ({ ...p, clearance: 100 })),
+            ] : [];
+            this.surfaceDetails = new SurfaceDetails(state.seed, this.openBoard.id, this.map, reserved);
         }
         this.campaignBoard = state.mode === 'campaign' ? getCampaignBoard(state) : null;
     }
@@ -548,21 +554,12 @@ export class GameRenderer {
         });
         // Keep identity/lifetime distinct from fog. Observe and filter with the same
         // interpolated local village and units, once per frame, before color mapping.
-        this.fogCells.length = 0;
         const visible = (point) => this.duelMode
             ? this.frameVisibility.sees(point)
             : this.openCampaign ? this.campaignVisibility.sees(point) : this.onScene(state, point);
         if (this.openCampaign) this.campaignVisibility.begin(localId,this.villagePoses.get(localId),this.displayUnits);
-        if (this.duelMode) {
+        if (this.duelMode)
             this.frameVisibility.begin(localId, this.villagePoses.get(localId), this.displayUnits);
-            const point = this.projectedPoint;
-            for (let y = 0; y < this.map.height; y += FOG_CELL)
-                for (let x = 0; x < this.map.width; x += FOG_CELL) {
-                    point.x = x + FOG_CELL / 2;
-                    point.y = y + FOG_CELL / 2;
-                    if (!visible(point)) this.fogCells.push({ x, y });
-                }
-        }
         for (const items of [this.displayUnits, this.displayNodes, this.displayShots, this.displayEffects])
             retainVisible(items, visible);
         for (const items of [this.displayUnits, this.displayShots, this.displayEffects])
@@ -1007,7 +1004,6 @@ export class GameRenderer {
         for (let i = startX; i < x + width; i += pitch) {
             for (let j = startY; j < y + height; j += pitch) ctx.fillRect(i, j, 2, 2);
         }
-        if (this.duelMode) return;
         for (const [index, board] of this.art.boards.entries()) {
             if (this.campaignBoard != null && this.campaignBoard !== index) continue;
             if (
@@ -1023,7 +1019,7 @@ export class GameRenderer {
 
     // Render only the camera's ground footprint, using the existing vector batch.
     // Tiles carry no per-cell texture, nor do they scale the old 1,800-unit image.
-    drawCampaignFloor(state) {
+    drawBoardFloor(state) {
         const view=this.viewport, camera=view.camera, halfX=view.width/(2*camera.zoom), halfY=view.height/(2*camera.zoom);
         const corners=[[-halfX,-halfY],[-halfX,halfY],[halfX,-halfY],[halfX,halfY]]
             .map(([x,y])=>view.projection.groundInto(camera.x+x,camera.y+y,{}));
@@ -1032,14 +1028,14 @@ export class GameRenderer {
         const loY=Math.max(0,Math.floor(Math.min(...corners.map(p=>p.y))/step)*step-step);
         const hiX=Math.min(this.map.width,Math.ceil(Math.max(...corners.map(p=>p.x))/step)*step+step);
         const hiY=Math.min(this.map.height,Math.ceil(Math.max(...corners.map(p=>p.y))/step)*step+step);
-        const theme=BOARD_ART[this.campaignBoard];
+        const theme = BOARD_ART[this.openBoard.id];
         this.worldRect(0,0,this.map.width,this.map.height,0,'#182f32');
         for(let y=loY;y<hiY;y+=step) for(let x=loX;x<hiX;x+=step) {
             const center={x:x+step/2,y:y+step/2};
-            const seen=this.campaignVisibility.sees(center);
-            if (!seen && !campaignDiscovered(state,center.x,center.y)) continue;
-            this.ctx.globalAlpha=seen?1:.5;
-            this.worldRect(x,y,x+step,y+step,0,this.map.boards[0].palette ?? '#416b50');
+            const light = this.boardSurfaceLight(state, center);
+            if (!light) continue;
+            this.ctx.globalAlpha = light;
+            this.worldRect(x,y,x+step,y+step,0,this.openBoard.palette ?? '#416b50');
             // Alternating trace routes distinguish boards without drawing the whole map.
             const alt=(Math.floor(x/step)+Math.floor(y/step))%2;
             if(theme.motif==='bus') {
@@ -1059,16 +1055,22 @@ export class GameRenderer {
         // They are not obstacles and cannot create new authoritative activity.
         let visibleDetails=0;
         for (const item of this.surfaceDetails.inBounds({loX,loY,hiX,hiY})) {
-            const seen=this.campaignVisibility.sees(item);
-            if (!seen && !campaignDiscovered(state,item.x,item.y)) continue;
+            const light = this.boardSurfaceLight(state, item);
+            if (!light) continue;
             const p=project(item.x,item.y);
             if (!this.visible(p.x,p.y,100)) continue;
-            this.ctx.globalAlpha=seen?.83:.38;
+            this.ctx.globalAlpha = this.duelMode ? 0.83 * light : light === 1 ? 0.83 : 0.38;
             this.sprite(item.asset,p.x,p.y,item.scale,item.scale*.54);
             visibleDetails++;
         }
         this.visibleSurfaceDetails=visibleDetails;
         this.ctx.globalAlpha=1;
+    }
+
+    boardSurfaceLight(state, point) {
+        if (this.duelMode) return this.frameVisibility.sees(point) ? 1 : DUEL_FOG_LIGHT;
+        if (this.campaignVisibility.sees(point)) return 1;
+        return campaignDiscovered(state, point.x, point.y) ? 0.5 : 0;
     }
 
     drawCampaignPortal(portal) {
@@ -1085,28 +1087,17 @@ export class GameRenderer {
         this.ring(x,y,r*.73,'#a9e9ff',2.5,true);
     }
 
-    drawDuelFloor(elapsedMs) {
+    drawDuelZone(elapsedMs) {
         const { width, height } = this.map;
-        this.worldRect(0, 0, width, height, 0, '#426953');
-        const pitch = 250;
-        for (let x = 0; x <= width; x += pitch)
-            this.lineWorld([[x, 0, 0], [x, height, 0]], '#557b61', 1);
-        for (let y = 0; y <= height; y += pitch)
-            this.lineWorld([[0, y, 0], [width, y, 0]], '#557b61', 1);
-        for (const cell of this.fogCells) {
-            const p = project(cell.x + FOG_CELL / 2, cell.y + FOG_CELL / 2);
-            if (!this.visible(p.x, p.y, FOG_CELL)) continue;
-            this.ctx.globalAlpha = 0.36;
-            this.worldRect(cell.x, cell.y, cell.x + FOG_CELL, cell.y + FOG_CELL, 0, '#182f32');
-        }
-        this.ctx.globalAlpha = 1;
-        const zone = duelZone(elapsedMs);
+        const zone = duelZone(elapsedMs, this.map);
         const outsideRadius = Math.hypot(width, height);
-        const segments = 64;
+        // At the open board's scale the old 64 chords stray visibly from the ring.
+        const halfAngle = Math.acos(1 - DUEL_ZONE_EDGE_TOLERANCE / zone.radius);
+        const segments = Math.max(64, Math.ceil(Math.PI / halfAngle));
+        const at = (r, angle) => [zone.x + Math.cos(angle) * r, zone.y + Math.sin(angle) * r, 0];
         this.ctx.globalAlpha = 0.28;
         for (let n = 0; n < segments; n++) {
             const a = n * TAU / segments, b = (n + 1) * TAU / segments;
-            const at = (r, angle) => [zone.x + Math.cos(angle) * r, zone.y + Math.sin(angle) * r, 0];
             this.polyWorld([at(zone.radius, a), at(outsideRadius, a), at(outsideRadius, b), at(zone.radius, b)], '#835aab');
         }
         this.ctx.globalAlpha = 1;
@@ -2486,9 +2477,9 @@ export class GameRenderer {
         )
             return;
         this.viewport.applyToContext(this.ctx);
-        if (this.openCampaign) this.drawCampaignFloor(state);
+        if (this.openBoard) this.drawBoardFloor(state);
         else this.layFloor();
-        if (this.duelMode) this.drawDuelFloor(now);
+        if (this.duelMode) this.drawDuelZone(now);
         else if (this.campaignBoard === null) CONFIG.bridges.forEach((bridge, i) => this.drawBridge(bridge, state.unlockedBoard > i));
         else for (const portal of getWorldPortals(state)) {
             if(this.openCampaign){this.drawCampaignPortal(portal);continue;}
@@ -2522,9 +2513,11 @@ export class GameRenderer {
             const p = project(village.base.x, village.base.y + 34);
             if (this.visible(p.x, p.y, 330)) list.push({ kind: 'village', p, item: village });
         }
-        for (const entry of this.duelMode ? [] : this.openCampaign ? this.campaignScenery : sceneryItems) {
-            if (this.openCampaign ? !this.campaignVisibility.sees(entry.item) && !campaignDiscovered(state,entry.item.x,entry.item.y) : this.campaignBoard != null && !this.sees(state, entry.item)) continue;
-            if (this.visible(entry.p.x, entry.p.y, 95)) list.push(entry);
+        for (const entry of this.openBoard ? this.boardScenery : sceneryItems) {
+            if (!this.visible(entry.p.x, entry.p.y, 95)) continue;
+            if (this.openCampaign && !this.boardSurfaceLight(state, entry.item)) continue;
+            if (!this.openBoard && this.campaignBoard != null && !this.sees(state, entry.item)) continue;
+            list.push(entry);
         }
         for (const node of state.nodes) {
             if (!presentSalvage(node)) continue;
@@ -2535,7 +2528,11 @@ export class GameRenderer {
         this.orderAroundVillages(list, state);
         list.sort(compareWorldEntries);
         for (const { kind, p, item } of list) {
-            if (kind === 'scenery') this.sprite(item.asset, p.x, p.y, item.scale);
+            if (kind === 'scenery') {
+                if (this.duelMode) this.ctx.globalAlpha = this.boardSurfaceLight(state, item);
+                this.sprite(item.asset, p.x, p.y, item.scale);
+                this.ctx.globalAlpha = 1;
+            }
             if (kind === 'loot') this.drawLoot(item, p, now);
             if (kind === 'base') this.drawBase(state, options, now);
             if (kind === 'village') this.drawBase(item, {}, now);
@@ -2562,7 +2559,7 @@ export class GameRenderer {
             vectorSubmissions: this.device.stats?.vectorSubmissions,
             pipelineCount: this.device.stats?.pipelineCount,
             gpuTextureBytes: this.device.stats?.gpuTextureBytes,
-            surfaceDetails: this.openCampaign ? this.visibleSurfaceDetails : 0 };
+            surfaceDetails: this.openBoard ? this.visibleSurfaceDetails : 0 };
         return this.presentedFrame;
     }
 }

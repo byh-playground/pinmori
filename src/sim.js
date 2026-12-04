@@ -24,13 +24,15 @@ import {
 } from '@game/world-ecology';
 import {
     isOpenCampaign, playerBoardId, processingBoardId, onPlayerBoard, boardRecord,
-    boardRuntimeKey, withBoard, boardDefinition, startCampaignWorld, attachCampaignRuntime,
+    boardRuntimeKey, withBoard, boardDefinition, campaignBoardMap, startCampaignWorld, attachCampaignRuntime,
     newBoardRecord, portalsFor, campaignVisible, campaignDiscovered, activateNeighborhood,
     settleNeighborhood, simulationChunks, savedBoardUnits, savedBoardVillages, savedBoardProjectiles,
 } from '@game/campaign-runtime';
 export { campaignVisible, campaignDiscovered };
 import { hasSalvage, presentSalvage } from '@game/salvage';
-import { DUEL, DUEL_MAP, createDuelLayout, duelZone, outsideDuelZone, visibleInDuel } from '@game/duel-rules';
+import {
+    DUEL, createDuelLayout, duelZone, mirrorDuelPoint, outsideDuelZone, selectDuelBoard, visibleInDuel,
+} from '@game/duel-rules';
 import {
     UNIT_CHIP_WEIGHTS,
     UNIT_GROWTH,
@@ -171,7 +173,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.14.0',
+    version: '0.15.0',
     units: {
         worker: {
             name: '일꾼',
@@ -777,8 +779,16 @@ function migrateProjectileLaunches(state) {
     }
 }
 const ownerId = (state) => (state.world ? state.id : 0);
+// Rollback replaces world objects. Reuse the current round's static terrain by seed.
+let duelTerrain;
+function duelWorldMap({ seed, duel }) {
+    if (duelTerrain?.seed !== seed) {
+        duelTerrain = { seed, map: campaignBoardMap(seed, duel.boardId, CONFIG) };
+    }
+    return duelTerrain.map;
+}
 export const getWorldMap = (state) => worldOf(state).mode === 'duel'
-    ? DUEL_MAP
+    ? duelWorldMap(worldOf(state))
     : isOpenCampaign(state) ? boardDefinition(state).map : CAMPAIGN_MAP;
 const playerOwned = (state) => worldOf(state).mode === 'duel'
     ? worldOf(state).duel.playerIds.includes(ownerId(state))
@@ -1188,7 +1198,7 @@ function rebuild(state) {
 function settlementPolicy(v) {
     const world = worldOf(v);
     if (world.mode === 'duel') {
-        const zone = duelZone(world.elapsedMs);
+        const zone = duelZone(world.elapsedMs, getWorldMap(world));
         // Retreat before the edge reaches the actual rotated hull.
         if (hullFarthestDistance(v.base, zone) > Math.max(0, zone.radius - 120)) {
             v.home = { x: zone.x, y: zone.y };
@@ -1818,14 +1828,16 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
 }
 
 function initializeDuel(state) {
-    const layout = createDuelLayout(state.seed);
     const first = state.villages[0];
     const second = { id: nextId(state), name: '상대 마을', factionId: 1, unitExperience: {} };
     for (const key of VILLAGE_FIELDS) second[key] = JSON.parse(JSON.stringify(first[key]));
     first.unitExperience = state.unitExperience;
     delete state.unitExperience;
     state.villages.push(attachVillage(state, second));
-    state.duel = { playerIds: [first.id, second.id], result: null, zoneDamageAcc: 0 };
+    const boardId = selectDuelBoard(state.seed, CONFIG.boards.length);
+    state.duel = { boardId, playerIds: [first.id, second.id], result: null, zoneDamageAcc: 0 };
+    const map = getWorldMap(state);
+    const layout = createDuelLayout(state.seed, map, runtime(state).field);
     state.rngState = layout.rngState;
     // Mirror the initial roster as well as the starting villages.
     const initialPositions = [];
@@ -1840,7 +1852,7 @@ function initializeDuel(state) {
         for (const [type, count] of [['worker', DUEL.initialWorkers], ['melee', DUEL.initialMelee]]) {
             for (let n = 0; n < count; n++) {
                 const mirror = initialPositions[rosterIndex++];
-                const pos = index ? { x: DUEL.width - mirror.x, y: DUEL.height - mirror.y } : birthPosition(v, type);
+                const pos = index ? mirrorDuelPoint(mirror, map) : birthPosition(v, type);
                 if (!pos) throw new Error('대전 초기 유닛 배치 실패');
                 if (!index) initialPositions.push(pos);
                 addUnit(v, type, 0, pos.x, pos.y, { dir: index ? Math.PI : 0 });
@@ -1877,6 +1889,9 @@ export function snapshotDuel(state) {
 
 export function restoreDuel(snapshot) {
     if (snapshot?.mode !== 'duel' || snapshot.schema !== SAVE_FORMAT
+        || !Number.isInteger(snapshot.seed) || snapshot.seed < 0 || snapshot.seed > 0xffffffff
+        || snapshot.duel?.boardId !== selectDuelBoard(snapshot.seed, CONFIG.boards.length)
+        || snapshot.unlockedBoard !== 0
         || !Number.isSafeInteger(snapshot.tick) || snapshot.tick < 0
         || snapshot.elapsedMs !== TIME.tickToMs(snapshot.tick)
         || !Array.isArray(snapshot.duel?.playerIds) || snapshot.duel.playerIds.length !== 2
@@ -1886,6 +1901,7 @@ export function restoreDuel(snapshot) {
         || !['playing', 'finished'].includes(snapshot.status))
         throw new Error('대전 스냅샷 형식이 잘못되었습니다.');
     const state = JSON.parse(JSON.stringify(snapshot));
+    const { width, height } = getWorldMap(state);
     const owners = new Set(state.villages.map((v) => v.id));
     if (owners.size !== state.villages.length || state.duel.playerIds.some((id) => !owners.has(id))
         || state.villages[0]?.id !== state.duel.playerIds[0]
@@ -1894,8 +1910,8 @@ export function restoreDuel(snapshot) {
         || state.projectiles.some((p) => p.turret && !validLaunchDeck(p.launchDeck))
         || state.villages.some((v) => !Number.isFinite(v.base?.x) || !Number.isFinite(v.base?.y)
             || !Number.isFinite(v.base?.hp) || !Number.isFinite(v.base?.heading) ||
-            Math.abs(v.base.heading)>Math.PI || v.base.x < 0 || v.base.x > DUEL.width
-            || v.base.y < 0 || v.base.y > DUEL.height))
+            Math.abs(v.base.heading)>Math.PI || v.base.x < 0 || v.base.x > width
+            || v.base.y < 0 || v.base.y > height))
         throw new Error('대전 스냅샷의 소유권 또는 위치가 잘못되었습니다.');
     validateCombatAlerts(state);
     state.combatAlerts ??= {};
@@ -1926,7 +1942,7 @@ function applyDuelCommand(state, command) {
 
 function updateDuelZone(state) {
     state.duel.zoneDamageAcc = TIME.every(state.duel.zoneDamageAcc, DUEL.zone.damageIntervalMs, () => {
-        const zone = duelZone(state.elapsedMs);
+        const zone = duelZone(state.elapsedMs, getWorldMap(state));
         if (!zone.damagePerSecond) return;
         const harm = (target) => {
             if (target.hp <= 0 || !(target.isCore ? hullFarthestDistance(target, zone) > zone.radius : outsideDuelZone(target, zone))) return;
@@ -2000,9 +2016,8 @@ function runtime(state) {
         pairBudget: 128,
         maxZeroTimeRepeats: 32,
         restitution: CONFIG.impact.restitution,
-        // The 40,000-unit sparse campaign needs fewer dense grid cells.
-        // Keep the existing duel grid; candidate contact order is unchanged.
-        cellSize: isOpenCampaign(state) ? 128 : 64,
+        // Both modes use the same sparse contact grid on a campaign-sized board.
+        cellSize: map.width === OPEN_WORLD.boardSize ? 128 : 64,
     });
     // Ordinary friendly movement stays soft. A body already carrying an impulse is
     // solid against every faction, so it can transfer momentum to its own ranks.
@@ -2132,7 +2147,9 @@ function recoverVillagePosition(state, rt) {
 }
 function boardAt(state, x) {
     if (isOpenCampaign(state)) return x >= 0 && x < OPEN_WORLD.boardSize ? processingBoardId(state) : -1;
-    for (const board of getWorldMap(state).boards) if (x >= board.x && x <= board.x + board.w) return board.id;
+    const map = getWorldMap(state);
+    if (state.mode === 'duel') return x >= 0 && x <= map.width ? 0 : -1;
+    for (const board of map.boards) if (x >= board.x && x <= board.x + board.w) return board.id;
     return -1;
 }
 export function getCampaignBoard(state, x = state.base.x) {
@@ -2205,7 +2222,7 @@ function commandDestination(state, { type, x, y }) {
     if (worldOf(state).mode === 'campaign' && boardAt(state, x) !== boardAt(state, state.base.x))
         return { warning: '다른 세계로 이동하려면 포털을 이용하세요.' };
     const bridge = map.bridges.find((item) => containsPoint(item, x, y));
-    const lockedBoard = map.boards.some(
+    const lockedBoard = state.mode !== 'duel' && map.boards.some(
         (board) => board.id > state.unlockedBoard && containsPoint(board, x, y),
     );
     if (lockedBoard || (bridge && bridge.id >= state.unlockedBoard))
@@ -6062,6 +6079,8 @@ function validateCombatAlerts(world) {
     const alerts = world.combatAlerts;
     if (alerts === undefined) return;
     if (!alerts || typeof alerts !== 'object' || Array.isArray(alerts)) throw new Error('저장된 전투 경계 상태가 잘못되었습니다.');
+    const map = world.mode === 'duel' ? getWorldMap(world) : CAMPAIGN_MAP;
+    const campaignSize = isOpenCampaign(world) ? OPEN_WORLD.boardSize : null;
     for (const [key, alert] of Object.entries(alerts)) {
         const known = key.startsWith('camp:') ? Object.hasOwn(CONFIG.camps, key.slice(5))
             : /^loose:[0-5]$/.test(key) || (key.startsWith('village:') && (isOpenCampaign(world) ? savedBoardVillages(boardRecord(world)) : world.villages).some(v => 'village:' + v.id === key))
@@ -6071,8 +6090,8 @@ function validateCombatAlerts(world) {
             !Number.isSafeInteger(alert.expiresMs) || alert.expiresMs < 0 ||
             alert.expiresMs > world.elapsedMs + COMBAT_AI.responseMs)
             throw new Error('저장된 전투 경계 상태가 잘못되었습니다.');
-        assertFinite(alert.x, 'combatAlert.x', 0, world.mode === 'duel' ? DUEL.width : isOpenCampaign(world) ? OPEN_WORLD.boardSize : CONFIG.worldWidth);
-        assertFinite(alert.y, 'combatAlert.y', 0, world.mode === 'duel' ? DUEL.height : isOpenCampaign(world) ? OPEN_WORLD.boardSize : 1500);
+        assertFinite(alert.x, 'combatAlert.x', 0, campaignSize ?? map.width);
+        assertFinite(alert.y, 'combatAlert.y', 0, campaignSize ?? map.height);
     }
 }
 
