@@ -3,7 +3,8 @@
     "private": true,
     "scripts": {
         "pwa:build": "node scripts/pwa.mjs",
-        "pwa:check": "node scripts/pwa.mjs --check"
+        "pwa:check": "node scripts/pwa.mjs --check",
+        "smoke:startup": "node scripts/startup-smoke.mjs"
     },
     "devDependencies": {
         "playwright": "1.63.0"

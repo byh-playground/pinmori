@@ -1,4 +1,8 @@
-# 핀모리 (Pinmori) 0.18.0
+# 핀모리 (Pinmori) 0.18.1
+
+## 0.18.1 — 시작 화면 렌더 오류 수정
+
+- 관통포병의 발사 위치를 계산할 때 포구 높이의 기본값을 사용해, 타이틀 전투 시연 중 게임이 멈추는 오류를 수정했습니다.
 
 ## 0.18.0 — 돌진·자폭의 공중 충격
 
@@ -297,6 +301,8 @@ IC 마을의 충돌 판정 영역을 바닥판 외곽에 맞춘 사각형으로 
 ## 원본 모듈 실행과 Pages
 
 루트 index.html은 화면 구조와 고정 GameKit import map을 소유하며 src/main.js를 직접 읽습니다. GitHub Pages는 main 브랜치 루트에서 HTML·CSS·ESM·PNG를 별도 게임 빌드 없이 제공합니다. PWA 그림·메타 변경에만 [PWA 생성·검사](PWA.md)를 사용합니다.
+
+공개 반영 전 `npm run smoke:startup`으로 타이틀 전투의 첫 공격 이후까지 화면이 살아 있고 새 원정의 시뮬레이션이 진행되는지 Chromium에서 확인합니다. 공개 주소도 `npm run smoke:startup -- https://byh-playground.github.io/pinmori/`로 검증할 수 있습니다.
 
 ## 소스 구조
 
