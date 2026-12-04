@@ -334,7 +334,7 @@ export function extendContent(config) {
             'attackTuning',
             '신호 증폭',
             'focusedFire',
-            `기본 공격력 +${tuningPercent} · 2등급마다 곡사 범위, 돌파 폭, 관통·전격 대상 강화 (3회)`,
+            `기본 공격력 +${tuningPercent} · 2등급마다 곡사 범위, 돌파 충격, 관통·전격 대상 강화 (3회)`,
         ],
         ['hullTuning', '적층 장갑', 'reinforcedArmor', `기본 내구 +${tuningPercent}`],
         ['gridTuning', '전력 최적화', 'industry', `발전 출력 +${tuningPercent}`],

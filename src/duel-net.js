@@ -6,7 +6,7 @@ import { createNostrRoom } from '@gamekit/transport';
 import { afterNextPaint } from './duel-preparation.js';
 
 const time = tickTime({ tickRate: CONFIG.tickRate });
-export const DUEL_NETWORK_VERSION = 'pinmori-duel15';
+export const DUEL_NETWORK_VERSION = 'pinmori-duel16';
 export const DUEL_CONNECTION = Object.freeze({
     hostWaitMs: 3600000,
     guestFindMs: 30000,
