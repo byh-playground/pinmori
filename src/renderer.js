@@ -11,6 +11,7 @@ import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWor
 import { DEPOSITS, PORTAL } from '@game/content';
 import { villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
 import { createFacePainter, projectedAxes, visibleSides } from './facility-face-probe.js';
+import { CAMPAIGN_BOSS } from './campaign-encounters.js';
 import {
     ART_ATLAS,
     CELL,
@@ -38,21 +39,23 @@ const initialCenter = { x: 614, y: 835 };
 const danger = '#ff7f8b';
 const sunlight = '#ffda8b';
 const cyan = '#99fbec';
+const BOSS_ART = { dark: '#4f2c28', amber: '#ffad58', hot: '#fff1b8' };
 const FACTION_COLORS = ['#91e6c7', '#ff8c92', '#ffb06f', '#c1a3ff', '#85d8f0'];
 const factionColor = (id = 0) => FACTION_COLORS[id % FACTION_COLORS.length];
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const phaseProgress = ({ remainingMs, durationMs }) => clamp(1 - remainingMs / durationMs, 0, 1);
 const airborne = (unit) => unit.z > 0 || unit.impact?.vzFP > 0;
+const unitScale = (unit) => (SPECIAL_ART[unit.type]?.scale ?? 0.76) * (unit.boss ? CAMPAIGN_BOSS.scale : 1);
 const presentUnit = (unit) =>
     unit.hp > 0 ||
     airborne(unit) ||
     unit.fuseQueued ||
     (unit.special?.kind === 'fuse' && unit.special.phase === 'warning');
 const groundThreat = (special) =>
-    special?.phase === 'warning' && (special.kind === 'charger' || special.kind === 'fuse');
+    special?.phase === 'warning' && (special.kind === 'charger' || special.kind === 'fuse' || special.kind === 'stomp');
 const battleUnderlay = (effect) =>
     effect.type === 'hit' || effect.type === 'kill' ||
-    effect.attackKind === 'fuse' || effect.attackKind === 'charger';
+    effect.attackKind === 'fuse' || effect.attackKind === 'charger' || effect.attackKind === 'stomp';
 
 function effectDuration(effect) {
     if (effect.type === 'hit') return Math.min(effect.durationMs, HIT_SPARK_MS);
@@ -119,6 +122,7 @@ class UnitPose extends RenderObject {
         villageId: this.STEP,
         hp: this.STEP,
         maxHp: this.STEP,
+        boss: this.STEP,
         radius: this.STEP,
         action: this.STEP,
         board: this.STEP,
@@ -835,8 +839,10 @@ export class GameRenderer {
         let nearest = null, best = Infinity;
         const visit = (model) => {
             if (model.hp <= 0) return;
-            const p = view.worldToScreenInto(model.x, model.y, model.isCore ? 28 : (model.z ?? 0) + 12, {});
-            const distance = Math.hypot(p.x - clientX, p.y - clientY);
+            const height = model.isCore ? 28 : (model.z ?? 0) + (model.boss ? 0 : 12);
+            const p = view.worldToScreenInto(model.x, model.y, height, {});
+            const bodyTop = model.boss ? (SPECIAL_ART[model.type]?.top ?? 46) * unitScale(model) * view.camera.zoom : 0;
+            const distance = Math.hypot(p.x - clientX, clamp(clientY, p.y - bodyTop, p.y) - clientY);
             if (distance < Math.max(22, model.radius * view.camera.zoom) && distance < best) {
                 best = distance;
                 nearest = model;
@@ -1359,6 +1365,10 @@ export class GameRenderer {
         const { kind, targetX, targetY, radius } = special;
         const progress = phaseProgress(special);
         // The attack state owns the warning for its entire lifetime; no duplicate effect.
+        if (kind === 'stomp') {
+            this.drawStompWarning(unit.x, unit.y, radius, progress);
+            return;
+        }
         if (kind === 'piercer') {
             const from = project(unit.x, unit.y, 15),
                 to = project(targetX, targetY, 15);
@@ -1377,6 +1387,47 @@ export class GameRenderer {
             const groundRadius = Math.sqrt(Math.max(0, radius * radius - z * z));
             if (groundRadius > 0) this.drawRadialThreat(unit.x, unit.y, groundRadius, kind, progress);
         } else this.drawRadialThreat(special.originX, special.originY, radius, kind, progress);
+    }
+
+    drawStompWarning(x, y, radius, progress) {
+        const point = project(x, y);
+        if (!this.visible(point.x, point.y, radius + 12)) return;
+        const ctx = this.ctx;
+        const stroke = 2.5 / this.camera.zoom;
+        ctx.save();
+        ctx.translate(point.x, point.y);
+        ctx.scale(1, PITCH_SIN);
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, TAU);
+        ctx.fillStyle = BOSS_ART.amber;
+        ctx.globalAlpha = 0.07 + progress * 0.09;
+        ctx.fill();
+        ctx.globalAlpha = 0.95;
+        ctx.strokeStyle = BOSS_ART.dark;
+        ctx.lineWidth = stroke + 2;
+        ctx.stroke();
+        ctx.strokeStyle = BOSS_ART.amber;
+        ctx.lineWidth = stroke;
+        ctx.stroke();
+        if (progress > 0) {
+            ctx.strokeStyle = BOSS_ART.hot;
+            ctx.lineWidth = stroke + 1;
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, -Math.PI / 2, -Math.PI / 2 + TAU * progress);
+            ctx.stroke();
+        }
+        ctx.strokeStyle = BOSS_ART.amber;
+        ctx.lineWidth = stroke;
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+            const angle = TAU * i / 8;
+            const px = Math.cos(angle);
+            const py = Math.sin(angle);
+            ctx.moveTo(px * (radius - 10), py * (radius - 10));
+            ctx.lineTo(px * (radius + 10), py * (radius + 10));
+        }
+        ctx.stroke();
+        ctx.restore();
     }
 
     drawChargeLane(special, radius, progress) {
@@ -1936,7 +1987,7 @@ export class GameRenderer {
 
     drawUnitGroundMarks(unit, point, height) {
         const specialArt = SPECIAL_ART[unit.type];
-        const magnitude = specialArt?.scale ?? 0.76;
+        const magnitude = unitScale(unit);
         const clearance = Math.min(1, height / 90);
         this.ctx.globalAlpha = 1 - clearance * 0.64;
         this.sprite(
@@ -1946,7 +1997,7 @@ export class GameRenderer {
             (specialArt?.shadow[0] ?? 0.46) * magnitude * (1 + clearance * 0.26),
             (specialArt?.shadow[1] ?? 0.5) * magnitude * (1 + clearance * 0.18),
         );
-        const color = unit.side === 0
+        const color = unit.boss ? BOSS_ART.amber : unit.side === 0
             ? unit.type === 'worker'
                 ? '#e9b85d'
                 : unit.type === 'shield'
@@ -1958,7 +2009,8 @@ export class GameRenderer {
         // A full ellipse uses the vector renderer's analytic quad.
         ctx.fillStyle = color;
         ctx.beginPath();
-        ctx.ellipse(point.x, point.y + 1, 9.8, 9.8 * PITCH_SIN);
+        const radius = unit.boss ? unit.radius : 9.8;
+        ctx.ellipse(point.x, point.y + 1, radius, radius * PITCH_SIN);
         ctx.fill();
         ctx.globalAlpha = 1;
     }
@@ -1971,7 +2023,7 @@ export class GameRenderer {
         const walking =
             !chargePhase && (unit.action === 'walk' || unit.action === 'haul' || unit.action === 'return');
         const specialArt = SPECIAL_ART[unit.type];
-        const magnitude = specialArt?.scale ?? 0.76;
+        const magnitude = unitScale(unit);
         const knocked = Boolean(unit.impact);
         const vxFP = unit.impact?.vxFP ?? 0;
         const vyFP = unit.impact?.vyFP ?? 0;
@@ -1979,6 +2031,7 @@ export class GameRenderer {
         const charging = isCharging(unit) && velocity >= FP * CONFIG.impact.settleSpeed;
         const windup = unit.special?.phase === 'warning';
         const windupFraction = windup ? phaseProgress(unit.special) : 0;
+        const stomp = unit.special?.kind === 'stomp';
         let tilt = 0;
         if (!this.reducedMotion && knocked && !charging) {
             const impactCurve = Math.sin(Math.PI * phaseProgress(unit.impact));
@@ -1992,12 +2045,15 @@ export class GameRenderer {
             hit && !knocked && !flying && !this.reducedMotion
                 ? clamp(unit.hitMs / 120, 0, 1)
                 : 0;
-        const squash = 1 + 0.085 * recoil;
+        const stance = stomp && !this.reducedMotion && !flying
+            ? windup ? 0.13 * windupFraction : 0.18 * clamp(unit.attackMs / ATTACK_SHOWN_MS, 0, 1)
+            : 0;
+        const squash = 1 + 0.085 * recoil + stance;
         const dir = charging ? Math.atan2(vyFP, vxFP) : Number.isFinite(unit.dir) ? unit.dir : 0;
         const heading = project(Math.cos(dir), Math.sin(dir));
         if (charging && !this.reducedMotion)
             tilt += heading.x * 0.16 * (chargeTrailLength(velocity) / 37);
-        const lunge = attack && !knocked && !flying && !chargePhase ? Math.min(6, unit.attackMs / 26) : 0;
+        const lunge = attack && !knocked && !flying && !chargePhase && !stomp ? Math.min(6, unit.attackMs / 26) : 0;
         const stride = lunge - recoil * 2.5;
         const body = height > 0 ? project(unit.x, unit.y, height) : point;
         const sx = body.x + heading.x * stride;
@@ -2015,13 +2071,21 @@ export class GameRenderer {
             this.ctx.restore();
         } else this.sprite(asset, sx, sy, magnitude * squash, magnitude / squash, flip);
         this.ctx.globalAlpha = 1;
-        if (specialArt && windup)
+        if (stomp && windup) {
+            const glowY = sy - 28 * magnitude;
+            this.ctx.globalAlpha = 0.35 + 0.5 * windupFraction;
+            this.sprite('glow', sx, glowY, 0.6 + 0.44 * windupFraction, 0.44);
+            this.painter.circle(sx, glowY, 2.5 + 2 * windupFraction, BOSS_ART.hot);
+            this.ctx.globalAlpha = 1;
+        } else if (specialArt && windup)
             this.drawSpecialUnitCue(unit.type, sx, sy, magnitude, windupFraction, flip);
         if (unit.carry > 0) {
             this.sprite('crate', sx + (heading.x < 0 ? 10 : -10), sy - 22, 0.5);
             this.sprite('partsMark', sx, sy - 41, 0.56);
         }
-        if (
+        if (unit.boss && unit.hp > 0) {
+            this.drawBossHealth(sx, sy - (specialArt?.top ?? 46) * magnitude - 17, unit.hp / unit.maxHp, windupFraction);
+        } else if (
             unit.hp > 0 &&
             unit.hp < unit.maxHp &&
             (hit || attack || unit.hp < unit.maxHp * 0.65)
@@ -2034,6 +2098,18 @@ export class GameRenderer {
                 unit.side ? factionColor(unit.factionId ?? 1) : '#93e9b9',
                 2,
             );
+        }
+    }
+
+    drawBossHealth(x, y, fraction, windup) {
+        this.bar(x, y, 54, fraction, BOSS_ART.amber, 5);
+        const { dark, hot } = BOSS_ART;
+        this.painter.quad(x - 6, y - 8, x, y - 14, x + 6, y - 8, x, y - 2, dark);
+        this.painter.quad(x - 3.5, y - 8, x, y - 11.5, x + 3.5, y - 8, x, y - 4.5, hot);
+        if (windup > 0) {
+            const ctx = this.ctx;
+            ctx.fillStyle = hot;
+            ctx.fillRect(x - 27, y + 8, 54 * windup, 2);
         }
     }
 
@@ -2303,7 +2379,8 @@ export class GameRenderer {
         const turret =
             TURRET_ART[effect.turret] ??
             (effect.type === 'turret-arc' ? TURRET_ART.coilTurret : null);
-        if (!this.visible(p.x, p.y, turret ? 320 : 190)) {
+        const margin = effect.attackKind === 'stomp' ? effect.radius + 40 : turret ? 320 : 190;
+        if (!this.visible(p.x, p.y, margin)) {
             const beam = ['turret-arc', 'pierce', 'repair-beam'].includes(effect.type);
             const groundWave = effect.attackKind === 'fuse' && height > 0 &&
                 this.visible(p.x, p.y + height * PITCH_COS, effect.radius);
@@ -2496,8 +2573,49 @@ export class GameRenderer {
         this.ctx.globalAlpha = 1;
     }
 
+    drawStompImpact(effect, progress, point) {
+        const { x, y, z = 0, radius } = effect;
+        const { dark, amber, hot } = BOSS_ART;
+        const fades = 1 - progress;
+        const front = this.reducedMotion ? 1 : Math.min(1, 0.28 + progress * 2.5);
+        const wave = radius * front;
+        const ctx = this.ctx;
+        ctx.globalAlpha = fades;
+        this.ring(x, y, wave, dark, 5 + 6 * fades, false, z);
+        this.ring(x, y, wave, amber, 2.5 + 4 * fades, false, z);
+        if (this.reducedMotion) return;
+        const flash = Math.max(0, 1 - progress * 3.5);
+        if (flash > 0) {
+            ctx.globalAlpha = flash;
+            this.ring(x, y, wave * 0.74, hot, 2 + 2 * flash, false, z);
+            this.painter.ellipse(point.x, point.y, radius * 0.24, radius * 0.24 * PITCH_SIN, hot, 16);
+        }
+        ctx.globalAlpha = fades;
+        const phase = idPhase(effect.id);
+        for (let i = 0; i < 10; i++) {
+            const angle = phase + TAU * i / 10;
+            const distance = radius * (0.22 + progress * (0.9 + i % 3 * 0.13));
+            const lift = Math.sin(progress * Math.PI) * (18 + i % 3 * 13);
+            const particle = project(x + Math.cos(angle) * distance, y + Math.sin(angle) * distance, z + lift);
+            const size = (i % 2 ? 3 : 5) * (0.45 + 0.55 * fades);
+            this.painter.tri(
+                particle.x - size,
+                particle.y + size * 0.35,
+                particle.x + size * 0.35,
+                particle.y - size,
+                particle.x + size,
+                particle.y + size * 0.55,
+                i % 2 ? hot : amber,
+            );
+        }
+    }
+
     drawSpecialEffect(effect, progress, point) {
         const { type, attackKind, x, y, z = 0, dir, radius } = effect;
+        if (attackKind === 'stomp') {
+            this.drawStompImpact(effect, progress, point);
+            return;
+        }
         if (attackKind === 'fuse') {
             this.drawFuseBurst(effect, point, progress);
             return;
@@ -2657,7 +2775,8 @@ export class GameRenderer {
             const height = unit.z ?? 0;
             if (groundThreat(unit.special)) this.drawSpecialWarning(unit);
             const p = project(unit.x, unit.y);
-            if (!this.visible(p.x, p.y, 44) && !(height > 0 && this.visible(p.x, p.y - height * PITCH_COS, 44))) continue;
+            const margin = unit.boss ? 58 * CAMPAIGN_BOSS.scale : 44;
+            if (!this.visible(p.x, p.y, margin) && !(height > 0 && this.visible(p.x, p.y - height * PITCH_COS, margin))) continue;
             if (height > 0) {
                 this.drawUnitGroundMarks(unit, p, height);
                 // The raised body is closer to the camera, while its shadow stays on the floor.
