@@ -3413,17 +3413,29 @@ function playerTarget(state, rt, unit) {
     const scanRadius = 260;
     const reach = unitRange(state, unit) + 2;
     const explicit = state.order.type === 'attack' ? state.order.targetId : null;
-    queryHostileUnits(rt, unit, unit.x, unit.y, scanRadius);
+    const { x, y, radius } = unit;
+    const units = state.units;
+    const hostiles = HOSTILE_MASKS[unit.factionId ?? unit.side ?? 0];
+    queryHostileUnits(rt, unit, x, y, scanRadius);
     let target = null;
     let best = Infinity;
     for (const index of rt.nearby) {
-        const candidate = state.units[index];
-        if (!hostile(unit, candidate) || candidate.hp <= 0) continue;
-        const distance = DISTANCE(unit, candidate);
+        const candidate = units[index];
+        if (candidate.hp <= 0 || !(hostiles & (1 << (candidate.factionId ?? candidate.side ?? 0)))) continue;
+        const dx = x - candidate.x;
+        const dy = y - candidate.y;
+        const lowerDistance = Math.max(Math.abs(dx), Math.abs(dy));
+        if (lowerDistance > scanRadius) continue;
+        const preference = candidate.id === explicit ? scanRadius : 0;
+        // The largest axis delta is a lower bound on distance and therefore on this score.
+        const lowerGap = lowerDistance - radius - candidate.radius;
+        const lowerScore = (lowerGap <= reach ? 0 : scanRadius * 2) + (lowerGap - preference);
+        if (lowerScore > best) continue;
+        const distance = Math.hypot(dx, dy);
         if (distance > scanRadius) continue;
-        const gap = distance - unit.radius - candidate.radius;
+        const gap = distance - radius - candidate.radius;
         const grade = gap <= reach ? 0 : 1;
-        const offset = gap - (candidate.id === explicit ? scanRadius : 0);
+        const offset = gap - preference;
         const directScore = grade * scanRadius * 2 + offset;
         if (directScore > best || (directScore === best && candidate.id >= target.id)) continue;
         const pathClear = rt.field.segmentClear(
@@ -3570,8 +3582,34 @@ function opponentTarget(state, rt, unit, response, groupTarget) {
             best = score;
         }
     };
-    queryHostileUnits(rt, unit, unit.x, unit.y, scan);
-    for (const index of rt.nearby) consider(state.units[index]);
+    const { x, y, radius, targetId } = unit;
+    const units = state.units;
+    const hostiles = HOSTILE_MASKS[unit.factionId ?? unit.side ?? 0];
+    queryHostileUnits(rt, unit, x, y, scan);
+    for (const index of rt.nearby) {
+        const target = units[index];
+        if (target.hp <= 0 || !(hostiles & (1 << (target.factionId ?? target.side ?? 0)))) continue;
+        const dx = target.x - x;
+        const dy = target.y - y;
+        const lowerDistance = Math.max(Math.abs(dx), Math.abs(dy));
+        if (lowerDistance > scan) continue;
+        const targetReach = reach + radius + target.radius;
+        const preference = target.id === targetId ? COMBAT_AI.targetStickiness : 0;
+        const lowerScore = lowerDistance + (lowerDistance <= targetReach ? 0 : scan) - preference;
+        if (lowerScore > best) continue;
+        const distance = Math.hypot(dx, dy);
+        if (distance > scan) continue;
+        const rangePenalty = distance <= targetReach ? 0 : scan;
+        const directScore = distance + rangePenalty - preference;
+        if (directScore > best || (directScore === best && chosen && target.id >= chosen.id) ||
+            !withinCombatArea(state, unit, target, response)) continue;
+        const visible = rt.field.segmentClear(x, y, target.x, target.y, 0, null, true, 0);
+        const score = visible ? directScore : distance + scan * 2 + rangePenalty - preference;
+        if (score < best || (score === best && target.id < chosen.id)) {
+            chosen = target;
+            best = score;
+        }
+    }
     for (const village of state.villages) consider(village.base);
     if (!chosen || best >= scan * 2) consider(response?.target, true);
     if (!chosen) consider(groupTarget, true);

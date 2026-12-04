@@ -641,11 +641,16 @@ export function serviceVillages(def, ecology, nowMs, adapter, eligible = () => t
 
 export function activeChunks(points, radius = C.activeRadius) {
     const result = new Set();
+    const footprints = new Set();
     for (const p of points) {
         const minX = clamp(Math.floor((p.x - radius) / C.simulationChunk), 0, N - 1);
         const maxX = clamp(Math.floor((p.x + radius) / C.simulationChunk), 0, N - 1);
         const minY = clamp(Math.floor((p.y - radius) / C.simulationChunk), 0, N - 1);
         const maxY = clamp(Math.floor((p.y + radius) / C.simulationChunk), 0, N - 1);
+        // Units occupying the same chunk footprint reveal exactly the same cells.
+        const footprint = ((minY * N + maxY) * N + minX) * N + maxX;
+        if (footprints.has(footprint)) continue;
+        footprints.add(footprint);
         for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) result.add(y * N + x);
     }
     return result;

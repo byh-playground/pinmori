@@ -387,6 +387,12 @@ export class GameRenderer {
         this.projectedPoint = {};
         this.buildingPoint = {};
         this.polygonFans = [];
+        this.spriteCoordinates = new WeakMap();
+        this.spriteQuad = { localRects: new Float32Array(4) };
+        this.spriteMatrix = [1, 0, 0, 1, 0, 0];
+        this.primitiveColors = new Map();
+        this.primitive = { matrix: [1, 0, 0, 1, 0, 0], color: [0, 0, 0, 1], params: [0, 0, 0, 0] };
+        this.lineEndPoint = {};
         this.captureEntities = [];
         this.poseRecords = new WeakMap();
         const stepMs = CONFIG.timing.simulationStepMs;
@@ -612,18 +618,16 @@ export class GameRenderer {
             if (id === opponentFaction) return 1;
             return id === 1 ? 2 : id;
         };
-        const colorModel = (model) => {
-            if (!this.duelMode || model.factionId == null) return model;
-            const factionId = displayFaction(model.factionId);
-            return { ...model, side: factionId === 0 ? 0 : 1, factionId };
-        };
         frame.forEach((model, id) => {
-            if (id.startsWith('village:')) this.villagePoses.set(model.id, model);
-            else if (id.startsWith('building:')) this.buildingPoses.push([Number(id.split(':')[1]), model]);
-            else if (id.startsWith('unit:')) this.displayUnits.push(model);
-            else if (id.startsWith('loot:')) this.displayNodes.push(model);
-            else if (id.startsWith('shot:')) this.displayShots.push(model);
-            else if (id.startsWith('effect:')) this.displayEffects.push(model);
+            // queuePose assigns a distinct leading character to each presentation kind.
+            switch (id[0]) {
+                case 'v': this.villagePoses.set(model.id, model); break;
+                case 'b': this.buildingPoses.push([Number(id.slice(9, id.indexOf(':', 9))), model]); break;
+                case 'u': this.displayUnits.push(model); break;
+                case 'l': this.displayNodes.push(model); break;
+                case 's': this.displayShots.push(model); break;
+                case 'e': this.displayEffects.push(model); break;
+            }
         });
         // Keep identity/lifetime distinct from fog. Observe and filter with the same
         // interpolated local village and units, once per frame, before color mapping.
@@ -635,8 +639,14 @@ export class GameRenderer {
             this.frameVisibility.begin(localId, this.villagePoses.get(localId), this.displayUnits);
         for (const items of [this.displayUnits, this.displayNodes, this.displayShots, this.displayEffects])
             retainVisible(items, visible);
-        for (const items of [this.displayUnits, this.displayShots, this.displayEffects])
-            for (let i = 0; i < items.length; i++) items[i] = colorModel(items[i]);
+        if (this.duelMode) for (const items of [this.displayUnits, this.displayShots, this.displayEffects]) {
+            for (let i = 0; i < items.length; i++) {
+                const model = items[i];
+                if (model.factionId == null) continue;
+                const factionId = displayFaction(model.factionId);
+                items[i] = { ...model, side: factionId === 0 ? 0 : 1, factionId };
+            }
+        }
         for (const unit of this.displayUnits)
             if (unit.side === 0 && unit.hp > 0 && unit.carry > 0) this.displayCarriers.push(unit);
         // Assemble villages and their facilities from the same borrowed presentation frame.
@@ -972,23 +982,62 @@ export class GameRenderer {
             Math.max(from.y, to.y) >= camera.y - halfHeight;
     }
 
-    sprite(name, x, y, scaleX = 1, scaleY = scaleX, flip = false) {
+    sprite(name, x, y, scaleX = 1, scaleY = scaleX, flip = false, tilt = 0) {
         const sprite = this.art.sprites[name];
         if (!sprite) return;
         const { left, top, w, h, source, region = this.art.region } = sprite;
-        if (flip) {
-            this.ctx.save();
-            this.ctx.translate(x, y);
-            this.ctx.scale(-1, 1);
-            this.ctx.drawRegion(region, left * scaleX, top * scaleY, w * scaleX, h * scaleY, {
-                source,
-            });
-            this.ctx.restore();
+        const transformed = flip || tilt;
+        const localX = (transformed ? 0 : x) + left * scaleX;
+        const localY = (transformed ? 0 : y) + top * scaleY;
+        const width = w * scaleX;
+        const height = h * scaleY;
+        const ctx = this.ctx;
+        if (ctx.forceColor !== null || ctx.filter !== 'none') {
+            if (transformed) {
+                ctx.save();
+                ctx.translate(x, y);
+                if (tilt) ctx.rotate(tilt);
+                if (flip) ctx.scale(-1, 1);
+            }
+            ctx.drawRegion(region, localX, localY, width, height, { source });
+            if (transformed) ctx.restore();
             return;
         }
-        this.ctx.drawRegion(region, x + left * scaleX, y + top * scaleY, w * scaleX, h * scaleY, {
-            source,
-        });
+        let uv = this.spriteCoordinates.get(sprite);
+        if (!uv) {
+            const [sx, sy, sw, sh] = source ?? [0, 0, region.width, region.height];
+            const { width: atlasWidth, height: atlasHeight } = region.atlas;
+            uv = new Float32Array([
+                (region.x + sx) / atlasWidth, (region.y + sy) / atlasHeight,
+                sw / atlasWidth, sh / atlasHeight,
+            ]);
+            this.spriteCoordinates.set(sprite, uv);
+        }
+        const quad = this.spriteQuad;
+        const rect = quad.localRects;
+        rect[0] = localX;
+        rect[1] = localY;
+        rect[2] = width;
+        rect[3] = height;
+        quad.layer = region.layer;
+        quad.filter = region.filter;
+        quad.uvRects = uv;
+        quad.alpha = ctx.globalAlpha;
+        quad.matrix = undefined;
+        if (transformed) {
+            const cos = Math.cos(tilt);
+            const sin = Math.sin(tilt);
+            const sign = flip ? -1 : 1;
+            const matrix = this.spriteMatrix;
+            matrix[0] = sign * cos;
+            matrix[1] = sign * sin;
+            matrix[2] = -sin;
+            matrix[3] = cos;
+            matrix[4] = x;
+            matrix[5] = y;
+            quad.matrix = matrix;
+        }
+        ctx.drawQuads(quad);
     }
 
     fill(pts, color) {
@@ -1005,6 +1054,66 @@ export class GameRenderer {
     deckProject(pose,x,y,z=0,out={}) {
         const dx=x-pose.x,dy=y-pose.y;
         return project(pose.x+dx*pose.c-dy*pose.s,pose.y+dx*pose.s+dy*pose.c,z,out);
+    }
+
+    // These solid marks use the same analytic primitives as VectorContext's path API.
+    primitivePaint(color, alpha = this.ctx.globalAlpha) {
+        const ctx = this.ctx;
+        if (ctx.meshRenderer || ctx.forceColor !== null || ctx.filter !== 'none' || !ctx.vector?.drawPrimitive) return false;
+        let rgb = this.primitiveColors.get(color);
+        if (!rgb) {
+            if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) return false;
+            const hex = Number.parseInt(color.slice(1), 16);
+            rgb = [(hex >> 16) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
+            this.primitiveColors.set(color, rgb);
+        }
+        const out = this.primitive.color;
+        out[0] = rgb[0];
+        out[1] = rgb[1];
+        out[2] = rgb[2];
+        out[3] = alpha;
+        return true;
+    }
+
+    submitFilledPrimitive(kind, x, y, halfWidth, halfHeight, transform) {
+        if (!halfWidth || !halfHeight) return;
+        const { a, b, c, d, e, f } = transform;
+        const { matrix, params } = this.primitive;
+        matrix[0] = a * halfWidth;
+        matrix[1] = b * halfWidth;
+        matrix[2] = c * halfHeight;
+        matrix[3] = d * halfHeight;
+        matrix[4] = a * x + c * y + e;
+        matrix[5] = b * x + d * y + f;
+        params[0] = kind;
+        params[1] = params[2] = params[3] = 0;
+        this.ctx.vector.drawPrimitive(this.primitive);
+    }
+
+    submitSolidLine(from, to, size) {
+        const { a, b, c, d, e, f } = this.ctx.getTransform();
+        const ax = a * from.x + c * from.y + e;
+        const ay = b * from.x + d * from.y + f;
+        const bx = a * to.x + c * to.y + e;
+        const by = b * to.x + d * to.y + f;
+        const dx = bx - ax;
+        const dy = by - ay;
+        const length = Math.hypot(dx, dy);
+        if (!length) return;
+        const width = size * Math.max(Math.hypot(a, b), Math.hypot(c, d));
+        const half = length / 2;
+        const { matrix, params } = this.primitive;
+        matrix[0] = (dx / length) * half;
+        matrix[1] = (dy / length) * half;
+        matrix[2] = (-dy / length) * width / 2;
+        matrix[3] = (dx / length) * width / 2;
+        matrix[4] = (ax + bx) / 2;
+        matrix[5] = (ay + by) / 2;
+        params[0] = 2;
+        params[1] = 1;
+        params[2] = width;
+        params[3] = 0;
+        this.ctx.vector.drawPrimitive(this.primitive);
     }
 
     polyWorld(points, color, pose = null) {
@@ -1024,11 +1133,17 @@ export class GameRenderer {
 
     lineWorld(points, color, size, pose = null) {
         const ctx = this.ctx;
+        const [x, y, z] = points[0];
+        const point = pose ? this.deckProject(pose,x,y,z,this.projectedPoint) : project(x, y, z, this.projectedPoint);
+        if (points.length === 2 && ctx.lineCap === 'butt' && !ctx.getLineDash().length && this.primitivePaint(color)) {
+            const [tx, ty, tz] = points[1];
+            const end = pose ? this.deckProject(pose,tx,ty,tz,this.lineEndPoint) : project(tx,ty,tz,this.lineEndPoint);
+            this.submitSolidLine(point, end, size);
+            return;
+        }
         ctx.strokeStyle = color;
         ctx.lineWidth = size;
         ctx.beginPath();
-        const [x, y, z] = points[0];
-        const point = pose ? this.deckProject(pose,x,y,z,this.projectedPoint) : project(x, y, z, this.projectedPoint);
         ctx.moveTo(point.x, point.y);
         for (let i = 1; i < points.length; i++) {
             const vertex = points[i];
@@ -2131,12 +2246,24 @@ export class GameRenderer {
     bar(x, y, width, fraction, color, height = 5) {
         const ctx = this.ctx;
         const bp = x - width / 2;
+        const valueWidth = width * clamp(fraction, 0, 1);
+        if (this.primitivePaint(color)) {
+            const transform = ctx.getTransform();
+            const cy = y + height / 2;
+            this.primitivePaint('#23323c');
+            this.submitFilledPrimitive(1, x, cy, width / 2 + 1, height / 2 + 1, transform);
+            this.primitivePaint('#6a5857');
+            this.submitFilledPrimitive(1, x, cy, width / 2, height / 2, transform);
+            this.primitivePaint(color);
+            this.submitFilledPrimitive(1, bp + valueWidth / 2, cy, valueWidth / 2, height / 2, transform);
+            return;
+        }
         ctx.fillStyle = '#23323c';
         ctx.fillRect(bp - 1, y - 1, width + 2, height + 2);
         ctx.fillStyle = '#6a5857';
         ctx.fillRect(bp, y, width, height);
         ctx.fillStyle = color;
-        ctx.fillRect(bp, y, width * clamp(fraction, 0, 1), height);
+        ctx.fillRect(bp, y, valueWidth, height);
     }
 
     drawUnitGroundMarks(unit, point, height) {
@@ -2159,11 +2286,17 @@ export class GameRenderer {
                   : '#87d2f0'
             : factionColor(unit.factionId ?? 1);
         const ctx = this.ctx;
-        ctx.globalAlpha = (unit.side === 0 ? 0.43 : 0.7) * (1 - clearance * 0.52);
+        const alpha = (unit.side === 0 ? 0.43 : 0.7) * (1 - clearance * 0.52);
+        const radius = unit.boss ? unit.radius : 9.8;
+        if (this.primitivePaint(color, alpha)) {
+            this.submitFilledPrimitive(0, point.x, point.y + 1, radius, radius * PITCH_SIN, ctx.getTransform());
+            ctx.globalAlpha = 1;
+            return;
+        }
+        ctx.globalAlpha = alpha;
         // A full ellipse uses the vector renderer's analytic quad.
         ctx.fillStyle = color;
         ctx.beginPath();
-        const radius = unit.boss ? unit.radius : 9.8;
         ctx.ellipse(point.x, point.y + 1, radius, radius * PITCH_SIN);
         ctx.fill();
         ctx.globalAlpha = 1;
@@ -2213,13 +2346,7 @@ export class GameRenderer {
         const asset = this.unitFrame(unit, walking || charging, attack, hit, now + phase * 97, flying);
         const flip = heading.x < -0.24;
         if (unit.hp <= 0) this.ctx.globalAlpha = 0.58;
-        if (tilt) {
-            this.ctx.save();
-            this.ctx.translate(sx, sy);
-            this.ctx.rotate(tilt);
-            this.sprite(asset, 0, 0, magnitude * squash, magnitude / squash, flip);
-            this.ctx.restore();
-        } else this.sprite(asset, sx, sy, magnitude * squash, magnitude / squash, flip);
+        this.sprite(asset, sx, sy, magnitude * squash, magnitude / squash, flip, tilt);
         this.ctx.globalAlpha = 1;
         if (specialArt && windup)
             this.drawSpecialUnitCue(unit.type, sx, sy, magnitude, windupFraction, flip);
