@@ -28,6 +28,10 @@ import {
 const TAU = Math.PI * 2;
 // sim이 공격 순간에 주는 attackMs. 이 동안 타격 전후 장면을 보인다.
 const ATTACK_SHOWN_MS = 180;
+const HIT_SPARK_MS = CONFIG.timing.simulationStepMs;
+const KILL_SPARK_MS = HIT_SPARK_MS * 2;
+const FUSE_WAVE_MS = 360;
+const FUSE_WAVE_CELL = CONFIG.units.bomber.special.blastRadius * 0.7;
 const DUEL_FOG_LIGHT = 0.64;
 const DUEL_ZONE_EDGE_TOLERANCE = 2;
 const initialCenter = { x: 614, y: 835 };
@@ -46,6 +50,21 @@ const presentUnit = (unit) =>
     (unit.special?.kind === 'fuse' && unit.special.phase === 'warning');
 const groundThreat = (special) =>
     special?.phase === 'warning' && (special.kind === 'charger' || special.kind === 'fuse');
+const battleUnderlay = (effect) =>
+    effect.type === 'hit' || effect.type === 'kill' ||
+    effect.attackKind === 'fuse' || effect.attackKind === 'charger';
+
+function effectDuration(effect) {
+    if (effect.type === 'hit') return Math.min(effect.durationMs, HIT_SPARK_MS);
+    if (effect.type === 'kill') return Math.min(effect.durationMs, KILL_SPARK_MS);
+    if (effect.attackKind === 'fuse') return Math.min(effect.durationMs, FUSE_WAVE_MS);
+    return effect.durationMs;
+}
+
+const isCharging = (unit) =>
+    unit.hp > 0 && !airborne(unit) && !(unit.hitStopMs > 0) && unit.special?.phase === 'charge';
+const chargeTrailLength = (velocity) =>
+    Math.min(37, velocity * CONFIG.timing.simulationStepMs / (FP * 1000));
 
 // Only declared presentation fields are sampled; authoritative simulation objects
 // remain untouched. Stable IDs let the SDK keep spawn/despawn and movement together.
@@ -324,6 +343,8 @@ export class GameRenderer {
         this.camera = { ...initialCenter, zoom: 1 };
         this.focusTarget = { ...initialCenter };
         this.renderList = [];
+        this.overlayEffects = [];
+        this.fuseWaves = new Map();
         this.map = { width: CONFIG.worldWidth, height: CONFIG.boards[0].h };
         this.duelMode = false;
         this.campaignVisibility = new CampaignFrameVisibility();
@@ -483,7 +504,8 @@ export class GameRenderer {
             this.queuePose(shot, ShotPose, 'shot:', undefined, initial);
         }
         for (const fx of state.effects) {
-            if (!this.onScene(state, fx)) continue;
+            // Retain the last interval used to interpolate the fade, then retire the pose.
+            if (fx.ageMs - stepMs >= effectDuration(fx) || !this.onScene(state, fx)) continue;
             const initial = !discontinuity && fx.ageMs > 0 && fx.ageMs <= stepMs
                 ? { initialSource: { ...fx, ageMs: 0 }, initialTimeMs: state.elapsedMs - fx.ageMs }
                 : undefined;
@@ -1931,9 +1953,14 @@ export class GameRenderer {
                   ? '#9ae5bd'
                   : '#87d2f0'
             : factionColor(unit.factionId ?? 1);
-        this.ctx.globalAlpha = (unit.side === 0 ? 0.43 : 0.7) * (1 - clearance * 0.52);
-        this.painter.ellipse(point.x, point.y + 1, 9.8, 9.8 * PITCH_SIN, color, 16);
-        this.ctx.globalAlpha = 1;
+        const ctx = this.ctx;
+        ctx.globalAlpha = (unit.side === 0 ? 0.43 : 0.7) * (1 - clearance * 0.52);
+        // A full ellipse uses the vector renderer's analytic quad.
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.ellipse(point.x, point.y + 1, 9.8, 9.8 * PITCH_SIN);
+        ctx.fill();
+        ctx.globalAlpha = 1;
     }
 
     drawUnit(unit, point, now) {
@@ -1949,8 +1976,7 @@ export class GameRenderer {
         const vxFP = unit.impact?.vxFP ?? 0;
         const vyFP = unit.impact?.vyFP ?? 0;
         const velocity = knocked ? Math.hypot(vxFP, vyFP) : 0;
-        const charging = unit.hp > 0 && !flying && !(unit.hitStopMs > 0) &&
-            chargePhase && velocity >= FP * CONFIG.impact.settleSpeed;
+        const charging = isCharging(unit) && velocity >= FP * CONFIG.impact.settleSpeed;
         const windup = unit.special?.phase === 'warning';
         const windupFraction = windup ? phaseProgress(unit.special) : 0;
         let tilt = 0;
@@ -1969,11 +1995,8 @@ export class GameRenderer {
         const squash = 1 + 0.085 * recoil;
         const dir = charging ? Math.atan2(vyFP, vxFP) : Number.isFinite(unit.dir) ? unit.dir : 0;
         const heading = project(Math.cos(dir), Math.sin(dir));
-        if (charging && !this.reducedMotion) {
-            const trail = Math.min(37, velocity * CONFIG.timing.simulationStepMs / (FP * 1000));
-            tilt += heading.x * 0.16 * (trail / 37);
-            this.drawChargeTracks(unit, dir, trail, specialArt?.accent ?? factionColor(unit.factionId));
-        }
+        if (charging && !this.reducedMotion)
+            tilt += heading.x * 0.16 * (chargeTrailLength(velocity) / 37);
         const lunge = attack && !knocked && !flying && !chargePhase ? Math.min(6, unit.attackMs / 26) : 0;
         const stride = lunge - recoil * 2.5;
         const body = height > 0 ? project(unit.x, unit.y, height) : point;
@@ -2273,24 +2296,27 @@ export class GameRenderer {
     }
 
     drawEffect(effect) {
-        const p = project(effect.x, effect.y, effect.z ?? 0);
+        const t = clamp(effect.ageMs / effectDuration(effect), 0, 1);
+        if (t >= 1) return;
+        const height = effect.z ?? 0;
+        const p = project(effect.x, effect.y, height);
         const turret =
             TURRET_ART[effect.turret] ??
             (effect.type === 'turret-arc' ? TURRET_ART.coilTurret : null);
         if (!this.visible(p.x, p.y, turret ? 320 : 190)) {
             const beam = ['turret-arc', 'pierce', 'repair-beam'].includes(effect.type);
-            if (!beam || !this.visibleSegment(p, project(effect.tx, effect.ty), 40)) return;
+            const groundWave = effect.attackKind === 'fuse' && height > 0 &&
+                this.visible(p.x, p.y + height * PITCH_COS, effect.radius);
+            if (!groundWave && !(beam && this.visibleSegment(p, project(effect.tx, effect.ty), 40))) return;
         }
-        const t = clamp(effect.ageMs / effect.durationMs, 0, 1);
         const fades = 1 - t;
-        const sideColor = effect.side ? '#ff918e' : '#ffe298';
         this.ctx.globalAlpha = fades;
         if (
             ['pierce', 'repair-beam', 'shield-block', 'merge'].includes(effect.type)
         ) {
             this.drawUnitEffect(effect, t);
         } else if (effect.attackKind) {
-            this.drawSpecialEffect(effect, t);
+            this.drawSpecialEffect(effect, t, p);
         } else if (turret) {
             this.drawTurretEffect(effect, turret, t);
         } else if (effect.type === 'pulse') {
@@ -2312,26 +2338,7 @@ export class GameRenderer {
                 Math.max(1, 5 * fades),
             );
         } else if (effect.type === 'hit' || effect.type === 'kill') {
-            const big = effect.type === 'kill';
-            const strength = big ? 1 : clamp(effect.impactStrength ?? 1, 0.65, 2.5);
-            const size = (big ? 24 : 14) * strength;
-            const phase = idPhase(effect.id);
-            this.sprite(big ? 'dangerGlow' : 'glow', p.x, p.y - 12, big ? 1.05 : 0.55);
-            const count = big ? 6 : 3;
-            for (let i = 0; i < count; i += 1) {
-                const angle = phase + i * 2.39;
-                const dx = Math.cos(angle);
-                const dy = Math.sin(angle);
-                const distance = 4 + t * size;
-                this.line(
-                    p.x + dx * distance,
-                    p.y - 11 + dy * distance,
-                    p.x + dx * (distance + 6 * fades),
-                    p.y - 11 + dy * (distance + 6 * fades),
-                    i % 2 ? sideColor : '#fff5c4',
-                    1.7 + fades,
-                );
-            }
+            this.drawContactSparks(effect, p, t);
         } else if (effect.type === 'command') {
             this.ring(
                 effect.x,
@@ -2371,6 +2378,28 @@ export class GameRenderer {
             }
         }
         this.ctx.globalAlpha = 1;
+    }
+
+    drawContactSparks(effect, point, progress) {
+        const defeated = effect.type === 'kill';
+        const strength = defeated ? 1 : clamp(effect.impactStrength ?? 1, 0.65, 1.6);
+        const distance = 4 + (this.reducedMotion ? 0.35 : progress) * (defeated ? 17 : 10) * strength;
+        const tail = (defeated ? 7 : 5) * (1 - progress);
+        const count = defeated && !this.reducedMotion ? 2 : 1;
+        const direction = idPhase(effect.id);
+        for (let i = 0; i < count; i++) {
+            const angle = direction + i * 2.39;
+            const dx = Math.cos(angle);
+            const dy = Math.sin(angle);
+            this.line(
+                point.x + dx * distance,
+                point.y - 8 + dy * distance,
+                point.x + dx * (distance + tail),
+                point.y - 8 + dy * (distance + tail),
+                i ? (effect.side ? danger : sunlight) : '#fff5c4',
+                1.6,
+            );
+        }
     }
 
     villageFrame(id = 0) {
@@ -2416,45 +2445,89 @@ export class GameRenderer {
         }
     }
 
-    drawSpecialEffect(effect, progress) {
+    drawFuseBurst(effect, point, progress) {
+        const { x, y, z = 0, radius } = effect;
+        if (z < radius) {
+            // Keep the latest wave in each patch of ground. Each impact keeps its own flash.
+            const cell = `${Math.floor(x / FUSE_WAVE_CELL)}:${Math.floor(y / FUSE_WAVE_CELL)}`;
+            const previous = this.fuseWaves.get(cell);
+            if (!previous || effect.ageMs <= previous.ageMs) this.fuseWaves.set(cell, effect);
+        }
+        const flash = Math.max(0, 1 - progress * 2);
+        if (!flash) return;
+        const { accent, hot } = SPECIAL_ART.bomber;
+        const size = (this.reducedMotion ? 0.15 : 0.1 + progress * 0.22) * radius;
+        const yCenter = point.y - 3;
+        this.ctx.globalAlpha = flash;
+        this.painter.quad(point.x - size, yCenter, point.x, yCenter - size * 0.75,
+            point.x + size, yCenter, point.x, yCenter + size * 0.55, accent);
+        this.painter.quad(point.x - size * 0.5, yCenter, point.x, yCenter - size * 0.55,
+            point.x + size * 0.5, yCenter, point.x, yCenter + size * 0.3, hot);
+        if (this.reducedMotion) return;
+        const direction = idPhase(effect.id);
+        const distance = radius * (0.12 + progress * 0.95);
+        const lift = Math.sin(progress * Math.PI) * 20;
+        for (let i = 0; i < 3; i++) {
+            const angle = direction + (i * TAU) / 3;
+            const dx = Math.cos(angle);
+            const dy = Math.sin(angle) * PITCH_SIN;
+            this.line(
+                point.x + dx * distance,
+                yCenter + dy * distance - lift,
+                point.x + dx * (distance + 8 * flash),
+                yCenter + dy * (distance + 8 * flash) - lift - 3,
+                i ? accent : hot,
+                1.5 + flash,
+            );
+        }
+    }
+
+    drawFuseWaves() {
+        const { accent, hot } = SPECIAL_ART.bomber;
+        for (const effect of this.fuseWaves.values()) {
+            const { x, y, z = 0, radius } = effect;
+            const progress = effect.ageMs / effectDuration(effect);
+            const fades = 1 - progress;
+            const groundRadius = Math.sqrt(radius * radius - z * z);
+            const front = this.reducedMotion ? 0.92 : 0.3 + 0.7 * (1 - fades * fades);
+            this.ctx.globalAlpha = 0.9 * fades;
+            this.ring(x, y, groundRadius * front, progress < 0.3 ? hot : accent, 1.5 + 2 * fades);
+        }
+        this.ctx.globalAlpha = 1;
+    }
+
+    drawSpecialEffect(effect, progress, point) {
         const { type, attackKind, x, y, z = 0, dir, radius } = effect;
-        const { accent, hot, glow, muzzleHeight = 0 } =
-            SPECIAL_ART[attackKind === 'fuse' ? 'bomber' : attackKind];
+        if (attackKind === 'fuse') {
+            this.drawFuseBurst(effect, point, progress);
+            return;
+        }
+        const { accent, hot, glow, muzzleHeight = 0 } = SPECIAL_ART[attackKind];
         const launch = type === 'special-launch';
-        const ram = attackKind === 'charger';
-        const point = project(x, y, z + (launch && !ram ? muzzleHeight : 0));
-        if (ram) {
+        if (attackKind === 'charger') {
             const aim = project(Math.cos(dir), Math.sin(dir));
-            const spread = launch ? 23 : 34;
-            const thickness = 2.6 * (1 - progress) + 1;
-            for (const offset of [-1, 0, 1]) {
-                const px = point.x - aim.y * offset * 14;
-                const py = point.y + aim.x * offset * 8 - 6;
-                const travel = spread * (0.25 + progress * 0.75);
-                this.line(
-                    px,
-                    py,
-                    px + aim.x * travel,
-                    py + aim.y * travel,
-                    offset ? accent : hot,
-                    thickness,
-                );
-            }
-            this.sprite(glow, point.x, point.y - 7, launch ? 0.62 : 0.84, 0.42);
+            const fades = 1 - progress;
+            const length = (launch ? 15 : 29) * (this.reducedMotion ? 0.65 : 0.5 + progress * 0.5);
+            this.line(point.x - aim.x * length * 0.4, point.y - aim.y * length * 0.4 - 5,
+                point.x + aim.x * length, point.y + aim.y * length - 5, accent, 2.2 + 3 * fades);
+            this.line(point.x, point.y - 5, point.x + aim.x * length * 0.6,
+                point.y + aim.y * length * 0.6 - 5, hot, 1.2 + fades);
+            if (!launch && !this.reducedMotion)
+                this.line(point.x - aim.y * 10, point.y + aim.x * 8 - 5,
+                    point.x + aim.y * 10, point.y - aim.x * 8 - 5, hot, 1.8 * fades);
             return;
         }
         if (launch) {
-            this.sprite(glow, point.x, point.y, 0.58 + progress * 0.6, 0.48);
-            this.painter.circle(point.x, point.y, 2.7 + progress * 4, hot);
+            const muzzleY = point.y - muzzleHeight * PITCH_COS;
+            this.sprite(glow, point.x, muzzleY, 0.58 + progress * 0.6, 0.48);
+            this.painter.circle(point.x, muzzleY, 2.7 + progress * 4, hot);
             return;
         }
-        const fuse = attackKind === 'fuse';
         const front = Math.min(1, 0.27 + progress * 1.8);
         this.ring(x, y, radius * front, accent, 2.1 + (1 - progress) * 1.6, false, z);
-        if (fuse) this.ring(x, y, radius * front * 0.78, hot, 1.7, false, z);
-        this.sprite(glow, point.x, point.y - 5, (fuse ? 1.32 : 1) + progress * 1.1, 0.64);
+        this.sprite(glow, point.x, point.y - 5, 1 + progress * 1.1, 0.64);
         if (this.reducedMotion) return;
-        const count = fuse ? 8 : 6;
+        const count = 6;
         const direction = idPhase(effect.id);
         for (let i = 0; i < count; i++) {
             const angle = direction + (i * TAU) / count;
@@ -2562,6 +2635,13 @@ export class GameRenderer {
             this.ring(portal.x, portal.y, PORTAL.radius, color, 5);
             this.ring(portal.x, portal.y, PORTAL.radius * 0.73, color, 2.5, true);
         }
+        this.overlayEffects.length = 0;
+        this.fuseWaves.clear();
+        for (const effect of state.effects) {
+            if (battleUnderlay(effect)) this.drawEffect(effect);
+            else this.overlayEffects.push(effect);
+        }
+        this.drawFuseWaves();
         this.drawTurretRange(state, options.inspectedBuildingId);
         this.drawOrder(
             state,
@@ -2582,6 +2662,13 @@ export class GameRenderer {
                 this.drawUnitGroundMarks(unit, p, height);
                 // The raised body is closer to the camera, while its shadow stays on the floor.
                 p.depth += (height * PITCH_SIN) / PITCH_COS;
+            }
+            if (!this.reducedMotion && isCharging(unit)) {
+                const vx = unit.impact?.vxFP ?? 0;
+                const vy = unit.impact?.vyFP ?? 0;
+                const velocity = Math.hypot(vx, vy);
+                if (velocity >= FP * CONFIG.impact.settleSpeed)
+                    this.drawChargeTracks(unit, Math.atan2(vy, vx), chargeTrailLength(velocity), SPECIAL_ART.charger.accent);
             }
             visibleUnits += 1;
             list.push({ kind: 'unit', p, item: unit });
@@ -2623,7 +2710,7 @@ export class GameRenderer {
         // Gameplay warnings always use one overlay pass.
         this.drawThreats(state);
         for (const projectile of state.projectiles) this.drawProjectile(projectile);
-        for (const effect of state.effects) this.drawEffect(effect);
+        for (const effect of this.overlayEffects) this.drawEffect(effect);
         const deviceStats = this.ctx.endFrame();
         // Input can arrive after a pan or a fixed tick, before that change is painted.
         this.deckPickView.setViewport(this.viewport).setCamera(this.viewport.camera);

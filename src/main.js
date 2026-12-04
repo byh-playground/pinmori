@@ -3554,8 +3554,8 @@ function updateHelp() {
             'threat',
             tr('적의 공격 예고를 읽어요', 'Watch for enemy attack warnings.'),
             tr(
-                '돌파병의 직선, 곡사포병과 충격 압착기의 표적 원을 피하세요. 적 무리 속 자폭병은 멀리서 공격하세요. 폭발은 양쪽 병력을 밀어내고 가까운 자폭병을 점화해요.',
-                'Step out of a charger’s lane and the target circles of artillery and stamp towers. Attack bombers inside enemy packs from a distance. Their blasts push both sides and light nearby bombers.',
+                '돌파병의 직선, 곡사포병과 충격 압착기의 표적 원을 피하세요. 적 무리 속 자폭병은 멀리서 공격하세요. 폭발은 자폭병과 다른 편에만 피해와 밀림을 주고, 그 편의 자폭병을 점화해요.',
+                'Step out of a charger’s lane and the target circles of artillery and stamp towers. Attack bombers inside enemy packs from a distance. A blast only damages and knocks back the bomber’s enemies. It can also light the fuses of enemy bombers.',
             ),
         ],
     ];
