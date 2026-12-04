@@ -22,14 +22,5 @@ export const CAMPAIGN_BOSS = Object.freeze({
     scale: 2.15,
     hpMultiplier: 5,
     massMultiplier: 4,
-    attack: Object.freeze({
-        kind: 'stomp',
-        tellMs: 800,
-        range: 135,
-        blastRadius: 165,
-        damage: 45,
-        impulse: 620,
-        recoverMs: 650,
-        cooldownMs: 3000,
-    }),
+    patterns: Object.freeze(['shockwave']),
 });

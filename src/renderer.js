@@ -12,6 +12,7 @@ import { DEPOSITS, PORTAL } from '@game/content';
 import { villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
 import { createFacePainter, projectedAxes, visibleSides } from './facility-face-probe.js';
 import { CAMPAIGN_BOSS } from './campaign-encounters.js';
+import { BOSS_SHOCKWAVE_EFFECT } from './boss-patterns.js';
 import {
     ART_ATLAS,
     CELL,
@@ -52,10 +53,10 @@ const presentUnit = (unit) =>
     unit.fuseQueued ||
     (unit.special?.kind === 'fuse' && unit.special.phase === 'warning');
 const groundThreat = (special) =>
-    special?.phase === 'warning' && (special.kind === 'charger' || special.kind === 'fuse' || special.kind === 'stomp');
+    special?.phase === 'warning' && (special.kind === 'charger' || special.kind === 'fuse');
 const battleUnderlay = (effect) =>
     effect.type === 'hit' || effect.type === 'kill' ||
-    effect.attackKind === 'fuse' || effect.attackKind === 'charger' || effect.attackKind === 'stomp';
+    effect.attackKind === 'fuse' || effect.attackKind === 'charger' || effect.attackKind === BOSS_SHOCKWAVE_EFFECT;
 
 function effectDuration(effect) {
     if (effect.type === 'hit') return Math.min(effect.durationMs, HIT_SPARK_MS);
@@ -143,6 +144,10 @@ class UnitPose extends RenderObject {
         'special.angle': this.STEP,
         'special.durationMs': this.STEP,
         'special.remainingMs': this.COUNTDOWN_MS,
+        'bossAction.id': this.STATE_KEY,
+        'bossAction.radius': this.STEP,
+        'bossAction.durationMs': this.STEP,
+        'bossAction.remainingMs': this.COUNTDOWN_MS,
         'impact.vxFP': this.LINEAR,
         'impact.vyFP': this.LINEAR,
         'impact.vzFP': this.STEP,
@@ -1365,10 +1370,6 @@ export class GameRenderer {
         const { kind, targetX, targetY, radius } = special;
         const progress = phaseProgress(special);
         // The attack state owns the warning for its entire lifetime; no duplicate effect.
-        if (kind === 'stomp') {
-            this.drawStompWarning(unit.x, unit.y, radius, progress);
-            return;
-        }
         if (kind === 'piercer') {
             const from = project(unit.x, unit.y, 15),
                 to = project(targetX, targetY, 15);
@@ -1389,7 +1390,10 @@ export class GameRenderer {
         } else this.drawRadialThreat(special.originX, special.originY, radius, kind, progress);
     }
 
-    drawStompWarning(x, y, radius, progress) {
+    drawBossActionWarning(unit) {
+        const { x, y, bossAction } = unit;
+        const { radius } = bossAction;
+        const progress = phaseProgress(bossAction);
         const point = project(x, y);
         if (!this.visible(point.x, point.y, radius + 12)) return;
         const ctx = this.ctx;
@@ -2031,7 +2035,6 @@ export class GameRenderer {
         const charging = isCharging(unit) && velocity >= FP * CONFIG.impact.settleSpeed;
         const windup = unit.special?.phase === 'warning';
         const windupFraction = windup ? phaseProgress(unit.special) : 0;
-        const stomp = unit.special?.kind === 'stomp';
         let tilt = 0;
         if (!this.reducedMotion && knocked && !charging) {
             const impactCurve = Math.sin(Math.PI * phaseProgress(unit.impact));
@@ -2045,15 +2048,12 @@ export class GameRenderer {
             hit && !knocked && !flying && !this.reducedMotion
                 ? clamp(unit.hitMs / 120, 0, 1)
                 : 0;
-        const stance = stomp && !this.reducedMotion && !flying
-            ? windup ? 0.13 * windupFraction : 0.18 * clamp(unit.attackMs / ATTACK_SHOWN_MS, 0, 1)
-            : 0;
-        const squash = 1 + 0.085 * recoil + stance;
+        const squash = 1 + 0.085 * recoil;
         const dir = charging ? Math.atan2(vyFP, vxFP) : Number.isFinite(unit.dir) ? unit.dir : 0;
         const heading = project(Math.cos(dir), Math.sin(dir));
         if (charging && !this.reducedMotion)
             tilt += heading.x * 0.16 * (chargeTrailLength(velocity) / 37);
-        const lunge = attack && !knocked && !flying && !chargePhase && !stomp ? Math.min(6, unit.attackMs / 26) : 0;
+        const lunge = attack && !knocked && !flying && !chargePhase ? Math.min(6, unit.attackMs / 26) : 0;
         const stride = lunge - recoil * 2.5;
         const body = height > 0 ? project(unit.x, unit.y, height) : point;
         const sx = body.x + heading.x * stride;
@@ -2071,20 +2071,14 @@ export class GameRenderer {
             this.ctx.restore();
         } else this.sprite(asset, sx, sy, magnitude * squash, magnitude / squash, flip);
         this.ctx.globalAlpha = 1;
-        if (stomp && windup) {
-            const glowY = sy - 28 * magnitude;
-            this.ctx.globalAlpha = 0.35 + 0.5 * windupFraction;
-            this.sprite('glow', sx, glowY, 0.6 + 0.44 * windupFraction, 0.44);
-            this.painter.circle(sx, glowY, 2.5 + 2 * windupFraction, BOSS_ART.hot);
-            this.ctx.globalAlpha = 1;
-        } else if (specialArt && windup)
+        if (specialArt && windup)
             this.drawSpecialUnitCue(unit.type, sx, sy, magnitude, windupFraction, flip);
         if (unit.carry > 0) {
             this.sprite('crate', sx + (heading.x < 0 ? 10 : -10), sy - 22, 0.5);
             this.sprite('partsMark', sx, sy - 41, 0.56);
         }
         if (unit.boss && unit.hp > 0) {
-            this.drawBossHealth(sx, sy - (specialArt?.top ?? 46) * magnitude - 17, unit.hp / unit.maxHp, windupFraction);
+            this.drawBossHealth(sx, sy - (specialArt?.top ?? 46) * magnitude - 17, unit.hp / unit.maxHp);
         } else if (
             unit.hp > 0 &&
             unit.hp < unit.maxHp &&
@@ -2101,16 +2095,11 @@ export class GameRenderer {
         }
     }
 
-    drawBossHealth(x, y, fraction, windup) {
+    drawBossHealth(x, y, fraction) {
         this.bar(x, y, 54, fraction, BOSS_ART.amber, 5);
         const { dark, hot } = BOSS_ART;
         this.painter.quad(x - 6, y - 8, x, y - 14, x + 6, y - 8, x, y - 2, dark);
         this.painter.quad(x - 3.5, y - 8, x, y - 11.5, x + 3.5, y - 8, x, y - 4.5, hot);
-        if (windup > 0) {
-            const ctx = this.ctx;
-            ctx.fillStyle = hot;
-            ctx.fillRect(x - 27, y + 8, 54 * windup, 2);
-        }
     }
 
     unitFrame(unit, moving, attack, hit, clock, flying) {
@@ -2379,7 +2368,7 @@ export class GameRenderer {
         const turret =
             TURRET_ART[effect.turret] ??
             (effect.type === 'turret-arc' ? TURRET_ART.coilTurret : null);
-        const margin = effect.attackKind === 'stomp' ? effect.radius + 40 : turret ? 320 : 190;
+        const margin = effect.attackKind === BOSS_SHOCKWAVE_EFFECT ? effect.radius + 40 : turret ? 320 : 190;
         if (!this.visible(p.x, p.y, margin)) {
             const beam = ['turret-arc', 'pierce', 'repair-beam'].includes(effect.type);
             const groundWave = effect.attackKind === 'fuse' && height > 0 &&
@@ -2573,7 +2562,7 @@ export class GameRenderer {
         this.ctx.globalAlpha = 1;
     }
 
-    drawStompImpact(effect, progress, point) {
+    drawBossShockwave(effect, progress, point) {
         const { x, y, z = 0, radius } = effect;
         const { dark, amber, hot } = BOSS_ART;
         const fades = 1 - progress;
@@ -2612,8 +2601,8 @@ export class GameRenderer {
 
     drawSpecialEffect(effect, progress, point) {
         const { type, attackKind, x, y, z = 0, dir, radius } = effect;
-        if (attackKind === 'stomp') {
-            this.drawStompImpact(effect, progress, point);
+        if (attackKind === BOSS_SHOCKWAVE_EFFECT) {
+            this.drawBossShockwave(effect, progress, point);
             return;
         }
         if (attackKind === 'fuse') {
@@ -2773,6 +2762,7 @@ export class GameRenderer {
         for (const unit of state.units) {
             if (!presentUnit(unit)) continue;
             const height = unit.z ?? 0;
+            if (unit.bossAction?.radius > 0) this.drawBossActionWarning(unit);
             if (groundThreat(unit.special)) this.drawSpecialWarning(unit);
             const p = project(unit.x, unit.y);
             const margin = unit.boss ? 58 * CAMPAIGN_BOSS.scale : 44;

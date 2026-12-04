@@ -66,6 +66,7 @@ import { PathGrid, RouteFinder, UNREACHED } from '@gamekit/pathfield';
 import { terrainNavigation } from './terrain-navigation.js';
 import { createUnitImpact } from './unit-impact.js';
 import { CAMPAIGN_BOSS, encounterPressure } from './campaign-encounters.js';
+import { BOSS_SHOCKWAVE_EFFECT, stepBossPatterns, validBossPatterns } from './boss-patterns.js';
 
 // Game policy and tuning are local. Shared geometry, timing and spatial algorithms are GameKit.
 import {
@@ -1985,7 +1986,7 @@ export function restoreDuel(snapshot) {
         || owners.get(state.duel.playerIds[0])?.factionId !== 0
         || owners.get(state.duel.playerIds[1])?.factionId !== DUEL_GUEST_FACTION
         || units.some((u) => u.boardId !== definition.boardId || !FACTIONS[u.factionId] || !validUnitOwner(u)
-            || u.boss !== undefined || u.special?.kind === CAMPAIGN_BOSS.attack.kind)
+            || u.boss !== undefined || u.bossAction !== undefined || u.bossCooldowns !== undefined)
         || state.units.some(u => u.villageId != null && !activeOwners.has(u.villageId))
         || ecology.dormantVillages.some(({ village, units }) => units.some(u => u.villageId !== village.id))
         || savedBoardProjectiles(state).some((p) => p.turret && !validLaunchDeck(p.launchDeck))
@@ -2125,6 +2126,7 @@ function runtime(state) {
         formationPositions: new WeakMap(),
         live: [],
         liveIndices: [],
+        bossUnits: [],
         deadImpacts: [],
         landings: new Map(),
         landedThisTick: new Set(),
@@ -3332,6 +3334,7 @@ function buildSpatial(state, rt) {
     rt.idMap.clear();
     rt.live.length = 0;
     rt.liveIndices.length = 0;
+    rt.bossUnits.length = 0;
     rt.deadImpacts.length = 0;
     rt.playerCombat.length = 0;
     rt.unitFactions = 0;
@@ -3355,6 +3358,7 @@ function buildSpatial(state, rt) {
         rt.idMap.set(unit.id, unit);
         rt.live.push(unit);
         rt.liveIndices.push(i);
+        if (unit.boss) rt.bossUnits.push(unit);
         if (unit.villageId != null && CONFIG.units[unit.type].damage > 0)
             rt.playerCombat.push(unit);
         if (unit.campId) {
@@ -5020,7 +5024,7 @@ function blastReach(radius, heightGap) {
 function blastAt(state, rt, origin, profile, source, sourceId) {
     const { blastRadius: radius, damage: amount, impulse, kind } = profile;
     const fuse = kind === 'fuse';
-    const launch = fuse || kind === 'stomp';
+    const launch = fuse || profile.launch === true;
     queryHostileUnits(rt, source, origin.x, origin.y, radius + actorRadiusLimit(state));
     for (const index of rt.nearby) {
         const target = state.units[index];
@@ -5064,10 +5068,6 @@ function shapedAttack(type, tier) {
     if (type === 'piercer') return { ...base, penetrations: base.penetrations + tier };
     return base;
 }
-function unitSpecialProfile(unit, tier) {
-    return unit.boss ? CAMPAIGN_BOSS.attack : shapedAttack(unit.type, tier);
-}
-
 function specialPhase(unit, phase, durationMs) {
     const attack = unit.special;
     attack.phase = phase;
@@ -5170,16 +5170,6 @@ function beginSpecial(state, rt, unit, profile, target) {
 
 function releaseSpecial(state, rt, unit, profile) {
     const attack = unit.special;
-    if (profile.kind === 'stomp') {
-        const origin = { x: unit.x, y: unit.y, z: 0 };
-        const damage = profile.damage * unitDamageMultiplier(state, unit);
-        blastAt(state, rt, origin, { ...profile, damage }, unit, unit.id);
-        unit.attackMs = 180;
-        unit.specialCooldown = TIME.start(profile.cooldownMs);
-        specialPhase(unit, 'recover', profile.recoverMs);
-        event(state, 'pulse', '', { x: origin.x, y: origin.y });
-        return;
-    }
     if (profile.kind === 'fuse') {
         // 자발적인 자폭은 비치명적인 마지막 피해만으로 처치 보상을 만들지 않는다.
         if (unit.hp > 0) delete unit.lastHitFaction;
@@ -5291,19 +5281,16 @@ function updateSpecialAttacks(state, rt) {
         if (unit.specialCooldown) unit.specialCooldown = TIME.advance(unit.specialCooldown);
         const attack = unit.special;
         if (!attack || (unit.hp <= 0 && attack.kind !== 'fuse')) continue;
-        const profile = unitSpecialProfile(unit, attack.tier ?? 0);
-        if (attack.kind === 'fuse' || attack.kind === 'stomp') {
-            // A circular telegraph follows its source when an impulse moves it.
+        const profile = shapedAttack(unit.type, attack.tier ?? 0);
+        if (attack.kind === 'fuse') {
+            // The attached fuse follows the body when an earlier blast shoves it.
             attack.originX = attack.targetX = unit.x;
             attack.originY = attack.targetY = unit.y;
         }
         if (attack.phase === 'warning' && attack.kind === 'charger' &&
             (attack.originX !== unit.x || attack.originY !== unit.y)) updateChargeLane(state, rt, unit, profile);
         const landingCharge = attack.phase === 'charge' && rt.landedThisTick.has(unit.id);
-        // A grounded giant commits to its windup through hit stop; lifting it still delays the stomp.
-        const groundedWindup = attack.kind === 'stomp' && attack.phase === 'warning';
-        const stopped = unit.hitStopMs > 0 && !groundedWindup;
-        if ((stopped || isAirborne(unit) || landingCharge) && attack.kind !== 'fuse') {
+        if ((unit.hitStopMs > 0 || isAirborne(unit) || landingCharge) && attack.kind !== 'fuse') {
             continue;
         }
         attack.remaining = TIME.advance(attack.remaining);
@@ -5324,9 +5311,8 @@ function updateSpecialAttacks(state, rt) {
     for (const unit of state.units)
         if (unit.fuseQueued) beginSpecial(state, rt, unit, CONFIG.units[unit.type].special, null);
     for (const unit of rt.live) {
-        const profile = unitSpecialProfile(unit, abilityTier(state, unit));
-        if (!profile || unit.hp <= 0 || unit.special || unit.specialCooldown ||
-            (!unit.boss && staggered(unit)) || isAirborne(unit) || unit.hitStopMs > 0 ||
+        const profile = shapedAttack(unit.type, abilityTier(state, unit));
+        if (!profile || unit.hp <= 0 || unit.special || unit.specialCooldown || staggered(unit) || isAirborne(unit) || unit.hitStopMs > 0 ||
             (unit.villageId != null && !TIME.done(villageOf(state, unit).recallRemaining)))
             continue;
         const target = combatTarget(state, rt, unit);
@@ -5335,7 +5321,35 @@ function updateSpecialAttacks(state, rt) {
         if (!target || !hostile(unit, target) || (fuse && !target.isCore && !sharesBodyHeight(unit, target)) ||
             (profile.minRange && DISTANCE(unit, target) < profile.minRange)) continue;
         if (!canStrike(rt, unit, target, reach)) continue;
-        beginSpecial(state, rt, unit, profile, fuse || profile.kind === 'stomp' ? null : target);
+        beginSpecial(state, rt, unit, profile, fuse ? null : target);
+    }
+}
+
+function updateBossPatterns(state, rt) {
+    if (!rt.bossUnits.length || !isOpenCampaign(state)) return;
+    for (const unit of rt.bossUnits) {
+        if (unit.hp <= 0) {
+            delete unit.bossAction;
+            continue;
+        }
+        stepBossPatterns(unit, CAMPAIGN_BOSS.patterns, TIME, {
+            grounded: !isAirborne(unit),
+            hostileInReach(range) {
+                const target = combatTarget(state, rt, unit);
+                return target && hostile(unit, target) && canStrike(rt, unit, target, range);
+            },
+            shockwave({ radius, damage, impulse }) {
+                const origin = { x: unit.x, y: unit.y, z: unit.z ?? 0 };
+                blastAt(state, rt, origin, {
+                    kind: BOSS_SHOCKWAVE_EFFECT,
+                    blastRadius: radius,
+                    damage: damage * unitDamageMultiplier(state, unit),
+                    impulse,
+                    launch: true,
+                }, unit, unit.id);
+                event(state, 'pulse', '', { x: origin.x, y: origin.y });
+            },
+        });
     }
 }
 
@@ -5686,6 +5700,7 @@ function stepBoard(state, dtMs, profile) {
     moveBodies(state, rt, dtMs);
     mark('simMovement');
     updateCombat(state, rt, dtMs);
+    updateBossPatterns(state, rt);
     mark('simCombat');
     // Newly hit units retain the full stop into the next step.
     for (const unit of stopped) unit.hitStopMs = Math.max(0, unit.hitStopMs - dtMs);
@@ -5957,7 +5972,7 @@ function validateEnemyAction(unit, nextId, maxX = CONFIG.worldWidth, maxY = 1500
     const tier = unit.special?.tier ?? 0;
     if (!Number.isInteger(tier) || tier < 0 || tier > UNIT_GROWTH.specialtyTierCap * 2)
         throw new Error('저장된 행동 등급이 잘못되었습니다.');
-    const profile = unitSpecialProfile(unit, tier);
+    const profile = shapedAttack(unit.type, tier);
     const action = unit.special;
     if (unit.fuseQueued !== undefined) {
         if (unit.fuseQueued !== true || profile?.kind !== 'fuse' || action || unit.rewarded)
@@ -6140,10 +6155,11 @@ function validateSnapshot(snapshot, depth = 0) {
             if (!Number.isInteger(unit.slowRemaining))
                 throw new Error('저장된 감속 시간이 잘못되었습니다.');
         }
-        if (unit.boss !== undefined && (
+        if ((unit.boss !== undefined || unit.bossAction !== undefined || unit.bossCooldowns !== undefined) && (
             unit.boss !== true || !snapshot.openWorld || unit.villageId !== null || unit.factionId !== 1 ||
             !CAMPAIGN_BOSS.types.includes(unit.type) ||
-            unit.radius !== CONFIG.units[unit.type].radius * CAMPAIGN_BOSS.scale
+            unit.radius !== CONFIG.units[unit.type].radius * CAMPAIGN_BOSS.scale ||
+            !validBossPatterns(unit, CAMPAIGN_BOSS.patterns, TIME)
         )) throw new Error('저장된 대형 보스가 잘못되었습니다.');
         validateEnemyAction(unit, snapshot.nextId, maxX, maxY);
         if (
