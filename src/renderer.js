@@ -38,10 +38,14 @@ const FACTION_COLORS = ['#91e6c7', '#ff8c92', '#ffb06f', '#c1a3ff', '#85d8f0'];
 const factionColor = (id = 0) => FACTION_COLORS[id % FACTION_COLORS.length];
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const phaseProgress = ({ remainingMs, durationMs }) => clamp(1 - remainingMs / durationMs, 0, 1);
+const airborne = (unit) => unit.z > 0 || unit.impact?.vzFP > 0;
 const presentUnit = (unit) =>
     unit.hp > 0 ||
+    airborne(unit) ||
     unit.fuseQueued ||
     (unit.special?.kind === 'fuse' && unit.special.phase === 'warning');
+const groundThreat = (special) =>
+    special?.phase === 'warning' && (special.kind === 'charger' || special.kind === 'fuse');
 
 // Only declared presentation fields are sampled; authoritative simulation objects
 // remain untouched. Stable IDs let the SDK keep spawn/despawn and movement together.
@@ -88,6 +92,7 @@ class UnitPose extends RenderObject {
         id: this.STEP,
         x: this.POSITION_X,
         y: this.POSITION_Y,
+        z: this.LINEAR,
         dir: this.ANGLE,
         type: this.STEP,
         side: this.STEP,
@@ -106,10 +111,10 @@ class UnitPose extends RenderObject {
         hitStopMs: this.STEP,
         'special.kind': this.STEP,
         'special.phase': this.STATE_KEY,
-        'special.originX': this.STEP,
-        'special.originY': this.STEP,
-        'special.targetX': this.STEP,
-        'special.targetY': this.STEP,
+        'special.originX': this.LINEAR,
+        'special.originY': this.LINEAR,
+        'special.targetX': this.LINEAR,
+        'special.targetY': this.LINEAR,
         'special.radius': this.STEP,
         'special.width': this.STEP,
         'special.angle': this.STEP,
@@ -117,6 +122,7 @@ class UnitPose extends RenderObject {
         'special.remainingMs': this.COUNTDOWN_MS,
         'impact.vxFP': this.LINEAR,
         'impact.vyFP': this.LINEAR,
+        'impact.vzFP': this.STEP,
         'impact.durationMs': this.STEP,
         'impact.remainingMs': this.COUNTDOWN_MS,
         fuseQueued: this.STEP,
@@ -163,6 +169,7 @@ class EffectPose extends RenderObject {
         id: this.STEP,
         x: this.POSITION_X,
         y: this.POSITION_Y,
+        z: this.LINEAR,
         type: this.STEP,
         ageMs: this.LINEAR,
         durationMs: this.STEP,
@@ -485,7 +492,7 @@ export class GameRenderer {
         if (!discontinuity) {
             for (const sample of getPresentationEnds(state)) {
                 if (!this.onScene(state, sample.source)) continue;
-                const type = sample.kind === 'shot' ? ShotPose : EffectPose;
+                const type = sample.kind === 'unit' ? UnitPose : sample.kind === 'shot' ? ShotPose : EffectPose;
                 this.queuePose(sample.source, type, sample.kind + ':', undefined, sample);
             }
         }
@@ -575,7 +582,7 @@ export class GameRenderer {
         for (const items of [this.displayUnits, this.displayShots, this.displayEffects])
             for (let i = 0; i < items.length; i++) items[i] = colorModel(items[i]);
         for (const unit of this.displayUnits)
-            if (unit.side === 0 && unit.carry > 0) this.displayCarriers.push(unit);
+            if (unit.side === 0 && unit.hp > 0 && unit.carry > 0) this.displayCarriers.push(unit);
         // Assemble villages and their facilities from the same borrowed presentation frame.
         for (const [id, pose] of this.villagePoses) {
             if (id !== localId && !visible(pose)) continue;
@@ -708,7 +715,7 @@ export class GameRenderer {
             markers.push({ id: `parts:${node.id}`, kind: 'parts', x, y, amount: node.parts });
         const visibleCarriers = [];
         for (const unit of this.displayCarriers) {
-            const p = this.worldToScreen(unit.x, unit.y, 64);
+            const p = this.worldToScreen(unit.x, unit.y, (unit.z ?? 0) + 64);
             if (inside(p))
                 visibleCarriers.push({ id: unit.id, unit, x: p.x, y: p.y,
                     distanceSquared: (unit.x - shown.base.x) ** 2 + (unit.y - shown.base.y) ** 2 });
@@ -744,8 +751,11 @@ export class GameRenderer {
         }
         markers.push(...deposits);
         if (this.openCampaign) {
-            const hostile=shown.units.find(u=>u.side===1&&u.id===state.order.targetId);
-            if(hostile){const p=this.worldToScreen(hostile.x,hostile.y,64);if(inside(p))markers.push({id:'enemy:'+hostile.id,kind:'enemy-level',...p,type:hostile.type,level:hostile.level??1});}
+            const hostile = shown.units.find((unit) => unit.side === 1 && unit.hp > 0 && unit.id === state.order.targetId);
+            if (hostile) {
+                const p = this.worldToScreen(hostile.x, hostile.y, (hostile.z ?? 0) + 64);
+                if (inside(p)) markers.push({ id: 'enemy:' + hostile.id, kind: 'enemy-level', ...p, type: hostile.type, level: hostile.level ?? 1 });
+            }
         }
         return markers;
     }
@@ -803,7 +813,7 @@ export class GameRenderer {
         let nearest = null, best = Infinity;
         const visit = (model) => {
             if (model.hp <= 0) return;
-            const p = view.worldToScreenInto(model.x, model.y, model.isCore ? 28 : 12, {});
+            const p = view.worldToScreenInto(model.x, model.y, model.isCore ? 28 : (model.z ?? 0) + 12, {});
             const distance = Math.hypot(p.x - clientX, p.y - clientY);
             if (distance < Math.max(22, model.radius * view.camera.zoom) && distance < best) {
                 best = distance;
@@ -983,8 +993,8 @@ export class GameRenderer {
         );
     }
 
-    ring(x, y, radius, color, width, dashed = false) {
-        const point = project(x, y);
+    ring(x, y, radius, color, width, dashed = false, z = 0) {
+        const point = project(x, y, z);
         const ctx = this.ctx;
         ctx.save();
         ctx.translate(point.x, point.y);
@@ -1325,8 +1335,6 @@ export class GameRenderer {
     drawSpecialWarning(unit) {
         const special = unit.special;
         const { kind, targetX, targetY, radius } = special;
-        const originX = kind === 'fuse' ? unit.x : special.originX;
-        const originY = kind === 'fuse' ? unit.y : special.originY;
         const progress = phaseProgress(special);
         // The attack state owns the warning for its entire lifetime; no duplicate effect.
         if (kind === 'piercer') {
@@ -1341,7 +1349,12 @@ export class GameRenderer {
         if (kind === 'charger') this.drawChargeLane(special, progress);
         else if (kind === 'artillery')
             this.drawRadialThreat(targetX, targetY, radius, kind, progress);
-        else this.drawRadialThreat(originX, originY, radius, kind, progress);
+        else if (kind === 'fuse') {
+            const z = unit.z ?? 0;
+            // An elevated fuse threatens only the intersection of its blast with the floor.
+            const groundRadius = Math.sqrt(Math.max(0, radius * radius - z * z));
+            if (groundRadius > 0) this.drawRadialThreat(unit.x, unit.y, groundRadius, kind, progress);
+        } else this.drawRadialThreat(special.originX, special.originY, radius, kind, progress);
     }
 
     drawChargeLane(special, progress) {
@@ -1896,17 +1909,42 @@ export class GameRenderer {
         ctx.fillRect(bp, y, width * clamp(fraction, 0, 1), height);
     }
 
+    drawUnitGroundMarks(unit, point, height) {
+        const specialArt = SPECIAL_ART[unit.type];
+        const magnitude = specialArt?.scale ?? 0.76;
+        const clearance = Math.min(1, height / 90);
+        this.ctx.globalAlpha = 1 - clearance * 0.64;
+        this.sprite(
+            'shadow',
+            point.x + 2,
+            point.y + 2,
+            (specialArt?.shadow[0] ?? 0.46) * magnitude * (1 + clearance * 0.26),
+            (specialArt?.shadow[1] ?? 0.5) * magnitude * (1 + clearance * 0.18),
+        );
+        const color = unit.side === 0
+            ? unit.type === 'worker'
+                ? '#e9b85d'
+                : unit.type === 'shield'
+                  ? '#9ae5bd'
+                  : '#87d2f0'
+            : factionColor(unit.factionId ?? 1);
+        this.ctx.globalAlpha = (unit.side === 0 ? 0.43 : 0.7) * (1 - clearance * 0.52);
+        this.painter.ellipse(point.x, point.y + 1, 9.8, 9.8 * PITCH_SIN, color, 16);
+        this.ctx.globalAlpha = 1;
+    }
+
     drawUnit(unit, point, now) {
         const phase = idPhase(unit.id);
+        const height = unit.z ?? 0;
+        const flying = airborne(unit);
         const walking =
             unit.action === 'walk' || unit.action === 'haul' || unit.action === 'return';
         const specialArt = SPECIAL_ART[unit.type];
         const magnitude = specialArt?.scale ?? 0.76;
-        const charging = unit.special?.phase === 'charge';
+        const charging = !flying && unit.special?.phase === 'charge';
         const windup = unit.special?.phase === 'warning';
         const windupFraction = windup ? phaseProgress(unit.special) : 0;
         const knocked = Boolean(unit.impact);
-        let lift = 0;
         let tilt = 0;
         if (!this.reducedMotion && knocked) {
             const { vxFP, vyFP } = unit.impact;
@@ -1914,13 +1952,12 @@ export class GameRenderer {
             const travel = project(vxFP, vyFP);
             const velocity = Math.hypot(vxFP, vyFP);
             const strength = clamp(velocity / (FP * CONFIG.impact.staggerSpeed), 0, 3);
-            lift = impactCurve * 5 * strength;
             tilt = (travel.x / (velocity || 1)) * impactCurve * 0.12 * strength;
         }
         const hit = (unit.hitMs || 0) > 0;
         const attack = (unit.attackMs || 0) > 0;
         const recoil =
-            hit && !knocked && !this.reducedMotion
+            hit && !knocked && !flying && !this.reducedMotion
                 ? clamp(unit.hitMs / 120, 0, 1)
                 : 0;
         const squash = 1 + 0.085 * recoil;
@@ -1930,31 +1967,14 @@ export class GameRenderer {
             tilt += heading.x * 0.16;
             this.drawChargeTracks(unit, dir, specialArt?.accent ?? factionColor(unit.factionId));
         }
-        const lunge = attack && !knocked ? Math.min(6, unit.attackMs / 26) : 0;
+        const lunge = attack && !knocked && !flying ? Math.min(6, unit.attackMs / 26) : 0;
         const stride = lunge - recoil * 2.5;
-        const sx = point.x + heading.x * stride;
-        const sy = point.y + heading.y * stride - lift;
-        this.ctx.globalAlpha = 1 - lift * 0.025;
-        this.sprite(
-            'shadow',
-            point.x + 2,
-            point.y + 2,
-            (specialArt?.shadow[0] ?? 0.46) * magnitude * (1 + lift * 0.012),
-            (specialArt?.shadow[1] ?? 0.5) * magnitude,
-        );
-        this.ctx.globalAlpha = 1;
-        const color =
-            unit.side === 0
-                ? unit.type === 'worker'
-                    ? '#e9b85d'
-                    : unit.type === 'shield'
-                      ? '#9ae5bd'
-                      : '#87d2f0'
-                : factionColor(unit.factionId ?? 1);
-        this.ctx.globalAlpha = unit.side === 0 ? 0.43 : 0.7;
-        this.painter.ellipse(point.x, point.y + 1, 9.8, 9.8 * PITCH_SIN, color, 16);
-        this.ctx.globalAlpha = 1;
-        const asset = this.unitFrame(unit, walking || charging, attack, hit, now + phase * 97);
+        const body = height > 0 ? project(unit.x, unit.y, height) : point;
+        const sx = body.x + heading.x * stride;
+        const sy = body.y + heading.y * stride;
+        // Airborne ground marks were painted with the floor; grounded ones keep their normal depth order.
+        if (height === 0) this.drawUnitGroundMarks(unit, point, 0);
+        const asset = this.unitFrame(unit, walking || charging, attack, hit, now + phase * 97, flying);
         const flip = heading.x < -0.24;
         if (unit.hp <= 0) this.ctx.globalAlpha = 0.58;
         if (tilt) {
@@ -1987,16 +2007,16 @@ export class GameRenderer {
         }
     }
 
-    unitFrame(unit, moving, attack, hit, clock) {
-        let motion = 'idle';
-        let index = 0;
+    unitFrame(unit, moving, attack, hit, clock, flying) {
         // 자폭병은 도화선이 타는 동안 점화 장면을 반복한다.
         const lit = unit.special?.kind === 'fuse' && unit.special.phase === 'warning';
+        let motion = flying && !lit ? 'hurt' : 'idle';
+        let index = 0;
         if (!this.reducedMotion) {
             if (lit) {
                 motion = 'attack';
                 index = Math.floor(clock / 110) % 4;
-            } else if (unit.hitStopMs > 0 && hit) {
+            } else if (flying || (hit && unit.hitStopMs > 0)) {
                 motion = 'hurt';
             } else if (unit.hitStopMs > 0 && attack) {
                 motion = 'attack';
@@ -2246,7 +2266,7 @@ export class GameRenderer {
     }
 
     drawEffect(effect) {
-        const p = project(effect.x, effect.y);
+        const p = project(effect.x, effect.y, effect.z ?? 0);
         const turret =
             TURRET_ART[effect.turret] ??
             (effect.type === 'turret-arc' ? TURRET_ART.coilTurret : null);
@@ -2390,12 +2410,12 @@ export class GameRenderer {
     }
 
     drawSpecialEffect(effect, progress) {
-        const { type, attackKind, x, y, dir, radius } = effect;
+        const { type, attackKind, x, y, z = 0, dir, radius } = effect;
         const { accent, hot, glow, muzzleHeight } =
             SPECIAL_ART[attackKind === 'fuse' ? 'bomber' : attackKind];
         const launch = type === 'special-launch';
         const ram = attackKind === 'charger';
-        const point = project(x, y, launch && !ram ? muzzleHeight : 0);
+        const point = project(x, y, z + (launch && !ram ? muzzleHeight : 0));
         if (ram) {
             const aim = project(Math.cos(dir), Math.sin(dir));
             const spread = launch ? 23 : 34;
@@ -2423,8 +2443,8 @@ export class GameRenderer {
         }
         const fuse = attackKind === 'fuse';
         const front = Math.min(1, 0.27 + progress * 1.8);
-        this.ring(x, y, radius * front, accent, 2.1 + (1 - progress) * 1.6);
-        if (fuse) this.ring(x, y, radius * front * 0.78, hot, 1.7);
+        this.ring(x, y, radius * front, accent, 2.1 + (1 - progress) * 1.6, false, z);
+        if (fuse) this.ring(x, y, radius * front * 0.78, hot, 1.7, false, z);
         this.sprite(glow, point.x, point.y - 5, (fuse ? 1.32 : 1) + progress * 1.1, 0.64);
         if (this.reducedMotion) return;
         const count = fuse ? 8 : 6;
@@ -2436,7 +2456,7 @@ export class GameRenderer {
             const q = project(
                 x + Math.cos(angle) * distance,
                 y + Math.sin(angle) * distance,
-                height,
+                z + height,
             );
             const size = (i % 2 ? 3.3 : 4.2) * (1 - progress * 0.45);
             this.painter.tri(
@@ -2465,8 +2485,10 @@ export class GameRenderer {
     }
 
     drawThreats(state) {
-        for (const unit of state.units)
-            if (unit.special?.phase === 'warning') this.drawSpecialWarning(unit);
+        for (const unit of state.units) {
+            if (unit.special?.phase !== 'warning' || groundThreat(unit.special)) continue;
+            this.drawSpecialWarning(unit);
+        }
         for (const village of state.villages ?? [])
             for (const building of village.buildings ?? [])
                 if (building.weapon?.telegraph) this.drawWarning(building.weapon);
@@ -2480,15 +2502,18 @@ export class GameRenderer {
         const reach = 90;
         const villages = list.filter((entry) => entry.kind === 'base' || entry.kind === 'village')
             .map((entry) => {
-                const base=entry.kind==='base'?state.base:entry.item.base;
+                const village = entry.kind === 'base' ? state : entry.item;
+                const base = village.base;
                 return {depth:entry.p.depth,base,shape:villageBounds(base),own:villageShape(base),
+                    deckZ:this.getDeckHeight(village),
                     axes:projectedAxes(villageHeading(base),project)};
             });
         if (!villages.length) return;
         for (const entry of list) {
             if (entry.kind !== 'unit' && entry.kind !== 'loot') continue;
             const actor = entry.item;
-            for (const { depth, shape, base, own, axes } of villages) {
+            for (const { depth, shape, base, own, axes, deckZ } of villages) {
+                if (actor.z >= deckZ) continue;
                 const { x, y, halfWidth, halfHeight } = shape;
                 if (Math.abs(actor.x - x) > halfWidth + reach ||
                     Math.abs(actor.y - y) > halfHeight + reach) continue;
@@ -2542,8 +2567,15 @@ export class GameRenderer {
         let visibleUnits = 0;
         for (const unit of state.units) {
             if (!presentUnit(unit)) continue;
+            const height = unit.z ?? 0;
+            if (groundThreat(unit.special)) this.drawSpecialWarning(unit);
             const p = project(unit.x, unit.y);
-            if (!this.visible(p.x, p.y, 44)) continue;
+            if (!this.visible(p.x, p.y, 44) && !(height > 0 && this.visible(p.x, p.y - height * PITCH_COS, 44))) continue;
+            if (height > 0) {
+                this.drawUnitGroundMarks(unit, p, height);
+                // The raised body is closer to the camera, while its shadow stays on the floor.
+                p.depth += (height * PITCH_SIN) / PITCH_COS;
+            }
             visibleUnits += 1;
             list.push({ kind: 'unit', p, item: unit });
         }
