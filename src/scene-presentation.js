@@ -1,7 +1,7 @@
 import { UniformGrid } from '@gamekit/spatial';
 import { DUEL, visibleInDuel } from '@game/duel-rules';
 import { chunkAt, onBoard } from '@game/world-ecology';
-import { playerNeighborhood } from '@game/campaign-runtime';
+import { playerNeighborhood } from '@game/board-runtime';
 
 // Keep the authority's exact circular sight rule, using the positions in one
 // presentation frame. Hidden actors retain their interpolation tracks.

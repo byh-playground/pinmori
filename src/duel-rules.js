@@ -10,14 +10,6 @@ export const DUEL = Object.freeze({
     initialEnergy: 50,
     initialWorkers: 5,
     initialMelee: 5,
-    depositsPerAxis: 6,
-    depositParts: 400,
-    depositJitter: 100,
-    neutralCandidatesPerHalf: 4,
-    neutralNormalChance: 0.25,
-    neutralStrongChance: 0.25,
-    neutralClearance: 450,
-    neutralSupplySpread: 500,
     unitSight: 1800,
     villageSight: 1950,
     zone: {
@@ -35,9 +27,6 @@ export const DUEL = Object.freeze({
 
 export const selectDuelBoard = (seed, count) => new SeededPRNG(statelessRandom(seed, 1)).nextInt(count);
 export const mirrorDuelPoint = ({ x, y }, { width, height }) => ({ x: width - x, y: height - y });
-const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-const farFrom = (p, others, clearance) =>
-    others.every((q) => distance(p, q) >= clearance);
 
 export function createDuelLayout(seed, map, field) {
     const { width, height } = map;
@@ -66,60 +55,21 @@ export function createDuelLayout(seed, map, field) {
         (p) => clear(p, DUEL.villageClearance), '플레이어');
     const players = [first, opposite(first)];
     if (rng.nextInt(2)) players.reverse();
-    const side = DUEL.depositsPerAxis;
-    const stepX = width / side;
-    const stepY = height / side;
-    const firstHalf = first.y < height / 2 ? first : opposite(first);
-    // Replace the nearest grid cell's pair so the existing worker reach works on the larger board.
-    const starterIndex = Math.floor(firstHalf.y / stepY) * side + Math.floor(firstHalf.x / stepX);
-    const starter = place(() => {
-        const angle = rng.nextInt(360) * Math.PI / 180;
-        return {
-            x: firstHalf.x + Math.round(Math.cos(angle) * DUEL.starterSupplyDistance),
-            y: firstHalf.y + Math.round(Math.sin(angle) * DUEL.starterSupplyDistance),
-        };
-    }, (p) => clear(p, DUEL.supplyClearance) &&
-        players.some((spawn) => distance(p, spawn) <= DUEL.starterSupplyDistance + 1 && connected(spawn, p)), '시작 부품');
-    const pairs = [];
-    for (let row = 0; row < side / 2; row++) {
-        for (let col = 0; col < side; col++) {
-            if (row * side + col === starterIndex) {
-                pairs.push(starter);
-                continue;
-            }
-            const anchor = {
-                x: Math.round((col + 0.5) * stepX), y: Math.round((row + 0.5) * stepY),
+    const [upperStart, lowerStart] = players[0].y < height / 2 ? players : [players[1], players[0]];
+    const starter = place(
+        () => {
+            const angle = rng.nextInt(360) * Math.PI / 180;
+            return {
+                x: upperStart.x + Math.round(Math.cos(angle) * DUEL.starterSupplyDistance),
+                y: upperStart.y + Math.round(Math.sin(angle) * DUEL.starterSupplyDistance),
             };
-            const point = place(() => offset(anchor, DUEL.depositJitter),
-                (p) => clear(p, DUEL.supplyClearance) && farFrom(p, players, DUEL.villageClearance), '부품');
-            pairs.push(point);
-        }
-    }
-    const deposits = pairs.flatMap((p) => [p, opposite(p)]);
-    const candidates = [];
-    for (let i = 0; i < DUEL.neutralCandidatesPerHalf; i++) {
-        const band = width / DUEL.neutralCandidatesPerHalf;
-        const local = pairs.filter((p, index) => index !== starterIndex && p.x >= i * band && p.x < (i + 1) * band);
-        const occupied = [...players, ...candidates.flatMap((p) => [p, opposite(p)])];
-        const p = place(() => offset(local[rng.nextInt(local.length)], DUEL.neutralSupplySpread), (point) =>
-            clear(point, DUEL.villageClearance) && farFrom(point, occupied, DUEL.neutralClearance) &&
-            farFrom(point, deposits, DUEL.villageClearance) &&
-            deposits.some((node) => distance(point, node) <= Math.SQRT2 * DUEL.neutralSupplySpread &&
-                connected(point, node)), '중립 마을');
-        const roll = rng.nextInt(10000) / 10000;
-        const kind = roll < DUEL.neutralNormalChance
-            ? 'normal'
-            : roll < DUEL.neutralNormalChance + DUEL.neutralStrongChance ? 'strong' : null;
-        candidates.push({ ...p, kind });
-    }
-    if (!candidates.some((p) => p.kind === 'strong'))
-        candidates[rng.nextInt(candidates.length)].kind = 'strong';
+        },
+        (p) => clear(p, DUEL.supplyClearance) && connected(p.y < height / 2 ? upperStart : lowerStart, p),
+        '시작 부품',
+    );
     return {
         players,
-        deposits: deposits.map((p) => ({ ...p, parts: DUEL.depositParts })),
-        neutrals: candidates.filter((p) => p.kind).flatMap((p) => [
-            { ...p }, { ...opposite(p), kind: p.kind },
-        ]),
+        startingDeposits: players.map((spawn) => spawn === upperStart ? starter : opposite(starter)),
         rngState: rng.state,
     };
 }

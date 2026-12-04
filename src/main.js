@@ -24,7 +24,7 @@ import {
     duelVisible, campaignVisible, campaignDiscovered,
 } from '@game/sim';
 import { OPEN_WORLD, chunkAt } from '@game/world-ecology';
-import { simulationChunks } from '@game/campaign-runtime';
+import { hasBoardEcology, simulationChunks } from '@game/board-runtime';
 import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { createLocalDuel } from '@game/duel-local';
@@ -2611,6 +2611,8 @@ function updateMinimap() {
     if (!minimap.visible || !state || activeScreen === 'main') return;
     const shown = displayedWorld();
     if (!shown?.base) return;
+    const duel = duelMode();
+    const duelPlayers = duel ? state.duel.playerIds : null;
     if (minimap.source !== state || minimap.board !== minimapBoardId() || minimap.unlock !== state.unlockedBoard || minimap.mode !== state.mode || minimap.language !== settings.language)
         buildMinimap($('minimap'));
     if(state.openWorld&&minimap.discovered){
@@ -2632,7 +2634,7 @@ function updateMinimap() {
     }
     discoverMapResources(shown);
     drawMinimapResources(shown);
-    if (duelMode()) {
+    if (duel) {
         const zone = duelZone(shown.elapsedMs, minimap.map);
         for (const ring of minimap.zone.children) {
             setAttribute(ring, 'cx', zone.x / minimap.scale);
@@ -2656,28 +2658,32 @@ function updateMinimap() {
         setAttribute(dot, 'fill', fill);
         setAttribute(dot, 'opacity', opacity);
     };
-    const hostileChunks = state.openWorld ? new Map() : null;
+    const hostileChunks = hasBoardEcology(state) ? new Map() : null;
     for (const unit of shown.units) {
-        if (unit.hp <= 0 || (!duelMode() && unit.board > state.unlockedBoard)) continue;
-        if (duelMode()) {
-            markEnemy(unit.x, unit.y, 1, unit.side === 0 ? '#a7dcf5' : '#dd8f85', 0.8);
+        if (unit.hp <= 0 || (!duel && unit.board > state.unlockedBoard)) continue;
+        if (duelPlayers?.includes(unit.villageId)) {
+            const fill = unit.villageId === shown.localVillageId ? '#a7dcf5' : '#dd8f85';
+            markEnemy(unit.x, unit.y, 1, fill, 0.8);
+        } else if (unit.side === 1 && hostileChunks) {
+            const key = chunkAt(unit.x, unit.y);
+            const entry = hostileChunks.get(key) ?? { x: 0, y: 0, count: 0 };
+            entry.x += unit.x;
+            entry.y += unit.y;
+            entry.count++;
+            hostileChunks.set(key, entry);
         } else if (unit.side === 1) {
-            if (!hostileChunks) markEnemy(unit.x, unit.y, 1, '#dd8f85', 0.8);
-            else {
-                const key = chunkAt(unit.x,unit.y);
-                const entry = hostileChunks.get(key) ?? {x:0,y:0,count:0};
-                entry.x += unit.x; entry.y += unit.y; entry.count++;
-                hostileChunks.set(key,entry);
-            }
+            markEnemy(unit.x, unit.y, 1, '#dd8f85', 0.8);
         }
     }
     if (hostileChunks) for (const entry of hostileChunks.values())
-        markEnemy(entry.x/entry.count,entry.y/entry.count,1.5,'#dd8f85',0.8);
-    const discovered = new Set(state.villages.filter((v) => v.discovered).map((v) => v.id));
+        markEnemy(entry.x / entry.count, entry.y / entry.count, 1.5, duel ? '#f0a279' : '#dd8f85', 0.8);
+    const discovered = duel || state.openWorld ? null
+        : new Set(state.villages.filter((v) => v.discovered).map((v) => v.id));
     for (const village of shown.villages) {
         if (village.id === shown.localVillageId || village.base.hp <= 0 ||
-            (!state.openWorld && !duelMode() && !discovered.has(village.id))) continue;
-        markEnemy(village.base.x, village.base.y, 4, '#f0a279', 1);
+            (discovered && !discovered.has(village.id))) continue;
+        const fill = duelPlayers?.includes(village.id) ? '#dd8f85' : '#f0a279';
+        markEnemy(village.base.x, village.base.y, 4, fill, 1);
     }
     if (state.openWorld) for (const {village} of state.openWorld.boards[state.openWorld.currentBoardId].ecology.dormantVillages) {
         if (village.discovered && village.base.hp > 0) markEnemy(village.base.x,village.base.y,4,'#f0a279',.55);

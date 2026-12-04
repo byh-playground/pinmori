@@ -2,7 +2,7 @@
 
 작업 전에 [BLOOM 공통 개발 규칙](https://github.com/byh-playground/bloom-reference/blob/main/AGENTS.md)을 전체 읽고, [GameKit 모듈 색인](https://github.com/byh-playground/bloom-gamekit#하려는-일--모듈)을 확인한다. 이 문서는 핀모리 고유 사항만 기록한다.
 
-- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.16.1`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
+- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.17.0`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
 - 권위 상태와 게임 규칙은 `src/sim.js`, 콘텐츠 수치 및 병종 기준/역할 배율(`UNIT_BASE`/`UNIT_STATS`)은 `src/content.js`, 마을 외곽 계산은 `src/village-footprint.js`가 각각 소유한다. AI-008에 따라 확정된 수치와 내부 물리 정밀도를 보존하고, 사용자 표시 반올림을 시뮬레이션에 적용하지 않는다. 입력과 렌더는 판정을 중복하지 않는다.
 - 실행 원본은 루트 `index.html`, `src/`, `assets/`다. GitHub Pages는 `main /` 원본을 직접 공개한다. 게임 번들·HTML 재생성·배포용 빌드는 없다. [PWA.md](PWA.md)의 `npm run pwa:build` 및 `npm run pwa:check`는 PWA 메타·아이콘·worker만 생성·대조한다.
 - 외부 GameKit은 루트 `index.html` import map의 **고정 배포 SHA**를 사용한다. CDN 의존성을 임의로 최신 브랜치 주소로 바꾸지 않는다.
@@ -16,7 +16,7 @@
 - 병종 10종 그림의 원본은 `assets/units/<병종>/<파츠>.png`, 배치와 동작은 `src/unit-rig.js`다. `art.js`가 시작할 때 동작 장면을 아틀라스에 굽는다. 병사는 마을 건물과 같은 평면 단색 블록 그림이며, 한 방향(사이드 뷰) 그림을 좌우로 뒤집어 모든 방향에 쓴다. 쿼터뷰로 그리지 않고 병사에만 외곽선을 두르지 않는다. 파츠 원본은 이미지 생성 도구가 만든 파츠 시트라 SVG 대신 투명 PNG를 쓴다.
 - 작업 브랜치 → PR → 검증 → `main` 머지 순서를 적용한다. CI는 정적·문법 검사만 실행하고 게임을 빌드하여 배포하지 않는다. 릴리즈 태그는 공통 규칙의 불변 태그 정책을 따른다.
 
-- 대전은 시드로 고른 캠페인 기판 하나를 사용한다. 지형 생성은 `src/world-ecology.js`, 대전 배치·자기장·시야는 `src/duel-rules.js`, GameKit 룸·롤백 접속은 `src/duel-net.js`에서 관리한다. 원정과 대전의 전투·성장·이동 판정은 `src/sim.js`를 공유한다.
+- 대전은 시드로 고른 캠페인 기판 하나에서 양쪽 플레이어 주변의 청크를 활성화한다. 생태 생성은 `src/world-ecology.js`, 활성·휴면 처리는 `src/board-runtime.js`, 대전 시작 배치·자기장·시야는 `src/duel-rules.js`가 소유한다. 전투·성장·이동 판정은 원정과 대전이 `src/sim.js`에서 공유한다.
 
 - AI 대전은 `src/duel-local.js`에서 로컬 경기와 AI를 연결한다. `src/duel-ai.js`는 일반 대전 명령을 선택하고, 지형·시야·자원·전투 판정은 공통 대전 시뮬레이션을 사용한다.
 

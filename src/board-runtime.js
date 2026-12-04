@@ -1,22 +1,55 @@
 // Board storage and runtime selection are independent of the presentation camera.
-// Only the selected processing board exposes its local arrays to the existing simulation.
+// Campaign selects a board record. A duel owns the same arrays directly for its one board.
 import { WORLD_LINKS, WORLD_ROSTERS, SETTLEMENTS, GATES } from '@game/content';
-import { OPEN_WORLD, makeBoardDefinition, makeBoardTerrain, createEcology, activeChunks, chunkAt, chunkWithinRadius, onBoard, wakeChunks, putSleeping, reveal, discoveredAt, localPortals } from '@game/world-ecology';
+import { createDuelLayout } from '@game/duel-rules';
+import { ObstacleField } from '@gamekit/geometry';
+import {
+    OPEN_WORLD,
+    makeBoardDefinition,
+    makeBoardTerrain,
+    createEcology,
+    activeChunks,
+    chunkAt,
+    chunkWithinRadius,
+    onBoard,
+    wakeChunks,
+    putSleeping,
+    reveal,
+    discoveredAt,
+    localPortals,
+} from '@game/world-ecology';
 
 const processing = new WeakMap();
-const definitions = new WeakMap();
+const campaignDefinitions = new WeakMap();
 const configByWorld = new WeakMap();
-const fixedSites = [...GATES.map((s, gate) => ({ ...s, gate, key: 'gate-' + gate })), ...SETTLEMENTS.filter(s => s.giant)];
-export const campaignBoardMap = (seed, id, config) =>
-    makeBoardTerrain(seed, id, config.boards, WORLD_LINKS, fixedSites).map;
+const duelBoards = new WeakMap();
+const recentDuelBoards = new WeakMap();
+const DUEL_BOARD_CACHE_SIZE = 2;
+const CAMPAIGN_PLAYER_IDS = Object.freeze([0]);
+const fixedSites = [
+    ...GATES.map((s, gate) => ({ ...s, gate, key: 'gate-' + gate })),
+    ...SETTLEMENTS.filter((s) => s.giant),
+];
 const localFields = ['units', 'nodes', 'villages', 'projectiles', 'effects', 'combatAlerts', 'aiAcc'];
-const worldOf = state => state.world ?? state;
-export const isOpenCampaign = state => !!worldOf(state)?.openWorld;
-export const playerBoardId = state => worldOf(state).openWorld.currentBoardId;
-export const processingBoardId = state => processing.get(worldOf(state)) ?? playerBoardId(state);
-export const onPlayerBoard = state => !isOpenCampaign(state) || processingBoardId(state) === playerBoardId(state);
-export const boardRecord = (state, id = processingBoardId(state)) => worldOf(state).openWorld.boards[id];
-export const boardRuntimeKey = state => isOpenCampaign(state) ? boardRecord(state) : worldOf(state);
+const worldOf = (state) => state?.world ?? state;
+export const isOpenCampaign = (state) => Boolean(worldOf(state)?.openWorld);
+export function hasBoardEcology(state) {
+    const root = worldOf(state);
+    return Boolean(root?.openWorld || (root?.mode === 'duel' && root.ecology));
+}
+export const boardPlayerIds = (state) => worldOf(state)?.duel?.playerIds ?? CAMPAIGN_PLAYER_IDS;
+export function playerBoardId(state) {
+    const root = worldOf(state);
+    return root.openWorld?.currentBoardId ?? root.duel?.boardId;
+}
+export const processingBoardId = (state) => processing.get(worldOf(state)) ?? playerBoardId(state);
+export const onPlayerBoard = (state) =>
+    !isOpenCampaign(state) || processingBoardId(state) === playerBoardId(state);
+export function boardRecord(state, id = processingBoardId(state)) {
+    const root = worldOf(state);
+    return root.mode === 'duel' ? root : root.openWorld.boards[id];
+}
+export const boardRuntimeKey = (state) => isOpenCampaign(state) ? boardRecord(state) : worldOf(state);
 export function withBoard(state, id, fn) {
     const root = worldOf(state), previous = processing.get(root);
     processing.set(root, id);
@@ -25,8 +58,9 @@ export function withBoard(state, id, fn) {
 }
 export function boardDefinition(state, id = processingBoardId(state)) {
     const root = worldOf(state);
-    let cache = definitions.get(root);
-    if (!cache) definitions.set(root, cache = new Map());
+    if (root.mode === 'duel') return preparedDuelBoard(root).definition;
+    let cache = campaignDefinitions.get(root);
+    if (!cache) campaignDefinitions.set(root, cache = new Map());
     let definition = cache.get(id);
     if (!definition) {
         const config = configByWorld.get(root);
@@ -36,6 +70,48 @@ export function boardDefinition(state, id = processingBoardId(state)) {
     }
     return definition;
 }
+
+// Rollback creates new authoritative state objects. Definitions and initial placements
+// are immutable inputs, so a restored state can attach the existing static board.
+export function prepareDuelBoard(state, config) {
+    const root = worldOf(state);
+    const id = root.duel.boardId;
+    let cache = recentDuelBoards.get(config);
+    if (!cache) recentDuelBoards.set(config, cache = new Map());
+    const key = root.seed + ':' + id;
+    let board = cache.get(key);
+    if (!board) {
+        const terrain = makeBoardTerrain(root.seed, id, config.boards, WORLD_LINKS, fixedSites);
+        const { width, height, landmarks } = terrain.map;
+        const field = new ObstacleField({ width, height, fixedPoint: 100, circles: landmarks });
+        const layout = createDuelLayout(root.seed, terrain.map, field);
+        const openings = layout.players.map((p, i) => ({ ...p, supply: layout.startingDeposits[i] }));
+        const definition = makeBoardDefinition(
+            root.seed,
+            id,
+            config.boards,
+            WORLD_LINKS,
+            WORLD_ROSTERS,
+            fixedSites,
+            OPEN_WORLD.generationVersion,
+            { terrain, openings },
+        );
+        board = { definition, layout };
+    }
+    cache.delete(key);
+    cache.set(key, board);
+    if (cache.size > DUEL_BOARD_CACHE_SIZE) cache.delete(cache.keys().next().value);
+    duelBoards.set(root, board);
+    return board.definition;
+}
+
+function preparedDuelBoard(state) {
+    const board = duelBoards.get(worldOf(state));
+    if (!board) throw new Error('Duel board is not prepared');
+    return board;
+}
+export const duelBoardLayout = (state) => preparedDuelBoard(state).layout;
+
 export function attachCampaignRuntime(state, config) {
     configByWorld.set(state, config);
     for (const key of localFields) {
@@ -65,7 +141,7 @@ export function newBoardRecord(state, id) {
 }
 export function portalsFor(state) {
     // Also works on a borrowed presentation frame, which carries no authoritative runtime.
-    return localPortals(processingBoardId(state), WORLD_LINKS);
+    return worldOf(state).mode === 'duel' ? [] : localPortals(processingBoardId(state), WORLD_LINKS);
 }
 // The same authority-independent neighborhood definition serves active simulation
 // and the interpolated presentation. The camera is never an activity source.
@@ -95,8 +171,16 @@ export function simulationChunks(state, retained = false) {
     const radius = OPEN_WORLD.activeRadius +
         (retained ? OPEN_WORLD.retentionChunks * OPEN_WORLD.simulationChunk : 0);
     if (!onPlayerBoard(state)) return new Set();
-    const player = state.villages.find((v) => v.id === 0);
-    return playerNeighborhood(player?.base, state.units, 0, radius);
+    const playerIds = boardPlayerIds(state);
+    const players = state.villages.filter((v) => playerIds.includes(v.id) && v.base.hp > 0);
+    const liveIds = new Set(players.map((v) => v.id));
+    return activeChunks(
+        [
+            ...players.map((v) => v.base),
+            ...state.units.filter((unit) => liveIds.has(unit.villageId) && unit.hp > 0),
+        ],
+        radius,
+    );
 }
 const contains = (chunks, point) => chunks.has(chunkAt(point.x, point.y));
 const shotNear = (chunks, shot) => contains(chunks, shot) ||
@@ -139,7 +223,8 @@ export function activateNeighborhood(state) {
 export function settleNeighborhood(state, releaseWorker, initial = false) {
     const record = boardRecord(state), ec = record.ecology;
     const chunks = simulationChunks(state, !initial);
-    const activeOwners = new Set([0]);
+    const playerIds = boardPlayerIds(state);
+    const activeOwners = new Set(playerIds);
     for (const v of record.villages) if (contains(chunks, v.base)) activeOwners.add(v.id);
     for (const unit of record.units) if (unit.villageId != null && contains(chunks, unit))
         activeOwners.add(unit.villageId);
@@ -165,14 +250,17 @@ export function settleNeighborhood(state, releaseWorker, initial = false) {
     }
     record.units.length = write;
     if (dormant.size) ec.dormantVillages = [...ec.dormantVillages, ...dormant.values()];
-    const playerPresent = onPlayerBoard(state) && record.villages.some((v) => v.id === 0);
+    const playerFactions = new Set();
+    if (onPlayerBoard(state))
+        for (const village of record.villages)
+            if (playerIds.includes(village.id)) playerFactions.add(village.factionId);
     record.projectiles = record.projectiles.filter((shot) => {
-        if (shotNear(chunks, shot) || (playerPresent && shot.factionId === 0)) return true;
+        if (shotNear(chunks, shot) || playerFactions.has(shot.factionId)) return true;
         ec.dormantProjectiles.push(shot);
         return false;
     });
     record.effects = record.effects.filter((fx) => contains(chunks, fx));
-    if (playerPresent) reveal(ec, simulationChunks(state));
+    if (isOpenCampaign(state) && playerFactions.size) reveal(ec, simulationChunks(state));
 }
 export function savedBoardVillages(record) {
     return [...record.villages, ...record.ecology.dormantVillages.map((entry) => entry.village)];

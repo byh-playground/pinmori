@@ -3,7 +3,7 @@ import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering
 import { PresentationRuntime, RenderObject } from '@gamekit/interpolation';
 import { CONFIG, FP, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, duelVisible, getPresentationEnds, campaignVisible, campaignDiscovered } from '@game/sim';
 import { OPEN_WORLD } from '@game/world-ecology';
-import { boardDefinition } from '@game/campaign-runtime';
+import { boardDefinition, hasBoardEcology } from '@game/board-runtime';
 import { BOARD_ART, SurfaceDetails } from '@game/world-scenery';
 import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
@@ -390,7 +390,7 @@ export class GameRenderer {
         this.map = getWorldMap(state);
         this.duelMode = state.mode === 'duel';
         this.openCampaign = !!state.openWorld;
-        this.openBoard = this.openCampaign || this.duelMode ? this.map.boards[0] : null;
+        this.openBoard = hasBoardEcology(state) ? this.map.boards[0] : null;
         if (this.duelMode && this.visibilityMap !== this.map) {
             this.visibilityMap = this.map;
             this.frameVisibility = new DuelFrameVisibility(this.map);
@@ -400,13 +400,13 @@ export class GameRenderer {
             this.boardScenery = this.map.landmarks.map((item) => ({
                 kind: 'scenery', item, p: project(item.x, item.y),
             }));
-            const definition = this.openCampaign ? boardDefinition(state) : null;
-            const reserved = definition ? [
-                { ...definition.start, clearance: 250 },
+            const definition = boardDefinition(state);
+            const reserved = [
+                ...(definition.starts ?? [definition.start]).map((p) => ({ ...p, clearance: 250 })),
                 ...definition.portals.map((p) => ({ ...p, clearance: PORTAL.radius + 250 })),
                 ...definition.strongholds.map((p) => ({ ...p, clearance: 350 })),
                 ...definition.deposits.map((p) => ({ ...p, clearance: 100 })),
-            ] : [];
+            ];
             this.surfaceDetails = new SurfaceDetails(state.seed, this.openBoard.id, this.map, reserved);
         }
         this.campaignBoard = state.mode === 'campaign' ? getCampaignBoard(state) : null;
@@ -539,10 +539,20 @@ export class GameRenderer {
         this.displayVillageById.clear();
         const localId = state.id ?? 0;
         const localFaction = state.factionId ?? 0;
+        const opponentId = this.duelMode ? state.duel.playerIds.find((id) => id !== localId) : null;
+        const opponentFaction = this.duelMode
+            ? state.villages.find((v) => v.id === opponentId)?.factionId
+            : null;
+        const displayFaction = (id) => {
+            if (!this.duelMode || id == null) return id;
+            if (id === localFaction) return 0;
+            if (id === opponentFaction) return 1;
+            return id === 1 ? 2 : id;
+        };
         const colorModel = (model) => {
             if (!this.duelMode || model.factionId == null) return model;
-            const friendly = model.factionId === localFaction;
-            return { ...model, side: friendly ? 0 : 1, factionId: friendly ? 0 : model.factionId === 2 ? 2 : 1 };
+            const factionId = displayFaction(model.factionId);
+            return { ...model, side: factionId === 0 ? 0 : 1, factionId };
         };
         frame.forEach((model, id) => {
             if (id.startsWith('village:')) this.villagePoses.set(model.id, model);
@@ -578,7 +588,7 @@ export class GameRenderer {
             Object.assign(view, {
                 id,
                 base: pose,
-                factionId: this.duelMode ? id === localId ? 0 : pose.factionId === 2 ? 2 : 1 : pose.factionId,
+                factionId: displayFaction(pose.factionId),
                 elapsedMs: frame.timeMs ?? state.elapsedMs,
                 effects: this.displayEffects,
             });

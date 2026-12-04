@@ -1,10 +1,10 @@
-import { CONFIG, createGame, stepGame, snapshotDuel, restoreDuel, duelPlayer } from '@game/sim';
+import { CONFIG, createGame, stepGame, serializeDuel, restoreDuel, duelPlayer } from '@game/sim';
 import { tickTime } from '@gamekit/deterministic';
 import { createSession, profiles } from '@gamekit/rollback';
 import { createNostrRoom } from '@gamekit/transport';
 
 const time = tickTime({ tickRate: CONFIG.tickRate });
-export const DUEL_NETWORK_VERSION = 'pinmori-duel13';
+export const DUEL_NETWORK_VERSION = 'pinmori-duel14';
 export const DUEL_CONNECTION = Object.freeze({
     hostWaitMs: 3600000,
     guestFindMs: 30000,
@@ -52,16 +52,15 @@ export function createDuelSession({ seed, sessionId, localPlayerId, transport, c
     let world = createGame({ mode: 'duel', seed });
     const adapter = {
         saveInto(out) {
-            out.write(encode(snapshotDuel(world)));
+            out.write(encoder.encode(serializeDuel(world)));
         },
         load(bytes) {
-            world = restoreDuel(decode(bytes));
+            world = restoreDuel(decoder.decode(bytes));
         },
         validateSnapshot(bytes, context) {
             try {
-                const value = decode(bytes);
-                return value.seed === seed && value.tick === context.tick
-                    && restoreDuel(value).tick === context.tick;
+                const value = restoreDuel(decoder.decode(bytes));
+                return value.seed === seed && value.tick === context.tick;
             } catch {
                 return false;
             }

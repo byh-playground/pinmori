@@ -190,13 +190,15 @@ export const SETTLEMENTS = [
         giant: true,
     },
 ];
+export const DUEL_GUEST_FACTION = 5;
 export const FACTIONS = [
     { id: 0, name: '핀모리' },
     { id: 1, name: '오류 경비대' },
     { id: 2, name: '동박 연합' },
     { id: 3, name: '축전 연맹' },
     { id: 4, name: '코일 공단' },
-].map((f) => ({ ...f, hostiles: [0, 1, 2, 3, 4].filter((id) => id !== f.id) }));
+    { id: DUEL_GUEST_FACTION, name: '대전 상대' },
+].map((f, _, factions) => ({ ...f, hostiles: factions.flatMap(({ id }) => id === f.id ? [] : [id]) }));
 
 export function extendContent(config) {
     config.worldWidth = 12300;
