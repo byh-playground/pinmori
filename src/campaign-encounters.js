@@ -46,5 +46,20 @@ export const CAMPAIGN_BOSS = Object.freeze({
     scale: 2.15,
     hpMultiplier: 5,
     massMultiplier: 4,
-    patterns: Object.freeze(['shockwave']),
 });
+
+const DEFAULT_BOSS_PATTERNS = Object.freeze(['shockwave']);
+const BOSS_PATTERNS_BY_ROLE = Object.freeze({
+    melee: Object.freeze(['sweep', 'shockwave']),
+    ranged: Object.freeze(['line']),
+    shield: Object.freeze(['shockwave', 'sweep']),
+    artillery: Object.freeze(['bombard']),
+    piercer: Object.freeze(['line']),
+    charger: Object.freeze(['sweep']),
+    electric: Object.freeze(['line', 'sweep']),
+    bomber: Object.freeze(['bombard']),
+});
+
+export function bossPatternsFor(type) {
+    return BOSS_PATTERNS_BY_ROLE[type] ?? DEFAULT_BOSS_PATTERNS;
+}

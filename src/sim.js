@@ -65,8 +65,9 @@ import {
 import { PathGrid, RouteFinder, UNREACHED } from '@gamekit/pathfield';
 import { terrainNavigation } from './terrain-navigation.js';
 import { createUnitImpact } from './unit-impact.js';
-import { CAMPAIGN_BOSS, encounterBossBudget, encounterPressure, fighterPower } from './campaign-encounters.js';
-import { BOSS_SHOCKWAVE_EFFECT, stepBossPatterns, validBossPatterns } from './boss-patterns.js';
+import { CAMPAIGN_BOSS, bossPatternsFor, encounterBossBudget, encounterPressure, fighterPower } from './campaign-encounters.js';
+import { BOSS_PATTERN_EFFECT, stepBossPatterns, validBossPatterns } from './boss-patterns.js';
+import { bossStrikeTouches, createBossStrikeShape } from './boss-pattern-geometry.js';
 
 // Game policy and tuning are local. Shared geometry, timing and spatial algorithms are GameKit.
 import {
@@ -180,7 +181,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.21.0',
+    version: '0.22.0',
     units: {
         worker: {
             name: '일꾼',
@@ -4998,7 +4999,9 @@ function applyStrikeImpact(target, amount, source, contact) {
         dx = target.x - (source.originX ?? source.x);
         dy = target.y - (source.originY ?? source.y);
     }
-    const angle = Math.hypot(dx, dy) < 1 / FP ? (target.id * FOLLOW.goldenAngle) % (Math.PI * 2) : Math.atan2(dy, dx);
+    const angle = contact?.impulseAngle ?? (Math.hypot(dx, dy) < 1 / FP
+        ? (target.id * FOLLOW.goldenAngle) % (Math.PI * 2)
+        : Math.atan2(dy, dx));
     const impactDistance = contact?.heightGap ? Math.hypot(distance, contact.heightGap) : distance;
     const falloff = contact?.radius
         ? Math.max(CONFIG.impact.edgeStrength, 1 - impactDistance / (contact.radius + target.radius))
@@ -5039,25 +5042,36 @@ function blastReach(radius, heightGap) {
     return Math.sqrt(Math.max(0, radius * radius - heightGap * heightGap));
 }
 
-function blastAt(state, rt, origin, profile, source, sourceId) {
+function blastCanHit(rt, origin, target, radius, heightGap, shape) {
+    const heightRadius = shape?.heightRadius ?? radius;
+    if (heightGap > heightRadius) return false;
+    const sliceRadius = blastReach(heightRadius, heightGap);
+    if (shape) return bossStrikeTouches(shape, target, sliceRadius) && canStrike(rt, origin, target, Infinity);
+    return canStrike(rt, origin, target, sliceRadius + (target.isCore ? 0 : target.radius));
+}
+
+function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
     const { blastRadius: radius, damage: amount, impulse, kind } = profile;
     const fuse = kind === 'fuse';
     const launch = fuse || profile.launch === true;
-    queryHostileUnits(rt, source, origin.x, origin.y, radius + actorRadiusLimit(state));
+    const shape = createBossStrikeShape(pattern);
+    const impulseAngle = shape?.shape === 'line' ? shape.angle : undefined;
+    queryHostileUnits(rt, source, origin.x, origin.y, (shape?.broadRadius ?? radius) + actorRadiusLimit(state));
     for (const index of rt.nearby) {
         const target = state.units[index];
         if (!target || target.hp <= 0 || !hostile(source, target)) continue;
         const heightGap = blastHeightGap(origin, target);
-        if (heightGap > radius || !canStrike(rt, origin, target, blastReach(radius, heightGap) + target.radius)) continue;
+        if (!blastCanHit(rt, origin, target, radius, heightGap, shape)) continue;
         if (fuse && CONFIG.units[target.type].special?.kind === 'fuse' && !target.special)
             target.fuseQueued = true;
         damage(state, target, amount, source, {
             kind: launch ? 'burst' : 'area', origin, radius, speed: impulse, heightGap,
+            impulseAngle,
         });
     }
     for (const v of state.villages) {
         const heightGap = blastHeightGap(origin, v.base);
-        if (heightGap <= radius && hostile(source, v) && canStrike(rt, origin, v.base, blastReach(radius, heightGap)))
+        if (hostile(source, v) && blastCanHit(rt, origin, v.base, radius, heightGap, shape))
             damage(state, v.base, amount, source);
     }
     attackEffect(state, 'special-impact', kind, sourceId, origin.x, origin.y, {
@@ -5065,6 +5079,7 @@ function blastAt(state, rt, origin, profile, source, sourceId) {
         side: source.side,
         radius,
         durationMs: 520,
+        ...(pattern && { patternId: pattern.id, dir: pattern.angle ?? 0 }),
     });
 }
 
@@ -5343,6 +5358,23 @@ function updateSpecialAttacks(state, rt) {
     }
 }
 
+function bossPatternTarget(state, rt, unit, range) {
+    queryHostileUnits(rt, unit, unit.x, unit.y, range);
+    let nearest = null;
+    let distance = range;
+    const consider = (target) => {
+        if (target.hp <= 0 || !hostile(unit, target)) return;
+        const gap = target.isCore ? hullDistance(target, unit) : DISTANCE(unit, target);
+        if (gap > distance || (gap === distance && nearest && target.id >= nearest.id)) return;
+        if (!withinCombatArea(state, unit, target) || !canStrike(rt, unit, target, range)) return;
+        nearest = target;
+        distance = gap;
+    };
+    for (const index of rt.nearby) consider(state.units[index]);
+    for (const village of state.villages) consider(village.base);
+    return nearest?.isCore ? hullExterior(nearest, unit) : nearest;
+}
+
 function updateBossPatterns(state, rt) {
     if (!rt.bossUnits.length || !isOpenCampaign(state)) return;
     for (const unit of rt.bossUnits) {
@@ -5350,24 +5382,20 @@ function updateBossPatterns(state, rt) {
             delete unit.bossAction;
             continue;
         }
-        stepBossPatterns(unit, CAMPAIGN_BOSS.patterns, TIME, {
+        stepBossPatterns(unit, bossPatternsFor(unit.type), TIME, {
             grounded: !isAirborne(unit),
-            hostileInReach(range) {
-                queryHostileUnits(rt, unit, unit.x, unit.y, range);
-                const visible = target => target.hp > 0 && hostile(unit, target) &&
-                    withinCombatArea(state, unit, target) && canStrike(rt, unit, target, range);
-                return rt.nearby.some(index => visible(state.units[index])) ||
-                    state.villages.some(village => visible(village.base));
+            targetInReach(range) {
+                return bossPatternTarget(state, rt, unit, range);
             },
-            shockwave({ radius, damage, impulse }) {
-                const origin = { x: unit.x, y: unit.y, z: unit.z ?? 0 };
+            strike(area) {
+                const origin = { x: area.x, y: area.y, z: 0 };
                 blastAt(state, rt, origin, {
-                    kind: BOSS_SHOCKWAVE_EFFECT,
-                    blastRadius: radius,
-                    damage: damage * unitDamageMultiplier(state, unit),
-                    impulse,
+                    kind: BOSS_PATTERN_EFFECT,
+                    blastRadius: area.radius,
+                    damage: area.damage * unitDamageMultiplier(state, unit),
+                    impulse: area.impulse,
                     launch: true,
-                }, unit, unit.id);
+                }, unit, unit.id, area);
                 event(state, 'pulse', '', { x: origin.x, y: origin.y });
             },
         });
@@ -6182,7 +6210,7 @@ function validateSnapshot(snapshot, depth = 0) {
             !CAMPAIGN_BOSS.types.includes(unit.type) ||
             (unit.type === 'worker' && (unit.nodeId != null || unit.carry !== 0)) ||
             unit.radius !== CONFIG.units[unit.type].radius * CAMPAIGN_BOSS.scale ||
-            !validBossPatterns(unit, CAMPAIGN_BOSS.patterns, TIME)
+            !validBossPatterns(unit, bossPatternsFor(unit.type), TIME, maxX, maxY)
         )) throw new Error('저장된 대형 보스가 잘못되었습니다.');
         validateEnemyAction(unit, snapshot.nextId, maxX, maxY);
         if (
