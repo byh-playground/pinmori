@@ -2411,7 +2411,7 @@ export class GameRenderer {
 
     drawSpecialEffect(effect, progress) {
         const { type, attackKind, x, y, z = 0, dir, radius } = effect;
-        const { accent, hot, glow, muzzleHeight } =
+        const { accent, hot, glow, muzzleHeight = 0 } =
             SPECIAL_ART[attackKind === 'fuse' ? 'bomber' : attackKind];
         const launch = type === 'special-launch';
         const ram = attackKind === 'charger';
