@@ -583,33 +583,42 @@
         </div>
         <div id="duel-lobby" class="full-overlay" hidden data-gamekit-ui>
             <section class="dialog duel-dialog" role="dialog" aria-modal="true" aria-labelledby="duel-title">
-                <header class="duel-heading"><div><p class="eyebrow">1 VS 1 · ONLINE</p><h2 id="duel-title">친구와 대전</h2></div><span class="duel-version" data-product-version></span></header>
-                <div id="duel-actions" class="duel-actions">
-                    <button id="duel-create" class="primary">방 만들기</button>
-                    <div class="duel-or"><span></span>또는<span></span></div>
-                    <label for="duel-join-code">방 코드 또는 초대 링크</label>
-                    <div class="duel-join-row"><input id="duel-join-code" type="text" autocomplete="off" placeholder="4자리 코드 또는 링크"><button id="duel-join" class="secondary">참가</button></div>
-                    <p id="duel-input-error" class="duel-error" role="alert" hidden></p>
+                <header class="duel-heading">
+                    <h2 id="duel-title">1대1 대전</h2>
+                    <span class="duel-version" data-product-version></span>
+                </header>
+                <div id="duel-options" class="duel-actions">
+                    <button id="duel-ai" class="primary" data-t="duelAI">AI와 대전</button>
+                    <button id="duel-friend" class="secondary" data-t="duelFriend">친구와 대전</button>
                 </div>
-                <section id="duel-status-card" class="duel-status-card" hidden aria-live="polite" aria-busy="false">
-                    <div class="duel-status-heading"><span id="duel-loading" class="duel-spinner" aria-hidden="true" hidden></span><strong id="duel-lobby-status" role="status"></strong><span id="duel-time" class="duel-time" hidden></span></div>
-                    <p id="duel-status-detail"></p>
-                    <p id="duel-issue" class="duel-error" hidden></p>
-                </section>
-                <section id="duel-room-card" class="duel-room-card" hidden>
-                    <span>방 코드</span><strong id="duel-room-code" class="duel-code"></strong>
-                    <button id="duel-copy" class="secondary" hidden>초대 링크 복사</button>
-                </section>
-                <div id="duel-player-list" class="duel-players" hidden>
-                    <div><b>나</b><span id="duel-local-ready">준비 필요</span></div>
-                    <div><b>상대</b><span id="duel-remote-ready">준비 대기</span></div>
+                <div id="duel-online" class="duel-online" hidden>
+                    <div id="duel-actions" class="duel-actions">
+                        <button id="duel-create" class="primary">방 만들기</button>
+                        <div class="duel-or"><span></span>또는<span></span></div>
+                        <label for="duel-join-code">방 코드 또는 초대 링크</label>
+                        <div class="duel-join-row"><input id="duel-join-code" type="text" autocomplete="off" placeholder="4자리 코드 또는 링크"><button id="duel-join" class="secondary">참가</button></div>
+                        <p id="duel-input-error" class="duel-error" role="alert" hidden></p>
+                    </div>
+                    <section id="duel-status-card" class="duel-status-card" hidden aria-live="polite" aria-busy="false">
+                        <div class="duel-status-heading"><span id="duel-loading" class="duel-spinner" aria-hidden="true" hidden></span><strong id="duel-lobby-status" role="status"></strong><span id="duel-time" class="duel-time" hidden></span></div>
+                        <p id="duel-status-detail"></p>
+                        <p id="duel-issue" class="duel-error" hidden></p>
+                    </section>
+                    <section id="duel-room-card" class="duel-room-card" hidden>
+                        <span>방 코드</span><strong id="duel-room-code" class="duel-code"></strong>
+                        <button id="duel-copy" class="secondary" hidden>초대 링크 복사</button>
+                    </section>
+                    <div id="duel-player-list" class="duel-players" hidden>
+                        <div><b>나</b><span id="duel-local-ready">준비 필요</span></div>
+                        <div><b>상대</b><span id="duel-remote-ready">준비 대기</span></div>
+                    </div>
+                    <button id="duel-ready" class="primary" hidden>준비 완료</button>
+                    <button id="duel-retry" class="primary" hidden>다시 시도</button>
+                    <button id="duel-reset-peer" class="secondary" hidden>상대 연결 다시 받기</button>
+                    <details class="duel-details"><summary>연결 진단</summary><p id="duel-connection-details">연결 전</p><button id="duel-copy-log" class="secondary">진단 내용 복사</button></details>
+                    <p id="duel-copy-note" class="duel-copy-note" role="status"></p>
+                    <textarea id="duel-copy-fallback" readonly rows="3" hidden aria-label="복사할 텍스트"></textarea>
                 </div>
-                <button id="duel-ready" class="primary" hidden>준비 완료</button>
-                <button id="duel-retry" class="primary" hidden>다시 시도</button>
-                <button id="duel-reset-peer" class="secondary" hidden>상대 연결 다시 받기</button>
-                <details class="duel-details"><summary>연결 진단</summary><p id="duel-connection-details">연결 전</p><button id="duel-copy-log" class="secondary">진단 내용 복사</button></details>
-                <p id="duel-copy-note" class="duel-copy-note" role="status"></p>
-                <textarea id="duel-copy-fallback" readonly rows="3" hidden aria-label="복사할 텍스트"></textarea>
                 <button id="duel-close" class="secondary">닫기</button>
             </section>
         </div>
@@ -680,6 +689,8 @@
                     "@game/world-ecology": "./src/world-ecology.js",
                     "@game/world-scenery": "./src/world-scenery.js",
                     "@game/campaign-runtime": "./src/campaign-runtime.js",
+                    "@game/duel-ai": "./src/duel-ai.js",
+                    "@game/duel-local": "./src/duel-local.js",
                     "@game/duel-net": "./src/duel-net.js",
                     "@game/duel-rules": "./src/duel-rules.js",
                     "@game/guide": "./src/guide.js",
