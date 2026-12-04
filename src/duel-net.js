@@ -2,6 +2,7 @@ import { CONFIG, createGame, stepGame, serializeDuel, restoreDuel, duelPlayer } 
 import { tickTime } from '@gamekit/deterministic';
 import { createSession, profiles } from '@gamekit/rollback';
 import { createNostrRoom } from '@gamekit/transport';
+import { afterNextPaint } from './duel-preparation.js';
 
 const time = tickTime({ tickRate: CONFIG.tickRate });
 export const DUEL_NETWORK_VERSION = 'pinmori-duel14';
@@ -135,6 +136,7 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
     let room = null;
     let round = 0;
     let active = null;
+    let preparing = false;
     let currentStart = null;
     let ready = false;
     let remoteReady = false;
@@ -245,15 +247,19 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
         notify();
     }
 
-    function install(seed, number) {
-        if (closed || ended || number !== round + 1) return;
+    async function install(seed, number) {
+        if (closed || ended || preparing || signal?.aborted || number !== round + 1) return;
         try {
             active?.close();
             round = number;
             ready = false;
             remoteReady = false;
             phase = 'syncing';
-            syncAt = performance.now();
+            syncAt = null;
+            preparing = true;
+            notify();
+            await afterNextPaint();
+            if (closed || ended || signal?.aborted) return;
             active = createDuelSession({
                 seed, sessionId: room.sessionId + ':' + round, localPlayerId: room.localPlayerId,
                 transport: room.transport, onEvent: (event) => {
@@ -272,15 +278,18 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
                     notify();
                 },
             });
+            syncAt = performance.now();
+            preparing = false;
             onRound?.(active);
             notify();
         } catch (error) {
+            preparing = false;
             exit({ code: 'round-init', message: error?.message ?? String(error) });
         }
     }
 
     function startIfReady() {
-        if (closed || ended || role !== 'host' || room?.state !== 'open' || !ready || !remoteReady) return;
+        if (closed || ended || preparing || role !== 'host' || room?.state !== 'open' || !ready || !remoteReady) return;
         if (active && active.confirmedResult === null) return;
         let seed;
         try { seed = crypto.getRandomValues(new Uint32Array(1))[0]; }
@@ -354,7 +363,7 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
         get phase() { return phase; },
         diagnostics: () => ({ version: DUEL_NETWORK_VERSION, role, room: displayedCode, phase, events: diagnostics.slice() }),
         setReady(value) {
-            if (closed || ended || room.state !== 'open' || (active && active.confirmedResult === null)) return false;
+            if (closed || ended || preparing || room.state !== 'open' || (active && active.confirmedResult === null)) return false;
             const next = Boolean(value);
             if (!send({ type: 'ready', round, ready: next })) return false;
             ready = next;
@@ -363,7 +372,7 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
             return true;
         },
         resetPeer() {
-            if (closed || ended || active || role !== 'host') return false;
+            if (closed || ended || preparing || active || role !== 'host') return false;
             ready = remoteReady = false;
             interruptedAt = null;
             phase = 'waiting';
@@ -373,7 +382,7 @@ export async function openDuelRoom({ role, code, signal, onStatus, onRound, onEx
             return ok;
         },
         poll() {
-            if (closed || ended) return;
+            if (closed || ended || preparing) return;
             const now = performance.now();
             if (now - lastPoll < DUEL_CONNECTION.statusIntervalMs) return;
             lastPoll = now;

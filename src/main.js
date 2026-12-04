@@ -28,6 +28,7 @@ import { hasBoardEcology, simulationChunks } from '@game/board-runtime';
 import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { createLocalDuel } from '@game/duel-local';
+import { afterNextPaint } from './duel-preparation.js';
 import { openDuelRoom, duelConnectionError, DUEL_NETWORK_VERSION, DUEL_CONNECTION } from '@game/duel-net';
 import { villageHeading, hullFarthestDistance } from '@game/village-footprint';
 import { BASIC_TYPES, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS, TUNING_STEP } from '@game/content';
@@ -514,6 +515,7 @@ let state,
     tree,
     preview;
 let duelRoom = null, duelActive = null, duelAbort = null, duelExit = null;
+let localDuelPreparation = null;
 let duelStatus = null, duelRequest = null, duelStartedAt = 0;
 const duelLog = [];
 const duelMode = () => state?.mode === 'duel';
@@ -3700,7 +3702,8 @@ function renderDuelStatus(info = duelStatus) {
     if (issue?.code === 'version-mismatch' && !failed)
         setText($('duel-status-detail'), '상대 게임 버전이 달라요. 두 기기를 새로고침해 주세요.');
     if (resultShown && duelActive && !localDuelMode()) {
-        $('result-primary').disabled = !!info?.ready || info?.state !== 'open' || !!duelExit;
+        $('result-primary').disabled = phase === 'syncing' || !!info?.ready || info?.state !== 'open' || !!duelExit;
+        if (phase === 'syncing') setText($('result-primary'), tr('경기 준비 중', 'Preparing match'));
         if (failed) {
             $('result-primary').hidden = true;
             $('duel-result-log').hidden = false;
@@ -3722,6 +3725,7 @@ function setDuelMenuVisible(visible) {
 }
 
 function showDuelMenu(online = false) {
+    localDuelPreparation = null;
     modalOpen = true;
     setDuelMenuVisible(true);
     $('duel-options').hidden = online;
@@ -3745,6 +3749,7 @@ function showDuelMenu(online = false) {
 }
 
 function closeDuel({ preserveStatus = false } = {}) {
+    localDuelPreparation = null;
     const hadRound = !!duelActive;
     const closingRoom = duelRoom;
     const closingAttempt = duelAbort;
@@ -3848,10 +3853,27 @@ function leaveDuelMatch() {
     navigate('main');
 }
 
-function startLocalDuel() {
+async function startLocalDuel(event) {
+    if (localDuelPreparation) return;
+    const button = event.currentTarget;
+    const label = button.textContent;
+    const preparation = {};
+    localDuelPreparation = preparation;
+    button.disabled = true;
+    setText(button, tr('경기 준비 중', 'Preparing match'));
     void audio.unlock().catch(() => {});
-    beginDuelRound(createLocalDuel());
-    $('world').focus();
+    try {
+        await afterNextPaint();
+        if (localDuelPreparation !== preparation) return;
+        beginDuelRound(createLocalDuel());
+        $('world').focus();
+    } catch (error) {
+        fail(error);
+    } finally {
+        if (localDuelPreparation === preparation) localDuelPreparation = null;
+        button.disabled = false;
+        setText(button, label);
+    }
 }
 
 function beginDuelRound(active) {
@@ -3911,7 +3933,8 @@ function showDuelResult() {
     $('result-primary').onclick = localDuelMode() ? startLocalDuel : () => {
         if (prepareDuelReady()) {
             $('result-primary').disabled = true;
-            setText($('result-primary'), '상대 준비 대기');
+            setText($('result-primary'), duelRoom.phase === 'syncing'
+                ? tr('경기 준비 중', 'Preparing match') : '상대 준비 대기');
         }
     };
     $('result-overlay').hidden = false;

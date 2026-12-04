@@ -24,7 +24,9 @@ const campaignDefinitions = new WeakMap();
 const configByWorld = new WeakMap();
 const duelBoards = new WeakMap();
 const recentDuelBoards = new WeakMap();
-const DUEL_BOARD_CACHE_SIZE = 2;
+// A recent board also owns its prepared navigation graphs. Retain one between
+// rollback restores without keeping the previous round's graphs after rematch.
+const DUEL_BOARD_CACHE_SIZE = 1;
 const CAMPAIGN_PLAYER_IDS = Object.freeze([0]);
 const fixedSites = [
     ...GATES.map((s, gate) => ({ ...s, gate, key: 'gate-' + gate })),
