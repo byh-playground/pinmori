@@ -178,7 +178,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.19.0',
+    version: '0.20.0',
     units: {
         worker: {
             name: '일꾼',
@@ -3378,6 +3378,7 @@ function canStrike(rt, unit, target, reach) {
 
 function playerTarget(state, rt, unit) {
     const scanRadius = 260;
+    const reach = unitRange(state, unit) + 2;
     const explicit = state.order.type === 'attack' ? state.order.targetId : null;
     queryHostileUnits(rt, unit, unit.x, unit.y, scanRadius);
     let target = null;
@@ -3388,7 +3389,7 @@ function playerTarget(state, rt, unit) {
         const distance = DISTANCE(unit, candidate);
         if (distance > scanRadius) continue;
         const gap = distance - unit.radius - candidate.radius;
-        const grade = gap <= unitRange(state, unit) + 2 ? 0 : 1;
+        const grade = gap <= reach ? 0 : 1;
         const offset = gap - (candidate.id === explicit ? scanRadius : 0);
         const directScore = grade * scanRadius * 2 + offset;
         if (directScore > best || (directScore === best && candidate.id >= target.id)) continue;
@@ -3519,13 +3520,14 @@ function opponentTarget(state, rt, unit, response, groupTarget) {
     const consider = (target, remote = false) => {
         if (!target || target.hp <= 0 || !hostile(unit, target)) return;
         const distance = target.isCore ? hullDistance(target, unit) : DISTANCE(target, unit);
-        if ((!remote && distance > scan) || !withinCombatArea(state, unit, target, response)) return;
+        if (!remote && distance > scan) return;
         const inRange = distance <= reach + unit.radius + (target.isCore ? 0 : target.radius);
         const directScore =
             distance + (inRange ? 0 : scan) + (target.isCore ? scan * 0.25 : 0) -
             (target.id === unit.targetId ? COMBAT_AI.targetStickiness : 0);
         // A blocked line only increases the score. Skip geometry if even a clear line loses.
-        if (directScore > best || (directScore === best && chosen && target.id >= chosen.id)) return;
+        if (directScore > best || (directScore === best && chosen && target.id >= chosen.id) ||
+            !withinCombatArea(state, unit, target, response)) return;
         const line = canStrike(rt, unit, target, Infinity);
         // Prefer an enemy that can actually be engaged, then a nearby unit rather than a distant core.
         const score = distance + (line ? 0 : scan * 2) + (inRange ? 0 : scan) +
@@ -4505,7 +4507,7 @@ function moveBodies(state, rt, dtMs) {
             const owner = villageOf(state, unit);
             desired = desiredUnitMotion(owner, rt, unit, motions[bases.indexOf(owner)] ?? motions[0], dtMs);
         }
-        const ram = !dead && !inFlight && unit.hitStopMs <= 0 && unit.special?.phase === 'charge';
+        const ram = !dead && !inFlight && !(unit.hitStopMs > 0) && unit.special?.phase === 'charge';
         // Older snapshots can resume mid-ram; initialize their motor once.
         if (ram && !unit.special.motorStarted) {
             startRamMotion(unit);
@@ -4998,15 +5000,10 @@ function blastReach(radius, heightGap) {
 function blastAt(state, rt, origin, profile, source, sourceId) {
     const { blastRadius: radius, damage: amount, impulse, kind } = profile;
     const fuse = kind === 'fuse';
-    rt.spatial.queryCircle(origin.x, origin.y, radius + MAX_ACTOR_RADIUS, rt.nearby, -1);
+    queryHostileUnits(rt, source, origin.x, origin.y, radius + MAX_ACTOR_RADIUS);
     for (const index of rt.nearby) {
         const target = state.units[index];
-        if (
-            !target ||
-            (!fuse && !hostile(source, target)) ||
-            target.hp <= 0
-        )
-            continue;
+        if (!target || target.hp <= 0 || !hostile(source, target)) continue;
         const heightGap = blastHeightGap(origin, target);
         if (heightGap > radius || !canStrike(rt, origin, target, blastReach(radius, heightGap) + target.radius)) continue;
         if (fuse && CONFIG.units[target.type].special?.kind === 'fuse' && !target.special)
@@ -5296,7 +5293,7 @@ function updateSpecialAttacks(state, rt) {
         const target = combatTarget(state, rt, unit);
         const fuse = profile.kind === 'fuse';
         const reach = profile.range;
-        if (!target || (fuse && !target.isCore && !sharesBodyHeight(unit, target)) ||
+        if (!target || !hostile(unit, target) || (fuse && !target.isCore && !sharesBodyHeight(unit, target)) ||
             (profile.minRange && DISTANCE(unit, target) < profile.minRange)) continue;
         if (!canStrike(rt, unit, target, reach)) continue;
         beginSpecial(state, rt, unit, profile, fuse ? null : target);
