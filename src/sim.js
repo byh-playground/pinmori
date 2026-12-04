@@ -176,7 +176,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.17.1',
+    version: '0.17.2',
     units: {
         worker: {
             name: '일꾼',
@@ -3008,7 +3008,11 @@ export function applyCommand(state, command) {
             state.base.hp += extraHp;
         }
         effect(state, 'ring', state.base.x, state.base.y, { radius: 150, durationMs: 1200 });
-        event(state, 'research', `${CONFIG.techs[command.id].name} 연구 완료`);
+        event(state, 'research', `${tech.name} 연구 완료`, {
+            researchId: command.id,
+            level: tech.repeatable ? state.upgrades[command.id] : 1,
+            tick: world.tick,
+        });
     } else if (command.type === 'repair') {
         if (state.base.hp >= state.base.maxHp) {
             event(state, 'warning', '코어가 이미 튼튼합니다.');

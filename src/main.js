@@ -44,12 +44,13 @@ import { AudioPlayer } from '@gamekit/audio';
 import { PresentationEventQueue } from '@gamekit/presentation-events';
 import { createNavigation } from '@gamekit/navigation';
 import { createTechTree } from '@gamekit/tech-tree';
+import { researchTreeLayout } from './research-tree-layout.js';
 import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
 
 // Pinmori entry module. Game-specific rules and art are loaded from source modules.
-// External SDK is pinned to BLOOM GameKit 0.67.5 / dist c864b689c0e9ee89470e842fff14b8660694ab21.
-const SDK_VERSION = '0.67.5';
+// External SDK is pinned to BLOOM GameKit 0.67.6 / dist 43015de33f53ec171db349dd68d5eeff17edb66e.
+const SDK_VERSION = '0.67.6';
 for (const element of document.querySelectorAll('[data-product-version]')) {
     element.textContent = 'v' + CONFIG.version;
 }
@@ -165,12 +166,6 @@ const EN = {
     facilityMap: 'Facility map',
     showVillage: 'Find village',
     returnToPlacement: 'Place mode',
-    fitResearch: 'Fit all',
-    combatResearch: 'Combat',
-    villageResearch: 'Village',
-    industryResearch: 'Industry',
-    fusionResearch: 'Fusion',
-    upgradeResearch: 'Upgrades',
     settings: 'Settings',
     music: 'Music',
     sound: 'Sound effects',
@@ -580,7 +575,7 @@ const minimap = {
     portalKey: null,
     pointer: null,
 };
-const research = { item: null, language: null, view: null };
+const research = { owner: null, language: null, view: null };
 const HUD_INTERVAL_MS = CONFIG.timing.hudIntervalMs;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 let saveIssue = null;
@@ -630,27 +625,27 @@ const TECH_ICONS = {
 };
 const TECH_SHORT_NAMES = {
     ko: {
-        ranged: '원거리',
-        supportWeapons: '화기',
-        shields: '방패',
-        overclock: '출력',
-        durability: '합금',
-        reinforcedArmor: '장갑',
-        focusedFire: '집중',
+        ranged: '펄스 사격',
+        supportWeapons: '지원 화기',
+        shields: '방패병',
+        overclock: '오버클록',
+        durability: '경량 합금',
+        reinforcedArmor: '복합 장갑',
+        focusedFire: '집중 사격',
         expansion: '증축',
-        industry: '병렬',
-        logistics: '운반',
+        industry: '병렬 생산',
+        logistics: '연결 버스',
         megacity: '고밀도',
-        artillery: '곡사포',
-        piercer: '관통포',
-        charger: '돌파',
-        electric: '전격',
-        repair: '수리',
-        bomber: '자폭',
-        attackTuning: '증폭',
-        hullTuning: '적층',
-        gridTuning: '발전',
-        serviceTuning: '공구',
+        artillery: '곡사포병',
+        piercer: '관통포병',
+        charger: '돌파병',
+        electric: '전격병',
+        repair: '수리병',
+        bomber: '자폭병',
+        attackTuning: '신호 증폭',
+        hullTuning: '적층 장갑',
+        gridTuning: '전력 최적화',
+        serviceTuning: '정밀 공구',
     },
     en: {
         ranged: 'Ranged',
@@ -978,7 +973,7 @@ const navigation = createNavigation({
             item = 'generator';
             query.delete('stage');
         }
-        if (screen === 'tech' && !Object.hasOwn(CONFIG.techs, item)) item = techIds[0];
+        if (screen === 'tech' && !Object.hasOwn(CONFIG.techs, item)) item = undefined;
         return { screen, item, query };
     },
 });
@@ -1017,7 +1012,6 @@ function setMapOpen(open) {
 }
 function navigate(screen, item) {
     if (screen === 'build') item ??= selectedBuilding;
-    if (screen === 'tech') item ??= research.item;
     navigation.navigate({ screen, item });
 }
 function closeToPlay() {
@@ -1037,7 +1031,6 @@ function setRoute(route) {
     facilityMode = activeScreen === 'build' && ['place', 'manage'].includes(stage) ? stage : null;
     const cell = activeScreen === 'build' && !facilityPlanning() && /^(\d{1,2}),(\d{1,2})$/.exec(route.query.get('cell'));
     selectedBuildCell = cell ? { col: Number(cell[1]), row: Number(cell[2]) } : null;
-    if (activeScreen === 'tech') research.item = route.item;
     if (!['settings', 'help'].includes(activeScreen)) priorRoute = route;
     if (old === 'tech' && activeScreen === 'tech' && !$('growth-panel').hidden) {
         updateResearch();
@@ -1101,7 +1094,8 @@ function setRoute(route) {
     if (activeScreen === 'army') buildArmyUI();
     if (activeScreen === 'tech') {
         rebuildTree();
-        tree.fit();
+        if (route.item) tree.locate(route.item, { write: false });
+        else tree.fit();
     }
     if (activeScreen === 'settings') syncSettings();
     releaseControls();
@@ -1251,11 +1245,24 @@ function issue(command) {
         pending.push(command);
     }
 }
-function handleEvents(current) {
+function presentResearch(event) {
+    if (activeScreen === 'main' || document.hidden) return;
+    if (activeScreen === 'tech' && tree) {
+        updateResearch();
+        tree.notifyPurchase(event.researchId, event.level);
+    }
+    if (!debugMode) audio.play('research', 0.7);
+    toast(settings.language === 'en' ? eventEnglish(event) : event.text);
+}
+function handleEvents(current, { confirmedResearch = true } = {}) {
     const events = current.events.splice(0).filter((event) =>
         current.mode !== 'duel' || event.villageId === current.id);
     const audible = activeScreen !== 'main' && !debugMode;
     for (const event of events) {
+        if (event.type === 'research') {
+            if (confirmedResearch) presentResearch(event);
+            continue;
+        }
         if (event.type === 'command' && event.command) {
             if (activeScreen !== 'main') pulseCommand(event.command);
         }
@@ -1303,7 +1310,6 @@ function handleEvents(current) {
         if (
             [
                 'warning',
-                'research',
                 'build',
                 'demolish',
                 'unlock',
@@ -1789,6 +1795,7 @@ function updateResearch() {
                 next.level !== prev.level ||
                 next.check.ok !== prev.check.ok ||
                 next.check.reason !== prev.check.reason ||
+                next.check.cost.parts !== prev.check.cost.parts ||
                 next.buildingReady !== prev.buildingReady ||
                 next.boardReady !== prev.boardReady ||
                 next.progressKey !== prev.progressKey
@@ -2099,13 +2106,12 @@ function panelTarget(tab, inside) {
     return { target: inside };
 }
 function researchTarget(id) {
-    const chosen = document.querySelector(`#tech-root .tt-node[data-id="${id}"]`);
-    return panelTarget(
-        'tech',
-        chosen?.getAttribute('aria-pressed') === 'true'
-            ? '#tech-root .tt-buy'
-            : `#tech-root .tt-node[data-id="${id}"]`,
-    );
+    const node = `#tech-root .tt-node[data-id="${id}"]`;
+    const ready = `#tech-root .tt-ready-item[data-id="${id}"]`;
+    const buy = '#tech-root .tt-buy:enabled';
+    if (document.querySelector(node)?.getAttribute('aria-pressed') === 'true' && visibleElement(buy))
+        return panelTarget('tech', buy);
+    return panelTarget('tech', visibleElement(ready) ? ready : node);
 }
 function screenPoint(x, y, z = 20) {
     const point = renderer.worldToScreen(x, y, z);
@@ -3334,8 +3340,10 @@ function researchName(node) {
 }
 function rebuildTree() {
     if (!state) return;
-    if (tree && research.language === settings.language) return;
+    const owner = duelActive ?? state;
+    if (tree && research.owner === owner && research.language === settings.language) return;
     tree?.dispose();
+    research.owner = owner;
     research.language = settings.language;
     research.view = readResearchView();
     tree = createTechTree({
@@ -3343,6 +3351,14 @@ function rebuildTree() {
         navigation,
         screen: 'tech',
         initialView: 'fit',
+        explorer: {
+            layout: researchTreeLayout(tr),
+            renderIcon: renderResearchIcon,
+            onCue: (kind) => {
+                if (kind === 'focus' && activeScreen === 'tech' && !debugMode)
+                    audio.play('click', 0.5);
+            },
+        },
         nodes: Object.entries(CONFIG.techs).map(([id, def]) => ({
             ...def,
             id,
@@ -3356,10 +3372,11 @@ function rebuildTree() {
             if (canResearch(state, id).ok) issue({ type: 'research', id });
         },
         renderNode: (node, el) => {
-            el.dataset.branch = node.category;
             el.title = researchName(node);
-            const label = node.chipUnlock || node.unitTraining ? el.title : TECH_SHORT_NAMES[settings.language][node.id] ?? el.title;
-            el.innerHTML = icon(TECH_ICONS[node.id]) + `<span>${label}</span>`;
+            const name = document.createElement('span');
+            name.className = 'research-node-name';
+            name.textContent = researchShortName(node);
+            el.append(name);
         },
         renderDetail: (node, el) => {
             el.innerHTML = '<p id="tech-effect"></p><p id="tech-gates"></p>';
@@ -3368,6 +3385,13 @@ function rebuildTree() {
         text: {
             branch: () => tr('전체 기술', 'All research'),
             name: researchName,
+            shortName: researchShortName,
+            ready: (count) => tr(`지금 가능한 연구 ${count}`, `${count} available research options`),
+            readyEmpty: () => tr('가능한 연구가 없어요', 'No research available'),
+            closeDetail: () => tr('연구 상세 닫기', 'Close research details'),
+            fit: () => tr('전체 보기', 'Fit research tree'),
+            miniMap: () => tr('연구 미니맵 · 전체 보기', 'Research minimap · Fit tree'),
+            cost: (_node, check) => researchPrice(check),
             state: (status, node, level) =>
                 node.repeatable && level > 0
                     ? `Lv. ${level}`
@@ -3377,15 +3401,17 @@ function rebuildTree() {
                           available: tr('가능', 'Ready'),
                           waiting: tr('대기', 'Wait'),
                       }[status],
-            buy: (status, node) =>
-                ({
-                    available: node.repeatable
-                        ? tr('강화하기', 'Upgrade')
-                        : tr('연구하기', 'Research'),
+            buy: (status, node, check) => {
+                if (status === 'available') {
+                    const action = node.repeatable ? tr('강화하기', 'Upgrade') : tr('연구하기', 'Research');
+                    return `${action} · ${researchPrice(check)}`;
+                }
+                return {
                     owned: tr('연구 완료', 'Research complete'),
                     locked: tr('선행 필요', 'Prerequisites'),
                     waiting: tr('조건 미충족', 'Requirement missing'),
-                })[status],
+                }[status];
+            },
             reason: (status, node, check) => {
                 if (status === 'owned') return '';
                 const requirement =
@@ -3401,17 +3427,42 @@ function rebuildTree() {
                     : '';
             },
             prerequisite: (node, met) =>
-                `${met ? '✓' : '○'} ${TECH_SHORT_NAMES[settings.language][node.id] ?? nameFor(node.id, node, true)}`,
+                `${met ? '✓' : '○'} ${researchShortName(node)}`,
             level: (node, level) => (node.repeatable ? `Lv. ${level}` : level ? '✓' : ''),
             map: () => tr('기술 연구 지도', 'Research map'),
         },
     });
+}
+function researchPrice(check) {
+    const parts = check.cost.parts.toLocaleString(settings.language);
+    return tr(`${parts} 부품`, `${parts} parts`);
+}
+function researchShortName(node) {
+    if (node.unitTraining) {
+        const name = unitName(node.unitTraining);
+        return tr(`${name.replace(/포병$/, '')} 특화`, `${name} training`);
+    }
+    return TECH_SHORT_NAMES[settings.language][node.id] ?? researchName(node);
+}
+function renderResearchIcon(node) {
+    const mark = document.createElement('span');
+    mark.className = 'research-icon';
+    mark.dataset.branch = node.category;
+    const type = node.unitTraining;
+    const name = type ? TECH_ICONS[TECH_FOR[type]] ?? (type === 'worker' ? 'parts' : 'sword')
+        : TECH_ICONS[node.id];
+    mark.innerHTML = icon(name);
+    if (type) mark.dataset.training = '';
+    return mark;
 }
 function updateResearchDetail() {
     const id = $('tech-root').querySelector('.tt-node[aria-pressed="true"]')?.dataset.id;
     if (id) renderResearchDetail({ ...CONFIG.techs[id], id });
 }
 function renderResearchDetail(node) {
+    const effectElement = $('tech-effect');
+    const gatesElement = $('tech-gates');
+    if (!effectElement || !gatesElement) return;
     const { check, level, boardReady, buildingReady } = research.view.get(node.id);
     const format = (amount) => amount.toLocaleString(settings.language);
     const { cost } = check;
@@ -3426,10 +3477,10 @@ function renderResearchDetail(node) {
             ? tr(`다음 단계 · ${check.nextEffect}`, `Next level · ${descFor(node.id, node, true)}`)
             : descFor(node.id, node, true);
     const price =
-        !node.chipUnlock && (node.repeatable || !level)
+        !check.ok && !node.chipUnlock && (node.repeatable || !level)
             ? tr(`부품 ${format(cost.parts)}`, `${format(cost.parts)} parts`)
             : '';
-    setText($('tech-effect'), [effect, price].filter(Boolean).join(' · '));
+    setText(effectElement, [effect, price].filter(Boolean).join(' · '));
     const gates = [];
     if (node.repeatable || !level) {
         if (!buildingReady) gates.push(tr('연구소 완공 필요', 'Completed lab required'));
@@ -3451,8 +3502,8 @@ function renderResearchDetail(node) {
         if (node.unitTraining && progress.level < level + 2)
             gates.push(tr(`다음 연구: 병종 Lv.${level + 2}`, `Next research: unit Lv.${level + 2}`));
     }
-    $('tech-gates').hidden = gates.length === 0;
-    setText($('tech-gates'), gates.join(' · '));
+    gatesElement.hidden = gates.length === 0;
+    setText(gatesElement, gates.join(' · '));
 }
 function updateHelp() {
     const data = [
@@ -4054,7 +4105,6 @@ function bindButtons() {
         issue({ type: 'demolish', buildingId });
     };
     $('build-focus').onclick = focusVillage;
-    $('tech-fit').onclick = () => tree?.fit();
     $('parts-info').onclick = () => toggleResourceDetails('parts');
     $('energy-info').onclick = () => toggleResourceDetails('energy');
     $('close-resource').onclick = closeResourceDetails;
@@ -4416,7 +4466,7 @@ function createGameLoop(online = null) {
             if (online) {
                 state = online.player;
                 frameMetrics.count('ticks');
-                handleEvents(state);
+                handleEvents(state, { confirmedResearch: false });
             }
             const started = performance.now();
             renderer.capture(state, tickTimeMs);
@@ -4427,6 +4477,7 @@ function createGameLoop(online = null) {
         render: ({ frameTimeMs }) => {
             if (online) {
                 state = online.player;
+                online.drainConfirmedResearch(presentResearch);
                 if (online.session.failure && !duelExit)
                     duelExit = { message: '대전 동기화 오류: ' + online.session.failure.type, peerLeft: false };
             }
