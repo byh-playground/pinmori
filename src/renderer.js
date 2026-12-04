@@ -10,7 +10,7 @@ import { hasSalvage, presentSalvage } from '@game/salvage';
 import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
 import { DEPOSITS, PORTAL } from '@game/content';
 import { villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
-import { createFacePainter, projectedAxes } from './facility-face-probe.js';
+import { createFacePainter, projectedAxes, visibleSides } from './facility-face-probe.js';
 import {
     ART_ATLAS,
     CELL,
@@ -1051,8 +1051,7 @@ export class GameRenderer {
             }
             this.worldRect(x+step*.5-5,y+step*.3-5,x+step*.5+5,y+step*.3+5,0,theme.pad);
         }
-        // Surface-mounted parts are painted before actors, deliberately flattened.
-        // They are not obstacles and cannot create new authoritative activity.
+        // Paint the world-projected surface parts before actors so units can cross them.
         let visibleDetails=0;
         for (const item of this.surfaceDetails.inBounds({loX,loY,hiX,hiY})) {
             const light = this.boardSurfaceLight(state, item);
@@ -1060,7 +1059,7 @@ export class GameRenderer {
             const p=project(item.x,item.y);
             if (!this.visible(p.x,p.y,100)) continue;
             this.ctx.globalAlpha = this.duelMode ? 0.83 * light : light === 1 ? 0.83 : 0.38;
-            this.sprite(item.asset,p.x,p.y,item.scale,item.scale*.54);
+            this.sprite(`surface:${item.asset}`, p.x, p.y, item.scale);
             visibleDetails++;
         }
         this.visibleSurfaceDetails=visibleDetails;
@@ -1524,6 +1523,41 @@ export class GameRenderer {
         }
     }
 
+    drawDeckTree(x, y, z, pose, axes) {
+        const scale = 0.66;
+        const [negativeX, positiveY, positiveX, negativeY] = visibleSides(axes);
+        const box = (width, offset, height, top, front, side) => {
+            const half = width * scale / 2;
+            const left = x - half;
+            const right = x + half;
+            const back = y - half;
+            const near = y + half;
+            const bottom = z + offset * scale;
+            const roof = bottom + height * scale;
+            if (negativeX || positiveX) {
+                const face = positiveX ? right : left;
+                this.polyWorld(
+                    [[face, back, bottom], [face, near, bottom], [face, near, roof], [face, back, roof]],
+                    side,
+                    pose,
+                );
+            }
+            if (negativeY || positiveY) {
+                const face = positiveY ? near : back;
+                this.polyWorld(
+                    [[left, face, bottom], [right, face, bottom], [right, face, roof], [left, face, roof]],
+                    front,
+                    pose,
+                );
+            }
+            this.worldRect(left, back, right, near, roof, top, pose);
+        };
+        box(17, 0, 5, '#d2b785', '#9f7d59', '#84644f');
+        this.lineWorld([[x, y, z + 5 * scale], [x, y, z + 17 * scale]], '#805c40', 2, pose);
+        box(22, 14, 12, '#dce998', '#9fb958', '#729945');
+        box(15, 26, 9, '#e8efb2', '#b5d075', '#86ad54');
+    }
+
     drawBase(state, options, now) {
         const base = state.base;
         const hostile = (state.factionId ?? 0) !== 0;
@@ -1793,10 +1827,9 @@ export class GameRenderer {
             [-halfWidth + 21, halfHeight - 17],
             [halfWidth - 22, -halfHeight + 18],
         ]) {
-            const tree=localToWorld(base,ox,oy);
-            const pt=project(tree.x,tree.y,deck+1);
-            if (!facilities.some((item) => Math.hypot(item.wx-tree.x,item.wy-tree.y)<32)) {
-                this.sprite('tree', pt.x, pt.y, 0.66);
+            const tree = localToWorld(base, ox, oy);
+            if (!facilities.some(({ wx, wy }) => Math.hypot(wx - tree.x, wy - tree.y) < 32)) {
+                this.drawDeckTree(x + ox, y + oy, deck + 1, pose, axes);
             }
         }
         drawDeckRail(nearSide);
