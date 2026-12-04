@@ -34,7 +34,7 @@ import { hasSalvage, presentSalvage } from '@game/salvage';
 import {
     DUEL, duelZone, mirrorDuelPoint, outsideDuelZone, selectDuelBoard, visibleInDuel,
 } from '@game/duel-rules';
-import { encodeSleepingUnits, decodeSleepingUnits } from './duel-sleeping-snapshot.js';
+import { serializeSleepingUnits, decodeSleepingUnits } from './duel-sleeping-snapshot.js';
 import {
     UNIT_CHIP_WEIGHTS,
     UNIT_GROWTH,
@@ -61,7 +61,8 @@ import {
     SOFT,
     SOLID,
 } from '@gamekit/contact-solver';
-import { PathGrid, PortalGraph, RouteFinder, UNREACHED } from '@gamekit/pathfield';
+import { PathGrid, RouteFinder, UNREACHED } from '@gamekit/pathfield';
+import { terrainNavigation } from './terrain-navigation.js';
 
 // Game policy and tuning are local. Shared geometry, timing and spatial algorithms are GameKit.
 import {
@@ -175,7 +176,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.17.0',
+    version: '0.17.1',
     units: {
         worker: {
             name: '일꾼',
@@ -1869,6 +1870,10 @@ function initializeDuel(state) {
     serviceOpenBoard(state);
     activateNeighborhood(state);
     settleNeighborhood(state, (unit) => assignWorkerNode(state, unit), true);
+    // Finish static path preparation before the first input or worker route.
+    const navigation = runtime(state).navigation;
+    navigation.graphFor(NAVIGATION.smallRadius).prepare();
+    navigation.graphFor(NAVIGATION.largeRadius).prepare();
     return state;
 }
 
@@ -1886,13 +1891,21 @@ function duelAuthority(state) {
     return authoritative;
 }
 
+// Keep the existing JSON field order and omit undefined values while reusing a pre-encoded member.
+function stringifySnapshotObject(object, field, encoded) {
+    const members = [];
+    for (const [key, value] of Object.entries(object)) {
+        const json = key === field ? encoded : JSON.stringify(value);
+        if (json !== undefined) members.push(JSON.stringify(key) + ':' + json);
+    }
+    return '{' + members.join(',') + '}';
+}
+
 export function serializeDuel(state) {
     const authority = duelAuthority(state);
     const { ecology } = authority;
-    return JSON.stringify({
-        ...authority,
-        ecology: { ...ecology, sleeping: encodeSleepingUnits(ecology.sleeping) },
-    });
+    const ecologyJson = stringifySnapshotObject(ecology, 'sleeping', serializeSleepingUnits(ecology.sleeping));
+    return stringifySnapshotObject(authority, 'ecology', ecologyJson);
 }
 
 export const snapshotDuel = (state) => JSON.parse(JSON.stringify(duelAuthority(state)));
@@ -2032,22 +2045,9 @@ function runtime(state) {
         circles: map.landmarks,
     });
     const surface = new SurfaceMotion(field);
-    const smallGrid = new PathGrid({
-        width: map.width,
-        height: map.height,
-        cellSize: NAVIGATION.cellSize,
-        passable: (x, y) => field.pointClear(x, y, NAVIGATION.smallRadius),
-        passableEdge: (x, y, tx, ty) =>
-            field.segmentClear(x, y, tx, ty, NAVIGATION.smallRadius, null, true, 0),
-    });
-    const largeGrid = new PathGrid({
-        width: map.width,
-        height: map.height,
-        cellSize: NAVIGATION.cellSize,
-        passable: (x, y) => field.pointClear(x, y, NAVIGATION.largeRadius),
-        passableEdge: (x, y, tx, ty) =>
-            field.segmentClear(x, y, tx, ty, NAVIGATION.largeRadius, null, true, 0),
-    });
+    // Open-board terrain is stable even when rollback replaces the world object.
+    const staticBoard = map.width === OPEN_WORLD.boardSize &&
+        map.height === OPEN_WORLD.boardSize && !map.bridges.length;
     const solver = new ContactSolver({
         surface,
         fixedPoint: FP,
@@ -2084,10 +2084,7 @@ function runtime(state) {
             groups: FACTIONS.length,
             track: 'index',
         }),
-        smallGrid,
-        graph: new PortalGraph(smallGrid),
-        largeGrid,
-        largeGraph: null,
+        navigation: terrainNavigation(map, field, NAVIGATION, staticBoard),
         nearby: [],
         path: [],
         connectors: [],
@@ -2328,8 +2325,8 @@ function projectBlockedGoal(rt, goal, radius) {
 function terrainRoute(rt, unit, gx, gy) {
     const radius = unit.radius;
     const large = radius > NAVIGATION.smallRadius;
-    const graph = large ? (rt.largeGraph ??= new PortalGraph(rt.largeGrid)) : rt.graph;
     const gridRadius = large ? NAVIGATION.largeRadius : NAVIGATION.smallRadius;
+    const graph = rt.navigation.graphFor(gridRadius);
     const start = visibleConnector(rt, graph, unit.x, unit.y, radius, gridRadius);
     if (start < 0) return null;
     const component = graph.component(start);
@@ -5636,6 +5633,10 @@ export function getView(state) {
         durationMs,
         remainingMs,
     }));
+    const duelViewer = state.mode === 'duel' ? (state.world ? state : state.villages[0]) : null;
+    const duelObservers = duelViewer && state.units.filter(
+        (unit) => unit.villageId === duelViewer.id && unit.hp > 0,
+    );
     return {
         population,
         cap,
@@ -5653,7 +5654,7 @@ export function getView(state) {
         energyPerSecond: economy.powerPerSecond,
         economy,
         enemyCount: state.units.filter((unit) => unit.hp > 0 && (state.mode === 'duel'
-            ? hostile(state, unit) && visibleInDuel(unit, state.world ? state : state.villages[0], state.units)
+            ? hostile(state, unit) && visibleInDuel(unit, duelViewer, duelObservers)
             : unit.side === 1 && (state.mode !== 'campaign' || getCampaignBoard(state, unit.x) === getCampaignBoard(state)))).length,
         merges: Object.keys(RECIPES).map((type) => {
             const { chosen, ...p } = mergePlan(state, type);

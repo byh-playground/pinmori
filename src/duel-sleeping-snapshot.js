@@ -2,9 +2,9 @@
 // the bucket, and a subsequent sleep creates a new one.
 const encodedChunks = new WeakMap();
 
-function encodeChunk(units) {
+function serializeChunk(units) {
     const cached = encodedChunks.get(units);
-    if (cached?.count === units.length) return cached.record;
+    if (cached?.count === units.length) return cached.json;
 
     const layouts = [];
     const indexes = new Map();
@@ -20,15 +20,16 @@ function encodeChunk(units) {
         }
         return [index, ...entries.map(([, value]) => value)];
     });
-    const record = [layouts, rows];
-    encodedChunks.set(units, { count: units.length, record });
-    return record;
+    const json = JSON.stringify([layouts, rows]);
+    encodedChunks.set(units, { count: units.length, json });
+    return json;
 }
 
-export function encodeSleepingUnits(sleeping) {
-    return Object.fromEntries(
-        Object.entries(sleeping).map(([chunk, units]) => [chunk, encodeChunk(units)]),
+export function serializeSleepingUnits(sleeping) {
+    const chunks = Object.entries(sleeping).map(
+        ([chunk, units]) => JSON.stringify(chunk) + ':' + serializeChunk(units),
     );
+    return '{' + chunks.join(',') + '}';
 }
 
 export function decodeSleepingUnits(sleeping) {
