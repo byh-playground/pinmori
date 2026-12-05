@@ -544,10 +544,12 @@ let paused = false,
     resultShown = false;
 let resourceFocus = null,
     facilityMode = null,
+    guidedBuildComplete = false,
     selectedBuildCell = null,
     buildReturnView = null,
     frameLayout = 0;
 const facilityPlanning = () => facilityMode !== null;
+const placingFacility = () => facilityMode === 'place' && !guidedBuildComplete;
 const growthRoutes = ['army', 'build', 'tech', 'expedition'];
 const fieldRoutes = ['play', 'showcase', ...growthRoutes];
 const managementCommands = new Set([
@@ -1030,6 +1032,8 @@ function setRoute(route) {
     if (duelMode() && activeScreen === 'expedition') { navigate('army'); return; }
     const stage = route.query.get('stage');
     facilityMode = activeScreen === 'build' && ['place', 'manage'].includes(stage) ? stage : null;
+    guidedBuildComplete = false;
+    $('guided-build-complete').hidden = true;
     const cell = activeScreen === 'build' && !facilityPlanning() && /^(\d{1,2}),(\d{1,2})$/.exec(route.query.get('cell'));
     selectedBuildCell = cell ? { col: Number(cell[1]), row: Number(cell[2]) } : null;
     if (!['settings', 'help'].includes(activeScreen)) priorRoute = route;
@@ -1486,7 +1490,7 @@ const device = createDOMInput({
     },
     gestures: { tap: 'point', tapMs: 500, dragSlop: 10 },
     onGesture: (event) => {
-        if (facilityMode === 'place') placeOnVillage(event.x, event.y);
+        if (placingFacility()) placeOnVillage(event.x, event.y);
         else if (facilityMode === 'manage') manageOnVillage(event.x, event.y);
         else pointCommand(event.x, event.y, true);
     },
@@ -1506,7 +1510,7 @@ const device = createDOMInput({
             audio.unlock();
         }
         if (type === 'move') {
-            if (facilityMode === 'place' && renderer && state) {
+            if (placingFacility() && renderer && state) {
                 const cell = renderer.screenToBuildCell(x, y, state);
                 hoverWorld = cell.inBounds ? cell : null;
                 if (cell.inBounds) previewCell(cell.col, cell.row);
@@ -2140,12 +2144,18 @@ function guideHuntTarget() {
     let camp = null, distance = Infinity, starterFound = false;
     for (const u of shown?.units ?? []) {
         if (u.side !== 1 || u.hp <= 0 || (state.openWorld && !campaignVisible(state, u))) continue;
-        const starter = groups?.[u.spawnOrigin?.groupId]?.classId === OPEN_WORLD.starter.classId;
         const d = Math.hypot(u.x - base.x, u.y - base.y);
+        if (u.id === guide.huntUnitId) {
+            camp = u;
+            distance = d;
+            break;
+        }
+        const starter = groups?.[u.spawnOrigin?.groupId]?.classId === OPEN_WORLD.starter.classId;
         if ((starter && !starterFound) || (starter === starterFound && d < distance)) {
             camp = u; distance = d; starterFound = starter;
         }
     }
+    guide.huntUnitId = camp?.id ?? null;
     if (!camp) return null;
     const range = CONFIG.buildings.rapidTurret.weapon.range;
     const approach = distance > range * .65 ? {
@@ -2157,14 +2167,33 @@ function guideHuntTarget() {
 function focusGuideHunt() {
     if (GUIDE_STEPS[guide.step]?.id !== 'hunt' || selectedCommand !== 'move' ||
         activeScreen !== 'play' || scenePaused() || settings.guideOff) return;
-    const target = guideHuntTarget()?.approach;
-    if (!target) return;
+    const hunt = guideHuntTarget();
+    if (!hunt?.approach) return;
     setMapOpen(false);
     follow = false;
-    renderer.focus(target.x, target.y, true);
+    const top = Math.max(130, $('guide').getBoundingClientRect().bottom + 8);
+    const area = { left: 28, top, width: innerWidth - 56, height: innerHeight - 90 - top };
+    renderer.focusVillage(state, {
+        area: area.width > 40 && area.height > 40 ? area : undefined,
+        targets: [hunt.approach, hunt.camp],
+    });
     renderGuide();
 }
+function setGuidedBuildComplete(complete) {
+    guidedBuildComplete = complete;
+    hoveredCell = null;
+    hoverWorld = null;
+    $('build-placement').hidden = complete;
+    $('guided-build-complete').hidden = !complete;
+    if (complete) setText($('guided-build-return'), tr('전장으로', 'Return to battlefield'));
+    scheduleVillageFrame();
+}
 function guideContent(id) {
+    if (guidedBuildComplete) return {
+        title: tr('속사포 완성', 'Diode gun built'),
+        detail: tr('전장에 나가 적 무리를 사냥해요', 'Return to the battlefield to hunt a small group'),
+        target: '#guided-build-return',
+    };
     const parts = Math.floor(state.resources.parts);
     const gathering = (cost) => ({
         title: tr('부품을 모으는 중이에요', 'Gathering parts'),
@@ -2202,6 +2231,10 @@ function guideContent(id) {
             title: tr('마을 이동을 선택하세요', 'Select Village Move'),
             detail: tr('공격타워를 적 무리 가까이 이동해요', 'Move your turret-equipped village toward enemies'), target: '#cmd-move',
         };
+        if (state.base.target && state.order.type === 'follow') return {
+            title: tr('마을이 이동 중이에요', 'Village on the move'),
+            detail: tr('속사포는 사거리 안의 적을 자동 공격해요', 'The diode gun automatically attacks enemies in range'),
+        };
         const hunt = guideHuntTarget();
         const point = hunt?.approach && screenPoint(hunt.approach.x, hunt.approach.y, 0);
         const direction = hunt && worldDirection(hunt.camp);
@@ -2216,6 +2249,7 @@ function guideContent(id) {
                   : tr('지도에서 주황색 적 표시를 찾아요', 'Find an orange enemy marker on the map'),
             target: !hunt && !document.body.classList.contains('map-open') ? '#minimap-toggle' : null,
             point,
+            enemyPoint: point && screenPoint(hunt.camp.x, hunt.camp.y),
             focusHunt: Boolean(hunt?.approach && !point),
         };
     }
@@ -2304,7 +2338,15 @@ function renderGuide() {
         !modalOpen &&
         !resourceFocus &&
         !settings.guideOff;
+    const previous = GUIDE_STEPS[guide.step]?.id;
     const step = active ? advanceGuide(guide, state) : GUIDE_STEPS.length;
+    const id = GUIDE_STEPS[step]?.id;
+    if (
+        previous === 'turret' && id && id !== 'turret' &&
+        placingFacility() && selectedBuilding === 'rapidTurret'
+    )
+        setGuidedBuildComplete(true);
+    if (guidedBuildComplete && settings.guideOff) setGuidedBuildComplete(false);
     const shown = step < GUIDE_STEPS.length;
     const huntFocus = $('guide-hunt-focus');
     if (!shown) huntFocus.hidden = true;
@@ -2314,7 +2356,7 @@ function renderGuide() {
         if (guidedGrowthRoute !== null) updateGrowthAction(null);
         return;
     }
-    const { title, detail, target, point, growthRoute, focusHunt } = guideContent(GUIDE_STEPS[step].id);
+    const { title, detail, target, point, enemyPoint, growthRoute, focusHunt } = guideContent(id);
     huntFocus.hidden = !focusHunt;
     if (focusHunt) setText(huntFocus, tr('사냥터 보기', 'View hunting spot'));
     if (guidedGrowthRoute !== (growthRoute ?? null)) updateGrowthAction(growthRoute);
@@ -2322,6 +2364,14 @@ function renderGuide() {
     setText($('guide-detail'), detail);
     setText($('guide-count'), `${step + 1}/${GUIDE_STEPS.length}`);
     setText($('guide-skip'), tr('건너뛰기', 'Skip'));
+    const enemyLabel = $('guide-enemy');
+    enemyLabel.hidden = !enemyPoint;
+    if (enemyPoint) {
+        setText(enemyLabel.lastElementChild, tr('적 무리', 'Enemy group'));
+        const x = Math.round(enemyPoint.x);
+        const y = Math.round(enemyPoint.y - 8);
+        enemyLabel.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
+    }
     const element = target && visibleElement(target);
     const box = element
         ? element.getBoundingClientRect()
@@ -3151,6 +3201,7 @@ function updateTurretDetails(building) {
     $('build-selection').classList.toggle('power-shortage', code === 'no-power' && !paused);
 }
 function updateFacilityPlanning() {
+    if (guidedBuildComplete) return;
     const managing = facilityMode === 'manage';
     const inspected = managing
         ? state.buildings.find((building) => building.id === inspectedBuildingId)
@@ -3312,7 +3363,7 @@ function manageOnVillage(x, y) {
     else toast(tr('시설의 바닥 격자를 선택하세요.', 'Select the grid beneath a facility.'), true);
 }
 function placeOnVillage(x, y) {
-    if (facilityMode !== 'place' || state?.status !== 'playing' || !acceptFieldTap(x, y)) return;
+    if (!placingFacility() || state?.status !== 'playing' || !acceptFieldTap(x, y)) return;
     const cell = renderer.screenToBuildCell(x, y, state);
     hoverWorld = cell.inBounds ? cell : null;
     if (!cell.inBounds) {
@@ -4058,7 +4109,7 @@ function bindButtons() {
     $('close-settings').onclick = returnToPriorRoute;
     $('close-help').onclick = $('help-done').onclick = returnToPriorRoute;
     $('growth-button').onclick = openGuidedGrowth;
-    $('close-growth').onclick = closeToPlay;
+    $('close-growth').onclick = $('guided-build-return').onclick = closeToPlay;
     $('build-done').onclick = () => {
         if (facilityMode !== 'manage') return;
         enterPlacement();
@@ -4365,14 +4416,14 @@ function render(frameTimeMs) {
     const previousStats = renderer.stats;
     const presented = renderer.draw(state, {
         selectedCommand,
-        buildType: facilityMode === 'place' || selectedBuildCell ? selectedBuilding : null,
+        buildType: placingFacility() || selectedBuildCell ? selectedBuilding : null,
         inspectedBuildingId: facilityMode === 'manage' ? inspectedBuildingId : null,
         hoverWorld: facilityMode === 'manage' ? null : selectedBuildCell || hoveredCell || hoverWorld,
         frameTimeMs: frameDeltaMs,
         frameNowMs: frameTimeMs,
         paused: scenePaused(),
         speed,
-        planning: facilityPlanning(),
+        planning: facilityPlanning() && !guidedBuildComplete,
         growthOpen: growthRoutes.includes(activeScreen),
         resourceFocus,
         follow: activeScreen === 'main' ? false : follow,
