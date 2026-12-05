@@ -1,8 +1,8 @@
 // 첫 원정 안내: 실제 게임 상태로 진행하며 자유 탐험과 수동 선택을 막지 않는다.
 import { OPEN_WORLD } from '@game/world-ecology';
 
-const has = (state, type) =>
-    state.units.some((u) => u.villageId === 0 && u.type === type && u.hp > 0);
+export const hasRangedUnit = (state) =>
+    state.units.some((u) => u.villageId === 0 && u.type === 'ranged' && u.hp > 0);
 const built = (state, type) => state.buildings.some((b) => b.type === type && b.progress >= 1);
 const expanded = (state) => Boolean(state.research.expansion);
 export const GUIDE_STEPS = [
@@ -11,11 +11,11 @@ export const GUIDE_STEPS = [
     { id: 'harvest', done: (state, guide) => expanded(state) || state.buildings.some(b => b.type === 'lab') ||
         (guide.harvestStart !== null && state.stats.partsCollected - guide.harvestStart >= OPEN_WORLD.starter.harvestParts) },
     { id: 'lab', done: (state) => built(state, 'lab') },
-    { id: 'ranged', done: (state) => has(state, 'ranged') },
+    { id: 'ranged', done: hasRangedUnit },
     { id: 'expand', done: expanded },
 ];
 
-export const createGuide = () => ({ step: -1, harvestStart: null, huntUnitId: null });
+export const createGuide = () => ({ step: -1, harvestStart: null, huntUnitId: null, salvage: null });
 
 export function advanceGuide(guide, state) {
     if (state.stats.kills > 0 && guide.harvestStart === null) guide.harvestStart = state.stats.partsCollected;

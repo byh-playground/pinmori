@@ -7,6 +7,7 @@ import {
     getView,
     getBuildPreview,
     getRangedHousingStatus,
+    getSalvageApproach,
     getExpansionCapacity,
     getBuildingAtCell,
     getBuildingPosition,
@@ -37,7 +38,7 @@ import { unitTrainingId, trainingDescription, chipChanceLabel } from '@game/unit
 import { GameRenderer } from '@game/renderer';
 import { createMinimapSpace, minimapViewBox } from '@game/minimap-projection';
 import { menuPictures } from '@game/art';
-import { GUIDE_STEPS, advanceGuide, createGuide } from '@game/guide';
+import { GUIDE_STEPS, advanceGuide, createGuide, hasRangedUnit } from '@game/guide';
 import { createLoop } from '@gamekit/simloop';
 import { ActionState, createDOMInput } from '@gamekit/input';
 import { createSave, indexedDbAdapter, memoryAdapter, SaveError } from '@gamekit/save';
@@ -544,7 +545,7 @@ let paused = false,
     resultShown = false;
 let resourceFocus = null,
     facilityMode = null,
-    guidedBuildComplete = false,
+    guidedBuildComplete = null,
     selectedBuildCell = null,
     buildReturnView = null,
     frameLayout = 0;
@@ -1004,6 +1005,7 @@ function resetInput() {
 function setMapOpen(open) {
     document.body.classList.toggle('map-open', open);
     $('map-portal-controls').hidden = !open || !state?.openWorld;
+    if (!open) $('map-scout-goal').hidden = true;
     if (usesBoardMinimap() && minimap.source === state) updateMinimap();
     if (open && state?.openWorld) updateMapPortalControls();
     const button = $('minimap-toggle');
@@ -1032,7 +1034,7 @@ function setRoute(route) {
     if (duelMode() && activeScreen === 'expedition') { navigate('army'); return; }
     const stage = route.query.get('stage');
     facilityMode = activeScreen === 'build' && ['place', 'manage'].includes(stage) ? stage : null;
-    guidedBuildComplete = false;
+    guidedBuildComplete = null;
     $('guided-build-complete').hidden = true;
     const cell = activeScreen === 'build' && !facilityPlanning() && /^(\d{1,2}),(\d{1,2})$/.exec(route.query.get('cell'));
     selectedBuildCell = cell ? { col: Number(cell[1]), row: Number(cell[2]) } : null;
@@ -2034,19 +2036,19 @@ function buildResourceDetails(kind) {
         </dl>
         <p id="detail-power-status"></p>`;
 }
-function locateResource() {
-    if (resourceFocus === 'parts') {
-        const board = usesBoardMinimap() ? null : getWorldMap(state).boards[state.unlockedBoard];
-        const nodes = state.nodes.filter(
-            (n) =>
-                hasSalvage(n) &&
-                (!board || n.x <= board.x + board.w) && sees(n),
-        );
-        const node = nodes.sort(
+function nearbySalvage() {
+    const board = usesBoardMinimap() ? null : getWorldMap(state).boards[state.unlockedBoard];
+    return state.nodes
+        .filter((node) => hasSalvage(node) && (!board || node.x <= board.x + board.w) && sees(node))
+        .sort(
             (a, b) =>
                 Math.hypot(a.x - state.base.x, a.y - state.base.y) -
                 Math.hypot(b.x - state.base.x, b.y - state.base.y),
-        )[0];
+        );
+}
+function locateResource() {
+    if (resourceFocus === 'parts') {
+        const [node] = nearbySalvage();
         if (node) {
             renderer.focus(node.x, node.y, true);
             follow = false;
@@ -2068,6 +2070,7 @@ function locateResource() {
 let guide = createGuide();
 let guideState = null;
 let guidedGrowthRoute = null;
+let guideFocus = null;
 
 function syncGuide(current) {
     if (current === guideState) return;
@@ -2169,18 +2172,92 @@ function focusGuideHunt() {
         activeScreen !== 'play' || scenePaused() || settings.guideOff) return;
     const hunt = guideHuntTarget();
     if (!hunt?.approach) return;
+    frameGuidePoints([hunt.approach, hunt.camp]);
+}
+function frameGuidePoints(targets) {
     setMapOpen(false);
     follow = false;
     const top = Math.max(130, $('guide').getBoundingClientRect().bottom + 8);
     const area = { left: 28, top, width: innerWidth - 56, height: innerHeight - 90 - top };
     renderer.focusVillage(state, {
         area: area.width > 40 && area.height > 40 ? area : undefined,
-        targets: [hunt.approach, hunt.camp],
+        targets,
     });
     renderGuide();
 }
-function setGuidedBuildComplete(complete) {
-    guidedBuildComplete = complete;
+function focusGuideParts() {
+    if (growthRoutes.includes(activeScreen)) closeToPlay();
+    let target = null;
+    for (const node of nearbySalvage()) {
+        if (node.deposit == null || node.force !== 1) continue;
+        target = getSalvageApproach(state, node);
+        if (target) break;
+    }
+    if (!target) {
+        setMapOpen(true);
+        toast(tr('회로 지도에서 광맥이나 적 무리를 찾아요.', 'Look for a deposit or enemy group on the circuit map.'));
+        return;
+    }
+    guide.salvage = { id: target.node.id, tick: state.tick, target };
+    frameGuidePoints(target.point ? [target.point, target.node] : [target.node]);
+}
+function guideSalvage() {
+    const saved = guide.salvage;
+    if (!saved) return null;
+    if (saved.tick !== state.tick) {
+        const node = state.nodes.find((item) => item.id === saved.id);
+        saved.target = node && sees(node) ? getSalvageApproach(state, node) : null;
+        saved.tick = state.tick;
+    }
+    return saved.target;
+}
+function gatheringGuide(title, cost) {
+    const parts = Math.floor(state.resources.parts);
+    const balance = tr(`부품 ${parts}/${cost}`, `Parts ${parts}/${cost}`);
+    const controls = { title, detail: balance, focusParts: true };
+    if (activeScreen !== 'play' || !guide.salvage) return controls;
+    if (state.base.target && state.order.type === 'follow') return {
+        title: tr('마을이 이동 중이에요', 'Village on the move'),
+        detail: balance,
+    };
+    const salvage = guideSalvage();
+    if (!salvage) return controls;
+    if (!salvage.point) return {
+        title: tr('일꾼이 광맥에서 부품을 회수해요', 'Workers collect parts from the deposit'),
+        detail: balance,
+    };
+    if (selectedCommand !== 'move') return {
+        title: tr('마을 이동을 선택하세요', 'Select Village Move'),
+        detail: balance,
+        target: '#cmd-move',
+    };
+    const point = screenPoint(salvage.point.x, salvage.point.y, 0);
+    return point && document.elementFromPoint(point.x, point.y) === $('world') ? {
+        title: tr('광맥 옆 표시로 이동하세요', 'Move to the marker by the deposit'),
+        detail: balance + ' · ' + tr('일꾼이 자동으로 회수해요', 'Workers collect automatically'),
+        point,
+    } : controls;
+}
+function guideScoutPortal() {
+    if (!state.openWorld || getCampaignBoard(state) !== 0 ||
+        document.body.classList.contains('map-open') || !hasRangedUnit(state)) return null;
+    return getWorldPortals(state).find(
+        (portal) => !portal.locked && !state.openedRegions.includes(portal.to),
+    ) ?? null;
+}
+function showGuideScout() {
+    const portal = guideScoutPortal();
+    if (!portal) return;
+    if (growthRoutes.includes(activeScreen)) closeToPlay();
+    setMapOpen(true);
+    previewMapPortal(portal.to);
+    const goal = $('map-scout-goal');
+    setText(goal, tr('원거리 병력과 함께 입구의 방어대를 정찰해요.', 'Scout the defenders near the entrance with your ranged units.'));
+    goal.hidden = false;
+}
+function setGuidedBuildComplete(kind) {
+    guidedBuildComplete = kind;
+    const complete = Boolean(kind);
     hoveredCell = null;
     hoverWorld = null;
     $('build-placement').hidden = complete;
@@ -2189,16 +2266,13 @@ function setGuidedBuildComplete(complete) {
     scheduleVillageFrame();
 }
 function guideContent(id) {
-    if (guidedBuildComplete) return {
+    if (guidedBuildComplete === 'rapidTurret') return {
         title: tr('속사포 완성', 'Diode gun built'),
         detail: tr('전장에 나가 적 무리를 사냥해요', 'Return to the battlefield to hunt a small group'),
         target: '#guided-build-return',
     };
     const parts = Math.floor(state.resources.parts);
-    const gathering = (cost) => ({
-        title: tr('부품을 모으는 중이에요', 'Gathering parts'),
-        detail: tr(`일꾼이 자동 수집 · 작은 무리 사냥 · ${parts}/${cost}`, `Workers collect automatically · hunt small groups · ${parts}/${cost}`),
-    });
+    const gathering = (cost, title = tr('부품이 더 필요해요', 'More parts needed')) => gatheringGuide(title, cost);
     const buildingGuide = (type, title, detail) => {
         const placing = facilityMode === 'place' && selectedBuilding === type;
         return {
@@ -2263,7 +2337,7 @@ function guideContent(id) {
     }
     if (id === 'expand') {
         const cost = CONFIG.techs.expansion.cost.parts;
-        if (parts < cost) return gathering(cost);
+        if (parts < cost) return gathering(cost, tr('증축에 부품이 필요해요', 'Gather parts to expand'));
         const { cap, nextCap } = getExpansionCapacity(state);
         return {
             title: tr('마을을 증축하세요', 'Expand your village'),
@@ -2290,11 +2364,7 @@ function guideContent(id) {
             ...panelTarget('build', '[data-building="housing"]'),
         };
         if (housing.code === 'housing') {
-            if (parts < housing.cost) return {
-                title: tr('주거동에 필요한 부품을 모으세요', 'Gather parts for housing'),
-                detail: tr(`정원 ${occupied}/${housing.cap} · 부품 ${parts}/${housing.cost}`, `Capacity ${occupied}/${housing.cap} · parts ${parts}/${housing.cost}`),
-                target: growthRoutes.includes(activeScreen) ? '#close-growth' : null,
-            };
+            if (parts < housing.cost) return gathering(housing.cost, tr('주거동에 부품이 필요해요', 'Gather parts for housing'));
             return buildingGuide('housing',
                 tr('주거동을 지으세요', 'Build housing'),
                 tr(`정원 ${occupied}/${housing.cap} → ${housing.nextCap} · 부품 ${housing.cost}`,
@@ -2302,7 +2372,7 @@ function guideContent(id) {
         }
         const cost = CONFIG.techs.ranged.cost.parts;
         if (!state.research.ranged) {
-            if (parts < cost) return gathering(cost);
+            if (parts < cost) return gathering(cost, tr('원거리 연구에 부품이 필요해요', 'Gather parts for ranged research'));
             return {
                 title: tr('원거리 병사를 연구하세요', 'Research ranged units'),
                 detail: tr(`부품 ${cost}`, `${cost} parts`),
@@ -2323,7 +2393,7 @@ function guideContent(id) {
             ...panelTarget('army', '#production-toggle'),
         };
         const rangedCost = CONFIG.units.ranged.cost.parts;
-        if (parts < rangedCost) return gathering(rangedCost);
+        if (parts < rangedCost) return gathering(rangedCost, tr('원거리 생산에 부품이 필요해요', 'Gather parts to train ranged units'));
         return { title: tr('원거리 병사를 기다려요', 'Your first ranged unit is coming'), detail: '' };
     }
     return { title: '', detail: '' };
@@ -2341,28 +2411,40 @@ function renderGuide() {
     const previous = GUIDE_STEPS[guide.step]?.id;
     const step = active ? advanceGuide(guide, state) : GUIDE_STEPS.length;
     const id = GUIDE_STEPS[step]?.id;
-    if (
-        previous === 'turret' && id && id !== 'turret' &&
-        placingFacility() && selectedBuilding === 'rapidTurret'
-    )
-        setGuidedBuildComplete(true);
-    if (guidedBuildComplete && settings.guideOff) setGuidedBuildComplete(false);
-    const shown = step < GUIDE_STEPS.length;
+    const finishedBuild = previous === 'turret' ? 'rapidTurret' : previous === 'lab' ? 'lab' : null;
+    if (finishedBuild && id && id !== previous && placingFacility() && selectedBuilding === finishedBuild)
+        setGuidedBuildComplete(finishedBuild);
+    if (guidedBuildComplete && settings.guideOff) setGuidedBuildComplete(null);
+    const scout = active && (id === 'expand' || step === GUIDE_STEPS.length) ? guideScoutPortal() : null;
+    const shown = step < GUIDE_STEPS.length || Boolean(scout);
     const huntFocus = $('guide-hunt-focus');
-    if (!shown) huntFocus.hidden = true;
+    const scoutButton = $('guide-scout');
+    scoutButton.hidden = !scout;
+    if (scout) {
+        const name = boardName(CONFIG.boards[scout.to]);
+        setText(scoutButton, tr(name + ' 정찰', 'Scout ' + name));
+    }
     if (root.hidden === shown) root.hidden = !shown;
     document.body.classList.toggle('guiding', shown);
     if (!shown) {
+        guideFocus = null;
+        huntFocus.hidden = true;
         if (guidedGrowthRoute !== null) updateGrowthAction(null);
         return;
     }
-    const { title, detail, target, point, enemyPoint, growthRoute, focusHunt } = guideContent(id);
-    huntFocus.hidden = !focusHunt;
+    const { title, detail, target, point, enemyPoint, growthRoute, focusHunt, focusParts } = id ? guideContent(id) : {
+        title: tr('다음 원정을 골라요', 'Choose your next expedition'),
+        detail: tr('원거리 병력과 새 기판 입구를 살펴봐요', 'Scout the next board with your ranged units'),
+    };
+    guideFocus = focusHunt ? focusGuideHunt : focusParts ? focusGuideParts : null;
+    huntFocus.hidden = !guideFocus;
     if (focusHunt) setText(huntFocus, tr('사냥터 보기', 'View hunting spot'));
+    if (focusParts) setText(huntFocus, tr('부품 획득처 보기', 'Show parts source'));
     if (guidedGrowthRoute !== (growthRoute ?? null)) updateGrowthAction(growthRoute);
     setText($('guide-title'), title);
     setText($('guide-detail'), detail);
-    setText($('guide-count'), `${step + 1}/${GUIDE_STEPS.length}`);
+    $('guide-count').hidden = !id;
+    if (id) setText($('guide-count'), `${step + 1}/${GUIDE_STEPS.length}`);
     setText($('guide-skip'), tr('건너뛰기', 'Skip'));
     const enemyLabel = $('guide-enemy');
     enemyLabel.hidden = !enemyPoint;
@@ -4241,7 +4323,8 @@ function bindButtons() {
         if (!button || button.disabled) return;
         travelToPortal(Number(button.dataset.worldTo));
     };
-    $('guide-hunt-focus').onclick = focusGuideHunt;
+    $('guide-hunt-focus').onclick = () => guideFocus?.();
+    $('guide-scout').onclick = showGuideScout;
     $('guide-skip').onclick = () => {
         settings.guideOff = true;
         renderGuide();

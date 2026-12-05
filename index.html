@@ -42,7 +42,10 @@
                 <div>
                     <b id="guide-title"></b>
                     <p id="guide-detail"></p>
-                    <button id="guide-hunt-focus" type="button" hidden></button>
+                    <div class="guide-actions">
+                        <button id="guide-hunt-focus" type="button" hidden></button>
+                        <button id="guide-scout" type="button" hidden></button>
+                    </div>
                 </div>
                 <span id="guide-count"></span>
                 <button id="guide-skip">건너뛰기</button>
@@ -264,6 +267,7 @@
                 <section id="map-portal-controls" hidden>
                     <div class="map-legend"><span><i class="map-dot self"></i><span id="map-legend-self">아군</span></span><span><i class="map-dot portal"></i><span id="map-legend-portal">포털</span></span><span><i class="map-dot enemy"></i><span id="map-legend-enemy">적 마을</span></span><span><i class="map-dot resource"></i><span id="map-legend-resource">광맥</span></span></div>
                     <div class="map-route-heading"><b id="map-connected-heading">연결된 기판</b><button id="map-home" class="small-button" type="button">내 위치</button></div>
+                    <p id="map-scout-goal" hidden></p>
                     <div id="map-portal-list" class="map-portal-list"></div>
                 </section>
             </aside>
