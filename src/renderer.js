@@ -739,7 +739,7 @@ export class GameRenderer {
         };
     }
 
-    focusVillage(state, { planning = false, area } = {}) {
+    focusVillage(state, { planning = false, area, targets = [] } = {}) {
         if (!state) return;
         state = this.displaySource === state && this.displayState?.base ? this.displayState : state;
         const { base } = state;
@@ -748,7 +748,7 @@ export class GameRenderer {
         const height = area?.height || this.viewport.height;
         const centerX = (area?.left || 0) + width / 2;
         const centerY = (area?.top || 0) + height / 2;
-        if (area || planning) {
+        if (area || planning || targets.length) {
             const corners = [
                 project(base.x - shape.halfWidth, base.y - shape.halfHeight - 42, 0),
                 project(base.x + shape.halfWidth, base.y + shape.halfHeight + 42, 0),
@@ -758,17 +758,18 @@ export class GameRenderer {
                     this.getDeckHeight(state) + 100,
                 ),
                 project(base.x - shape.halfWidth, base.y + shape.halfHeight + 42, 0),
+                ...targets.map(({ x, y }) => project(x, y)),
             ];
             const left = Math.min(...corners.map((p) => p.x));
             const right = Math.max(...corners.map((p) => p.x));
             const top = Math.min(...corners.map((p) => p.y));
             const bottom = Math.max(...corners.map((p) => p.y));
-            if (planning)
-                this.camera.zoom = clamp(
-                    Math.min((width - 40) / (right - left), (height - 40) / (bottom - top)),
-                    0.44,
-                    1.65,
-                );
+            if (planning || targets.length) {
+                const fit = Math.min((width - 40) / (right - left), (height - 40) / (bottom - top));
+                this.camera.zoom = targets.length
+                    ? Math.min(this.camera.zoom, fit)
+                    : clamp(fit, 0.44, 1.65);
+            }
             const planeX =
                 (left + right) / 2 - (centerX - this.viewport.width / 2) / this.camera.zoom;
             const planeY =
@@ -963,7 +964,7 @@ export class GameRenderer {
         const x = Number.isFinite(clientX) ? clientX : this.viewport.left + this.viewport.width / 2;
         const y = Number.isFinite(clientY) ? clientY : this.viewport.top + this.viewport.height / 2;
         const before = this.screenToWorld(x, y);
-        this.camera.zoom = clamp(this.camera.zoom * factor, 0.44, 1.65);
+        this.camera.zoom = clamp(this.camera.zoom * factor, Math.min(0.44, this.camera.zoom), 1.65);
         this.syncCamera();
         const after = this.screenToWorld(x, y);
         this.focus(this.camera.x + before.x - after.x, this.camera.y + before.y - after.y, true);

@@ -15,7 +15,7 @@ export const GUIDE_STEPS = [
     { id: 'expand', done: expanded },
 ];
 
-export const createGuide = () => ({ step: -1, harvestStart: null });
+export const createGuide = () => ({ step: -1, harvestStart: null, huntUnitId: null });
 
 export function advanceGuide(guide, state) {
     if (state.stats.kills > 0 && guide.harvestStart === null) guide.harvestStart = state.stats.partsCollected;

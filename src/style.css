@@ -2746,6 +2746,10 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
     pointer-events: auto;
 }
 #guide-hunt-focus[hidden] { display: none; }
+#guide-enemy {
+    position: fixed;
+    z-index: 29;
+}
 #guide-ring {
     position: fixed;
     top: 0;
