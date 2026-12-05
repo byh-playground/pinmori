@@ -49,7 +49,11 @@ export class SurfaceDetails {
         this.cache=new Map();
     }
     inBounds(bounds) {
-        const {loX,loY,hiX,hiY}=bounds, result=[];
+        const {loX,loY,hiX,hiY}=bounds;
+        const previous = this.visibleBounds;
+        if (previous && previous.loX === loX && previous.loY === loY &&
+            previous.hiX === hiX && previous.hiY === hiY) return this.visibleItems;
+        const result=[];
         const minX=Math.max(0,Math.floor(loX/SIZE)),maxX=Math.min(COLS-1,Math.floor(hiX/SIZE));
         const minY=Math.max(0,Math.floor(loY/SIZE)),maxY=Math.min(COLS-1,Math.floor(hiY/SIZE));
         const keep=new Set();
@@ -63,6 +67,8 @@ export class SurfaceDetails {
             for(const p of chunk) if(p.x>=loX&&p.x<=hiX&&p.y>=loY&&p.y<=hiY)result.push(p);
         }
         for(const key of this.cache.keys())if(!keep.has(key))this.cache.delete(key);
+        this.visibleBounds = {loX,loY,hiX,hiY};
+        this.visibleItems = result;
         return result;
     }
 }

@@ -40,6 +40,8 @@ const initialCenter = { x: 614, y: 835 };
 const danger = '#ff7f8b';
 const sunlight = '#ffda8b';
 const cyan = '#99fbec';
+const BAR_BORDER = '#23323c';
+const BAR_EMPTY = '#6a5857';
 const BOSS_ART = { dark: '#4f2c28', amber: '#ffad58', hot: '#fff1b8' };
 const BOSS_PATTERN_ART = {
     fan: { dark: '#253b29', accent: '#d7f679', hot: '#f9ffc5', impactOutline: 0.8 },
@@ -49,6 +51,11 @@ const BOSS_PATTERN_ART = {
 const FLOOR_YAW = Math.atan2(YAW_SIN, YAW_COS);
 const FACTION_COLORS = ['#91e6c7', '#ff8c92', '#ffb06f', '#c1a3ff', '#85d8f0'];
 const factionColor = (id = 0) => FACTION_COLORS[id % FACTION_COLORS.length];
+const UNIT_FRAME_KEYS = Object.fromEntries(Object.keys(CONFIG.units).map(type => [type,
+    ['', ':enemy'].map(side => Object.fromEntries(['idle', 'hurt', 'attack', 'walk'].map(motion => [motion,
+        Array.from({ length: motion === 'walk' ? 6 : 4 }, (_, i) => `unit:${type}:${motion}:${i}${side}`),
+    ]))),
+]));
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const phaseProgress = ({ remainingMs, durationMs }) => clamp(1 - remainingMs / durationMs, 0, 1);
 const airborne = (unit) => unit.z > 0 || unit.impact?.vzFP > 0;
@@ -143,7 +150,6 @@ class UnitPose extends RenderObject {
         villageId: this.STEP,
         hp: this.STEP,
         maxHp: this.STEP,
-        boss: this.STEP,
         radius: this.STEP,
         action: this.STEP,
         board: this.STEP,
@@ -153,6 +159,16 @@ class UnitPose extends RenderObject {
         attackMs: this.DECAY,
         hitMs: this.DECAY,
         hitStopMs: this.STEP,
+        'impact.vxFP': this.LINEAR,
+        'impact.vyFP': this.LINEAR,
+        'impact.vzFP': this.STEP,
+        'impact.durationMs': this.STEP,
+        'impact.remainingMs': this.COUNTDOWN_MS,
+    };
+}
+class AbilityUnitPose extends UnitPose {
+    static renderSchema = {
+        ...UnitPose.renderSchema,
         'special.kind': this.STEP,
         'special.phase': this.STATE_KEY,
         'special.originX': this.LINEAR,
@@ -164,6 +180,13 @@ class UnitPose extends RenderObject {
         'special.angle': this.STEP,
         'special.durationMs': this.STEP,
         'special.remainingMs': this.COUNTDOWN_MS,
+        fuseQueued: this.STEP,
+    };
+}
+class BossUnitPose extends AbilityUnitPose {
+    static renderSchema = {
+        ...AbilityUnitPose.renderSchema,
+        boss: this.STEP,
         'bossAction.id': this.STATE_KEY,
         'bossAction.radius': this.STEP,
         'bossAction.x': this.STEP,
@@ -171,13 +194,11 @@ class UnitPose extends RenderObject {
         'bossAction.angle': this.STEP,
         'bossAction.durationMs': this.STEP,
         'bossAction.remainingMs': this.COUNTDOWN_MS,
-        'impact.vxFP': this.LINEAR,
-        'impact.vyFP': this.LINEAR,
-        'impact.vzFP': this.STEP,
-        'impact.durationMs': this.STEP,
-        'impact.remainingMs': this.COUNTDOWN_MS,
-        fuseQueued: this.STEP,
     };
+}
+function unitPoseType(unit) {
+    if (unit.boss) return BossUnitPose;
+    return CONFIG.units[unit.type]?.special ? AbilityUnitPose : UnitPose;
 }
 class LootPose extends RenderObject {
     static renderSchema = {
@@ -386,7 +407,20 @@ export class GameRenderer {
         this.carrierLabelIds = new Set();
         this.projectedPoint = {};
         this.buildingPoint = {};
+        this.boardFloorGeometry = null;
+        this.stationaryDeckGeometry = new WeakMap();
+        this.actorDirection = {};
+        this.worldTransform = null;
         this.polygonFans = [];
+        this.spriteCoordinates = new WeakMap();
+        this.spriteQuad = { localRects: new Float32Array(4) };
+        this.spriteMatrix = [1, 0, 0, 1, 0, 0];
+        this.primitiveColors = new Map([
+            [BAR_BORDER, [0x23 / 255, 0x32 / 255, 0x3c / 255]],
+            [BAR_EMPTY, [0x6a / 255, 0x58 / 255, 0x57 / 255]],
+        ]);
+        this.primitive = { matrix: [1, 0, 0, 1, 0, 0], color: [0, 0, 0, 1], params: [0, 0, 0, 0] };
+        this.lineEndPoint = {};
         this.captureEntities = [];
         this.poseRecords = new WeakMap();
         const stepMs = CONFIG.timing.simulationStepMs;
@@ -521,7 +555,7 @@ export class GameRenderer {
             }
         }
         for (const unit of state.units)
-            if (presentUnit(unit) && this.onScene(state, unit)) this.queuePose(unit, UnitPose, 'unit:');
+            if (presentUnit(unit) && this.onScene(state, unit)) this.queuePose(unit, unitPoseType(unit), 'unit:');
         for (const node of state.nodes)
             if (presentSalvage(node) && this.onScene(state, node))
                 this.queuePose(node, LootPose, 'loot:');
@@ -548,7 +582,7 @@ export class GameRenderer {
         if (!discontinuity) {
             for (const sample of getPresentationEnds(state)) {
                 if (!this.onScene(state, sample.source)) continue;
-                const type = sample.kind === 'unit' ? UnitPose : sample.kind === 'shot' ? ShotPose : EffectPose;
+                const type = sample.kind === 'unit' ? unitPoseType(sample.source) : sample.kind === 'shot' ? ShotPose : EffectPose;
                 this.queuePose(sample.source, type, sample.kind + ':', undefined, sample);
             }
         }
@@ -612,18 +646,16 @@ export class GameRenderer {
             if (id === opponentFaction) return 1;
             return id === 1 ? 2 : id;
         };
-        const colorModel = (model) => {
-            if (!this.duelMode || model.factionId == null) return model;
-            const factionId = displayFaction(model.factionId);
-            return { ...model, side: factionId === 0 ? 0 : 1, factionId };
-        };
         frame.forEach((model, id) => {
-            if (id.startsWith('village:')) this.villagePoses.set(model.id, model);
-            else if (id.startsWith('building:')) this.buildingPoses.push([Number(id.split(':')[1]), model]);
-            else if (id.startsWith('unit:')) this.displayUnits.push(model);
-            else if (id.startsWith('loot:')) this.displayNodes.push(model);
-            else if (id.startsWith('shot:')) this.displayShots.push(model);
-            else if (id.startsWith('effect:')) this.displayEffects.push(model);
+            // queuePose assigns a distinct leading character to each presentation kind.
+            switch (id[0]) {
+                case 'v': this.villagePoses.set(model.id, model); break;
+                case 'b': this.buildingPoses.push([Number(id.slice(9, id.indexOf(':', 9))), model]); break;
+                case 'u': this.displayUnits.push(model); break;
+                case 'l': this.displayNodes.push(model); break;
+                case 's': this.displayShots.push(model); break;
+                case 'e': this.displayEffects.push(model); break;
+            }
         });
         // Keep identity/lifetime distinct from fog. Observe and filter with the same
         // interpolated local village and units, once per frame, before color mapping.
@@ -635,8 +667,14 @@ export class GameRenderer {
             this.frameVisibility.begin(localId, this.villagePoses.get(localId), this.displayUnits);
         for (const items of [this.displayUnits, this.displayNodes, this.displayShots, this.displayEffects])
             retainVisible(items, visible);
-        for (const items of [this.displayUnits, this.displayShots, this.displayEffects])
-            for (let i = 0; i < items.length; i++) items[i] = colorModel(items[i]);
+        if (this.duelMode) for (const items of [this.displayUnits, this.displayShots, this.displayEffects]) {
+            for (let i = 0; i < items.length; i++) {
+                const model = items[i];
+                if (model.factionId == null) continue;
+                const factionId = displayFaction(model.factionId);
+                items[i] = { ...model, side: factionId === 0 ? 0 : 1, factionId };
+            }
+        }
         for (const unit of this.displayUnits)
             if (unit.side === 0 && unit.hp > 0 && unit.carry > 0) this.displayCarriers.push(unit);
         // Assemble villages and their facilities from the same borrowed presentation frame.
@@ -972,23 +1010,62 @@ export class GameRenderer {
             Math.max(from.y, to.y) >= camera.y - halfHeight;
     }
 
-    sprite(name, x, y, scaleX = 1, scaleY = scaleX, flip = false) {
+    sprite(name, x, y, scaleX = 1, scaleY = scaleX, flip = false, tilt = 0) {
         const sprite = this.art.sprites[name];
         if (!sprite) return;
         const { left, top, w, h, source, region = this.art.region } = sprite;
-        if (flip) {
-            this.ctx.save();
-            this.ctx.translate(x, y);
-            this.ctx.scale(-1, 1);
-            this.ctx.drawRegion(region, left * scaleX, top * scaleY, w * scaleX, h * scaleY, {
-                source,
-            });
-            this.ctx.restore();
+        const transformed = flip || tilt;
+        const localX = (transformed ? 0 : x) + left * scaleX;
+        const localY = (transformed ? 0 : y) + top * scaleY;
+        const width = w * scaleX;
+        const height = h * scaleY;
+        const ctx = this.ctx;
+        if (ctx.forceColor !== null || ctx.filter !== 'none') {
+            if (transformed) {
+                ctx.save();
+                ctx.translate(x, y);
+                if (tilt) ctx.rotate(tilt);
+                if (flip) ctx.scale(-1, 1);
+            }
+            ctx.drawRegion(region, localX, localY, width, height, { source });
+            if (transformed) ctx.restore();
             return;
         }
-        this.ctx.drawRegion(region, x + left * scaleX, y + top * scaleY, w * scaleX, h * scaleY, {
-            source,
-        });
+        let uv = this.spriteCoordinates.get(sprite);
+        if (!uv) {
+            const [sx, sy, sw, sh] = source ?? [0, 0, region.width, region.height];
+            const { width: atlasWidth, height: atlasHeight } = region.atlas;
+            uv = new Float32Array([
+                (region.x + sx) / atlasWidth, (region.y + sy) / atlasHeight,
+                sw / atlasWidth, sh / atlasHeight,
+            ]);
+            this.spriteCoordinates.set(sprite, uv);
+        }
+        const quad = this.spriteQuad;
+        const rect = quad.localRects;
+        rect[0] = localX;
+        rect[1] = localY;
+        rect[2] = width;
+        rect[3] = height;
+        quad.layer = region.layer;
+        quad.filter = region.filter;
+        quad.uvRects = uv;
+        quad.alpha = ctx.globalAlpha;
+        quad.matrix = undefined;
+        if (transformed) {
+            const cos = tilt ? Math.cos(tilt) : 1;
+            const sin = tilt ? Math.sin(tilt) : 0;
+            const sign = flip ? -1 : 1;
+            const matrix = this.spriteMatrix;
+            matrix[0] = sign * cos;
+            matrix[1] = sign * sin;
+            matrix[2] = -sin;
+            matrix[3] = cos;
+            matrix[4] = x;
+            matrix[5] = y;
+            quad.matrix = matrix;
+        }
+        ctx.drawQuads(quad);
     }
 
     fill(pts, color) {
@@ -1007,6 +1084,70 @@ export class GameRenderer {
         return project(pose.x+dx*pose.c-dy*pose.s,pose.y+dx*pose.s+dy*pose.c,z,out);
     }
 
+    // These solid marks use the same analytic primitives as VectorContext's path API.
+    primitivePaint(color, alpha = this.ctx.globalAlpha) {
+        const ctx = this.ctx;
+        if (ctx.meshRenderer || ctx.forceColor !== null || ctx.filter !== 'none' || !ctx.vector?.drawPrimitive) return false;
+        let rgb = this.primitiveColors.get(color);
+        if (!rgb) {
+            if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) return false;
+            const hex = Number.parseInt(color.slice(1), 16);
+            rgb = [(hex >> 16) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
+            this.primitiveColors.set(color, rgb);
+        }
+        this.setPrimitivePaint(rgb, alpha);
+        return true;
+    }
+
+    setPrimitivePaint(rgb, alpha) {
+        const out = this.primitive.color;
+        out[0] = rgb[0];
+        out[1] = rgb[1];
+        out[2] = rgb[2];
+        out[3] = alpha;
+    }
+
+    submitFilledPrimitive(kind, x, y, halfWidth, halfHeight, transform) {
+        if (!halfWidth || !halfHeight) return;
+        const { a, b, c, d, e, f } = transform;
+        const { matrix, params } = this.primitive;
+        matrix[0] = a * halfWidth;
+        matrix[1] = b * halfWidth;
+        matrix[2] = c * halfHeight;
+        matrix[3] = d * halfHeight;
+        matrix[4] = a * x + c * y + e;
+        matrix[5] = b * x + d * y + f;
+        params[0] = kind;
+        params[1] = params[2] = params[3] = 0;
+        this.ctx.vector.drawPrimitive(this.primitive);
+    }
+
+    submitSolidLine(from, to, size, transform) {
+        const { a, b, c, d, e, f } = transform ?? this.ctx.getTransform();
+        const ax = a * from.x + c * from.y + e;
+        const ay = b * from.x + d * from.y + f;
+        const bx = a * to.x + c * to.y + e;
+        const by = b * to.x + d * to.y + f;
+        const dx = bx - ax;
+        const dy = by - ay;
+        const length = Math.hypot(dx, dy);
+        if (!length) return;
+        const width = size * Math.max(Math.hypot(a, b), Math.hypot(c, d));
+        const half = length / 2;
+        const { matrix, params } = this.primitive;
+        matrix[0] = (dx / length) * half;
+        matrix[1] = (dy / length) * half;
+        matrix[2] = (-dy / length) * width / 2;
+        matrix[3] = (dx / length) * width / 2;
+        matrix[4] = (ax + bx) / 2;
+        matrix[5] = (ay + by) / 2;
+        params[0] = 2;
+        params[1] = 1;
+        params[2] = width;
+        params[3] = 0;
+        this.ctx.vector.drawPrimitive(this.primitive);
+    }
+
     polyWorld(points, color, pose = null) {
         // VectorContext consumes the fan into its vertex stream before returning.
         const fan = (this.polygonFans[points.length] ??= Array.from(
@@ -1022,13 +1163,19 @@ export class GameRenderer {
         this.ctx.fillTriangleFan(fan, color);
     }
 
-    lineWorld(points, color, size, pose = null) {
+    lineWorld(points, color, size, pose = null, transform = null) {
         const ctx = this.ctx;
+        const [x, y, z] = points[0];
+        const point = pose ? this.deckProject(pose,x,y,z,this.projectedPoint) : project(x, y, z, this.projectedPoint);
+        if (points.length === 2 && ctx.lineCap === 'butt' && !ctx.getLineDash().length && this.primitivePaint(color)) {
+            const [tx, ty, tz] = points[1];
+            const end = pose ? this.deckProject(pose,tx,ty,tz,this.lineEndPoint) : project(tx,ty,tz,this.lineEndPoint);
+            this.submitSolidLine(point, end, size, transform);
+            return;
+        }
         ctx.strokeStyle = color;
         ctx.lineWidth = size;
         ctx.beginPath();
-        const [x, y, z] = points[0];
-        const point = pose ? this.deckProject(pose,x,y,z,this.projectedPoint) : project(x, y, z, this.projectedPoint);
         ctx.moveTo(point.x, point.y);
         for (let i = 1; i < points.length; i++) {
             const vertex = points[i];
@@ -1049,6 +1196,34 @@ export class GameRenderer {
             ],
             color, pose,
         );
+    }
+
+    projectGeometry(points, pose = null) {
+        return points.map(([x, y, z]) => pose ? this.deckProject(pose, x, y, z) : project(x, y, z));
+    }
+
+    projectPolygon(points, pose = null) {
+        return this.projectGeometry(points, pose).map(({ x, y }) => [x, y]);
+    }
+
+    projectRect(left, top, right, bottom, z, pose = null) {
+        return this.projectPolygon([
+            [left, top, z], [right, top, z], [right, bottom, z], [left, bottom, z],
+        ], pose);
+    }
+
+    drawProjectedLine(points, color, width) {
+        const ctx = this.ctx;
+        if (points.length === 2 && ctx.lineCap === 'butt' && !ctx.getLineDash().length && this.primitivePaint(color)) {
+            this.submitSolidLine(points[0], points[1], width, this.worldTransform);
+            return;
+        }
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(points[0].x, points[0].y);
+        for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+        ctx.stroke();
     }
 
     ring(x, y, radius, color, width, dashed = false, z = 0) {
@@ -1107,27 +1282,16 @@ export class GameRenderer {
         const hiX=Math.min(this.map.width,Math.ceil(Math.max(...corners.map(p=>p.x))/step)*step+step);
         const hiY=Math.min(this.map.height,Math.ceil(Math.max(...corners.map(p=>p.y))/step)*step+step);
         const theme = BOARD_ART[this.openBoard.id];
-        this.worldRect(0,0,this.map.width,this.map.height,0,'#182f32');
-        for(let y=loY;y<hiY;y+=step) for(let x=loX;x<hiX;x+=step) {
-            const center={x:x+step/2,y:y+step/2};
-            const light = this.boardSurfaceLight(state, center);
+        const geometry = this.prepareBoardFloor(loX, loY, hiX, hiY);
+        this.ctx.fillTriangleFan(geometry.background, '#182f32');
+        for (const tile of geometry.tiles) {
+            const light = this.boardSurfaceLight(state, tile.center);
             if (!light) continue;
             this.ctx.globalAlpha = light;
-            this.worldRect(x,y,x+step,y+step,0,this.openBoard.palette ?? '#416b50');
-            // Alternating trace routes distinguish boards without drawing the whole map.
-            const alt=(Math.floor(x/step)+Math.floor(y/step))%2;
-            if(theme.motif==='bus') {
-                this.lineWorld([[x,y+step*.25,0],[x+step,y+step*.25,0]],theme.trace,2);
-                this.lineWorld([[x,y+step*.5,0],[x+step*.55,y+step*.5,0],[x+step*.8,y+step*.75,0],[x+step,y+step*.75,0]],theme.trace,2);
-            } else if(theme.motif==='pins') {
-                this.lineWorld([[x+step*.25,y,0],[x+step*.25,y+step*.3,0],[x+step*.5,y+step*.5,0],[x+step*.5,y+step,0]],theme.trace,2);
-                this.lineWorld([[x+step*.75,y,0],[x+step*.75,y+step,0]],theme.trace,2);
-            } else {
-                const at=alt?.25:.75;
-                this.lineWorld([[x,y+step/2,0],[x+step*.5,y+step/2,0],[x+step*.75,y+step*at,0],[x+step,y+step*at,0]],theme.trace,2);
-                this.lineWorld([[x+step/2,y,0],[x+step/2,y+step*.3,0]],theme.trace,2);
-            }
-            this.worldRect(x+step*.5-5,y+step*.3-5,x+step*.5+5,y+step*.3+5,0,theme.pad);
+            this.ctx.fillTriangleFan(tile.panel, this.openBoard.palette ?? '#416b50');
+            this.drawProjectedLine(tile.traces[0], theme.trace, 2);
+            this.drawProjectedLine(tile.traces[1], theme.trace, 2);
+            this.ctx.fillTriangleFan(tile.pad, theme.pad);
         }
         // Paint the world-projected surface parts before actors so units can cross them.
         let visibleDetails=0;
@@ -1142,6 +1306,52 @@ export class GameRenderer {
         }
         this.visibleSurfaceDetails=visibleDetails;
         this.ctx.globalAlpha=1;
+    }
+
+    prepareBoardFloor(loX, loY, hiX, hiY) {
+        const cached = this.boardFloorGeometry;
+        if (cached?.board === this.openBoard && cached.map === this.map &&
+            cached.loX === loX && cached.loY === loY && cached.hiX === hiX && cached.hiY === hiY) return cached;
+        const { motif } = BOARD_ART[this.openBoard.id];
+        const step = OPEN_WORLD.fogCell;
+        const tiles = [];
+        for (let y = loY; y < hiY; y += step) for (let x = loX; x < hiX; x += step) {
+            let traces;
+            if (motif === 'bus') {
+                traces = [
+                    [[x, y + step * 0.25, 0], [x + step, y + step * 0.25, 0]],
+                    [[x, y + step * 0.5, 0], [x + step * 0.55, y + step * 0.5, 0],
+                        [x + step * 0.8, y + step * 0.75, 0], [x + step, y + step * 0.75, 0]],
+                ];
+            } else if (motif === 'pins') {
+                traces = [
+                    [[x + step * 0.25, y, 0], [x + step * 0.25, y + step * 0.3, 0],
+                        [x + step * 0.5, y + step * 0.5, 0], [x + step * 0.5, y + step, 0]],
+                    [[x + step * 0.75, y, 0], [x + step * 0.75, y + step, 0]],
+                ];
+            } else {
+                const at = (Math.floor(x / step) + Math.floor(y / step)) % 2 ? 0.25 : 0.75;
+                traces = [
+                    [[x, y + step / 2, 0], [x + step * 0.5, y + step / 2, 0],
+                        [x + step * 0.75, y + step * at, 0], [x + step, y + step * at, 0]],
+                    [[x + step / 2, y, 0], [x + step / 2, y + step * 0.3, 0]],
+                ];
+            }
+            tiles.push({
+                center: { x: x + step / 2, y: y + step / 2 },
+                panel: this.projectRect(x, y, x + step, y + step, 0),
+                traces: traces.map((points) => this.projectGeometry(points)),
+                pad: this.projectRect(x + step * 0.5 - 5, y + step * 0.3 - 5,
+                    x + step * 0.5 + 5, y + step * 0.3 + 5, 0),
+            });
+        }
+        // Only retain tiles in the current quantized view. Fog is evaluated at draw time.
+        const floor = {
+            loX, loY, hiX, hiY, board: this.openBoard, map: this.map, tiles,
+            background: this.projectRect(0, 0, this.map.width, this.map.height, 0),
+        };
+        this.boardFloorGeometry = floor;
+        return floor;
     }
 
     boardSurfaceLight(state, point) {
@@ -1277,9 +1487,9 @@ export class GameRenderer {
     // 충격 압착기의 예고: 붉게 차오르는 원. 안쪽 면이 가장자리에 닿으면 내려찍는다.
     drawWarning(source) {
         const { x, y, radius, durationMs, remainingMs } = source.telegraph;
-        if (!this.visible(project(x, y).x, project(x, y).y, radius)) return;
-        const fraction = clamp(1 - remainingMs / durationMs, 0, 1);
         const point = project(x, y);
+        if (!this.visible(point.x, point.y, radius)) return;
+        const fraction = clamp(1 - remainingMs / durationMs, 0, 1);
         const ctx = this.ctx;
         const beat = this.reducedMotion ? 0 : Math.sin(fraction * fraction * TAU * 6);
         ctx.save();
@@ -1293,19 +1503,10 @@ export class GameRenderer {
         ctx.beginPath();
         ctx.arc(0, 0, Math.max(1, radius * fraction), 0, TAU);
         ctx.fill();
-        // 어두운 밑선이 노란 배선 위에서도 테두리를 살린다.
-        ctx.lineWidth = 8;
-        ctx.strokeStyle = '#5a1e2a';
-        ctx.beginPath();
-        ctx.arc(0, 0, radius, 0, TAU);
-        ctx.stroke();
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = '#ff6b6b';
-        ctx.stroke();
         ctx.lineWidth = 5;
         ctx.strokeStyle = '#fff0c7';
         ctx.beginPath();
-        ctx.arc(0, 0, radius, -Math.PI / 2, -Math.PI / 2 + TAU * fraction);
+        ctx.arc(0, 0, radius * 0.95, -Math.PI / 2, -Math.PI / 2 + TAU * fraction);
         ctx.stroke();
         ctx.restore();
         this.line(point.x - 11, point.y, point.x + 11, point.y, '#fff0c7', 3);
@@ -1399,7 +1600,6 @@ export class GameRenderer {
             const from = project(unit.x, unit.y, 15),
                 to = project(targetX, targetY, 15);
             if (!this.visibleSegment(from, to, 32)) return;
-            this.line(from.x, from.y, to.x, to.y, '#46375c', 3 / this.camera.zoom);
             this.line(from.x, from.y, to.x, to.y, '#dacaff', (1 + progress * 0.45) / this.camera.zoom);
             this.ring(targetX, targetY, 8, '#e5d6ff', 1.6);
             return;
@@ -1431,10 +1631,7 @@ export class GameRenderer {
         ctx.save();
         ctx.translate(point.x, point.y);
         ctx.scale(1, PITCH_SIN);
-        ctx.beginPath();
-        ctx.arc(0, 0, radius, 0, TAU);
         ctx.globalAlpha = 0.95;
-        strokeBossPath(ctx, { dark: BOSS_ART.dark, accent: BOSS_ART.amber }, stroke);
         if (progress > 0) {
             ctx.strokeStyle = BOSS_ART.hot;
             ctx.lineWidth = stroke + 1;
@@ -1476,13 +1673,13 @@ export class GameRenderer {
 
     drawBossFan(radius, halfAngle, art, stroke, progress, impact) {
         const ctx = this.ctx;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.arc(0, 0, radius, -halfAngle, halfAngle);
-        ctx.closePath();
-        strokeBossPath(ctx, art, stroke);
-
         if (impact) {
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.arc(0, 0, radius, -halfAngle, halfAngle);
+            ctx.closePath();
+            strokeBossPath(ctx, art, stroke);
+
             const front = this.reducedMotion ? 1 : 0.34 + 0.66 * (1 - (1 - progress) ** 3);
             ctx.globalAlpha = 1 - progress;
             ctx.beginPath();
@@ -1491,7 +1688,9 @@ export class GameRenderer {
         }
         const rim = impact ? radius * 0.94 : radius;
         ctx.beginPath();
-        for (let i = 1; i < 7; i += 1) {
+        const firstTick = impact ? 1 : 0;
+        const lastTick = impact ? 6 : 7;
+        for (let i = firstTick; i <= lastTick; i += 1) {
             const angle = -halfAngle + (2 * halfAngle * i) / 7;
             const x = Math.cos(angle);
             const y = Math.sin(angle);
@@ -1508,14 +1707,16 @@ export class GameRenderer {
 
     drawBossLine(length, halfWidth, art, stroke, progress, impact) {
         const ctx = this.ctx;
-        ctx.beginPath();
-        ctx.moveTo(0, -halfWidth);
-        ctx.lineTo(length, -halfWidth);
-        ctx.arc(length, 0, halfWidth, -Math.PI / 2, Math.PI / 2);
-        ctx.lineTo(0, halfWidth);
-        ctx.arc(0, 0, halfWidth, Math.PI / 2, 3 * Math.PI / 2);
-        ctx.closePath();
-        strokeBossPath(ctx, art, stroke);
+        if (impact) {
+            ctx.beginPath();
+            ctx.moveTo(0, -halfWidth);
+            ctx.lineTo(length, -halfWidth);
+            ctx.arc(length, 0, halfWidth, -Math.PI / 2, Math.PI / 2);
+            ctx.lineTo(0, halfWidth);
+            ctx.arc(0, 0, halfWidth, Math.PI / 2, 3 * Math.PI / 2);
+            ctx.closePath();
+            strokeBossPath(ctx, art, stroke);
+        }
 
         const tooth = Math.min(14, halfWidth * 0.64);
         const fade = 1 - progress;
@@ -1526,7 +1727,13 @@ export class GameRenderer {
         };
         ctx.beginPath();
         for (const fraction of [0.3, 0.57, 0.84]) chevron(length * fraction);
-        ctx.strokeStyle = art.hot;
+        if (!impact) {
+            ctx.moveTo(0, -halfWidth);
+            ctx.lineTo(length, -halfWidth);
+            ctx.moveTo(0, halfWidth);
+            ctx.lineTo(length, halfWidth);
+        }
+        ctx.strokeStyle = impact ? art.hot : art.accent;
         ctx.lineWidth = stroke;
         ctx.stroke();
 
@@ -1551,6 +1758,7 @@ export class GameRenderer {
             ctx.lineTo(length * progress, halfWidth - 6);
             ctx.moveTo(0, 6 - halfWidth);
             ctx.lineTo(length * progress, 6 - halfWidth);
+            ctx.strokeStyle = art.hot;
             ctx.stroke();
         }
     }
@@ -1564,9 +1772,17 @@ export class GameRenderer {
         if (impact) ctx.globalAlpha = fade;
         ctx.beginPath();
         for (let i = 0; i < 4; i += 1) {
-            traceArc(ctx, outer, quadrant * i + gap, quadrant * (i + 1) - gap);
+            const middle = quadrant * (i + 0.5);
+            const start = impact ? quadrant * i + gap : middle - gap;
+            const end = impact ? quadrant * (i + 1) - gap : middle + gap;
+            traceArc(ctx, outer, start, end);
         }
-        strokeBossPath(ctx, art, impact ? stroke * 2.1 : stroke);
+        if (impact) strokeBossPath(ctx, art, stroke * 2.1);
+        else {
+            ctx.strokeStyle = art.accent;
+            ctx.lineWidth = stroke;
+            ctx.stroke();
+        }
 
         ctx.beginPath();
         const length = impact ? Math.max(14, outer * 0.42) : 19;
@@ -1581,7 +1797,12 @@ export class GameRenderer {
                 traceArc(ctx, inner, angle - gap, angle + gap);
             }
         }
-        strokeBossPath(ctx, { dark: art.dark, accent: art.hot }, stroke);
+        if (impact) strokeBossPath(ctx, { dark: art.dark, accent: art.hot }, stroke);
+        else {
+            ctx.strokeStyle = art.hot;
+            ctx.lineWidth = stroke;
+            ctx.stroke();
+        }
     }
 
     drawChargeLane(special, radius, progress) {
@@ -1625,8 +1846,6 @@ export class GameRenderer {
         this.polyWorld([at(0, -1), at(progress, -1), at(progress, 1), at(0, 1)], accent);
         this.ctx.globalAlpha = 0.92;
         const stroke = 2 / this.camera.zoom;
-        this.lineWorld([...lane, lane[0]], '#693b45', stroke + 1.8);
-        this.lineWorld([...lane, lane[0]], accent, stroke);
         for (const t of [0.27, 0.54, 0.81]) {
             this.lineWorld(
                 [at(t - 0.055, -0.6), at(t + 0.055, 0), at(t - 0.055, 0.6)],
@@ -1652,14 +1871,6 @@ export class GameRenderer {
         ctx.arc(0, 0, radius, 0, TAU);
         ctx.fill();
         ctx.globalAlpha = 0.86;
-        ctx.lineWidth = stroke + 1.7;
-        ctx.strokeStyle = '#724354';
-        ctx.stroke();
-        ctx.lineWidth = stroke;
-        ctx.strokeStyle = accent;
-        if (!airborne) ctx.setLineDash(kind === 'fuse' ? [3, 6] : [10, 5]);
-        ctx.stroke();
-        ctx.setLineDash([]);
         ctx.strokeStyle = hot;
         ctx.lineWidth = stroke * 1.26;
         ctx.beginPath();
@@ -1722,11 +1933,39 @@ export class GameRenderer {
         }
     }
 
-    drawPinRing(shape, side, height, timeMs, moving, pose, axes) {
+    prepareStationaryDeck(base, heading, height) {
+        if (base.moving) return null;
+        const { x, y, cols, rows } = base;
+        const cached = this.stationaryDeckGeometry.get(base);
+        if (cached && cached.x === x && cached.y === y && cached.heading === heading &&
+            cached.cols === cols && cached.rows === rows && cached.height === height) return cached;
+        const geometry = { x, y, cols, rows, heading, height, pins: {}, cells: null };
+        this.stationaryDeckGeometry.set(base, geometry);
+        return geometry;
+    }
+
+    drawProjectedPin(pin) {
+        this.sprite('shadow', pin.sole.x + 1, pin.sole.y + 1, 0.24, 0.23);
+        for (const segment of pin.segments) {
+            this.ctx.fillTriangleFan(segment.face, segment.color);
+            this.drawProjectedLine(segment.edge, segment.trim, 0.85);
+        }
+    }
+
+    drawPinRing(shape, side, height, timeMs, moving, pose, axes, stationary = null) {
+        const cached = stationary?.pins[side];
+        if (cached) {
+            for (const pin of cached) this.drawProjectedPin(pin);
+            return;
+        }
+        const retained = stationary ? (stationary.pins[side] = []) : null;
         const { x, y, halfWidth, halfHeight } = shape;
         const count = Math.max(8, Math.round((halfWidth * 2) / 21));
         const spacing = (halfWidth * 2 - 24) / (count - 1);
         const edge = y + side * halfHeight;
+        const colors = side > 0
+            ? ['#f5f0ed', '#dfe8e8', '#a4b4bf', '#edeee7']
+            : ['#d8e5ed', '#aec4d0', '#899ca6', '#d7ecec'];
         // +X recedes from this camera, so submit that end of the pin row first.
         for (let order = 0; order < count; order++) {
             const i = axes.du < 0 ? count - 1 - order : order;
@@ -1741,33 +1980,34 @@ export class GameRenderer {
                 { x: xx + bend, y: edge + side * (30 + bend * 0.22), z: 3 + swing, w: 3.8 },
                 { x: xx + bend, y: edge + side * (36 + bend * 0.22), z: 1 + swing, w: 3.45 },
             ];
-            const colors =
-                side > 0
-                    ? ['#f5f0ed', '#dfe8e8', '#a4b4bf', '#edeee7']
-                    : ['#d8e5ed', '#aec4d0', '#899ca6', '#d7ecec'];
             const sole = this.deckProject(pose,sections[4].x, sections[4].y);
+            const pin = retained ? { sole, segments: [] } : null;
             this.sprite('shadow', sole.x + 1, sole.y + 1, 0.24, 0.23);
             for (let s = 0; s < sections.length - 1; s += 1) {
                 const a = sections[s];
                 const b = sections[s + 1];
-                this.polyWorld(
-                    [
-                        [a.x - a.w / 2, a.y, a.z],
-                        [a.x + a.w / 2, a.y, a.z],
-                        [b.x + b.w / 2, b.y, b.z],
-                        [b.x - b.w / 2, b.y, b.z],
-                    ],
-                    colors[s], pose,
-                );
-                this.lineWorld(
-                    [
-                        [a.x - a.w / 2, a.y, a.z],
-                        [b.x - b.w / 2, b.y, b.z],
-                    ],
-                    s === 2 ? '#d5dddd' : '#fff8ef',
-                    0.85, pose,
-                );
+                const face = [
+                    [a.x - a.w / 2, a.y, a.z],
+                    [a.x + a.w / 2, a.y, a.z],
+                    [b.x + b.w / 2, b.y, b.z],
+                    [b.x - b.w / 2, b.y, b.z],
+                ];
+                const edge = [face[0], face[3]];
+                const trim = s === 2 ? '#d5dddd' : '#fff8ef';
+                if (pin) {
+                    const segment = {
+                        face: this.projectPolygon(face, pose), edge: this.projectGeometry(edge, pose),
+                        color: colors[s], trim,
+                    };
+                    pin.segments.push(segment);
+                    this.ctx.fillTriangleFan(segment.face, segment.color);
+                    this.drawProjectedLine(segment.edge, segment.trim, 0.85);
+                } else {
+                    this.polyWorld(face, colors[s], pose);
+                    this.lineWorld(edge, trim, 0.85, pose, this.worldTransform);
+                }
             }
+            if (pin) retained.push(pin);
             if (moving && side > 0 && swing < 1.1) {
                 this.ctx.globalAlpha = 0.45;
                 this.sprite('glow', sole.x, sole.y, 0.42, 0.3);
@@ -1830,6 +2070,7 @@ export class GameRenderer {
         const back = y - halfHeight;
         const front = y + halfHeight;
         const deck = this.getDeckHeight(state);
+        const stationary = this.prepareStationaryDeck(base, heading, deck);
         const top = [
             [left + 8, back, deck],
             [right - 8, back, deck],
@@ -1852,7 +2093,7 @@ export class GameRenderer {
         this.sprite('shadow', 0, 0, halfWidth / 25, halfHeight / 9);
         this.sprite('shadow', -8, -8, halfWidth / 30, halfHeight / 12);
         this.ctx.restore();
-        this.drawPinRing(shape, farSide, deck, now, base.moving, pose, axes);
+        this.drawPinRing(shape, farSide, deck, now, base.moving, pose, axes, stationary);
         for (let edge = 0; edge < top.length; edge += 1) {
             const a = top[edge];
             const b = top[(edge + 1) % top.length];
@@ -1878,70 +2119,7 @@ export class GameRenderer {
         const gridLeft = x - (base.cols * CELL.width) / 2;
         const gridTop = y - (base.rows * CELL.height) / 2;
         const planning = Boolean(options.planning || options.buildType);
-        for (let row = 0; row < base.rows; row += 1) {
-            for (let col = 0; col < base.cols; col += 1) {
-                const left = gridLeft + col * CELL.width;
-                const top = gridTop + row * CELL.height;
-                const occupied =
-                    planning &&
-                    state.buildings.some(
-                        (b) =>
-                            col >= b.col && col < b.col + b.w && row >= b.row && row < b.row + b.h,
-                    );
-                const color = planning
-                    ? occupied
-                        ? '#48677b'
-                        : (row + col) % 2
-                          ? '#719d91'
-                          : '#7fa99a'
-                    : (row + col) % 2
-                      ? '#647984'
-                      : '#6a7c84';
-                rect(
-                    left + 0.9,
-                    top + 0.9,
-                    left + CELL.width - 0.9,
-                    top + CELL.height - 0.9,
-                    deck + 0.2,
-                    color,
-                );
-                line(
-                    [
-                        [left + 4, top + 6, deck + 0.3],
-                        [left + 4, top + 3, deck + 0.3],
-                        [left + 9, top + 3, deck + 0.3],
-                    ],
-                    '#90a2a4',
-                    0.8,
-                );
-                if (planning) {
-                    line(
-                        [
-                            [left, top, deck + 0.35],
-                            [left + CELL.width, top, deck + 0.35],
-                            [left + CELL.width, top + CELL.height, deck + 0.35],
-                            [left, top + CELL.height, deck + 0.35],
-                            [left, top, deck + 0.35],
-                        ],
-                        occupied ? '#a7b9c0' : '#d7f9da',
-                        1.1,
-                    );
-                    if (!occupied) {
-                        const center = deckProject(
-                            left + CELL.width / 2,
-                            top + CELL.height / 2,
-                            deck + 0.4,
-                        );
-                        this.line(center.x - 3, center.y, center.x + 3, center.y, '#d9f8df', 1);
-                        this.line(center.x, center.y - 3, center.x, center.y + 3, '#d9f8df', 1);
-                    }
-                }
-                if ((row + col) % 3 === 1) {
-                    const dot = deckProject(left + CELL.width - 4, top + CELL.height - 3, deck + 0.4);
-                    this.painter.circle(dot.x, dot.y, 0.9, '#c9c7aa');
-                }
-            }
-        }
+        this.drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, stationary);
         if (options.buildType && options.hoverWorld) {
             const h = options.hoverWorld;
             const local=worldToLocal(base,h.x,h.y);
@@ -1959,7 +2137,7 @@ export class GameRenderer {
                 );
             }
         }
-        this.drawPinRing(shape, nearSide, deck, now, base.moving, pose, axes);
+        this.drawPinRing(shape, nearSide, deck, now, base.moving, pose, axes, stationary);
         if(axes.dv>0)for (let px = left + 22; px < right - 14; px += 21) {
             poly(
                 [
@@ -2097,6 +2275,89 @@ export class GameRenderer {
             this.bar(p.x, p.y - 100, 89, base.hp / base.maxHp, hostile ? trim : '#83e6a9', 6);
     }
 
+    drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, stationary) {
+        const cached = !planning && stationary?.cells;
+        if (cached) {
+            for (const cell of cached) this.drawProjectedDeckCell(cell);
+            return;
+        }
+        const cells = !planning && stationary ? (stationary.cells = []) : null;
+        const { base } = state;
+        for (let row = 0; row < base.rows; row += 1) {
+            for (let col = 0; col < base.cols; col += 1) {
+                const left = gridLeft + col * CELL.width;
+                const top = gridTop + row * CELL.height;
+                const occupied =
+                    planning &&
+                    state.buildings.some(
+                        (b) =>
+                            col >= b.col && col < b.col + b.w && row >= b.row && row < b.row + b.h,
+                    );
+                const color = planning
+                    ? occupied
+                        ? '#48677b'
+                        : (row + col) % 2
+                          ? '#719d91'
+                          : '#7fa99a'
+                    : (row + col) % 2
+                      ? '#647984'
+                      : '#6a7c84';
+                const bounds = [left + 0.9, top + 0.9, left + CELL.width - 0.9, top + CELL.height - 0.9, deck + 0.2];
+                const notch = [
+                    [left + 4, top + 6, deck + 0.3],
+                    [left + 4, top + 3, deck + 0.3],
+                    [left + 9, top + 3, deck + 0.3],
+                ];
+                const dot = (row + col) % 3 === 1
+                    ? this.deckProject(pose, left + CELL.width - 4, top + CELL.height - 3, deck + 0.4)
+                    : null;
+                if (cells) {
+                    const cell = {
+                        face: this.projectRect(...bounds, pose),
+                        notch: this.projectGeometry(notch, pose),
+                        color, dot,
+                    };
+                    cells.push(cell);
+                    this.drawProjectedDeckCell(cell);
+                    continue;
+                }
+                this.worldRect(...bounds, color, pose);
+                this.lineWorld(notch, '#90a2a4', 0.8, pose);
+                if (planning) {
+                    this.lineWorld(
+                        [
+                            [left, top, deck + 0.35],
+                            [left + CELL.width, top, deck + 0.35],
+                            [left + CELL.width, top + CELL.height, deck + 0.35],
+                            [left, top + CELL.height, deck + 0.35],
+                            [left, top, deck + 0.35],
+                        ],
+                        occupied ? '#a7b9c0' : '#d7f9da',
+                        1.1,
+                        pose,
+                    );
+                    if (!occupied) {
+                        const center = this.deckProject(
+                            pose,
+                            left + CELL.width / 2,
+                            top + CELL.height / 2,
+                            deck + 0.4,
+                        );
+                        this.line(center.x - 3, center.y, center.x + 3, center.y, '#d9f8df', 1);
+                        this.line(center.x, center.y - 3, center.x, center.y + 3, '#d9f8df', 1);
+                    }
+                }
+                if (dot) this.painter.circle(dot.x, dot.y, 0.9, '#c9c7aa');
+            }
+        }
+    }
+
+    drawProjectedDeckCell(cell) {
+        this.ctx.fillTriangleFan(cell.face, cell.color);
+        this.drawProjectedLine(cell.notch, '#90a2a4', 0.8);
+        if (cell.dot) this.painter.circle(cell.dot.x, cell.dot.y, 0.9, '#c9c7aa');
+    }
+
     rail(left, right, y, z, pose = null) {
         this.lineWorld(
             [
@@ -2128,20 +2389,31 @@ export class GameRenderer {
         }
     }
 
-    bar(x, y, width, fraction, color, height = 5) {
+    bar(x, y, width, fraction, color, height = 5, worldTransform = null) {
         const ctx = this.ctx;
         const bp = x - width / 2;
-        ctx.fillStyle = '#23323c';
+        const valueWidth = width * clamp(fraction, 0, 1);
+        if (this.primitivePaint(color)) {
+            const transform = worldTransform ?? ctx.getTransform();
+            const cy = y + height / 2;
+            const alpha = ctx.globalAlpha;
+            this.setPrimitivePaint(this.primitiveColors.get(BAR_BORDER), alpha);
+            this.submitFilledPrimitive(1, x, cy, width / 2 + 1, height / 2 + 1, transform);
+            this.setPrimitivePaint(this.primitiveColors.get(BAR_EMPTY), alpha);
+            this.submitFilledPrimitive(1, x, cy, width / 2, height / 2, transform);
+            this.setPrimitivePaint(this.primitiveColors.get(color), alpha);
+            this.submitFilledPrimitive(1, bp + valueWidth / 2, cy, valueWidth / 2, height / 2, transform);
+            return;
+        }
+        ctx.fillStyle = BAR_BORDER;
         ctx.fillRect(bp - 1, y - 1, width + 2, height + 2);
-        ctx.fillStyle = '#6a5857';
+        ctx.fillStyle = BAR_EMPTY;
         ctx.fillRect(bp, y, width, height);
         ctx.fillStyle = color;
-        ctx.fillRect(bp, y, width * clamp(fraction, 0, 1), height);
+        ctx.fillRect(bp, y, valueWidth, height);
     }
 
-    drawUnitGroundMarks(unit, point, height) {
-        const specialArt = SPECIAL_ART[unit.type];
-        const magnitude = unitScale(unit);
+    drawUnitGroundMarks(unit, point, height, specialArt = SPECIAL_ART[unit.type], magnitude = unitScale(unit)) {
         const clearance = Math.min(1, height / 90);
         this.ctx.globalAlpha = 1 - clearance * 0.64;
         this.sprite(
@@ -2159,11 +2431,17 @@ export class GameRenderer {
                   : '#87d2f0'
             : factionColor(unit.factionId ?? 1);
         const ctx = this.ctx;
-        ctx.globalAlpha = (unit.side === 0 ? 0.43 : 0.7) * (1 - clearance * 0.52);
+        const alpha = (unit.side === 0 ? 0.43 : 0.7) * (1 - clearance * 0.52);
+        const radius = unit.boss ? unit.radius : 9.8;
+        if (this.primitivePaint(color, alpha)) {
+            this.submitFilledPrimitive(0, point.x, point.y + 1, radius, radius * PITCH_SIN, this.worldTransform ?? ctx.getTransform());
+            ctx.globalAlpha = 1;
+            return;
+        }
+        ctx.globalAlpha = alpha;
         // A full ellipse uses the vector renderer's analytic quad.
         ctx.fillStyle = color;
         ctx.beginPath();
-        const radius = unit.boss ? unit.radius : 9.8;
         ctx.ellipse(point.x, point.y + 1, radius, radius * PITCH_SIN);
         ctx.fill();
         ctx.globalAlpha = 1;
@@ -2188,7 +2466,7 @@ export class GameRenderer {
         let tilt = 0;
         if (!this.reducedMotion && knocked && !charging) {
             const impactCurve = Math.sin(Math.PI * phaseProgress(unit.impact));
-            const travel = project(vxFP, vyFP);
+            const travel = project(vxFP, vyFP, 0, this.actorDirection);
             const strength = clamp(velocity / (FP * CONFIG.impact.staggerSpeed), 0, 3);
             tilt = (travel.x / (velocity || 1)) * impactCurve * 0.12 * strength;
         }
@@ -2200,26 +2478,19 @@ export class GameRenderer {
                 : 0;
         const squash = 1 + 0.085 * recoil;
         const dir = charging ? Math.atan2(vyFP, vxFP) : Number.isFinite(unit.dir) ? unit.dir : 0;
-        const heading = project(Math.cos(dir), Math.sin(dir));
+        const heading = project(Math.cos(dir), Math.sin(dir), 0, this.actorDirection);
         if (charging && !this.reducedMotion)
             tilt += heading.x * 0.16 * (chargeTrailLength(velocity) / 37);
         const lunge = attack && !knocked && !flying && !chargePhase ? Math.min(6, unit.attackMs / 26) : 0;
         const stride = lunge - recoil * 2.5;
-        const body = height > 0 ? project(unit.x, unit.y, height) : point;
-        const sx = body.x + heading.x * stride;
-        const sy = body.y + heading.y * stride;
+        const sx = point.x + heading.x * stride;
+        const sy = (height > 0 ? point.y - height * PITCH_COS : point.y) + heading.y * stride;
         // Airborne ground marks were painted with the floor; grounded ones keep their normal depth order.
-        if (height === 0) this.drawUnitGroundMarks(unit, point, 0);
+        if (height === 0) this.drawUnitGroundMarks(unit, point, 0, specialArt, magnitude);
         const asset = this.unitFrame(unit, walking || charging, attack, hit, now + phase * 97, flying);
         const flip = heading.x < -0.24;
         if (unit.hp <= 0) this.ctx.globalAlpha = 0.58;
-        if (tilt) {
-            this.ctx.save();
-            this.ctx.translate(sx, sy);
-            this.ctx.rotate(tilt);
-            this.sprite(asset, 0, 0, magnitude * squash, magnitude / squash, flip);
-            this.ctx.restore();
-        } else this.sprite(asset, sx, sy, magnitude * squash, magnitude / squash, flip);
+        this.sprite(asset, sx, sy, magnitude * squash, magnitude / squash, flip, tilt);
         this.ctx.globalAlpha = 1;
         if (specialArt && windup)
             this.drawSpecialUnitCue(unit.type, sx, sy, magnitude, windupFraction, flip);
@@ -2241,12 +2512,13 @@ export class GameRenderer {
                 unit.hp / unit.maxHp,
                 unit.side ? factionColor(unit.factionId ?? 1) : '#93e9b9',
                 2,
+                this.worldTransform,
             );
         }
     }
 
     drawBossHealth(x, y, fraction) {
-        this.bar(x, y, 54, fraction, BOSS_ART.amber, 5);
+        this.bar(x, y, 54, fraction, BOSS_ART.amber, 5, this.worldTransform);
         const { dark, hot } = BOSS_ART;
         this.painter.quad(x - 6, y - 8, x, y - 14, x + 6, y - 8, x, y - 2, dark);
         this.painter.quad(x - 3.5, y - 8, x, y - 11.5, x + 3.5, y - 8, x, y - 4.5, hot);
@@ -2276,7 +2548,8 @@ export class GameRenderer {
                 index = Math.floor((clock % 480) / 80);
             } else index = Math.floor((clock % 1200) / 300);
         }
-        return `unit:${unit.type}:${motion}:${index}${unit.side ? ':enemy' : ''}`;
+        return UNIT_FRAME_KEYS[unit.type]?.[unit.side ? 1 : 0][motion][index] ??
+            `unit:${unit.type}:${motion}:${index}${unit.side ? ':enemy' : ''}`;
     }
 
     drawChargeTracks(unit, dir, length, color) {
@@ -2885,6 +3158,7 @@ export class GameRenderer {
         )
             return;
         this.viewport.applyToContext(this.ctx);
+        this.worldTransform = this.ctx.getTransform();
         if (this.openBoard) this.drawBoardFloor(state);
         else this.layFloor();
         if (this.duelMode) this.drawDuelZone(now);
@@ -2978,6 +3252,7 @@ export class GameRenderer {
         for (const projectile of state.projectiles) this.drawProjectile(projectile);
         for (const effect of this.overlayEffects) this.drawEffect(effect);
         const deviceStats = this.ctx.endFrame();
+        this.worldTransform = null;
         // Input can arrive after a pan or a fixed tick, before that change is painted.
         this.deckPickView.setViewport(this.viewport).setCamera(this.viewport.camera);
         Object.assign(this.deckPickFrame, {

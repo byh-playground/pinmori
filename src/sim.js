@@ -177,11 +177,13 @@ const TIMING = Object.freeze({
     maxRenderDeltaMs: 60,
 });
 
+export const MAX_VILLAGE_UNITS = 300;
+
 export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.22.0',
+    version: '0.23.0',
     units: {
         worker: {
             name: '일꾼',
@@ -264,7 +266,7 @@ export const CONFIG = {
         },
         housing: {
             name: '메모리 주거동',
-            description: '병력 정원 +25 (최대 500)',
+            description: `병력 정원 +25 (최대 ${MAX_VILLAGE_UNITS})`,
             w: 1,
             h: 2,
             cost: { parts: 50, energy: 0 },
@@ -447,7 +449,7 @@ export const CONFIG = {
         },
         megacity: {
             name: '초고밀도 집적',
-            description: '10×6 건설 격자 · 기본 병력 정원 500 · 코어 체력 +2000',
+            description: `10×6 건설 격자 · 기본 병력 정원 ${MAX_VILLAGE_UNITS} · 코어 체력 +2000`,
             cost: { parts: 250, energy: 0 },
             requires: ['expansion', 'industry'],
             board: 1,
@@ -687,9 +689,9 @@ const energyCapacity = (power) =>
 function hullExtent(base, dx, dy) {
     return hullRayDistance(base, dx || (dy ? 0 : 1), dy);
 }
-const stageCapacity = (stage) => [25, 100, 500][stage];
+const stageCapacity = (stage) => [25, 100, MAX_VILLAGE_UNITS][stage];
 const capacity = (state, additionalHousing = 0, stage = state.base.stage) =>
-    Math.min(500, stageCapacity(stage) + 25 * (countBuilt(state, 'housing') + additionalHousing));
+    Math.min(MAX_VILLAGE_UNITS, stageCapacity(stage) + 25 * (countBuilt(state, 'housing') + additionalHousing));
 export function getExpansionCapacity(state) {
     return { cap: capacity(state), nextCap: capacity(state, 0, 1) };
 }
@@ -1053,10 +1055,11 @@ function mergePlan(state, type) {
     }
     const growth = batch.count - recipeSize(batch);
     const population = populationOf(counts);
-    // A whole batch may cross the cap once. At over-cap, only non-growing conversions are legal.
+    // A batch can cross the local stage quota once, within the absolute village limit.
     if (growth > 0) {
         const room = capacity(state) - population;
-        const batches = room < 0 ? 0 : Math.floor(room / growth) + 1;
+        const hardLimitBatches = Math.max(0, Math.floor((MAX_VILLAGE_UNITS - population) / growth));
+        const batches = room < 0 ? 0 : Math.min(Math.floor(room / growth) + 1, hardLimitBatches);
         possible = Math.min(possible, batches);
         if (!batches) reason = '정원 초과 · 인구가 늘어나는 합성은 대기합니다.';
     }
@@ -1840,7 +1843,7 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
             makeBuilding(state, 'repair', 7, 4),
             makeBuilding(state, 'factory', 4, 0),
         );
-        const count = clamp(Math.floor(armySize), 20, 500);
+        const count = clamp(Math.floor(armySize), 20, MAX_VILLAGE_UNITS);
         for (let i = 0; i < count; i++) {
             const type = [
                 'melee',
@@ -3413,17 +3416,29 @@ function playerTarget(state, rt, unit) {
     const scanRadius = 260;
     const reach = unitRange(state, unit) + 2;
     const explicit = state.order.type === 'attack' ? state.order.targetId : null;
-    queryHostileUnits(rt, unit, unit.x, unit.y, scanRadius);
+    const { x, y, radius } = unit;
+    const units = state.units;
+    const hostiles = HOSTILE_MASKS[unit.factionId ?? unit.side ?? 0];
+    queryHostileUnits(rt, unit, x, y, scanRadius);
     let target = null;
     let best = Infinity;
     for (const index of rt.nearby) {
-        const candidate = state.units[index];
-        if (!hostile(unit, candidate) || candidate.hp <= 0) continue;
-        const distance = DISTANCE(unit, candidate);
+        const candidate = units[index];
+        if (candidate.hp <= 0 || !(hostiles & (1 << (candidate.factionId ?? candidate.side ?? 0)))) continue;
+        const dx = x - candidate.x;
+        const dy = y - candidate.y;
+        const lowerDistance = Math.max(Math.abs(dx), Math.abs(dy));
+        if (lowerDistance > scanRadius) continue;
+        const preference = candidate.id === explicit ? scanRadius : 0;
+        // The largest axis delta is a lower bound on distance and therefore on this score.
+        const lowerGap = lowerDistance - radius - candidate.radius;
+        const lowerScore = (lowerGap <= reach ? 0 : scanRadius * 2) + (lowerGap - preference);
+        if (lowerScore > best) continue;
+        const distance = Math.hypot(dx, dy);
         if (distance > scanRadius) continue;
-        const gap = distance - unit.radius - candidate.radius;
+        const gap = distance - radius - candidate.radius;
         const grade = gap <= reach ? 0 : 1;
-        const offset = gap - (candidate.id === explicit ? scanRadius : 0);
+        const offset = gap - preference;
         const directScore = grade * scanRadius * 2 + offset;
         if (directScore > best || (directScore === best && candidate.id >= target.id)) continue;
         const pathClear = rt.field.segmentClear(
@@ -3570,8 +3585,34 @@ function opponentTarget(state, rt, unit, response, groupTarget) {
             best = score;
         }
     };
-    queryHostileUnits(rt, unit, unit.x, unit.y, scan);
-    for (const index of rt.nearby) consider(state.units[index]);
+    const { x, y, radius, targetId } = unit;
+    const units = state.units;
+    const hostiles = HOSTILE_MASKS[unit.factionId ?? unit.side ?? 0];
+    queryHostileUnits(rt, unit, x, y, scan);
+    for (const index of rt.nearby) {
+        const target = units[index];
+        if (target.hp <= 0 || !(hostiles & (1 << (target.factionId ?? target.side ?? 0)))) continue;
+        const dx = target.x - x;
+        const dy = target.y - y;
+        const lowerDistance = Math.max(Math.abs(dx), Math.abs(dy));
+        if (lowerDistance > scan) continue;
+        const targetReach = reach + radius + target.radius;
+        const preference = target.id === targetId ? COMBAT_AI.targetStickiness : 0;
+        const lowerScore = lowerDistance + (lowerDistance <= targetReach ? 0 : scan) - preference;
+        if (lowerScore > best) continue;
+        const distance = Math.hypot(dx, dy);
+        if (distance > scan) continue;
+        const rangePenalty = distance <= targetReach ? 0 : scan;
+        const directScore = distance + rangePenalty - preference;
+        if (directScore > best || (directScore === best && chosen && target.id >= chosen.id) ||
+            !withinCombatArea(state, unit, target, response)) continue;
+        const visible = rt.field.segmentClear(x, y, target.x, target.y, 0, null, true, 0);
+        const score = visible ? directScore : distance + scan * 2 + rangePenalty - preference;
+        if (score < best || (score === best && target.id < chosen.id)) {
+            chosen = target;
+            best = score;
+        }
+    }
     for (const village of state.villages) consider(village.base);
     if (!chosen || best >= scan * 2) consider(response?.target, true);
     if (!chosen) consider(groupTarget, true);

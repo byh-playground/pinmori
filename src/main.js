@@ -1,5 +1,6 @@
 import {
     CONFIG,
+    MAX_VILLAGE_UNITS,
     createGame,
     stepGame,
     applyCommand,
@@ -248,7 +249,7 @@ const englishDescriptions = {
     electric: 'Chains a shock between nearby enemies.',
     repairUnit: 'Uses power to repair damaged allies and the core.',
     factory: '+1 simultaneous production slot',
-    housing: '+25 population capacity (max 500)',
+    housing: `+25 population capacity (max ${MAX_VILLAGE_UNITS})`,
     lab: 'Unlock new units and combat technology.',
     repair: 'Uses power to repair the core and a limited number of nearby units.',
     rapidTurret: 'Rapid single-target fire',
@@ -258,7 +259,7 @@ const englishDescriptions = {
     expansion: '8×5 building grid · 100 base population · +1,000 core HP',
     industry: 'Production time reduced by 50%.',
     logistics: '+50% worker speed · double carrying capacity',
-    megacity: '10×6 grid · 500 base population · +2,000 core HP',
+    megacity: `10×6 grid · ${MAX_VILLAGE_UNITS} base population · +2,000 core HP`,
     shields: 'Unlock the shield unit recipe.',
     rangedTech: 'Improve ranged combat and open combat research.',
     attackTuning: `Base damage +${Math.round(TUNING_STEP * 100)}%.`,
@@ -1679,7 +1680,7 @@ function updateMission(view) {
     const heading =
         early ? tr('공격타워와 파밍으로 성장하세요', 'Grow through turret farming') :
         state.mode === 'showcase'
-            ? tr('100기와 500기의 대규모 전투', 'Large battles with 100 or 500 units')
+            ? tr(`100기와 ${MAX_VILLAGE_UNITS}기의 대규모 전투`, `Large battles with 100 or ${MAX_VILLAGE_UNITS} units`)
             : state.mode === 'campaign' && state.unlockedBoard > 0
               ? tr(`${boardName(board)} 탐험`, `Explore ${boardName(board)}`)
               : expandFirst
@@ -4155,7 +4156,7 @@ function bindButtons() {
         lastHUDMs = 0;
     };
     $('demo-size').onclick = () => {
-        beginPreview(true, previewSize === 100 ? 500 : 100);
+        beginPreview(true, previewSize === 100 ? MAX_VILLAGE_UNITS : 100);
         navigate('showcase');
     };
     $('focus-button').onclick = focusVillage;
