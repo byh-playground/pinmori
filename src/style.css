@@ -2732,7 +2732,12 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
     color: var(--muted);
     pointer-events: auto;
 }
-#guide-hunt-focus {
+.guide-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 4px;
+}
+.guide-actions button {
     display: block;
     min-height: 44px;
     margin-top: 4px;
@@ -2745,7 +2750,12 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
     border-radius: 8px;
     pointer-events: auto;
 }
-#guide-hunt-focus[hidden] { display: none; }
+#map-scout-goal {
+    margin: 2px 0 6px;
+    color: var(--ink);
+    font-size: 12px;
+    line-height: 1.4;
+}
 #guide-enemy {
     position: fixed;
     z-index: 29;

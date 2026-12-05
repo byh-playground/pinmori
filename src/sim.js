@@ -183,7 +183,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.23.1',
+    version: '0.23.2',
     units: {
         worker: {
             name: '일꾼',
@@ -3717,12 +3717,12 @@ function crewPosition(node, index) {
         anchor: node,
     };
 }
-function siteAccess(state, rt, node) {
+function siteAccess(state, rt, node, base = state.base) {
     if (
         !hasSalvage(node) ||
         boardAt(state, node.x) > state.unlockedBoard ||
         (worldOf(state).mode === 'campaign' && boardAt(state, node.x) !== boardAt(state, state.base.x)) ||
-        DISTANCE(node, state.base) > SALVAGE.villageRadius ||
+        DISTANCE(node, base) > SALVAGE.villageRadius ||
         nearestEnemy(
             state,
             rt,
@@ -3740,6 +3740,27 @@ function siteAccess(state, rt, node) {
             return null;
     return node;
 }
+
+export function getSalvageApproach(state, node) {
+    if (node.force !== 1) return null;
+    const rt = runtime(state);
+    const pickup = siteAccess(state, rt, node);
+    if (pickup && state.units.some((unit) =>
+        owned(state, unit) && unit.type === 'worker' && unit.hp > 0 &&
+        DISTANCE(unit, node) < SALVAGE.searchRadius && canReach(rt, unit, pickup),
+    )) return { node, point: null };
+
+    // Leave room for the deck while keeping the workers well inside their search radius.
+    const radius = Math.min(SALVAGE.villageRadius, SALVAGE.searchRadius) / 2;
+    const heading = Math.atan2(state.base.y - node.y, state.base.x - node.x);
+    const point = commandDestination(state, {
+        type: 'move',
+        x: node.x + radius * Math.cos(heading),
+        y: node.y + radius * Math.sin(heading),
+    });
+    return !point.warning && siteAccess(state, rt, node, point) ? { node, point } : null;
+}
+
 function assignWorkers(state, rt) {
     const workers = state.units.filter(
         (unit) => owned(state, unit) && unit.type === 'worker' && unit.hp > 0,
