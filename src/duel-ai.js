@@ -1,4 +1,4 @@
-import { canResearch, duelPlayer, duelVisible, getBuildPreview, getWorldMap } from '@game/sim';
+import { canResearch, duelPlayer, duelVisible, getBuildPreview, getWorldMap, getVillageExpansion, getVillageLevel } from '@game/sim';
 import { duelZone } from '@game/duel-rules';
 import { hasSalvage } from '@game/salvage';
 import { hullFarthestDistance } from '@game/village-footprint';
@@ -43,6 +43,10 @@ function economyCommand(player) {
     if (!player.ratios.ranged) return { type: 'ratios', values: RANGED_RATIOS };
     if (!buildings.has('repair') && player.base.hp < player.base.maxHp)
         return findBuildSite(player, 'repair');
+    if (player.research.expansion && getVillageLevel(player.base) < 2) {
+        const plan = getVillageExpansion(player);
+        if (plan.ok) return { type: 'expand-village', level: plan.level };
+    }
     const research = ['expansion', 'durability', 'overclock'].find(
         (id) => canResearch(player, id).ok,
     );
