@@ -3274,12 +3274,11 @@ function refreshLevelDistribution(groups, selected) {
     const key = JSON.stringify([selectedBuilding, settings.language, groups]);
     if (key !== facilityUpgrade.groupKey) {
         facilityUpgrade.groupKey = key;
-        bar.replaceChildren(...groups.map(({ level, count, upgradeable }) => {
+        bar.replaceChildren(...groups.map(({ level, count }) => {
             const button = document.createElement('button');
             button.type = 'button';
             button.dataset.level = level;
             button.style.flexGrow = count;
-            button.disabled = !upgradeable;
             const rank = document.createElement('b');
             rank.textContent = 'Lv.' + level;
             const quantity = document.createElement('span');
@@ -3301,10 +3300,7 @@ function refreshLevelDistribution(groups, selected) {
 
 function updateFacilityUpgradePanel() {
     const { groups, constructing } = getFacilityUpgradeGroups(state, selectedBuilding);
-    const lowest = groups.find((group) => group.upgradeable);
-    const selected = groups.find((group) =>
-        group.upgradeable && group.level === facilityUpgrade.level,
-    ) ?? lowest;
+    const selected = groups.find((group) => group.level === facilityUpgrade.level) ?? groups[0];
     if (!selected || selected.level !== facilityUpgrade.level) facilityUpgrade.level = null;
     refreshLevelDistribution(groups, selected?.level);
     const total = groups.reduce((sum, group) => sum + group.count, 0);
@@ -3329,35 +3325,31 @@ function updateFacilityUpgradePanel() {
     setText($('facility-upgrade-effect'), effect);
     const stock = Math.floor(state.resources.parts);
     const fullCost = plan?.requiredCost.parts ?? 0;
-    const partial = plan && plan.count < plan.eligibleCount;
     const short = Math.max(0, fullCost - stock);
-    const note = plan?.eligibleCount
-        ? partial
-            ? tr(`전체 ${fullCost.toLocaleString()} 부품 · ${short.toLocaleString()} 부족`,
-                 `All: ${fullCost.toLocaleString()} parts · ${short.toLocaleString()} short`)
-            : tr(`개당 ${plan.nextCost.toLocaleString()} 부품`,
-                 `${plan.nextCost.toLocaleString()} parts each`)
-        : constructing
-          ? tr(`건설 중 ${constructing}개`, `${constructing} building`)
-          : '';
+    const note = plan?.code === 'capacity'
+        ? tr('병력 정원 상한 · 개별 강화는 시설 관리에서', 'Population limit · individual upgrades in facility management')
+        : plan?.code === 'limit'
+          ? tr('최대 레벨', 'Maximum level')
+          : plan?.code === 'short'
+            ? tr(`부품 ${short.toLocaleString()} 부족`, `${short.toLocaleString()} more parts needed`)
+            : constructing
+              ? tr(`건설 중 ${constructing}개`, `${constructing} building`)
+              : '';
     setText($('facility-upgrade-note'), note);
     setText($('facility-upgrade-stock'), tr(`부품 ${stock.toLocaleString()}`, `${stock.toLocaleString()} parts`));
     const buy = $('facility-group-purchase');
     buy.disabled = upgradePending() || !plan?.count || state.status !== 'playing';
-    const count = plan?.count || plan?.eligibleCount || 0;
-    const quantity = plan?.count && partial ? `${plan.count}/${plan.eligibleCount}` : count;
-    const price = plan?.count ? plan.cost.parts : fullCost;
-    setText($('facility-group-action'), count
-        ? tr(`${quantity}개 강화`, `Upgrade ${quantity}`)
-        : tr('강화 불가', 'Unavailable'));
-    setText($('facility-group-cost'), count
-        ? tr(`부품 ${price.toLocaleString()}`, `${price.toLocaleString()} parts`)
+    setText($('facility-group-action'), selected
+        ? tr(`${selected.count}개 모두 강화`, `Upgrade all ${selected.count}`)
+        : tr('강화할 시설 없음', 'No facilities to upgrade'));
+    setText($('facility-group-cost'), plan?.eligibleCount
+        ? tr(`부품 ${fullCost.toLocaleString()}`, `${fullCost.toLocaleString()} parts`)
         : '—');
 }
 
 function purchaseFacilities(plan) {
     if (!plan?.count || upgradePending()) return;
-    issue({ type: 'upgrade-facilities', targets: plan.targets });
+    issue({ type: 'upgrade-facilities', ...plan.selection, targets: plan.targets });
     if (facilityUpgradeMode) updateFacilityUpgradePanel();
     else if (facilityPlanning()) updateFacilityPlanning();
 }
@@ -3374,17 +3366,17 @@ function updateIndividualUpgrade(building) {
     const value = facilityValueText(building.type, level);
     const note = building.progress < 1
         ? tr('완공 후 강화', 'Upgrade after completion')
-        : plan.eligibleCount
-          ? `${value} → ${facilityValueText(building.type, level + 1)}`
-          : CONFIG.buildings[building.type].upgrade === 'capacity'
-            ? tr('병력 정원 상한', 'Population limit')
+        : plan.code === 'capacity'
+          ? tr('병력 정원 상한', 'Population limit')
+          : plan.eligibleCount
+            ? `${value} → ${facilityValueText(building.type, level + 1)}`
             : tr('최대 레벨', 'Maximum level');
     setText($('build-upgrade-note'), note);
     $('build-upgrade-note').hidden = false;
     setText(button, plan.eligibleCount
         ? tr(`강화 · 부품 ${plan.requiredCost.parts.toLocaleString()}`, `Upgrade · ${plan.requiredCost.parts.toLocaleString()} parts`)
         : tr('강화 불가', 'Unavailable'));
-    if (plan.eligibleCount && !plan.count) {
+    if (plan.code === 'short') {
         const short = Math.max(0, plan.requiredCost.parts - Math.floor(state.resources.parts));
         setText($('build-upgrade-note'), `${note} · ${tr(`부품 ${short.toLocaleString()} 부족`, `${short.toLocaleString()} parts short`)}`);
     }
