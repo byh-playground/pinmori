@@ -183,7 +183,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.23.3',
+    version: '0.23.4',
     units: {
         worker: {
             name: '일꾼',
@@ -1271,6 +1271,7 @@ function settlementPolicy(v) {
         );
         if (generator) applyCommand(v, {
             type: 'upgrade-facilities',
+            buildingId: generator.id,
             targets: [{ id: generator.id, level: facilityLevel(generator) }],
         });
     }
@@ -2597,75 +2598,91 @@ export function getFacilityUpgradeGroups(state, type) {
         const level = facilityLevel(building);
         levels.set(level, (levels.get(level) ?? 0) + 1);
     }
-    const full = def.upgrade === 'capacity' && capacity(state) >= MAX_VILLAGE_UNITS;
     return {
-        groups: [...levels].sort(([a], [b]) => a - b).map(([level, count]) => ({
-            level,
-            count,
-            upgradeable: !full && Boolean(facilityUpgradeCost(type, level)),
-        })),
+        groups: [...levels].sort(([a], [b]) => a - b).map(([level, count]) => ({ level, count })),
         constructing,
     };
 }
 
-// A command carries the displayed ID/level pairs, not a live filter. A new building or a
-// second tap before acknowledgement can never spend beyond the displayed targets/cost.
+// A batch is exactly one facility type and level, or one explicitly inspected facility.
+// The command carries the displayed ID/level set. If anything changes, reject the
+// entire transaction rather than silently adding or upgrading a subset of facilities.
 export function getFacilityUpgradePlan(state, selection = {}) {
-    const empty = { count: 0, eligibleCount: 0, cost: { parts: 0, energy: 0 }, targets: [], nextCost: null };
-    if (state.status !== 'playing') return empty;
+    const result = {
+        count: 0,
+        eligibleCount: 0,
+        cost: { parts: 0, energy: 0 },
+        requiredCost: { parts: 0, energy: 0 },
+        targets: [],
+        code: 'unavailable',
+        selection: null,
+    };
+    if (state.status !== 'playing') return result;
     const { buildingType, level, buildingId, targets } = selection;
-    if (buildingType !== undefined && !Object.hasOwn(CONFIG.buildings, buildingType)) return empty;
-    if (level !== undefined && (!Number.isInteger(level) || level < 1)) return empty;
-    if (buildingId !== undefined && !Number.isSafeInteger(buildingId)) return empty;
-    let expected = null;
+    const individual = Number.isSafeInteger(buildingId) && buildingType === undefined && level === undefined;
+    const group = buildingId === undefined && Object.hasOwn(CONFIG.buildings, buildingType) &&
+        Number.isInteger(level) && level >= 1;
+    if (!individual && !group) return result;
+    result.selection = individual ? { buildingId } : { buildingType, level };
+    const candidates = state.buildings.filter((building) =>
+        building.progress >= 1 && (individual
+            ? building.id === buildingId
+            : building.type === buildingType && facilityLevel(building) === level),
+    ).sort((a, b) => a.id - b.id);
+    if (!candidates.length) return result;
+    const planned = [];
+    let housingCount = 0;
+    for (const building of candidates) {
+        const rank = facilityLevel(building);
+        const cost = facilityUpgradeCost(building.type, rank);
+        if (!cost || !Number.isSafeInteger(building.invested.parts + cost.parts) ||
+            !Number.isSafeInteger(building.invested.energy + cost.energy)) {
+            result.code = 'limit';
+            return result;
+        }
+        planned.push({ id: building.id, level: rank });
+        result.requiredCost.parts += cost.parts;
+        result.requiredCost.energy += cost.energy;
+        if (CONFIG.buildings[building.type].upgrade === 'capacity') housingCount++;
+    }
+    result.eligibleCount = planned.length;
     if (targets !== undefined) {
-        if (!Array.isArray(targets) || targets.length > state.buildings.length) return empty;
-        expected = new Map();
+        if (!Array.isArray(targets) || targets.length !== planned.length) {
+            result.code = 'stale';
+            return result;
+        }
+        const expected = new Map();
         for (const target of targets) {
             if (!target || !Number.isSafeInteger(target.id) || !Number.isInteger(target.level) ||
-                target.level < 1 || expected.has(target.id)) return empty;
+                expected.has(target.id)) {
+                result.code = 'stale';
+                return result;
+            }
             expected.set(target.id, target.level);
         }
+        if (planned.some((target) => expected.get(target.id) !== target.level)) {
+            result.code = 'stale';
+            return result;
+        }
     }
-    const candidates = [];
-    for (const building of state.buildings) {
-        const rank = facilityLevel(building);
-        if (building.progress < 1 ||
-            (buildingType !== undefined && building.type !== buildingType) ||
-            (level !== undefined && rank !== level) ||
-            (buildingId !== undefined && building.id !== buildingId) ||
-            (expected && expected.get(building.id) !== rank)) continue;
-        const cost = facilityUpgradeCost(building.type, rank);
-        if (cost && Number.isSafeInteger(building.invested.parts + cost.parts))
-            candidates.push({ building, rank, cost });
+    if (housingCount > Math.ceil((MAX_VILLAGE_UNITS - capacity(state)) / 25)) {
+        result.code = 'capacity';
+        return result;
     }
-    candidates.sort((a, b) =>
-        a.rank - b.rank || a.cost.parts - b.cost.parts || a.building.id - b.building.id,
-    );
-    const result = { ...empty, targets: [], cost: { parts: 0, energy: 0 } };
-    let housingRoom = Math.ceil((MAX_VILLAGE_UNITS - capacity(state)) / 25);
-    let potentialHousing = housingRoom;
-    for (const { building, rank, cost } of candidates) {
-        const housing = CONFIG.buildings[building.type].upgrade === 'capacity';
-        if (housing && potentialHousing <= 0) continue;
-        result.eligibleCount++;
-        if (housing) potentialHousing--;
-        if (result.nextCost === null || cost.parts < result.nextCost) result.nextCost = cost.parts;
-        if ((housing && housingRoom <= 0) ||
-            state.resources.parts < result.cost.parts + cost.parts ||
-            state.resources.energy < result.cost.energy + cost.energy) continue;
-        result.targets.push({ id: building.id, level: rank });
-        result.cost.parts += cost.parts;
-        result.cost.energy += cost.energy;
-        if (housing) housingRoom--;
+    if (!costAvailable(state, result.requiredCost)) {
+        result.code = 'short';
+        return result;
     }
-    result.count = result.targets.length;
+    result.count = planned.length;
+    result.targets = planned;
+    result.cost = { ...result.requiredCost };
+    result.code = 'ready';
     return result;
 }
 
-function upgradeFacilities(state, targets) {
-    if (!Array.isArray(targets) || !targets.length) return;
-    const plan = getFacilityUpgradePlan(state, { targets });
+function upgradeFacilities(state, command) {
+    if (!Array.isArray(command.targets) || !command.targets.length) return;
+    const plan = getFacilityUpgradePlan(state, command);
     if (!plan.count) {
         event(state, 'warning', '강화 조건이 변경되었습니다. 다시 확인하세요.');
         return;
@@ -3147,7 +3164,7 @@ export function applyCommand(state, command) {
         );
         event(state, 'build', `${CONFIG.buildings[command.buildingType].name} 건설 시작`);
     } else if (command.type === 'upgrade-facilities') {
-        upgradeFacilities(state, command.targets);
+        upgradeFacilities(state, command);
     } else if (command.type === 'demolish') {
         const preview = getDemolitionPreview(state, command.buildingId);
         if (!preview.ok) {
