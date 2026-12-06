@@ -3230,39 +3230,59 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
 #facility-level-bar {
     flex: none;
     display: flex;
-    gap: 3px;
+    align-items: stretch;
+    gap: 0;
     overflow-x: auto;
     scrollbar-width: thin;
-    padding: 2px;
-    min-height: 48px;
+    min-height: 44px;
+    border: 1px solid #8baaa0;
+    border-radius: 999px;
+    background: #c0d4cf;
 }
 #facility-level-bar button {
     display: flex;
-    flex-direction: column;
+    flex: 1 1 0;
     justify-content: center;
     align-items: center;
-    flex-basis: 44px;
-    flex-shrink: 0;
-    min-width: 44px;
+    gap: 4px;
+    min-width: max-content;
     min-height: 44px;
-    padding: 3px 4px;
-    border: 2px solid transparent;
-    border-radius: 7px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 0;
     background: #c0d4cf;
     color: #244d46;
+    white-space: nowrap;
     font-size: 11px;
     font-variant-numeric: tabular-nums;
+}
+#facility-level-bar button + button {
+    box-shadow: inset 1px 0 #8baaa0;
 }
 #facility-level-bar button span {
     font-size: 10px;
 }
 #facility-level-bar button[aria-pressed='true'] {
     background: var(--accent);
-    border-color: var(--accent-edge);
     color: var(--accent-ink);
+}
+#facility-level-bar button:active:not(:disabled) {
+    transform: none;
+}
+#facility-level-bar button:focus-visible {
+    outline-offset: -3px;
+    z-index: 1;
 }
 #facility-level-bar button:disabled {
     opacity: 0.5;
+}
+.facility-level-empty {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    font-size: 11px;
 }
 .facility-upgrade-preview {
     flex: 1;
