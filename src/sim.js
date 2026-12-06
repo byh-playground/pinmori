@@ -717,9 +717,11 @@ function hullExtent(base, dx, dy) {
 export const getVillageLevel = (base) => (base.cols - 4) / 2;
 const gridDimensions = (level) => ({ cols: 4 + 2 * level, rows: 3 + level });
 const gridStage = (base) => getVillageLevel(base) - 1;
+const villageExpansionCost = (level) => ({ parts: 25 * level * (level + 3), energy: 0 });
 const gridRadiusLimit = (large) => large ? OPEN_WORLD.portalClearance / 2 : 1500 / 3;
 function validVillageGrid(base, large) {
-    if (!base || ![0, 1, 2].includes(base.stage)) return false;
+    if (!base || ![0, 1, 2].includes(base.stage) ||
+        !Number.isSafeInteger(base.cols) || !Number.isSafeInteger(base.rows)) return false;
     const level = getVillageLevel(base);
     if (!Number.isSafeInteger(level) || level < 1 || base.rows !== gridDimensions(level).rows)
         return false;
@@ -731,7 +733,7 @@ export function getVillageExpansion(state) {
     const base = state.base;
     const level = getVillageLevel(base);
     const next = gridDimensions(level + 1);
-    const cost = { parts: 25 * level * (level + 3), energy: 0 };
+    const cost = villageExpansionCost(level);
     const used = state.buildings.reduce((sum, b) => sum + b.w * b.h, 0);
     const result = {
         ok: false,
@@ -3530,7 +3532,7 @@ function starterProductionReserve(state) {
     if (state.units.some(u => owned(state, u) && u.type === 'ranged' && u.hp > 0))
         return CONFIG.techs.expansion.cost.parts;
     const housing = getRangedHousingStatus(state);
-    if (housing.code === 'no-space') return getVillageExpansion(state).cost.parts;
+    if (housing.code === 'no-space') return villageExpansionCost(getVillageLevel(state.base)).parts;
     return housing.code === 'housing' ? housing.cost : 0;
 }
 // Query the actual recruitment limit, including in-flight orders. Shared by guidance and savings.
