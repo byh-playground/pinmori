@@ -3207,12 +3207,11 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
 #facility-upgrade-panel {
     display: flex;
     flex-direction: column;
-    flex: 1;
-    min-height: 0;
-    gap: 8px;
-    padding: 9px;
+    flex: none;
+    gap: 5px;
+    padding: 8px;
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: 10px;
     background: var(--surface-soft);
 }
 .facility-upgrade-heading {
@@ -3285,8 +3284,7 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     font-size: 11px;
 }
 .facility-upgrade-preview {
-    flex: 1;
-    min-height: 0;
+    flex: none;
     font-size: 12px;
     line-height: 1.4;
 }
@@ -3296,26 +3294,25 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
 #facility-upgrade-note {
     color: var(--muted);
     font-size: 11px;
+    min-height: 1.4em;
 }
 .facility-upgrade-actions {
     flex: none;
-    display: grid;
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-    gap: 6px;
-    margin-top: auto;
 }
 .facility-upgrade-actions button {
-    min-height: 50px;
+    width: 100%;
+    min-height: 44px;
     display: flex;
-    flex-direction: column;
-    justify-content: center;
+    justify-content: space-between;
     align-items: center;
-    gap: 2px;
-    padding: 4px;
+    gap: 8px;
+    padding: 6px 12px;
     font-size: 13px;
+    white-space: nowrap;
 }
 .facility-upgrade-actions button span {
-    font-size: 11px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
 }
 .facility-upgrade-actions button:disabled {
     opacity: 0.5;
@@ -3347,5 +3344,52 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     #facility-upgrade-panel {
         gap: 4px;
         padding: 5px;
+    }
+}
+
+/* Upgrade mode uses its content height rather than the full growth sheet. */
+#growth-panel[data-screen='build']:has(#facility-browser[data-mode='upgrade']:not([hidden])) {
+    top: 62px;
+    bottom: auto;
+    height: auto;
+    max-height: calc(100dvh - 74px);
+}
+#growth-panel[data-screen='build']:has(#facility-browser[data-mode='upgrade']:not([hidden])) #build-tab {
+    flex: 0 1 auto;
+    overflow-y: auto;
+}
+#facility-browser[data-mode='upgrade'] {
+    height: auto;
+    gap: 5px;
+}
+#facility-browser[data-mode='upgrade'] .facility-mode {
+    align-self: flex-start;
+}
+@media (orientation: portrait) and (max-width: 760px) {
+    body:not(.placement-mode) #growth-panel[data-screen='build']:has(#facility-browser[data-mode='upgrade']:not([hidden])) {
+        top: auto;
+        bottom: 0;
+        height: auto;
+        max-height: 52dvh;
+    }
+    body.growth-open:not(.placement-mode):has(#growth-panel[data-screen='build'] #facility-browser[data-mode='upgrade']:not([hidden])) .sheet-quick,
+    body.growth-open:not(.placement-mode):has(#growth-panel[data-screen='build'] #facility-browser[data-mode='upgrade']:not([hidden])) .village-status {
+        bottom: calc(var(--facility-upgrade-height, var(--sheet-height)) + 8px);
+    }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+    #growth-panel[data-screen='build']:has(#facility-browser[data-mode='upgrade']:not([hidden])) {
+        top: 58px;
+        max-height: calc(100dvh - 64px);
+        width: min(620px, calc(100vw - 12px));
+        left: auto;
+        display: flex;
+    }
+    #facility-browser[data-mode='upgrade'] {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-rows: auto auto;
+    }
+    #facility-browser[data-mode='upgrade'] #facility-upgrade-panel {
+        min-width: 0;
     }
 }
