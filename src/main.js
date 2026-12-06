@@ -3287,9 +3287,15 @@ function refreshLevelDistribution(groups, selected) {
             button.append(rank, quantity);
             return button;
         }));
+        if (!groups.length) {
+            const empty = document.createElement('span');
+            empty.className = 'facility-level-empty';
+            empty.textContent = tr('강화할 시설 없음', 'No completed facilities');
+            bar.append(empty);
+        }
     }
-    bar.hidden = groups.length <= 1;
-    for (const el of bar.children)
+    bar.hidden = false;
+    for (const el of bar.querySelectorAll('button[data-level]'))
         setAttribute(el, 'aria-pressed', Number(el.dataset.level) === selected);
 }
 
