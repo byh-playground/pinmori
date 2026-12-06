@@ -3501,3 +3501,17 @@ body.board-map.map-open #minimap [data-map-stronghold] { cursor: pointer; }
     background: #ffedc7;
     color: #805012;
 }
+
+/* In a short viewport the three camera actions must not extend into the map's
+   independently interactive hit area. Keep all targets at least 44px. */
+@media (max-height: 480px) {
+    body.board-map:not(.map-open) .camera-actions {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+    body.board-map:not(.map-open) #map-direction:not([hidden]),
+    body.board-map:not(.map-open) #stronghold-direction:not([hidden]) {
+        margin-top: 0;
+    }
+}
