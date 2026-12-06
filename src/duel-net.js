@@ -6,7 +6,7 @@ import { createNostrRoom } from '@gamekit/transport';
 import { afterNextPaint } from './duel-preparation.js';
 
 const time = tickTime({ tickRate: CONFIG.tickRate });
-export const DUEL_NETWORK_VERSION = 'pinmori-duel18';
+export const DUEL_NETWORK_VERSION = 'pinmori-duel19';
 export const DUEL_CONNECTION = Object.freeze({
     hostWaitMs: 3600000,
     guestFindMs: 30000,
@@ -47,7 +47,7 @@ const encode = (value) => encoder.encode(JSON.stringify(value));
 const decode = (bytes) => JSON.parse(decoder.decode(bytes));
 const commandTypes = new Set([
     'move', 'attack', 'recall', 'ratios', 'production', 'build',
-    'demolish', 'upgrade-generator', 'research', 'repair', 'merge',
+    'demolish', 'upgrade-facilities', 'research', 'repair', 'merge',
 ]);
 
 export function createDuelSession({ seed, sessionId, localPlayerId, transport, clock, onEvent }) {
