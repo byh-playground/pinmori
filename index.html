@@ -366,7 +366,7 @@
                 <button data-tab="army" class="active">
                     <i data-icon="swarm"></i><span data-t="army">유닛</span></button
                 ><button data-tab="build">
-                    <i data-icon="build"></i><span data-t="build">건설</span></button
+                    <i data-icon="build"></i><span data-t="build">시설</span></button
                 ><button data-tab="tech">
                     <i data-icon="research"></i><span data-t="research">연구</span></button
                 ><button data-tab="expedition">
@@ -396,11 +396,12 @@
                 <div id="merge-cards"></div>
             </div>
             <div id="build-tab" class="tab-content" hidden>
+                <nav class="segmented facility-mode" aria-label="시설">
+                    <button id="facility-mode-build" type="button" aria-pressed="true">건설</button>
+                    <button id="facility-mode-upgrade" type="button" aria-pressed="false">일괄 강화</button>
+                    <button id="facility-mode-manage" type="button" aria-pressed="false">시설 관리</button>
+                </nav>
                 <div id="facility-browser" data-mode="build">
-                    <div class="segmented facility-mode" role="group" aria-label="시설 성장">
-                        <button id="facility-mode-build" type="button" aria-pressed="true">건설</button>
-                        <button id="facility-mode-upgrade" type="button" aria-pressed="false">강화</button>
-                    </div>
                     <div id="building-options"></div>
                     <section id="facility-detail" class="facility-detail" aria-labelledby="facility-name">
                         <img id="facility-picture" alt="" />
@@ -411,7 +412,6 @@
                         </div>
                         <div class="facility-actions">
                             <button id="facility-place" class="primary">배치</button>
-                            <button id="facility-inspect" class="small-button" hidden></button>
                         </div>
                     </section>
                     <section id="facility-upgrade-panel" aria-labelledby="facility-upgrade-name" hidden>
@@ -441,20 +441,10 @@
                     <div id="build-reason" class="grid-feedback" role="status"></div>
                     <p id="build-upgrade-note" class="upgrade-note" hidden></p>
                     <div class="build-actions">
-                        <button id="build-tree" class="small-button">
-                            <i data-icon="build"></i><span data-t="facilityMap">시설 지도</span>
-                        </button>
                         <button id="build-focus" class="small-button">
                             <i data-icon="focus"></i><span data-t="showVillage">마을 보기</span>
                         </button>
-                        <button
-                            id="build-done"
-                            class="small-button"
-                            data-t="returnToPlacement"
-                            hidden
-                        >
-                            배치 모드
-                        </button>
+                        <button id="facility-manage-selection" class="small-button" type="button" hidden>선택 해제</button>
                         <button id="facility-purchase" class="primary" hidden>강화</button>
                         <button id="demolish-building" class="small-button" hidden>철거</button>
                     </div>
