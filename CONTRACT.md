@@ -1,4 +1,12 @@
-# 핀모리 (Pinmori) 0.23.2 실행 계약
+# 핀모리 (Pinmori) 0.23.3 실행 계약
+
+## 0.23.3 — 시설별 레벨과 최저 레벨 일괄 강화
+
+- 신규 강화 가능 시설은 Lv.1이며, 기존 레벨 없는 시설도 Lv.1로 읽는다. 발전소 기존 Lv.1–3의 출력 5/10/20 및 비용 75/150을 유지하고 이후 출력은 레벨당 +10이다. 시설 점유 격자는 강화로 변하지 않는다.
+- 시설별 다음 강화 비용은 기존 건설 부품 비용 × 현재 레벨(발전소는 75 × 현재 레벨)이다. 포탑은 레벨당 기본 피해 +20%, 생산 소켓은 동시 생산 +1, 주거동은 정원 +25, 수리 허브는 초당 수리 +25 및 대응 전류 소비를 적용한다. 연구 배율과 기존 기본 정원 및 전체 300기 상한은 유지한다. 정원 상한에서는 주거동 강화 비용을 청구하지 않는다. 1,000,000레벨은 수치 안전용 기술적 상한이다.
+- `getFacilityUpgradePlan`은 완공·레벨·보유 자원·정원·투자액을 조회한다. 낮은 레벨, 같은 레벨이면 낮은 비용, 같은 비용이면 시설 ID 순으로 가능한 대상만 선택한다. `upgrade-facilities {targets:[{id,level}]}`은 조회에서 표시한 대상과 레벨을 다시 검증하여 자원과 투자액을 한 경로에서 변경한다. 명령은 대상별 최대 +1이며 동일 명령의 중복 제출로 추가 강화되지 않는다. 신규 건설·건설 중·철거된 시설·변경된 레벨을 자동 포함하지 않는다.
+- 성장 → 건설 → 강화 모드의 URL은 `#/build/<type>?mode=upgrade`이다. 레벨 분포 버튼은 현재 레벨과 시설 수량을 표시하고 해당 레벨만 선택한다. 최초 진입·시설 종류 변경·성공한 강화 후 가장 낮은 강화 가능 레벨을 선택한다. 부분 강화 후 남은 최저 레벨이 있으면 유지한다. 한 레벨만 있으면 분포 바를 생략한다. 강화 버튼에는 실제 강화 수량과 비용이 표시되며, 전체 +1은 모든 강화 가능한 시설을 같은 판정으로 처리한다. 개별 관리는 같은 조회·명령 경계를 사용한다.
+- 원정 저장 스키마 7, 대전 스냅샷 6 유지. 친구 대전 네트워크 호환 버전은 `pinmori-duel19`로 변경한다. 이전 버전의 발전소 및 시설 투자액을 보존한다.
 
 ## 0.23.2 — 첫 원정 연구비와 다음 기판 정찰
 
@@ -343,14 +351,15 @@ SDK를 수정한 vendor 복사본이나 QA용 대체 렌더러를 제품에 넣�
 | `getDemolitionPreview(state,buildingId)` | 소유 시설의 철거 가능 여부 및 반환 자원 조회 |
 | `getBuildingAtCell(state,col,row)` | 상판 로컬 격자를 점유한 시설 조회(높이 무관) |
 | `getBuildPreview(state,type,col,row)` | 격자·해금·점유·비용을 검사한 설치 미리보기 |
-| `getGeneratorUpgrade(state,buildingId)` | 발전소 단계 개량의 조건·비용·효과 조회 |
+| `getFacilityUpgradeGroups(state,type)` / `getFacilityLevelValue(state,type,level)` | 시설 레벨 분포와 개별 레벨 효과 조회 |
+| `getFacilityUpgradePlan(state,selection)` | 레벨·종류·ID 또는 고정 대상별 일괄 강화 수량·비용·대상 조회 |
 | `getBuildingPosition(base,building,output?)` | 실제 점유 셀에 따른 시설 월드 좌표 |
 | `getBuildingPowerPerSecond(building)` | 완성 상태·단계에 따른 발전량 조회 |
 | `canResearch(state,id)` | 연구 선행 조건·시설·병종 레벨·비용 검사 |
 | `getTurretStatus(state,buildingId)` | 지원 포탑의 현재 상태 조회 |
 | `snapshotGame(state)` / `restoreGame(snapshot)` | JSON으로 직렬화 가능한 시뮬레이션 상태와 검사·이관·복원 |
 
-기본 명령은 `move {x,y}`, `attack {x,y,targetId?}`, `recall`, `ratios {values:{worker,melee,ranged}}`, `production {paused}`, `build {buildingType,col,row}`, `upgrade-generator {buildingId}`, `research {id}`, 긴급 코어 수리 `repair`다. `repair`는 부품 25·전류 10을 사용해 코어를 최대 500 HP 회복한다. 코어 최대 HP를 넘지 않으며, 자원이 부족하거나 이미 완전히 회복된 상태에서는 결제하지 않는다. 추가 명령은 `merge {unitType}`, `portal {to}`, `rebuild`를 같은 경계에서 처리한다. 잘못된 명령은 일부만 적용하거나 자원·유효한 기존 명령을 훼손하지 않는다.
+기본 명령은 `move {x,y}`, `attack {x,y,targetId?}`, `recall`, `ratios {values:{worker,melee,ranged}}`, `production {paused}`, `build {buildingType,col,row}`, `upgrade-facilities {targets:[{id,level}]}`, `research {id}`, 긴급 코어 수리 `repair`다. `repair`는 부품 25·전류 10을 사용해 코어를 최대 500 HP 회복한다. 코어 최대 HP를 넘지 않으며, 자원이 부족하거나 이미 완전히 회복된 상태에서는 결제하지 않는다. 추가 명령은 `merge {unitType}`, `portal {to}`, `rebuild`를 같은 경계에서 처리한다. 잘못된 명령은 일부만 적용하거나 자원·유효한 기존 명령을 훼손하지 않는다.
 
 논리는 **10Hz(100ms)**, 시간 단위는 **ms**, 기본 시드는 **271828**이며 루프의 catch-up 상한은 500ms(5단계)다. 유닛 AI와 생산 예약 판단은 **200ms**, 적 마을의 정책 판단은 **2000ms**다. 정책 주기를 생산 소요 시간이나 렌더 프레임과 혼용하지 않는다. 렌더는 RAF와 실제 GameKit `createLoop({ frame: { minHz: 60 } })` 및 `PresentationRuntime`을 사용하고 기본 지연은 1논리 틱(100ms)이다. 60Hz에서 60 FPS를 목표로 하며 144Hz에서는 72 FPS처럼 고른 주사 간격을 택할 수 있다. 제한된 보간 이력·안정적인 개체 ID를 유지하며 표시를 위해 시뮬레이션이 계산한 좌표를 변경하지 않는다.
 
