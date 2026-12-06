@@ -2611,7 +2611,14 @@ export function getFacilityUpgradeGroups(state, type) {
 // A command carries the displayed ID/level pairs, not a live filter. A new building or a
 // second tap before acknowledgement can never spend beyond the displayed targets/cost.
 export function getFacilityUpgradePlan(state, selection = {}) {
-    const empty = { count: 0, eligibleCount: 0, cost: { parts: 0, energy: 0 }, targets: [], nextCost: null };
+    const empty = {
+        count: 0,
+        eligibleCount: 0,
+        cost: { parts: 0, energy: 0 },
+        requiredCost: { parts: 0, energy: 0 },
+        targets: [],
+        nextCost: null,
+    };
     if (state.status !== 'playing') return empty;
     const { buildingType, level, buildingId, targets } = selection;
     if (buildingType !== undefined && !Object.hasOwn(CONFIG.buildings, buildingType)) return empty;
@@ -2642,13 +2649,15 @@ export function getFacilityUpgradePlan(state, selection = {}) {
     candidates.sort((a, b) =>
         a.rank - b.rank || a.cost.parts - b.cost.parts || a.building.id - b.building.id,
     );
-    const result = { ...empty, targets: [], cost: { parts: 0, energy: 0 } };
+    const result = empty;
     let housingRoom = Math.ceil((MAX_VILLAGE_UNITS - capacity(state)) / 25);
     let potentialHousing = housingRoom;
     for (const { building, rank, cost } of candidates) {
         const housing = CONFIG.buildings[building.type].upgrade === 'capacity';
         if (housing && potentialHousing <= 0) continue;
         result.eligibleCount++;
+        result.requiredCost.parts += cost.parts;
+        result.requiredCost.energy += cost.energy;
         if (housing) potentialHousing--;
         if (result.nextCost === null || cost.parts < result.nextCost) result.nextCost = cost.parts;
         if ((housing && housingRoom <= 0) ||
