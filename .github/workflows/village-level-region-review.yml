@@ -1,0 +1,50 @@
+name: Pinmori village level and stronghold review (temporary QA branch)
+on:
+  push:
+    branches: [qa/village-level-region-70-r2]
+permissions:
+  contents: read
+jobs:
+  review:
+    name: review (${{ matrix.viewport }})
+    strategy:
+      fail-fast: false
+      matrix:
+        viewport: ["1680x949", "390x844", "740x360"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: byh-playground/bloom-gamekit
+          ref: 407e540364a838e6fb3e90c243124756b2443b51
+          path: .qa-gamekit
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Browser dependencies
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Syntax
+        run: |
+          node --check src/sim.js
+          node --check src/main.js
+          node --check src/duel-net.js
+          node --check src/duel-ai.js
+          node --check src/renderer.js
+      - name: Actual browser growth and objective review
+        env:
+          QA_VIEWPORT: ${{ matrix.viewport }}
+        run: timeout 180s node scripts/qa-village-level-region.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: village-region-evidence-${{ matrix.viewport }}
+          path: qa-village-region-results/
+          if-no-files-found: warn
+          retention-days: 7
