@@ -3108,10 +3108,17 @@ body.board-map:not(.map-open) #map-direction:not([hidden]) {
 #map-direction-number { font: 700 10px 'Outfit', sans-serif; }
 body.board-map.map-open #hud .minimap-wrap {
     width: min(306px, calc(100vw - 16px));
-    max-height: calc(100dvh - var(--hud-floor) - 86px);
+    /* Leave the entire resource/settings row and the bottom command bar clear. */
+    max-height: calc(100dvh - var(--hud-floor) - 66px - var(--hud-edge) - 50px);
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 8px 10px 12px;
+}
+body.board-map.map-open #hud .map-tools {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--surface);
 }
 body.board-map.map-open #hud #minimap {
     height: auto;
