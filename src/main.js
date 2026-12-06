@@ -11,7 +11,9 @@ import {
     getExpansionCapacity,
     getBuildingAtCell,
     getBuildingPosition,
-    getGeneratorUpgrade,
+    getFacilityUpgradeGroups,
+    getFacilityUpgradePlan,
+    getFacilityLevelValue,
     getDemolitionPreview,
     getTurretStatus,
     canResearch,
@@ -543,6 +545,8 @@ let paused = false,
     hoverWorld = null,
     hoveredCell = null,
     resultShown = false;
+let facilityUpgradeMode = false;
+const facilityUpgrade = { level: null, groupKey: '', group: null, all: null, individual: null };
 let resourceFocus = null,
     facilityMode = null,
     guidedBuildComplete = null,
@@ -556,7 +560,7 @@ const fieldRoutes = ['play', 'showcase', ...growthRoutes];
 const managementCommands = new Set([
     'build',
     'demolish',
-    'upgrade-generator',
+    'upgrade-facilities',
     'research',
     'ratios',
     'repair',
@@ -1025,6 +1029,8 @@ function closeToPlay() {
 function setRoute(route) {
     const old = activeScreen;
     const wasPlanning = facilityPlanning();
+    const wasUpgrading = facilityUpgradeMode;
+    const previousBuilding = selectedBuilding;
     activeScreen = route.screen;
     if (activeScreen === 'main' && duelActive) closeDuel();
     if (activeScreen !== 'main' && !duelActive && !$('duel-lobby').hidden) {
@@ -1034,6 +1040,7 @@ function setRoute(route) {
     if (duelMode() && activeScreen === 'expedition') { navigate('army'); return; }
     const stage = route.query.get('stage');
     facilityMode = activeScreen === 'build' && ['place', 'manage'].includes(stage) ? stage : null;
+    facilityUpgradeMode = activeScreen === 'build' && !facilityMode && route.query.get('mode') === 'upgrade';
     guidedBuildComplete = null;
     $('guided-build-complete').hidden = true;
     const cell = activeScreen === 'build' && !facilityPlanning() && /^(\d{1,2}),(\d{1,2})$/.exec(route.query.get('cell'));
@@ -1044,6 +1051,8 @@ function setRoute(route) {
         return;
     }
     if (activeScreen === 'build') selectedBuilding = route.item;
+    if (!facilityUpgradeMode || !wasUpgrading || previousBuilding !== selectedBuilding)
+        facilityUpgrade.level = null;
     if (old === 'build' && activeScreen === 'build' && !wasPlanning && !facilityPlanning()) {
         updateFacilityBrowser();
         return;
@@ -1243,12 +1252,13 @@ function issue(command) {
             return;
         if (command.type === 'repair' && pending.some((next) => next.type === 'repair')) return;
         if (
-            ['upgrade-generator', 'demolish'].includes(command.type) &&
+            command.type === 'demolish' &&
             pending.some(
                 (next) => next.type === command.type && next.buildingId === command.buildingId,
             )
         )
             return;
+        if (command.type === 'upgrade-facilities' && pending.some((next) => next.type === command.type)) return;
         pending.push(command);
     }
 }
@@ -1297,6 +1307,10 @@ function handleEvents(current, { confirmedResearch = true } = {}) {
             renderer.focus(current.base.x, current.base.y, true);
             follow = true;
             hoverWorld = null;
+        }
+        if (event.type === 'build' && event.upgrade) {
+            facilityUpgrade.level = null;
+            pulseResource('parts');
         }
         if (event.type === 'build' && facilityPlanning()) {
             hoveredCell = null;
@@ -1391,7 +1405,9 @@ function playWorldCues(current, shown, frame) {
 function eventEnglish(event) {
     if (event.type === 'research') return 'Research complete.';
     if (event.type === 'build')
-        return event.upgrade ? 'Capacitor station upgraded.' : 'Construction started.';
+        return event.upgrade
+            ? `${event.count} facilities upgraded · -${event.parts} parts`
+            : 'Construction started.';
     if (event.type === 'demolish')
         return nameFor(event.buildingType, CONFIG.buildings[event.buildingType]) +
             ' demolished · +' + event.refund.parts + ' parts';
@@ -3096,6 +3112,7 @@ function buildConstructionUI() {
         const def = CONFIG.buildings[type];
         return `<button class="building-option" data-building="${type}" aria-pressed="false">
             <span class="building-cost">${icon('parts')}${def.cost.parts}</span>
+            <span class="facility-owned"></span>
             ${def.tech ? `<span class="facility-lock" aria-label="${tr('잠김', 'Locked')}" hidden>${icon('lock')}</span>` : ''}
             <img data-art="buildings:${type}" alt="">
             <b>${nameFor(type, def)}</b>
@@ -3112,6 +3129,11 @@ function inspectableFacility(type) {
 }
 function updateFacilityBrowser() {
     buildConstructionUI();
+    updateFacilityMode();
+    if (facilityUpgradeMode) {
+        updateFacilityUpgradePanel();
+        return;
+    }
     const def = CONFIG.buildings[selectedBuilding];
     const locked = Boolean(def.tech && !state.research[def.tech]);
     const required = locked ? nameFor(def.tech, CONFIG.techs[def.tech], true) : '';
@@ -3204,58 +3226,163 @@ function inspectBuilding(building) {
     if (facilityMode === 'manage') navigation.replace(route);
     else navigation.navigate(route);
 }
-function updateGeneratorDetails(building, upgrade) {
-    const { code, level, maxLevel, powerPerSecond, nextPowerPerSecond, storageCapacity, cost } =
-        upgrade;
-    const selection = $('build-selection').children;
-    setText(selection[1], tr(`레벨 ${level}/${maxLevel}`, `Level ${level}/${maxLevel}`));
-    const underConstruction = code === 'building';
-    const progress = Math.floor(building.progress * 100);
-    const startingPower = CONFIG.buildings.generator.levels[0].powerPerSecond;
-    const effect = underConstruction
-        ? tr(
-              `완공 후 전류 ${powerRate(startingPower)} · 저장 +${storageCapacity}`,
-              `On completion: ${powerRate(startingPower)} power · +${storageCapacity} storage`,
-          )
-        : nextPowerPerSecond
-          ? tr(
-                `전류 ${powerRate(powerPerSecond)} → ${powerRate(nextPowerPerSecond)} · 같은 격자`,
-                `Power ${powerRate(powerPerSecond)} → ${powerRate(nextPowerPerSecond)} · same footprint`,
-            )
-          : tr(
-                `전류 ${powerRate(powerPerSecond)} · 저장 +${storageCapacity}`,
-                `Power ${powerRate(powerPerSecond)} · +${storageCapacity} storage`,
-            );
-    setText($('build-reason'), effect);
-    $('build-reason').classList.remove('invalid');
-    const partsShort = cost ? Math.max(0, cost.parts - Math.floor(state.resources.parts)) : 0;
-    const note = underConstruction
-        ? tr(`건설 중 ${progress}%`, `Construction ${progress}% complete`)
-        : code === 'parts'
-          ? tr(`부품 ${partsShort} 부족`, `${partsShort} more parts needed`)
+function updateFacilityMode() {
+    const browser = $('facility-browser');
+    browser.dataset.mode = facilityUpgradeMode ? 'upgrade' : 'build';
+    $('facility-detail').hidden = facilityUpgradeMode;
+    $('facility-upgrade-panel').hidden = !facilityUpgradeMode;
+    setText($('facility-mode-build'), tr('건설', 'Build'));
+    setText($('facility-mode-upgrade'), tr('강화', 'Upgrade'));
+    setAttribute($('facility-mode-build'), 'aria-pressed', !facilityUpgradeMode);
+    setAttribute($('facility-mode-upgrade'), 'aria-pressed', facilityUpgradeMode);
+    for (const el of $('building-options').querySelectorAll('.building-option')) {
+        const type = el.dataset.building;
+        const def = CONFIG.buildings[type];
+        const count = facilityUpgradeMode ? state.buildings.filter((b) => b.type === type).length : 0;
+        el.hidden = facilityUpgradeMode && (!def.upgrade || (!count && type !== selectedBuilding));
+        setAttribute(el, 'aria-pressed', type === selectedBuilding);
+        if (facilityUpgradeMode) {
+            const lock = el.querySelector('.facility-lock');
+            if (lock) lock.hidden = true;
+            el.classList.remove('locked');
+            setText(el.querySelector('.facility-owned'), count);
+        }
+    }
+}
+
+function facilityValueText(type, level) {
+    const value = getFacilityLevelValue(state, type, level);
+    const number = value?.toLocaleString(settings.language, { maximumFractionDigits: 2 });
+    const stat = CONFIG.buildings[type]?.upgrade;
+    switch (stat) {
+        case 'power': return tr(`전류 ${powerRate(value)}`, `Power ${powerRate(value)}`);
+        case 'slots': return tr(`동시 생산 ${number}기`, `${number} production slots`);
+        case 'capacity': return tr(`정원 +${number}`, `Capacity +${number}`);
+        case 'repair': return tr(`수리 ${powerRate(value)}`, `Repair ${powerRate(value)}`);
+        case 'damage': return tr(`피해 ${number}`, `Damage ${number}`);
+        default: return '';
+    }
+}
+
+function upgradePending() {
+    return pending.some((command) => command.type === 'upgrade-facilities');
+}
+
+function refreshLevelDistribution(groups, selected) {
+    const bar = $('facility-level-bar');
+    // Preserve DOM identity and focus across ordinary HUD updates.
+    const key = JSON.stringify([selectedBuilding, settings.language, groups]);
+    if (key !== facilityUpgrade.groupKey) {
+        facilityUpgrade.groupKey = key;
+        bar.replaceChildren(...groups.map(({ level, count, upgradeable }) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.dataset.level = level;
+            button.style.flexGrow = count;
+            button.disabled = !upgradeable;
+            const rank = document.createElement('b');
+            rank.textContent = 'Lv.' + level;
+            const quantity = document.createElement('span');
+            quantity.textContent = tr(count + '개', '×' + count);
+            button.append(rank, quantity);
+            return button;
+        }));
+    }
+    bar.hidden = groups.length <= 1;
+    for (const el of bar.children)
+        setAttribute(el, 'aria-pressed', Number(el.dataset.level) === selected);
+}
+
+function updateFacilityUpgradePanel() {
+    const { groups, constructing } = getFacilityUpgradeGroups(state, selectedBuilding);
+    const lowest = groups.find((group) => group.upgradeable);
+    const selected = groups.find((group) =>
+        group.upgradeable && group.level === facilityUpgrade.level,
+    ) ?? lowest;
+    if (!selected || selected.level !== facilityUpgrade.level) facilityUpgrade.level = null;
+    refreshLevelDistribution(groups, selected?.level);
+    const total = groups.reduce((sum, group) => sum + group.count, 0);
+    const name = nameFor(selectedBuilding, CONFIG.buildings[selectedBuilding]);
+    const range = groups.length > 1
+        ? `Lv.${groups[0].level}–${groups.at(-1).level}`
+        : groups.length ? `Lv.${groups[0].level}` : '';
+    setText($('facility-upgrade-name'), [name, total ? '×' + total : '', range].filter(Boolean).join(' · '));
+    const plan = selected
+        ? getFacilityUpgradePlan(state, { buildingType: selectedBuilding, level: selected.level })
+        : null;
+    facilityUpgrade.group = plan;
+    facilityUpgrade.all = getFacilityUpgradePlan(state);
+    const effect = selected
+        ? `Lv.${selected.level} → ${selected.level + 1} · ${facilityValueText(selectedBuilding, selected.level)} → ${facilityValueText(selectedBuilding, selected.level + 1)}`
+        : constructing
+          ? tr('완공 후 강화할 수 있어요.', 'Upgrade after construction.')
+          : total
+            ? CONFIG.buildings[selectedBuilding].upgrade === 'capacity'
+              ? tr('병력 정원 상한에 도달했어요.', 'Population limit reached.')
+              : tr('최대 레벨', 'Maximum level')
+            : tr('보유한 시설이 없어요.', 'No facilities owned.');
+    setText($('facility-upgrade-effect'), effect);
+    const stock = Math.floor(state.resources.parts);
+    const note = plan?.count
+        ? tr(`${plan.count}/${selected.count}개 · 강화 후 최저 레벨 자동 선택`,
+              `${plan.count}/${selected.count} · next lowest level auto-selected`)
+        : plan?.nextCost != null
+          ? tr(`부품 ${Math.max(0, plan.nextCost - stock)} 부족`, `Need ${Math.max(0, plan.nextCost - stock)} more parts`)
           : '';
+    setText($('facility-upgrade-note'), [note, constructing ? tr(`건설 중 ${constructing}개`, `${constructing} building`) : ''].filter(Boolean).join(' · '));
+    setText($('facility-upgrade-stock'), tr(`부품 ${stock.toLocaleString()}`, `${stock.toLocaleString()} parts`));
+    const busy = upgradePending();
+    const buy = $('facility-group-purchase');
+    buy.disabled = busy || !plan?.count || state.status !== 'playing';
+    setText($('facility-group-action'), plan?.count ? tr(`${plan.count}개 강화`, `Upgrade ${plan.count}`) : tr('강화', 'Upgrade'));
+    setText($('facility-group-cost'), plan?.count ? tr(`부품 ${plan.cost.parts.toLocaleString()}`, `${plan.cost.parts.toLocaleString()} parts`) : '—');
+    const all = facilityUpgrade.all;
+    $('facility-all-purchase').disabled = busy || !all.count || state.status !== 'playing';
+    setText($('facility-all-action'), tr(`전체 +1 · ${all.count}개`, `All +1 · ${all.count}`));
+    setText($('facility-all-cost'), all.count ? tr(`부품 ${all.cost.parts.toLocaleString()}`, `${all.cost.parts.toLocaleString()} parts`) : '—');
+}
+
+function purchaseFacilities(plan) {
+    if (!plan?.count || upgradePending()) return;
+    issue({ type: 'upgrade-facilities', targets: plan.targets });
+    if (facilityUpgradeMode) updateFacilityUpgradePanel();
+    else if (facilityPlanning()) updateFacilityPlanning();
+}
+
+function updateIndividualUpgrade(building) {
+    const level = building.level ?? 1;
+    const plan = getFacilityUpgradePlan(state, { buildingId: building.id });
+    facilityUpgrade.individual = plan;
+    const label = $('build-selection').children[1];
+    setText(label, `Lv.${level} · ${label.textContent}`);
+    const button = $('facility-purchase');
+    button.hidden = false;
+    button.disabled = upgradePending() || !plan.count;
+    const value = facilityValueText(building.type, level);
+    const note = building.progress < 1
+        ? tr('완공 후 강화', 'Upgrade after completion')
+        : plan.eligibleCount
+          ? `${value} → ${facilityValueText(building.type, level + 1)}`
+          : CONFIG.buildings[building.type].upgrade === 'capacity'
+            ? tr('병력 정원 상한', 'Population limit')
+            : tr('최대 레벨', 'Maximum level');
     setText($('build-upgrade-note'), note);
-    $('build-upgrade-note').hidden = !note;
-    const button = $('generator-purchase');
-    setAttribute(button, 'data-level', level);
-    button.disabled = !upgrade.ok;
-    setText(
-        button,
-        underConstruction
-            ? tr('완공 후 강화', 'Upgrade after completion')
-            : cost
-              ? tr(`강화 · 부품 ${cost.parts}`, `Upgrade · ${cost.parts} parts`)
-              : tr('최대 레벨', 'Maximum level'),
-    );
+    $('build-upgrade-note').hidden = false;
+    setText(button, plan.count
+        ? tr(`강화 · 부품 ${plan.cost.parts.toLocaleString()}`, `Upgrade · ${plan.cost.parts.toLocaleString()} parts`)
+        : plan.nextCost != null
+          ? tr(`부품 ${Math.max(0, plan.nextCost - Math.floor(state.resources.parts))} 부족`, `Need ${Math.max(0, plan.nextCost - Math.floor(state.resources.parts))} parts`)
+          : tr('강화 불가', 'Unavailable'));
 }
 function turretStatsText(weapon) {
     const range = weapon.minRange ? `${weapon.minRange}–${weapon.range}` : weapon.range;
+    const damage = weapon.damage.toLocaleString(settings.language, { maximumFractionDigits: 2 });
     const interval = weapon.intervalMs % 1000 === 0
         ? `${weapon.intervalMs / 1000}${tr('초', 's')}`
         : `${weapon.intervalMs}ms`;
     return tr(
-        `사거리 ${range} · 피해 ${weapon.damage} · ${interval} 간격 · 발당 전류 ${weapon.energy}`,
-        `Range ${range} · ${weapon.damage} dmg · ${interval} · ${weapon.energy} power/shot`,
+        `사거리 ${range} · 피해 ${damage} · ${interval} 간격 · 발당 전류 ${weapon.energy}`,
+        `Range ${range} · ${damage} dmg · ${interval} · ${weapon.energy} power/shot`,
     );
 }
 function updateTurretDetails(building) {
@@ -3295,7 +3422,8 @@ function updateFacilityPlanning() {
     if (!inspected || !def.weapon) selection.classList.remove('power-shortage');
     $('build-focus').hidden = Boolean(inspected);
     $('build-done').hidden = !managing;
-    $('generator-purchase').hidden = inspected?.type !== 'generator';
+    $('facility-purchase').hidden = true;
+    facilityUpgrade.individual = null;
     const demolish = $('demolish-building');
     demolish.hidden = !inspected;
     if (inspected) {
@@ -3327,10 +3455,8 @@ function updateFacilityPlanning() {
     }
     if (inspected) {
         if (def.weapon) {
-            setText(stats, turretStatsText(def.weapon));
+            setText(stats, turretStatsText(getTurretStatus(state, inspected.id).weapon));
             updateTurretDetails(inspected);
-        } else if (inspected.type === 'generator') {
-            updateGeneratorDetails(inspected, getGeneratorUpgrade(state, inspected.id));
         } else {
             setText(
                 selection.children[1],
@@ -3346,6 +3472,7 @@ function updateFacilityPlanning() {
                     : descFor(type, def),
             );
         }
+        if (def.upgrade) updateIndividualUpgrade(inspected);
         return;
     }
     setText(
@@ -4223,14 +4350,26 @@ function bindButtons() {
         navigate('build');
         $('building-options').querySelector('.building-option[aria-pressed="true"]')?.focus();
     };
-    $('generator-purchase').onclick = () => {
-        if (facilityMode !== 'manage' || inspectedBuildingId === null) return;
-        const upgrade = getGeneratorUpgrade(state, inspectedBuildingId);
-        if (!upgrade.ok || upgrade.level !== Number($('generator-purchase').dataset.level)) {
-            updateFacilityPlanning();
-            return;
-        }
-        issue({ type: 'upgrade-generator', buildingId: inspectedBuildingId });
+    $('facility-mode-build').onclick = () => navigate('build', selectedBuilding);
+    $('facility-mode-upgrade').onclick = () => {
+        const hasFacility = (type) => CONFIG.buildings[type]?.upgrade &&
+            state.buildings.some((building) => building.type === type);
+        const item = hasFacility(selectedBuilding)
+            ? selectedBuilding
+            : FACILITY_ORDER.find(hasFacility) ?? 'generator';
+        navigation.navigate({ screen: 'build', item, query: { mode: 'upgrade' } });
+    };
+    $('facility-level-bar').onclick = ({ target }) => {
+        const button = target.closest('button[data-level]');
+        if (!button || button.disabled || !facilityUpgradeMode) return;
+        facilityUpgrade.level = Number(button.dataset.level);
+        updateFacilityUpgradePanel();
+    };
+    $('facility-group-purchase').onclick = () => purchaseFacilities(facilityUpgrade.group);
+    $('facility-all-purchase').onclick = () => purchaseFacilities(facilityUpgrade.all);
+    $('facility-purchase').onclick = () => {
+        if (facilityMode === 'manage' && inspectedBuildingId !== null)
+            purchaseFacilities(facilityUpgrade.individual);
     };
     $('demolish-building').onclick = () => {
         if (facilityMode !== 'manage' || inspectedBuildingId === null || modalOpen) return;
