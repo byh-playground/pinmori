@@ -3161,3 +3161,171 @@ body.board-map.map-open #hud [data-portal-to] { cursor: pointer; }
 #minimap [data-map-enemies] { pointer-events: none; }
 body.board-map.map-open #hud #minimap-toggle { display: none; }
 body.board-map.map-open #guide-ring { visibility: hidden; }
+
+/* Facility level distribution: the action stays at the bottom while groups merge. */
+.facility-mode {
+    flex: none;
+}
+.facility-mode button {
+    min-height: 44px;
+}
+.facility-mode button[aria-pressed='true'] {
+    background: var(--surface);
+    color: var(--primary);
+    box-shadow: 0 1px 4px #213b5920;
+}
+.facility-owned {
+    display: none;
+}
+#facility-browser[data-mode='upgrade'] .building-option {
+    height: 54px;
+    justify-content: center;
+    padding: 3px;
+}
+#facility-browser[data-mode='upgrade'] .building-option img {
+    height: 24px;
+}
+#facility-browser[data-mode='upgrade'] .building-option b {
+    max-width: 100%;
+    font-size: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#facility-browser[data-mode='upgrade'] .building-cost,
+#facility-browser[data-mode='upgrade'] .building-option .fx {
+    display: none;
+}
+#facility-browser[data-mode='upgrade'] .facility-owned {
+    position: absolute;
+    top: 3px;
+    right: 4px;
+    display: block;
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--primary);
+}
+#facility-upgrade-panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    gap: 8px;
+    padding: 9px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface-soft);
+}
+.facility-upgrade-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    font-size: 13px;
+}
+#facility-upgrade-stock {
+    font-size: 11px;
+    color: var(--accent-ink);
+}
+#facility-level-bar {
+    flex: none;
+    display: flex;
+    gap: 3px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding: 2px;
+    min-height: 48px;
+}
+#facility-level-bar button {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    flex-basis: 44px;
+    flex-shrink: 0;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 3px 4px;
+    border: 2px solid transparent;
+    border-radius: 7px;
+    background: #c0d4cf;
+    color: #244d46;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+#facility-level-bar button span {
+    font-size: 10px;
+}
+#facility-level-bar button[aria-pressed='true'] {
+    background: var(--accent);
+    border-color: var(--accent-edge);
+    color: var(--accent-ink);
+}
+#facility-level-bar button:disabled {
+    opacity: 0.5;
+}
+.facility-upgrade-preview {
+    flex: 1;
+    min-height: 0;
+    font-size: 12px;
+    line-height: 1.4;
+}
+.facility-upgrade-preview p {
+    margin: 0;
+}
+#facility-upgrade-note {
+    color: var(--muted);
+    font-size: 11px;
+}
+.facility-upgrade-actions {
+    flex: none;
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 6px;
+    margin-top: auto;
+}
+.facility-upgrade-actions button {
+    min-height: 50px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    font-size: 13px;
+}
+.facility-upgrade-actions button span {
+    font-size: 11px;
+}
+.facility-upgrade-actions button:disabled {
+    opacity: 0.5;
+}
+@media (orientation: portrait) and (max-width: 760px) {
+    #facility-browser[data-mode='build'] .building-option {
+        height: 84px;
+    }
+    #facility-browser[data-mode='build'] .building-option img {
+        height: 34px;
+    }
+    #facility-upgrade-panel {
+        gap: 5px;
+        padding: 6px;
+    }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+    #facility-browser[data-mode='upgrade'] {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-rows: 44px minmax(0, 1fr);
+    }
+    #facility-browser[data-mode='upgrade'] .facility-mode {
+        grid-column: 1 / -1;
+    }
+    #facility-browser[data-mode='upgrade'] #building-options {
+        align-content: start;
+    }
+    #facility-upgrade-panel {
+        gap: 4px;
+        padding: 5px;
+    }
+}
