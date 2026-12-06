@@ -546,7 +546,7 @@ let paused = false,
     hoveredCell = null,
     resultShown = false;
 let facilityUpgradeMode = false;
-const facilityUpgrade = { level: null, groupKey: '', group: null, all: null, individual: null };
+const facilityUpgrade = { level: null, groupKey: '', group: null, individual: null };
 let resourceFocus = null,
     facilityMode = null,
     guidedBuildComplete = null,
@@ -3317,7 +3317,6 @@ function updateFacilityUpgradePanel() {
         ? getFacilityUpgradePlan(state, { buildingType: selectedBuilding, level: selected.level })
         : null;
     facilityUpgrade.group = plan;
-    facilityUpgrade.all = getFacilityUpgradePlan(state);
     const effect = selected
         ? `Lv.${selected.level} → ${selected.level + 1} · ${facilityValueText(selectedBuilding, selected.level)} → ${facilityValueText(selectedBuilding, selected.level + 1)}`
         : constructing
@@ -3329,23 +3328,31 @@ function updateFacilityUpgradePanel() {
             : tr('보유한 시설이 없어요.', 'No facilities owned.');
     setText($('facility-upgrade-effect'), effect);
     const stock = Math.floor(state.resources.parts);
-    const note = plan?.count
-        ? tr(`${plan.count}/${selected.count}개 · 강화 후 최저 레벨 자동 선택`,
-              `${plan.count}/${selected.count} · next lowest level auto-selected`)
-        : plan?.nextCost != null
-          ? tr(`부품 ${Math.max(0, plan.nextCost - stock)} 부족`, `Need ${Math.max(0, plan.nextCost - stock)} more parts`)
+    const fullCost = plan?.requiredCost.parts ?? 0;
+    const partial = plan && plan.count < plan.eligibleCount;
+    const short = Math.max(0, fullCost - stock);
+    const note = plan?.eligibleCount
+        ? partial
+            ? tr(`전체 ${fullCost.toLocaleString()} 부품 · ${short.toLocaleString()} 부족`,
+                 `All: ${fullCost.toLocaleString()} parts · ${short.toLocaleString()} short`)
+            : tr(`개당 ${plan.nextCost.toLocaleString()} 부품`,
+                 `${plan.nextCost.toLocaleString()} parts each`)
+        : constructing
+          ? tr(`건설 중 ${constructing}개`, `${constructing} building`)
           : '';
-    setText($('facility-upgrade-note'), [note, constructing ? tr(`건설 중 ${constructing}개`, `${constructing} building`) : ''].filter(Boolean).join(' · '));
+    setText($('facility-upgrade-note'), note);
     setText($('facility-upgrade-stock'), tr(`부품 ${stock.toLocaleString()}`, `${stock.toLocaleString()} parts`));
-    const busy = upgradePending();
     const buy = $('facility-group-purchase');
-    buy.disabled = busy || !plan?.count || state.status !== 'playing';
-    setText($('facility-group-action'), plan?.count ? tr(`${plan.count}개 강화`, `Upgrade ${plan.count}`) : tr('강화', 'Upgrade'));
-    setText($('facility-group-cost'), plan?.count ? tr(`부품 ${plan.cost.parts.toLocaleString()}`, `${plan.cost.parts.toLocaleString()} parts`) : '—');
-    const all = facilityUpgrade.all;
-    $('facility-all-purchase').disabled = busy || !all.count || state.status !== 'playing';
-    setText($('facility-all-action'), tr(`전체 +1 · ${all.count}개`, `All +1 · ${all.count}`));
-    setText($('facility-all-cost'), all.count ? tr(`부품 ${all.cost.parts.toLocaleString()}`, `${all.cost.parts.toLocaleString()} parts`) : '—');
+    buy.disabled = upgradePending() || !plan?.count || state.status !== 'playing';
+    const count = plan?.count || plan?.eligibleCount || 0;
+    const quantity = plan?.count && partial ? `${plan.count}/${plan.eligibleCount}` : count;
+    const price = plan?.count ? plan.cost.parts : fullCost;
+    setText($('facility-group-action'), count
+        ? tr(`${quantity}개 강화`, `Upgrade ${quantity}`)
+        : tr('강화 불가', 'Unavailable'));
+    setText($('facility-group-cost'), count
+        ? tr(`부품 ${price.toLocaleString()}`, `${price.toLocaleString()} parts`)
+        : '—');
 }
 
 function purchaseFacilities(plan) {
@@ -3374,11 +3381,13 @@ function updateIndividualUpgrade(building) {
             : tr('최대 레벨', 'Maximum level');
     setText($('build-upgrade-note'), note);
     $('build-upgrade-note').hidden = false;
-    setText(button, plan.count
-        ? tr(`강화 · 부품 ${plan.cost.parts.toLocaleString()}`, `Upgrade · ${plan.cost.parts.toLocaleString()} parts`)
-        : plan.nextCost != null
-          ? tr(`부품 ${Math.max(0, plan.nextCost - Math.floor(state.resources.parts))} 부족`, `Need ${Math.max(0, plan.nextCost - Math.floor(state.resources.parts))} parts`)
-          : tr('강화 불가', 'Unavailable'));
+    setText(button, plan.eligibleCount
+        ? tr(`강화 · 부품 ${plan.requiredCost.parts.toLocaleString()}`, `Upgrade · ${plan.requiredCost.parts.toLocaleString()} parts`)
+        : tr('강화 불가', 'Unavailable'));
+    if (plan.eligibleCount && !plan.count) {
+        const short = Math.max(0, plan.requiredCost.parts - Math.floor(state.resources.parts));
+        setText($('build-upgrade-note'), `${note} · ${tr(`부품 ${short.toLocaleString()} 부족`, `${short.toLocaleString()} parts short`)}`);
+    }
 }
 function turretStatsText(weapon) {
     const range = weapon.minRange ? `${weapon.minRange}–${weapon.range}` : weapon.range;
@@ -3562,6 +3571,10 @@ function scheduleVillageFrame() {
     if (frameLayout) cancelAnimationFrame(frameLayout);
     frameLayout = requestAnimationFrame(() => {
         frameLayout = 0;
+        if (facilityUpgradeMode) {
+            const height = $('growth-panel').getBoundingClientRect().height;
+            document.body.style.setProperty('--facility-upgrade-height', `${height}px`);
+        }
         frameVillageInPanel();
     });
 }
@@ -4372,7 +4385,6 @@ function bindButtons() {
         updateFacilityUpgradePanel();
     };
     $('facility-group-purchase').onclick = () => purchaseFacilities(facilityUpgrade.group);
-    $('facility-all-purchase').onclick = () => purchaseFacilities(facilityUpgrade.all);
     $('facility-purchase').onclick = () => {
         if (facilityMode === 'manage' && inspectedBuildingId !== null)
             purchaseFacilities(facilityUpgrade.individual);
