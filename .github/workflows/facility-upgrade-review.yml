@@ -1,0 +1,41 @@
+name: Pinmori continuous level track review (temporary QA branch)
+on:
+  push:
+    branches: [qa/facility-level-track-69]
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: byh-playground/bloom-gamekit
+          ref: 407e540364a838e6fb3e90c243124756b2443b51
+          path: .qa-gamekit
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Browser dependencies
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Syntax
+        run: |
+          node --check src/sim.js
+          node --check src/main.js
+          node --check src/duel-net.js
+      - name: Actual browser facility review
+        run: timeout 180s node scripts/qa-facility-upgrade.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: facility-upgrade-evidence
+          path: qa-facility-results/
+          if-no-files-found: warn
+          retention-days: 7
