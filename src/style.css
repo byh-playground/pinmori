@@ -2419,11 +2419,15 @@ body:has(#hud:not([hidden])) #demo-badge {
 .merge-tile.locked small {
     opacity: 0.6;
 }
+#build-tab {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
 #facility-browser {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    height: 100%;
 }
 #facility-browser[hidden] {
     display: none;
@@ -2562,10 +2566,6 @@ body:has(#hud:not([hidden])) #demo-badge {
     background: var(--line);
     box-shadow: none;
     color: var(--muted);
-}
-#facility-inspect {
-    min-height: 32px;
-    font-size: 11px;
 }
 .sheet-quick {
     display: none;
@@ -3165,9 +3165,14 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
 /* Facility level distribution: the action stays at the bottom while groups merge. */
 .facility-mode {
     flex: none;
+    padding: 2px;
 }
 .facility-mode button {
+    flex: 1;
     min-height: 44px;
+    padding: 4px;
+    white-space: nowrap;
+    font-weight: 700;
 }
 .facility-mode button[aria-pressed='true'] {
     background: var(--surface);
@@ -3317,12 +3322,48 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
 .facility-upgrade-actions button:disabled {
     opacity: 0.5;
 }
+/* Facility workflows share one compact panel; only the chosen submode is rendered. */
+#growth-panel[data-screen='build'] {
+    top: 62px;
+    bottom: auto;
+    height: auto;
+    max-height: calc(100dvh - 74px);
+    --panel-width: min(460px, 58vw);
+}
+#growth-panel[data-screen='build'] #build-tab {
+    flex: 0 1 auto;
+    overflow-y: auto;
+}
+#facility-browser[data-mode='build'] .building-option {
+    height: 82px;
+}
+#facility-browser[data-mode='build'] .building-option img {
+    height: 34px;
+}
+.facility-detail {
+    margin-top: 0;
+}
+.placement-mode #growth-panel[data-screen='build'] {
+    --panel-width: 322px;
+    top: auto;
+    bottom: var(--panel-bottom);
+}
 @media (orientation: portrait) and (max-width: 760px) {
+    body:not(.placement-mode) #growth-panel[data-screen='build'] {
+        top: auto;
+        bottom: 0;
+        height: auto;
+        max-height: 52dvh;
+    }
+    body.growth-open:not(.placement-mode):has(#growth-panel[data-screen='build']) .sheet-quick,
+    body.growth-open:not(.placement-mode):has(#growth-panel[data-screen='build']) .village-status {
+        bottom: calc(var(--facility-panel-height, var(--sheet-height)) + 8px);
+    }
     #facility-browser[data-mode='build'] .building-option {
-        height: 84px;
+        height: 73px;
     }
     #facility-browser[data-mode='build'] .building-option img {
-        height: 34px;
+        height: 30px;
     }
     #facility-upgrade-panel {
         gap: 5px;
@@ -3330,66 +3371,47 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     }
 }
 @media (orientation: landscape) and (max-height: 500px) {
-    #facility-browser[data-mode='upgrade'] {
+    #growth-panel[data-screen='build'] {
+        top: 58px;
+        max-height: calc(100dvh - 64px);
+        width: min(500px, calc(100vw - 12px));
+        left: auto;
+        display: flex;
+    }
+    #facility-browser {
         display: grid;
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        grid-template-rows: 44px minmax(0, 1fr);
+        align-items: start;
     }
-    #facility-browser[data-mode='upgrade'] .facility-mode {
-        grid-column: 1 / -1;
+    #facility-browser #building-options {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 3px;
     }
-    #facility-browser[data-mode='upgrade'] #building-options {
-        align-content: start;
+    #facility-browser .building-option {
+        height: 40px;
+        min-height: 40px;
+        padding: 2px;
+    }
+    #facility-browser[data-mode='build'] .building-option img,
+    #facility-browser[data-mode='upgrade'] .building-option img {
+        height: 20px;
+    }
+    #facility-browser[data-mode='build'] .building-option .fx {
+        display: none;
+    }
+    #facility-browser .facility-detail {
+        flex-wrap: wrap;
+    }
+    #facility-browser .facility-actions {
+        width: 100%;
     }
     #facility-upgrade-panel {
         gap: 4px;
         padding: 5px;
-    }
-}
-
-/* Upgrade mode uses its content height rather than the full growth sheet. */
-#growth-panel[data-screen='build']:has(#facility-browser[data-mode='upgrade']:not([hidden])) {
-    top: 62px;
-    bottom: auto;
-    height: auto;
-    max-height: calc(100dvh - 74px);
-}
-#growth-panel[data-screen='build']:has(#facility-browser[data-mode='upgrade']:not([hidden])) #build-tab {
-    flex: 0 1 auto;
-    overflow-y: auto;
-}
-#facility-browser[data-mode='upgrade'] {
-    height: auto;
-    gap: 5px;
-}
-#facility-browser[data-mode='upgrade'] .facility-mode {
-    align-self: flex-start;
-}
-@media (orientation: portrait) and (max-width: 760px) {
-    body:not(.placement-mode) #growth-panel[data-screen='build']:has(#facility-browser[data-mode='upgrade']:not([hidden])) {
-        top: auto;
-        bottom: 0;
-        height: auto;
-        max-height: 52dvh;
-    }
-    body.growth-open:not(.placement-mode):has(#growth-panel[data-screen='build'] #facility-browser[data-mode='upgrade']:not([hidden])) .sheet-quick,
-    body.growth-open:not(.placement-mode):has(#growth-panel[data-screen='build'] #facility-browser[data-mode='upgrade']:not([hidden])) .village-status {
-        bottom: calc(var(--facility-upgrade-height, var(--sheet-height)) + 8px);
-    }
-}
-@media (orientation: landscape) and (max-height: 500px) {
-    #growth-panel[data-screen='build']:has(#facility-browser[data-mode='upgrade']:not([hidden])) {
-        top: 58px;
-        max-height: calc(100dvh - 64px);
-        width: min(620px, calc(100vw - 12px));
-        left: auto;
-        display: flex;
-    }
-    #facility-browser[data-mode='upgrade'] {
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        grid-template-rows: auto auto;
-    }
-    #facility-browser[data-mode='upgrade'] #facility-upgrade-panel {
         min-width: 0;
+    }
+    .placement-mode #growth-panel[data-screen='build'] {
+        top: auto;
+        width: min(322px, 44vw);
     }
 }
