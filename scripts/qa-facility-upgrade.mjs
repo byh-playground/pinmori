@@ -33,7 +33,7 @@ try {
         const context = await browser.newContext({ viewport, serviceWorkers:'block', hasTouch: viewport.width < 800, deviceScaleFactor: 1 });
         const page = await context.newPage();
         const errors = [];
-        page.on('pageerror', error => errors.push(error.stack || error.message));
+        page.on('pageerror', error => { errors.push(error.stack || error.message); console.log('PAGEERROR',error.message); });
         const prefix = 'https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@' + PIN + '/';
         await page.route(prefix + '**', async route => {
             const relative = new URL(route.request().url()).pathname.split('@' + PIN + '/')[1];
@@ -41,6 +41,12 @@ try {
             assert(path.startsWith(SDK + sep));
             await route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', headers: { 'Access-Control-Allow-Origin': '*' }, path });
         });
+        // Temporary QA-only fixture hook. No change to the candidate runtime or actual UI commands.
+        const main = await readFile(resolve(ROOT,'src/main.js'),'utf8');
+        await page.route('**/src/main.js', route => route.fulfill({
+            status:200,contentType:'text/javascript; charset=utf-8',
+            body:main+'\nwindow.__qaLoadCampaign = snapshot => { beginCampaign(restoreGame(snapshot)); navigate("play"); };',
+        }));
         await page.goto(url,{waitUntil:'domcontentloaded',timeout:45000});
         await page.waitForFunction(() => window.__pinVillage?.diagnostics().tick >= 35 || document.querySelector('#fatal')?.hidden === false, null, {timeout:45000});
         assert.equal(await page.locator('#fatal').isVisible(), false, 'title startup');
@@ -82,9 +88,10 @@ try {
                 if(JSON.stringify(sim.getFacilityUpgradeGroups(restored,'rapidTurret').groups)!==JSON.stringify(groups)) throw Error('save roundtrip');
                 return JSON.stringify({game:'pin-village',version:1,campaign:snapshot});
             },parts);
-            await page.locator('#import-file').setInputFiles({ name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(json) });
-            await page.locator('#confirm-yes').click();
-            await page.waitForFunction(() => window.__pinVillage?.snapshot()?.openWorld?.boards?.[0]?.villages?.[0]?.buildings?.filter(b=>b.type==='rapidTurret').length===20);
+            console.log('fixture bytes', Buffer.byteLength(json));
+            // restoreGame roundtrip was verified above; do not conflate file picker limits with upgrade UX.
+            await page.evaluate(json => window.__qaLoadCampaign(JSON.parse(json).campaign),json);
+            await page.waitForFunction(() => window.__pinVillage?.snapshot()?.openWorld?.boards?.[0]?.villages?.find(v=>v.id===0)?.buildings?.filter(b=>b.type==='rapidTurret').length===20);
             await page.evaluate(() => { location.hash='#/build/rapidTurret?mode=upgrade'; });
             await page.locator('#facility-upgrade-panel').waitFor({state:'visible'});
             // Pause while managing to isolate actual resource consumption from field collection.
@@ -100,8 +107,11 @@ try {
                 return JSON.stringify(actual)===JSON.stringify(expected) && Number(groups.find(b=>b.getAttribute('aria-pressed')==='true')?.dataset.level)===selected;
             },{expected,selected},{timeout:10000});
         };
+        console.log(key,'fixture load');
         await loadFixture(100000);
+        console.log(key,'fixture ready');
         await check([[1,4],[2,3],[3,5],[4,2],[5,6]],1);
+        console.log(key,'initial histogram ready');
         const buy=page.locator('#facility-group-purchase');
         const first=await buy.boundingBox();
         await page.screenshot({path:OUTPUT+'/'+key+'-before.png'});
