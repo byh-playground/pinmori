@@ -192,7 +192,7 @@ export function createVillageTerrain({
 }) {
     const shape = villageShape(base);
     const radius = Math.hypot(shape.halfWidth, shape.halfHeight);
-    // Three immutable route envelopes per expansion stage. Orientation changes never rebuild a grid.
+    // Three immutable route envelopes per grid size. Orientation changes never rebuild a grid.
     const halfWidth = axis === 'wide' ? radius : axis === 'y' ? shape.halfHeight : shape.halfWidth;
     const halfHeight = axis === 'wide' ? radius : axis === 'y' ? shape.halfWidth : shape.halfHeight;
     const polygons = blockedRects.map(({ x, y, w, h }) => ({
