@@ -183,7 +183,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.23.4',
+    version: '0.24.0',
     units: {
         worker: {
             name: '일꾼',
@@ -435,7 +435,7 @@ export const CONFIG = {
         },
         expansion: {
             name: '집적회로 확장',
-            description: '8×5 건설 격자 · 기본 병력 정원 100 · 코어 체력 +1000',
+            description: '기본 병력 정원 100 · 코어 체력 +1000',
             cost: { parts: 100, energy: 0 },
             requires: [],
             branch: '마을',
@@ -456,7 +456,7 @@ export const CONFIG = {
         },
         megacity: {
             name: '초고밀도 집적',
-            description: `10×6 건설 격자 · 기본 병력 정원 ${MAX_VILLAGE_UNITS} · 코어 체력 +2000`,
+            description: `기본 병력 정원 ${MAX_VILLAGE_UNITS} · 코어 체력 +2000`,
             cost: { parts: 250, energy: 0 },
             requires: ['expansion', 'industry'],
             board: 1,
@@ -712,6 +712,85 @@ const energyCapacity = (power) =>
 function hullExtent(base, dx, dy) {
     return hullRayDistance(base, dx || (dy ? 0 : 1), dy);
 }
+// Grid level is derived from the saved dimensions; technology stage still owns population,
+// core HP and encounter pressure. The old 6×4 / 8×5 / 10×6 saves are levels 1 / 2 / 3.
+export const getVillageLevel = (base) => (base.cols - 4) / 2;
+const gridDimensions = (level) => ({ cols: 4 + 2 * level, rows: 3 + level });
+const gridStage = (base) => getVillageLevel(base) - 1;
+const villageExpansionCost = (level) => ({ parts: 25 * level * (level + 3), energy: 0 });
+const gridRadiusLimit = (large) => large ? OPEN_WORLD.portalClearance / 2 : 1500 / 3;
+function validVillageGrid(base, large) {
+    if (!base || ![0, 1, 2].includes(base.stage) ||
+        !Number.isSafeInteger(base.cols) || !Number.isSafeInteger(base.rows)) return false;
+    const level = getVillageLevel(base);
+    if (!Number.isSafeInteger(level) || level < 1 || base.rows !== gridDimensions(level).rows)
+        return false;
+    const shape = villageShape(base);
+    return Math.hypot(shape.halfWidth, shape.halfHeight) <= gridRadiusLimit(large);
+}
+
+export function getVillageExpansion(state) {
+    const base = state.base;
+    const level = getVillageLevel(base);
+    const next = gridDimensions(level + 1);
+    const cost = villageExpansionCost(level);
+    const used = state.buildings.reduce((sum, b) => sum + b.w * b.h, 0);
+    const result = {
+        ok: false,
+        code: 'inactive',
+        level,
+        cols: base.cols,
+        rows: base.rows,
+        nextCols: next.cols,
+        nextRows: next.rows,
+        used,
+        cells: base.cols * base.rows,
+        nextCells: next.cols * next.rows,
+        cost,
+    };
+    if (state.status !== 'playing' || base.hp <= 0 || !playerOwned(state)) return result;
+    const enlarged = { ...base, ...next };
+    if (!validVillageGrid(enlarged, hasBoardEcology(state)))
+        return { ...result, code: 'limit' };
+    if (!costAvailable(state, cost)) return { ...result, code: 'parts' };
+    const rt = runtime(state);
+    const { terrain } = villageNavigation(rt, base);
+    const villages = hasBoardEcology(state) ? savedBoardVillages(boardRecord(state)) : state.villages;
+    if (!terrain.poseClear(enlarged) ||
+        villages.some((v) => v.id !== ownerId(state) && v.base.hp > 0 && hullSeparation(enlarged, v.base)))
+        return { ...result, code: 'space' };
+    return { ...result, ok: true, code: 'ready' };
+}
+
+function expandVillage(state, expectedLevel) {
+    const plan = getVillageExpansion(state);
+    if (!plan.ok || plan.level !== expectedLevel) {
+        event(state, 'warning', plan.code === 'space'
+            ? '주변 장애물과 마을에서 떨어진 뒤 확장하세요.'
+            : '마을 확장 조건이 변경되었습니다. 다시 확인하세요.');
+        return;
+    }
+    spend(state, plan.cost);
+    // Grow one column on each side. Alternate the new row between the two sides
+    // to keep existing facilities near their old world positions and the core centered.
+    for (const building of state.buildings) {
+        building.col++;
+        if (plan.level % 2 === 0) building.row++;
+    }
+    Object.assign(state.base, { cols: plan.nextCols, rows: plan.nextRows, route: null });
+    state.base.radius = villageShape(state.base).halfWidth;
+    recoverVillagePosition(state, runtime(state));
+    effect(state, 'ring', state.base.x, state.base.y, {
+        radius: villageShape(state.base).halfWidth, durationMs: 1200,
+    });
+    event(state, 'build', `마을 Lv.${plan.level + 1} · +${plan.nextCells - plan.cells}칸`, {
+        villageExpanded: true,
+        level: plan.level + 1,
+        parts: plan.cost.parts,
+        addedCells: plan.nextCells - plan.cells,
+    });
+}
+
 const stageCapacity = (stage) => [25, 100, MAX_VILLAGE_UNITS][stage];
 const capacity = (state, additionalHousing = 0, stage = state.base.stage) =>
     Math.min(MAX_VILLAGE_UNITS, stageCapacity(stage) + 25 * (sumBuiltLevels(state, 'housing') + additionalHousing));
@@ -2032,6 +2111,8 @@ export function restoreDuel(snapshot) {
         || ecology.dormantVillages.some(({ village, units }) => units.some(u => u.villageId !== village.id))
         || savedBoardProjectiles(state).some((p) => p.turret && !validLaunchDeck(p.launchDeck))
         || villages.some((v) => v.boardId !== definition.boardId || !FACTIONS[v.factionId]
+            || !validVillageGrid(v.base, true)
+            || !Array.isArray(v.buildings) || v.buildings.length > v.base.cols * v.base.rows
             || !Number.isFinite(v.base?.x) || !Number.isFinite(v.base?.y)
             || !Number.isFinite(v.base?.hp) || !Number.isFinite(v.base?.heading) ||
             Math.abs(v.base.heading)>Math.PI || v.base.x < 0 || v.base.x > width
@@ -2202,15 +2283,17 @@ function createVillageNavigation(rt, base, blockers = [], axis = 'x') {
         landmarks: map.landmarks,
         axis,
     });
-    return { terrain, map, stage: base.stage, axis, grid: null, finder: null };
+    return { terrain, map, stage: gridStage(base), axis, grid: null, finder: null };
 }
 function villageNavigation(rt, base, axis = 'x') {
-    const key = base.stage + ':' + axis;
+    const key = gridStage(base) + ':' + axis;
     let nav = rt.villageNavigation.get(key);
-    if (!nav) {
-        nav = createVillageNavigation(rt, base, [], axis);
-        rt.villageNavigation.set(key, nav);
-    }
+    if (!nav) nav = createVillageNavigation(rt, base, [], axis);
+    else rt.villageNavigation.delete(key);
+    rt.villageNavigation.set(key, nav);
+    // At most three neutral hull sizes plus two player sizes, three axes each.
+    while (rt.villageNavigation.size > 15)
+        rt.villageNavigation.delete(rt.villageNavigation.keys().next().value);
     return nav;
 }
 function prepareVillageRoute(nav) {
@@ -2248,7 +2331,7 @@ function villageRoute(nav, base, goal) {
     const cells = start < 0 || end < 0 ? null : nav.finder.find(start, [end]);
     if (!cells) return null;
     const clear = (x, y, tx, ty) => nav.terrain.segmentClear(x, y, tx, ty);
-    return { cells: nav.finder.waypoints(cells, clear), index: 0, stage: base.stage, axis: nav.axis };
+    return { cells: nav.finder.waypoints(cells, clear), index: 0, stage: gridStage(base), axis: nav.axis };
 }
 function recoverVillagePosition(state, rt) {
     const base = state.base;
@@ -2265,7 +2348,7 @@ function recoverVillagePosition(state, rt) {
         }
     }
     if (base.target && !terrain.poseClear({ ...base, ...base.target })) setBaseDestination(base);
-    else if (base.route?.stage !== base.stage) base.route = null;
+    else if (base.route?.stage !== gridStage(base)) base.route = null;
 }
 function boardAt(state, x) {
     if (isOpenCampaign(state)) return x >= 0 && x < OPEN_WORLD.boardSize ? processingBoardId(state) : -1;
@@ -2282,6 +2365,27 @@ export function getCampaignBoard(state, x = state.base.x) {
 }
 
 // Read-only navigation status. The authoritative portal command owns its route.
+export function getRegionStrongholdName(boardId) {
+    return GATES.find((site) => site.board === boardId)?.name ??
+        SETTLEMENTS.find((site) => site.board === boardId && site.giant)?.name ?? null;
+}
+
+// Public objective metadata does not activate a sleeping village or reveal ordinary
+// enemies. The live/dormant record owns position; the fixed site is the fallback.
+export function getRegionalStronghold(state) {
+    const world = worldOf(state);
+    if (!isOpenCampaign(world) || world.mode !== 'campaign') return null;
+    const boardId = getCampaignBoard(world);
+    const site = boardDefinition(world, boardId).strongholds[0];
+    if (!site) return null;
+    const cleared = world.clearedRegions.includes(boardId);
+    const village = cleared ? null : savedBoardVillages(boardRecord(world, boardId)).find((v) =>
+        v.base.hp > 0 && (site.gate !== undefined ? v.gate === site.gate : v.key === site.key),
+    );
+    const point = village?.base ?? site;
+    return { boardId, name: site.name, x: point.x, y: point.y, id: village?.id ?? null, cleared };
+}
+
 export function getPortalTravel(state) {
     const travel = PORTAL_TRAVEL.get(worldOf(state));
     return travel ? { to: travel.to, waiting: travel.waiting } : null;
@@ -2738,7 +2842,7 @@ function researchGate(state, id, cost) {
             reason: `${CONFIG.buildings[def.building].name}를 먼저 건설하세요.`,
         };
     if (state.mode !== 'duel' && def.board != null && !state.clearedRegions.includes(def.board))
-        return { ok: false, code: 'board', reason: '메모리 정원의 관문 마을을 격파하세요.' };
+        return { ok: false, code: 'board', reason: `${getRegionStrongholdName(def.board) ?? CONFIG.boards[def.board].name}의 코어를 파괴하세요.` };
     if (!costAvailable(state, cost))
         return {
             ok: false,
@@ -2995,12 +3099,12 @@ function updatePortalTravel(state) {
     }
     state.recallRemaining = TIME.start(TIMING.recallDurationMs);
     if (DISTANCE(state.base, portal.approach) > PORTAL.arrivalRadius ||
-        portal.nav.stage !== state.base.stage) {
-        if (state.elapsedMs < portal.retryAtMs && portal.nav.stage === state.base.stage) return;
+        portal.nav.stage !== gridStage(state.base)) {
+        if (state.elapsedMs < portal.retryAtMs && portal.nav.stage === gridStage(state.base)) return;
         const progressed = DISTANCE(state.base, portal.sample) > BASE_ARRIVAL_DISTANCE;
         portal.sample = { x: state.base.x, y: state.base.y };
         portal.retryAtMs = state.elapsedMs + PORTAL.retryMs;
-        if (progressed && state.base.target && portal.nav.stage === state.base.stage) return;
+        if (progressed && state.base.target && portal.nav.stage === gridStage(state.base)) return;
         const plan = portalRoute(state, portal);
         if (plan) {
             setPortalRoute(state, portal, plan);
@@ -3163,6 +3267,8 @@ export function applyCommand(state, command) {
             makeBuilding(state, command.buildingType, command.col, command.row, false),
         );
         event(state, 'build', `${CONFIG.buildings[command.buildingType].name} 건설 시작`);
+    } else if (command.type === 'expand-village') {
+        expandVillage(state, command.level);
     } else if (command.type === 'upgrade-facilities') {
         upgradeFacilities(state, command);
     } else if (command.type === 'demolish') {
@@ -3201,10 +3307,6 @@ export function applyCommand(state, command) {
         if (command.id === 'expansion' || command.id === 'megacity') {
             const stage = command.id === 'expansion' ? 1 : 2;
             state.base.stage = stage;
-            state.base.cols = [6, 8, 10][stage];
-            state.base.rows = [4, 5, 6][stage];
-            state.base.radius = villageShape(state.base).halfWidth;
-            recoverVillagePosition(state, runtime(state));
             const extraHp = stage === 1 ? 1000 : 2000;
             state.base.maxHp += extraHp;
             state.base.hp += extraHp;
@@ -3430,7 +3532,8 @@ function starterProductionReserve(state) {
     if (state.units.some(u => owned(state, u) && u.type === 'ranged' && u.hp > 0))
         return CONFIG.techs.expansion.cost.parts;
     const housing = getRangedHousingStatus(state);
-    return housing.code === 'housing' || housing.code === 'no-space' ? housing.cost : 0;
+    if (housing.code === 'no-space') return villageExpansionCost(getVillageLevel(state.base)).parts;
+    return housing.code === 'housing' ? housing.cost : 0;
 }
 // Query the actual recruitment limit, including in-flight orders. Shared by guidance and savings.
 export function getRangedHousingStatus(state) {
@@ -4411,11 +4514,11 @@ function baseGoal(state, rt, dtMs) {
     }
     let goal = base.target;
     const portal = ownerId(state) === 0 ? PORTAL_TRAVEL.get(worldOf(state)) : null;
-    let nav = portal?.nav.stage === base.stage ? portal.nav :
+    let nav = portal?.nav.stage === gridStage(base) ? portal.nav :
         villageNavigation(rt, base, base.route?.axis ?? routeAxis(base,goal));
     const clear = (x, y, tx, ty) => nav.terrain.segmentClear(x, y, tx, ty);
     if (!clear(base.x, base.y, goal.x, goal.y)) {
-        if (!base.route || base.route.stage !== base.stage || (base.route.axis ?? 'x') !== nav.axis) {
+        if (!base.route || base.route.stage !== gridStage(base) || (base.route.axis ?? 'x') !== nav.axis) {
             base.route = villageRoute(nav, base, goal);
             if (!base.route && !portal) {
                 nav = villageNavigation(rt,base,nav.axis === 'x' ? 'y' : 'x');
@@ -6101,7 +6204,7 @@ export function getView(state) {
     else if (isOpenCampaign(state) && getCampaignBoard(state) === 0 && !state.research.expansion) {
         if (!countBuilt(state, 'rapidTurret')) objective = '다이오드 속사포를 먼저 건설하세요.';
         else if (!state.stats.kills) objective = '마을을 이동시켜 작은 적 무리를 사냥하세요.';
-        else objective = '일꾼이 회수한 부품으로 시설과 병력을 키운 뒤 증축하세요.';
+        else objective = '일꾼이 회수한 부품으로 시설과 병력을 키우세요.';
     } else if (state.mode === 'campaign' && state.unlockedBoard > 0)
         objective = CONFIG.boards[getCampaignBoard(state)].name + ' · 자유롭게 탐험하고 부품과 병종 칩을 모으세요.';
     else if (state.mode === 'showcase')
@@ -6109,7 +6212,7 @@ export function getView(state) {
     else if (state.stats.kills === 0)
         objective = '앞쪽 적 병사를 공격하세요. 일꾼이 전리품을 회수합니다.';
     else if (!state.research.expansion)
-        objective = '부품 100으로 마을을 증축해 병력 상한을 늘리세요.';
+        objective = '부품 100으로 집적회로 확장 연구를 해 병력 상한을 늘리세요.';
     else if (centralCamp && !state.clearedRegions.includes(0))
         objective = '중앙 방어대를 정찰하세요. 부품으로 병력과 연구를 키운 뒤 다시 공격하세요.';
     else objective = '원거리 병사를 생산하고 기초 원정을 완료하세요.';
@@ -6331,9 +6434,7 @@ function validateSnapshot(snapshot, depth = 0) {
     assertFinite(snapshot.base?.hp, 'base.hp', 0, Number.MAX_SAFE_INTEGER);
     assertFinite(snapshot.base?.maxHp, 'base.maxHp', 1, Number.MAX_SAFE_INTEGER);
     if (
-        ![0, 1, 2].includes(snapshot.base.stage) ||
-        snapshot.base.cols !== [6, 8, 10][snapshot.base.stage] ||
-        snapshot.base.rows !== [4, 5, 6][snapshot.base.stage]
+        !validVillageGrid(snapshot.base, Boolean(snapshot.openWorld))
     )
         throw new Error('저장된 마을 격자가 잘못되었습니다.');
     if (
@@ -6345,7 +6446,7 @@ function validateSnapshot(snapshot, depth = 0) {
     for (const [key, max] of [
         ['units', Infinity],
         ['nodes', Infinity],
-        ['buildings', 60],
+        ['buildings', snapshot.base.cols * snapshot.base.rows],
         ['queue', MAX_VILLAGE_UNITS],
         ['projectiles', Infinity],
     ])

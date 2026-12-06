@@ -9,6 +9,9 @@ import {
     getRangedHousingStatus,
     getSalvageApproach,
     getExpansionCapacity,
+    getVillageExpansion,
+    getRegionalStronghold,
+    getRegionStrongholdName,
     getBuildingAtCell,
     getBuildingPosition,
     getFacilityUpgradeGroups,
@@ -35,7 +38,7 @@ import { createLocalDuel } from '@game/duel-local';
 import { afterNextPaint } from './duel-preparation.js';
 import { openDuelRoom, duelConnectionError, DUEL_NETWORK_VERSION, DUEL_CONNECTION } from '@game/duel-net';
 import { villageHeading, hullFarthestDistance } from '@game/village-footprint';
-import { BASIC_TYPES, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS, TUNING_STEP } from '@game/content';
+import { BASIC_TYPES, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS, WORLD_LINKS, TUNING_STEP } from '@game/content';
 import { unitTrainingId, trainingDescription, chipChanceLabel } from '@game/unit-growth';
 import { GameRenderer } from '@game/renderer';
 import { createMinimapSpace, minimapViewBox } from '@game/minimap-projection';
@@ -256,10 +259,10 @@ const englishDescriptions = {
     capacitorTurret: 'Long-range splash damage',
     coilTurret: 'Chain lightning slows enemies',
     supportWeapons: 'Unlock the capacitor cannon and induction tower.',
-    expansion: '8×5 building grid · 100 base population · +1,000 core HP',
+    expansion: '100 base population · +1,000 core HP',
     industry: 'Production time reduced by 50%.',
     logistics: '+50% worker speed · double carrying capacity',
-    megacity: `10×6 grid · ${MAX_VILLAGE_UNITS} base population · +2,000 core HP`,
+    megacity: `${MAX_VILLAGE_UNITS} base population · +2,000 core HP`,
     shields: 'Unlock the shield unit recipe.',
     rangedTech: 'Improve ranged combat and open combat research.',
     attackTuning: `Base damage +${Math.round(TUNING_STEP * 100)}%.`,
@@ -558,6 +561,7 @@ const managementCommands = new Set([
     'build',
     'demolish',
     'upgrade-facilities',
+    'expand-village',
     'research',
     'ratios',
     'repair',
@@ -638,7 +642,7 @@ const TECH_SHORT_NAMES = {
         durability: '경량 합금',
         reinforcedArmor: '복합 장갑',
         focusedFire: '집중 사격',
-        expansion: '증축',
+        expansion: '정원 확장',
         industry: '병렬 생산',
         logistics: '연결 버스',
         megacity: '고밀도',
@@ -661,7 +665,7 @@ const TECH_SHORT_NAMES = {
         durability: 'Alloy',
         reinforcedArmor: 'Armor',
         focusedFire: 'Focus',
-        expansion: 'Expand',
+        expansion: 'Capacity',
         industry: 'Parallel',
         logistics: 'Haul',
         megacity: 'Density',
@@ -1007,6 +1011,7 @@ function setMapOpen(open) {
     if (!open) $('map-scout-goal').hidden = true;
     if (usesBoardMinimap() && minimap.source === state) updateMinimap();
     if (open && state?.openWorld) updateMapPortalControls();
+    updateStrongholdControls();
     const button = $('minimap-toggle');
     button.setAttribute('aria-expanded', String(open));
     button.setAttribute(
@@ -1258,7 +1263,8 @@ function issue(command) {
             )
         )
             return;
-        if (command.type === 'upgrade-facilities' && pending.some((next) => next.type === command.type)) return;
+        if (['upgrade-facilities', 'expand-village'].includes(command.type) &&
+            pending.some((next) => next.type === command.type)) return;
         pending.push(command);
     }
 }
@@ -1307,6 +1313,12 @@ function handleEvents(current, { confirmedResearch = true } = {}) {
             renderer.focus(current.base.x, current.base.y, true);
             follow = true;
             hoverWorld = null;
+        }
+        if (event.type === 'build' && event.villageExpanded) {
+            pulseResource('parts');
+            hoveredCell = null;
+            hoverWorld = null;
+            scheduleVillageFrame();
         }
         if (event.type === 'build' && event.upgrade) {
             facilityUpgrade.level = null;
@@ -1406,6 +1418,8 @@ function playWorldCues(current, shown, frame) {
 }
 function eventEnglish(event) {
     if (event.type === 'research') return 'Research complete.';
+    if (event.type === 'build' && event.villageExpanded)
+        return `Village Lv.${event.level} · +${event.addedCells} cells`;
     if (event.type === 'build')
         return event.upgrade
             ? `${event.count} facilities upgraded · -${event.parts} parts`
@@ -1702,15 +1716,18 @@ function updateMission(view) {
         tr('축전 거대 IC를 공략하세요', 'Defeat the giant Capacitor IC'),
         tr('전원부 공업지대에 진격하세요', 'Advance into the Power district'),
     ];
+    const stronghold = getRegionalStronghold(state);
     const early = state.openWorld && stage === 0 && !state.research.expansion;
     const heading =
         early ? tr('공격타워와 파밍으로 성장하세요', 'Grow through turret farming') :
         state.mode === 'showcase'
             ? tr(`100기와 ${MAX_VILLAGE_UNITS}기의 대규모 전투`, `Large battles with 100 or ${MAX_VILLAGE_UNITS} units`)
             : state.mode === 'campaign' && state.unlockedBoard > 0
-              ? tr(`${boardName(board)} 탐험`, `Explore ${boardName(board)}`)
+              ? stronghold && !stronghold.cleared
+                  ? tr(`${stronghold.name} 격파`, `Defeat the ${boardName(board)} stronghold`)
+                  : tr(`${boardName(board)} 탐험`, `Explore ${boardName(board)}`)
               : expandFirst
-                ? tr('마을을 증축하세요', 'Expand your village')
+                ? tr('병력 정원 확장을 연구하세요', 'Research population expansion')
                 : scoutCamp
                   ? tr('중앙 방어대를 정찰하세요', 'Scout the central guard')
                   : headings[stage];
@@ -1727,7 +1744,12 @@ function updateMission(view) {
           );
     setText($('region'), boardName(board));
     setText($('objective'), heading);
-    setText($('objective-detail'), detail);
+    const objectiveDetail = !early && stronghold
+        ? stronghold.cleared
+            ? tr('거점 격파 완료 · 자유롭게 탐험하세요.', 'Stronghold defeated · explore freely.')
+            : tr('◆ 지도에 표시된 거점의 코어를 파괴하세요.', 'Destroy the core at the ◆ map marker.')
+        : detail;
+    setText($('objective-detail'), objectiveDetail);
     const dots = $('route-dots');
     if (!dots.childElementCount) {
         dots.innerHTML = CONFIG.boards
@@ -1741,7 +1763,7 @@ function updateMission(view) {
         else el.removeAttribute('aria-current');
     });
     setText($('map-region'), boardName(board));
-    if (activeScreen === 'expedition') updateExpedition(heading, detail);
+    if (activeScreen === 'expedition') updateExpedition(heading, objectiveDetail);
 }
 function updateExpedition(heading, detail) {
     setText($('expedition-goal'), heading);
@@ -1845,6 +1867,7 @@ function updateHUD() {
     if (activeScreen === 'main') return;
     document.body.classList.toggle('board-map', usesBoardMinimap() && activeScreen === 'play');
     updateMapPortalControls();
+    updateStrongholdControls();
     discoverMapResources();
 
     setText($('population'), view.population);
@@ -2358,10 +2381,10 @@ function guideContent(id) {
     }
     if (id === 'expand') {
         const cost = CONFIG.techs.expansion.cost.parts;
-        if (parts < cost) return gathering(cost, tr('증축에 부품이 필요해요', 'Gather parts to expand'));
+        if (parts < cost) return gathering(cost, tr('정원 확장 연구에 부품이 필요해요', 'Gather parts for population research'));
         const { cap, nextCap } = getExpansionCapacity(state);
         return {
-            title: tr('마을을 증축하세요', 'Expand your village'),
+            title: tr('병력 정원 확장을 연구하세요', 'Research population expansion'),
             detail: tr(`병력 상한 ${cap} → ${nextCap} · 부품 ${cost}`, `Unit cap ${cap} → ${nextCap} · ${cost} parts`),
             ...researchTarget('expansion'),
         };
@@ -2379,11 +2402,18 @@ function guideContent(id) {
             detail: tr(`정원 ${housing.cap} · 병종 합성으로 자리를 만들어요`, `Capacity ${housing.cap} · fuse units to make room`),
             ...panelTarget('army', '#share-ranged'),
         };
-        if (housing.code === 'no-space') return {
-            title: tr('주거동을 지을 자리가 필요해요', 'Make room for housing'),
-            detail: tr('시설을 정리하거나 마을을 증축해요', 'Remove a facility or expand the village'),
-            ...panelTarget('build', '[data-building="housing"]'),
-        };
+        if (housing.code === 'no-space') {
+            const expansion = getVillageExpansion(state);
+            if (expansion.code === 'parts')
+                return gathering(expansion.cost.parts, tr('마을을 넓힐 부품이 필요해요', 'Gather parts to expand the grid'));
+            return {
+                title: tr('주거동을 지을 자리가 필요해요', 'Make room for housing'),
+                detail: expansion.code === 'space'
+                    ? tr('장애물과 마을에서 떨어진 뒤 확장하세요.', 'Move away from obstacles before expanding.')
+                    : tr('시설 → 건설에서 마을 격자를 확장하세요.', 'Expand the grid under Facilities → Build.'),
+                ...panelTarget('build', facilityMode === 'build' ? '#village-expand' : '#facility-mode-build'),
+            };
+        }
         if (housing.code === 'housing') {
             if (parts < housing.cost) return gathering(housing.cost, tr('주거동에 부품이 필요해요', 'Gather parts for housing'));
             return buildingGuide('housing',
@@ -2502,7 +2532,7 @@ function updateWorldLabels() {
         if (!label) {
             const element = document.createElement('span');
             element.className = `world-label ${marker.kind}`;
-            element.innerHTML = icon(marker.kind === 'portal' ? 'focus' : marker.kind === 'enemy-level' ? 'sword' : marker.kind === 'energy' ? 'energy' : 'parts') + '<b></b>';
+            element.innerHTML = icon(marker.kind === 'stronghold' ? 'flag' : marker.kind === 'portal' ? 'focus' : marker.kind === 'enemy-level' ? 'sword' : marker.kind === 'energy' ? 'energy' : 'parts') + '<b></b>';
             label = { element, text: element.lastElementChild };
             worldLabels.elements.set(marker.id, label);
             root.append(element);
@@ -2513,7 +2543,7 @@ function updateWorldLabels() {
             label.y = marker.y;
             label.element.style.transform = `translate(${marker.x}px,${marker.y}px) translate(-50%,-100%)`;
         }
-        const text = marker.kind === 'enemy-level' ? unitName(marker.type)+' · Lv.'+marker.level : marker.kind === 'portal'
+        const text = marker.kind === 'stronghold' ? strongholdLabel(marker) : marker.kind === 'enemy-level' ? unitName(marker.type)+' · Lv.'+marker.level : marker.kind === 'portal'
             ? `${boardName(CONFIG.boards[marker.to])}${marker.locked ? tr(' · 잠김', ' · Locked') : ''}`
             : marker.kind === 'energy'
                 ? marker.full
@@ -2588,6 +2618,65 @@ function worldDirection(portal) {
         ? ['N','NE','E','SE','S','SW','W','NW'] : ['↑ 북','↗ 북동','→ 동','↘ 남동','↓ 남','↙ 남서','← 서','↖ 북서'];
     return { degrees, label: labels[(Math.round(degrees/45)+8)%8],
         distance: Math.round(Math.hypot(portal.x-state.base.x,portal.y-state.base.y)) };
+}
+function strongholdLabel(target) {
+    return tr(target.name, boardName(CONFIG.boards[target.boardId]) + ' stronghold');
+}
+function updateStrongholdControls() {
+    const target = state && getRegionalStronghold(state);
+    const compass = $('stronghold-direction');
+    const button = $('map-stronghold');
+    const campaignPlay = activeScreen === 'play' && Boolean(target);
+    compass.hidden = !campaignPlay || target.cleared;
+    button.hidden = !campaignPlay;
+    if (!campaignPlay || !renderer) return;
+    const name = strongholdLabel(target);
+    const direction = worldDirection(target);
+    const status = target.cleared ? tr('격파 완료', 'Defeated') : direction.label + ' · ' + direction.distance.toLocaleString();
+    setText($('map-stronghold-name'), '◆ ' + name);
+    setText($('map-stronghold-status'), status);
+    setAttribute(button, 'data-cleared', target.cleared);
+    if (!target.cleared) {
+        $('stronghold-direction-arrow').style.transform = `rotate(${direction.degrees}deg)`;
+        setText($('stronghold-direction-label'), tr('거점', 'Goal'));
+        compass.title = name + ' · ' + status;
+        setAttribute(compass, 'aria-label', compass.title);
+    }
+}
+function previewStronghold() {
+    const target = getRegionalStronghold(state);
+    if (!target) return;
+    follow = false;
+    renderer.focus(target.x, target.y, true);
+    updateMinimapPose(displayedWorld(), true);
+}
+function openStrongholdGuide(boardId) {
+    if (!state?.openWorld) return;
+    if (activeScreen !== 'play') closeToPlay();
+    setMapOpen(true);
+    const from = getCampaignBoard(state);
+    if (from === boardId) {
+        previewStronghold();
+        return;
+    }
+    const queue = [{ board: from, next: null }];
+    const seen = new Set([from]);
+    for (let i = 0; i < queue.length; i++) {
+        const { board, next } = queue[i];
+        if (board === boardId && next !== null) {
+            previewMapPortal(next);
+            setText($('map-scout-goal'), tr(`${boardName(CONFIG.boards[boardId])}의 ◆ 거점을 찾아 코어를 파괴하세요.`,
+                `Travel to ${boardName(CONFIG.boards[boardId])} and destroy its ◆ stronghold core.`));
+            $('map-scout-goal').hidden = false;
+            return;
+        }
+        for (const [a, b] of WORLD_LINKS) {
+            const to = a === board ? b : b === board ? a : null;
+            if (to === null || seen.has(to)) continue;
+            seen.add(to);
+            queue.push({ board: to, next: next ?? to });
+        }
+    }
 }
 function previewMapPortal(to) {
     const portal = getWorldPortals(state).find((p) => p.to === to);
@@ -2714,7 +2803,8 @@ function buildMinimap(map) {
         <g data-map-labels>${labels}</g><g data-map-resources></g><g data-map-enemies></g>
         <g data-map-village><circle r="${(state.openWorld ? 4.5 : 5) * markerScale}" fill="#d8f8b6" opacity=".28"/><circle r="${2.5 * markerScale}" fill="#e7f8c9" stroke="#4a725c" stroke-width=".8"/><path d="M0 -1 L1 0 L0 1Z" fill="#ffd477" data-map-heading/></g>
         <polygon data-map-camera fill="#ebeedb" fill-opacity=".08" stroke="#ebeedb" stroke-opacity=".95" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
-        <g data-map-portals>${portalMarks}</g>`;
+        <g data-map-portals>${portalMarks}</g>
+        <g data-map-stronghold visibility="hidden"><path d="M0 -1 L1 0 L0 1 L-1 0Z" stroke="#fff1aa" stroke-width=".35" fill="#b86b22"/><path data-stronghold-check d="M-.48 0 L-.13 .4 L.5 -.4" stroke="#fff" stroke-width=".22" fill="none" visibility="hidden"/><title></title></g>`;
     minimap.source = state;
     minimap.board = minimapBoardId();
     minimap.map = worldMap;
@@ -2728,6 +2818,7 @@ function buildMinimap(map) {
     minimap.resources = map.querySelector('[data-map-resources]');
     minimap.village = map.querySelector('[data-map-village]');
     minimap.camera = map.querySelector('[data-map-camera]');
+    minimap.stronghold = map.querySelector('[data-map-stronghold]');
 }
 const RESOURCE_DISCOVERY_RADIUS = 850;
 function discoverMapResources(shown = displayedWorld()) {
@@ -2841,17 +2932,48 @@ function updateMinimap() {
         markEnemy(entry.x / entry.count, entry.y / entry.count, 1.5, duel ? '#f0a279' : '#dd8f85', 0.8);
     const discovered = duel || state.openWorld ? null
         : new Set(state.villages.filter((v) => v.discovered).map((v) => v.id));
+    const stronghold = getRegionalStronghold(state);
     for (const village of shown.villages) {
-        if (village.id === shown.localVillageId || village.base.hp <= 0 ||
+        if (village.id === stronghold?.id || village.id === shown.localVillageId || village.base.hp <= 0 ||
             (discovered && !discovered.has(village.id))) continue;
         const fill = duelPlayers?.includes(village.id) ? '#dd8f85' : '#f0a279';
         markEnemy(village.base.x, village.base.y, 4, fill, 1);
     }
     if (state.openWorld) for (const {village} of state.openWorld.boards[state.openWorld.currentBoardId].ecology.dormantVillages) {
-        if (village.discovered && village.base.hp > 0) markEnemy(village.base.x,village.base.y,4,'#f0a279',.55);
+        if (village.id !== stronghold?.id && village.discovered && village.base.hp > 0)
+            markEnemy(village.base.x,village.base.y,4,'#f0a279',.55);
     }
     while (group.children.length > index) group.lastElementChild.remove();
     updateMinimapPose(shown, true);
+}
+function updateStrongholdMarker(box, expanded) {
+    const marker = minimap.stronghold;
+    if (!marker) return;
+    const target = getRegionalStronghold(state);
+    if (!target) {
+        setAttribute(marker, 'visibility', 'hidden');
+        return;
+    }
+    const point = minimap.space.point(target.x, target.y);
+    const scale = (expanded ? 4 : 2.5) * minimap.markerScale;
+    const margin = scale * 1.4;
+    const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+    const dx = point.x - cx, dy = point.y - cy;
+    const t = Math.min(1, Math.max(0, box.width / 2 - margin) / Math.abs(dx),
+        Math.max(0, box.height / 2 - margin) / Math.abs(dy));
+    const outside = t < 1;
+    if (target.cleared && outside && !expanded) {
+        setAttribute(marker, 'visibility', 'hidden');
+        return;
+    }
+    const x = cx + dx * t, y = cy + dy * t;
+    setAttribute(marker, 'visibility', 'visible');
+    setAttribute(marker, 'transform', `translate(${x} ${y}) scale(${scale})`);
+    setAttribute(marker, 'data-offscreen', outside);
+    setAttribute(marker, 'data-cleared', target.cleared);
+    setAttribute(marker.firstElementChild, 'fill', target.cleared ? '#278b65' : '#b86b22');
+    setAttribute(marker.children[1], 'visibility', target.cleared ? 'visible' : 'hidden');
+    setText(marker.lastElementChild, strongholdLabel(target) + (target.cleared ? tr(' · 격파 완료', ' · Defeated') : ''));
 }
 function updateMinimapPose(shown, updateView = false) {
     if (!minimap.visible || activeScreen === 'main' || !shown?.base || !minimap.space ||
@@ -2870,6 +2992,7 @@ function updateMinimapPose(shown, updateView = false) {
         const center = follow ? shown.base : renderer.camera;
         const box = expanded ? space.full : space.compact(center, OPEN_WORLD.activeRadius * 4);
         setAttribute($('minimap'), 'viewBox', minimapViewBox(box));
+        updateStrongholdMarker(box, expanded);
         for (const portal of $('minimap').querySelectorAll('[data-portal-to]'))
             setAttribute(portal, 'r', (expanded ? 3.5 : 1.25) * minimap.markerScale);
         const marker = minimap.village.children;
@@ -3129,6 +3252,30 @@ function buildConstructionUI() {
 function completedFacility(type) {
     return state.buildings.find((item) => item.type === type && item.progress >= 1);
 }
+function updateVillageExpansion() {
+    const plan = getVillageExpansion(state);
+    const button = $('village-expand');
+    const added = plan.nextCells - plan.cells;
+    setText($('village-grid-level'), tr(`마을 Lv.${plan.level}`, `Village Lv.${plan.level}`));
+    setText($('village-grid-usage'), tr(`${plan.cols}×${plan.rows} · ${plan.used}/${plan.cells}칸`,
+        `${plan.cols}×${plan.rows} · ${plan.used}/${plan.cells} cells`));
+    const price = plan.cost.parts.toLocaleString(settings.language);
+    const unavailable = plan.code === 'limit' || plan.code === 'inactive';
+    button.disabled = !plan.ok || pending.some((command) => command.type === 'expand-village');
+    button.dataset.level = String(plan.level);
+    setText($('village-expand-label'), unavailable ? tr('확장 한계', 'Grid limit') :
+        tr(`확장 +${added}칸`, `Expand +${added}`));
+    setText($('village-expand-cost'), unavailable ? '—' : tr(`부품 ${price}`, `${price} parts`));
+    const note = plan.code === 'space'
+        ? tr('주변 장애물과 마을에서 떨어지세요.', 'Move away from obstacles.')
+        : plan.code === 'parts'
+          ? tr(`부품 ${Math.max(0, plan.cost.parts - Math.floor(state.resources.parts)).toLocaleString()} 부족`,
+                `${Math.max(0, plan.cost.parts - Math.floor(state.resources.parts)).toLocaleString()} parts short`)
+          : '';
+    $('village-expand-note').hidden = !note;
+    setText($('village-expand-note'), note);
+}
+
 function updateFacilityBrowser() {
     buildConstructionUI();
     updateFacilityMode();
@@ -3136,6 +3283,7 @@ function updateFacilityBrowser() {
         updateFacilityUpgradePanel();
         return;
     }
+    updateVillageExpansion();
     const def = CONFIG.buildings[selectedBuilding];
     const locked = Boolean(def.tech && !state.research[def.tech]);
     const required = locked ? nameFor(def.tech, CONFIG.techs[def.tech], true) : '';
@@ -3233,6 +3381,7 @@ function updateFacilityMode() {
     $('growth-panel').dataset.facilityMode = facilityMode;
     browser.dataset.mode = upgrading ? 'upgrade' : 'build';
     $('facility-detail').hidden = upgrading;
+    $('village-expansion').hidden = upgrading;
     $('facility-upgrade-panel').hidden = !upgrading;
     setText($('facility-mode-build'), placing ? tr('‹ 시설 선택', '‹ Select type') : tr('건설', 'Build'));
     setText($('facility-mode-upgrade'), tr('일괄 강화', 'Batch upgrade'));
@@ -3658,7 +3807,8 @@ function rebuildTree() {
             el.append(name);
         },
         renderDetail: (node, el) => {
-            el.innerHTML = '<p id="tech-effect"></p><p id="tech-gates"></p>';
+            el.innerHTML = '<p id="tech-effect"></p><p id="tech-gates"></p><button type="button" id="tech-stronghold-guide" class="small-button" hidden></button>';
+            $('tech-stronghold-guide').onclick = () => openStrongholdGuide(node.board);
             renderResearchDetail(node);
         },
         text: {
@@ -3766,8 +3916,8 @@ function renderResearchDetail(node) {
         if (!boardReady)
             gates.push(
                 tr(
-                    `${boardName(CONFIG.boards[node.board])} 공략 필요`,
-                    `Secure ${boardName(CONFIG.boards[node.board])}`,
+                    `${getRegionStrongholdName(node.board) ?? boardName(CONFIG.boards[node.board])} 코어 파괴 필요`,
+                    `Destroy the ${boardName(CONFIG.boards[node.board])} stronghold core`,
                 ),
             );
     }
@@ -3781,6 +3931,9 @@ function renderResearchDetail(node) {
         if (node.unitTraining && progress.level < level + 2)
             gates.push(tr(`다음 연구: 병종 Lv.${level + 2}`, `Next research: unit Lv.${level + 2}`));
     }
+    const guide = $('tech-stronghold-guide');
+    guide.hidden = boardReady || node.board == null || !state.openWorld || (!node.repeatable && level > 0);
+    setText(guide, tr('◆ 거점 위치 보기', '◆ Find stronghold'));
     gatesElement.hidden = gates.length === 0;
     setText(gatesElement, gates.join(' · '));
 }
@@ -4353,6 +4506,13 @@ function bindButtons() {
         enterPlacement();
         $('facility-mode-build').focus();
     };
+    $('village-expand').onclick = () => {
+        if (facilityMode !== 'build') return;
+        const level = Number($('village-expand').dataset.level);
+        const plan = getVillageExpansion(state);
+        if (plan.ok && level === plan.level) issue({ type: 'expand-village', level });
+        if (facilityMode === 'build') updateVillageExpansion();
+    };
     $('facility-mode-manage').onclick = () => {
         if (facilityMode === 'manage') return;
         navigation.navigate({ screen: 'build', item: selectedBuilding, query: { stage: 'manage' } });
@@ -4459,6 +4619,8 @@ function bindButtons() {
     };
     $('minimap-toggle').onclick = () => setMapOpen(!document.body.classList.contains('map-open'));
     $('map-direction').onclick = () => setMapOpen(true);
+    $('stronghold-direction').onclick = () => { setMapOpen(true); previewStronghold(); };
+    $('map-stronghold').onclick = previewStronghold;
     $('map-home').onclick = () => focusVillage();
     $('map-portal-list').onclick = (event) => {
         const preview = event.target.closest('[data-portal-preview]');
@@ -4506,11 +4668,12 @@ function bindButtons() {
     };
     mapElement.onclick = (event) => {
         const portal = event.target.closest('[data-portal-to]');
-        if (state.openWorld && portal) previewMapPortal(Number(portal.dataset.portalTo));
+        if (state.openWorld && event.target.closest('[data-map-stronghold]')) previewStronghold();
+        else if (state.openWorld && portal) previewMapPortal(Number(portal.dataset.portalTo));
         else panMap(event);
     };
     mapElement.onpointerdown = (event) => {
-        if (!usesBoardMinimap() || event.button !== 0 || event.target.closest('[data-portal-to]')) return;
+        if (!usesBoardMinimap() || event.button !== 0 || event.target.closest('[data-portal-to], [data-map-stronghold]')) return;
         minimap.pointer = event.pointerId;
         mapElement.setPointerCapture(event.pointerId);
     };

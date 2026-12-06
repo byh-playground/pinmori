@@ -235,6 +235,10 @@
                 <button id="map-direction" class="icon-button" hidden aria-label="연결 포털 지도">
                     <span id="map-direction-arrow" aria-hidden="true">↑</span><small id="map-direction-number"></small>
                 </button>
+                <button id="stronghold-direction" class="icon-button" type="button" hidden aria-label="지역 거점">
+                    <span id="stronghold-direction-arrow" aria-hidden="true">↑</span>
+                    <small id="stronghold-direction-label">거점</small>
+                </button>
             </div>
             <aside class="minimap-wrap">
                 <div class="map-tools">
@@ -266,6 +270,9 @@
                 <p data-t="mapHint">지도를 눌러 둘러보기</p>
                 <section id="map-portal-controls" hidden>
                     <div class="map-legend"><span><i class="map-dot self"></i><span id="map-legend-self">아군</span></span><span><i class="map-dot portal"></i><span id="map-legend-portal">포털</span></span><span><i class="map-dot enemy"></i><span id="map-legend-enemy">적 마을</span></span><span><i class="map-dot resource"></i><span id="map-legend-resource">광맥</span></span></div>
+                    <button id="map-stronghold" type="button" class="map-stronghold" hidden>
+                        <b id="map-stronghold-name"></b><small id="map-stronghold-status"></small>
+                    </button>
                     <div class="map-route-heading"><b id="map-connected-heading">연결된 기판</b><button id="map-home" class="small-button" type="button">내 위치</button></div>
                     <p id="map-scout-goal" hidden></p>
                     <div id="map-portal-list" class="map-portal-list"></div>
@@ -402,6 +409,16 @@
                     <button id="facility-mode-manage" type="button" aria-pressed="false">시설 관리</button>
                 </nav>
                 <div id="facility-browser" data-mode="build">
+                    <section id="village-expansion" aria-labelledby="village-grid-level">
+                        <div class="village-grid-info">
+                            <b id="village-grid-level"></b>
+                            <span id="village-grid-usage"></span>
+                            <small id="village-expand-note" hidden></small>
+                        </div>
+                        <button id="village-expand" type="button" class="primary">
+                            <b id="village-expand-label">확장</b><span id="village-expand-cost"></span>
+                        </button>
+                    </section>
                     <div id="building-options"></div>
                     <section id="facility-detail" class="facility-detail" aria-labelledby="facility-name">
                         <img id="facility-picture" alt="" />

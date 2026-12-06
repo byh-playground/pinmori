@@ -1,7 +1,7 @@
 import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
 import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering';
 import { PresentationRuntime, RenderObject } from '@gamekit/interpolation';
-import { CONFIG, FP, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, duelVisible, getPresentationEnds, campaignVisible, campaignDiscovered } from '@game/sim';
+import { CONFIG, FP, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, getRegionalStronghold, duelVisible, getPresentationEnds, campaignVisible, campaignDiscovered } from '@game/sim';
 import { OPEN_WORLD } from '@game/world-ecology';
 import { boardDefinition, hasBoardEcology } from '@game/board-runtime';
 import { BOARD_ART, SurfaceDetails } from '@game/world-scenery';
@@ -791,6 +791,12 @@ export class GameRenderer {
             p.x < this.viewport.width - 12 &&
             p.y > 30 &&
             p.y < this.viewport.height - 20;
+        const target = getRegionalStronghold(state);
+        if (target && !target.cleared) {
+            const actual = shown.villages.find((v) => v.id === target.id)?.base ?? target;
+            const p = this.worldToScreen(actual.x, actual.y, 120);
+            if (inside(p)) markers.push({ ...target, ...p, id: 'stronghold:' + target.boardId, kind: 'stronghold' });
+        }
         const visibleLoot = [];
         const point = this.projectedPoint;
         for (const portal of getWorldPortals(state)) {
