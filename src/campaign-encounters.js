@@ -1,5 +1,5 @@
 import { UNIT_STATS } from '@game/content';
-import { unitLevelForPower, unitLevelSize, UNIT_LEVEL } from '@game/unit-growth';
+import { unitLevelPower, unitLevelSize, UNIT_LEVEL } from '@game/unit-growth';
 
 // A deployed base melee unit contributes one point of fighting power.
 export function fighterPower(definition, maxHp, damageMultiplier) {
@@ -36,7 +36,7 @@ export const GROWTH_WEIGHTS = Object.freeze({
     repeatRank: 1,
     unitLevel: 0.5,
     villageLevel: 2,
-    powerPerSqrtPoint: 0.05,
+    firstLevelForce: 400,
 });
 export const MAX_ENCOUNTER_LEVEL = UNIT_LEVEL.maxLevel;
 
@@ -63,14 +63,20 @@ export function encounterPressure(force) {
     return band;
 }
 
-export function encounterLevelFloor(force) {
-    // The score controls target power, NOT a raw exponential unit level.
-    // Quantize down to avoid overshooting the established per-unit strength budget.
-    return unitLevelForPower(1 + Math.sqrt(Math.max(0, force)) * GROWTH_WEIGHTS.powerPerSqrtPoint);
+// Preserve the established level boundaries but interpolate the population mix
+// inside each interval, not the stats of an individual unit.
+export function encounterLevelThreshold(level) {
+    return level <= 1 ? 1 : GROWTH_WEIGHTS.firstLevelForce * (unitLevelPower(level) - 1) ** 2;
 }
-
-export function encounterLevelRange(levels, floor = 0) {
-    return [Math.max(levels[0], floor), Math.min(MAX_ENCOUNTER_LEVEL, Math.max(levels[1], floor))];
+export function encounterLevelMix(force, regionalFloor = 1) {
+    const score = Math.max(1, force);
+    let lower = regionalFloor;
+    while (lower < MAX_ENCOUNTER_LEVEL && score >= encounterLevelThreshold(lower + 1)) lower++;
+    const upper = Math.min(MAX_ENCOUNTER_LEVEL, lower + 1);
+    const start = encounterLevelThreshold(lower);
+    const end = encounterLevelThreshold(upper);
+    const fraction = upper === lower ? 0 : Math.max(0, Math.min(1, (score - start) / (end - start)));
+    return { lower, upper: fraction > 0 ? upper : lower, fraction };
 }
 
 export function encounterBossBudget(pressure, force) {
