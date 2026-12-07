@@ -41,7 +41,7 @@ import { afterNextPaint } from './duel-preparation.js';
 import { openDuelRoom, duelConnectionError, DUEL_NETWORK_VERSION, DUEL_CONNECTION } from '@game/duel-net';
 import { villageHeading, hullFarthestDistance } from '@game/village-footprint';
 import { BASIC_TYPES, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS, WORLD_LINKS, TUNING_STEP } from '@game/content';
-import { unitTrainingId, trainingDescription, chipChanceLabel, FUSION_GROWTH } from '@game/unit-growth';
+import { unitTrainingId, trainingDescription, chipChanceLabel, UNIT_LEVEL } from '@game/unit-growth';
 import { GameRenderer } from '@game/renderer';
 import { createMinimapSpace, minimapViewBox } from '@game/minimap-projection';
 import { menuPictures } from '@game/art';
@@ -1444,8 +1444,8 @@ function eventEnglish(event) {
     if (event.type === 'unlock' && event.worldOpened) return 'Training complete. Explore the world through portals!';
     if (event.type === 'unlock')
         return event.regionCleared ? 'Regional stronghold defeated.' : 'A new circuit is open!';
-    if (event.type === 'merge') return event.fusionRank
-        ? `${unitName(event.unitType)} ${rankLabel(event.fusionRank)} ×${event.count} fused · ${event.freed} population freed.`
+    if (event.type === 'merge') return event.unitLevel
+        ? `${unitName(event.unitType)} ${rankLabel(event.unitLevel)} ×${event.count} fused · ${event.freed} population freed.`
         : `${unitName(event.unitType)} ×${event.count} fused.`;
     if (event.type === 'chip') return unitName(event.unitType) + ' chip +1';
     if (event.type === 'chip-unlock') return 'New unit discovered · ' + unitName(event.unitType);
@@ -3127,7 +3127,7 @@ function updateMergeCards(merges, distribution) {
     for (const merge of merges) {
         const { type, unlocked, owned, ok } = merge;
         const tile = $('merge-' + type);
-        const ready = distribution.get(type).some(g => g.ready >= FUSION_GROWTH.materials && g.rank < FUSION_GROWTH.maxRank);
+        const ready = distribution.get(type).some(g => g.ready >= UNIT_LEVEL.fusionMaterials && g.rank < UNIT_LEVEL.maxLevel);
         tile.classList.toggle('locked', !unlocked);
         tile.classList.toggle('ready', unlocked && (ok || ready));
         setAttribute(tile, 'aria-pressed', type === selectedMerge);
@@ -3144,7 +3144,7 @@ function updateFusionPanel(merges) {
     if (!merge) return;
     const groups = distribution.get(selectedMerge);
     const { unlocked, owned } = merge;
-    const eligible = groups.filter(g => g.ready >= FUSION_GROWTH.materials && g.rank < FUSION_GROWTH.maxRank);
+    const eligible = groups.filter(g => g.ready >= UNIT_LEVEL.fusionMaterials && g.rank < UNIT_LEVEL.maxLevel);
     if (fusionUI.rank === null || (fusionUI.rank > 0 && !groups.some(g => g.rank === fusionUI.rank)))
         fusionUI.rank = merge.ok ? 0 : eligible[0]?.rank ?? 0;
     const rank = fusionUI.rank;
@@ -3187,7 +3187,7 @@ function updateFusionPanel(merges) {
                 tr('크기 ', 'Size ') + '×' + plan.before.size + '→×' + plan.after.size;
         note = plan.ok ? populationChange(plan.freed) + ' · ' + tr('준비 ', 'Ready ') + plan.ready
             : plan.code === 'limit' ? tr('수치 안전 상한', 'Rank limit')
-            : tr('합성 가능 ', 'Ready ') + plan.ready + '/' + FUSION_GROWTH.materials + ' · ' +
+            : tr('합성 가능 ', 'Ready ') + plan.ready + '/' + UNIT_LEVEL.fusionMaterials + ' · ' +
                 tr('보유 ', 'Owned ') + (groups.find(g => g.rank === rank)?.count ?? 0) + ' · ' +
                 tr('전투·작업 중 제외', 'Busy units excluded');
         action = plan.ok ? tr(plan.count + '기 일괄 합성', 'Fuse all ' + plan.count) : tr('합성 불가', 'Unavailable');
