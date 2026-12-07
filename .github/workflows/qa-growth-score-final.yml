@@ -1,0 +1,18 @@
+name: QA growth score final (temporary)
+on:
+  push:
+    branches: [qa/campaign-growth-score-final-74]
+permissions:
+  contents: read
+jobs:
+  startup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run smoke:startup
