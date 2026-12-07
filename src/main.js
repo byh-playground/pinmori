@@ -3112,8 +3112,12 @@ function unitProgressText(type) {
     return p.unlocked ? 'Lv.' + p.level + ' ' + p.xp + '/' + p.next : tr('미발견', 'Undiscovered');
 }
 function mergeMaterials(merge) {
-    return Object.entries(merge.recipe).map(([type, required]) =>
-        unitName(type) + ' ' + (merge.ready[type] ?? 0) + '/' + required).join(' · ');
+    return Object.entries(merge.recipe).map(([type, required]) => {
+        const ready = merge.ready[type] ?? 0;
+        const owned = merge.ownedMaterials[type] ?? ready;
+        const total = owned !== ready ? tr(' (보유 ' + owned + ')', ' (owned ' + owned + ')') : '';
+        return unitName(type) + ' ' + ready + '/' + required + total;
+    }).join(' · ');
 }
 function populationChange(freed) {
     return freed >= 0 ? tr('인구 ' + freed + '칸 확보', freed + ' population freed')
@@ -3166,8 +3170,10 @@ function updateFusionPanel(merges) {
         effect = mergeMaterials(merge);
         note = merge.populationBlocked
             ? tr('정원 초과 · 인구 증가 합성 불가', 'Population limit · increasing fusion unavailable')
-            : populationChange(materials - merge.count) + ' · ' +
-                tr('합성 가능 ' + merge.possible + '회', merge.possible + ' batches available');
+            : merge.ok ? populationChange(materials - merge.count) + ' · ' +
+                tr('합성 가능 ' + merge.possible + '회', merge.possible + ' batches available')
+            : tr('재료 부족 · 전투·운반 중인 병력 및 필수 일꾼 제외',
+                'Materials short · busy units and required workers excluded');
         action = tr(merge.count + '기 합성', 'Fuse ' + merge.count);
         result = rankLabel(0) + ' → ' + rankLabel(1) + ' ×' + merge.count;
         buy.disabled = pendingMerge || !merge.ok;
@@ -3181,7 +3187,9 @@ function updateFusionPanel(merges) {
                 tr('크기 ', 'Size ') + '×' + plan.before.size + '→×' + plan.after.size;
         note = plan.ok ? populationChange(plan.freed) + ' · ' + tr('준비 ', 'Ready ') + plan.ready
             : plan.code === 'limit' ? tr('수치 안전 상한', 'Rank limit')
-            : tr('마을 근처 비전투 병력 ', 'Idle near village ') + plan.ready + '/' + FUSION_GROWTH.materials;
+            : tr('합성 가능 ', 'Ready ') + plan.ready + '/' + FUSION_GROWTH.materials + ' · ' +
+                tr('보유 ', 'Owned ') + (groups.find(g => g.rank === rank)?.count ?? 0) + ' · ' +
+                tr('전투·작업 중 제외', 'Busy units excluded');
         action = plan.ok ? tr(plan.count + '기 일괄 합성', 'Fuse all ' + plan.count) : tr('합성 불가', 'Unavailable');
         result = plan.ok ? rankLabel(rank) + ' ×' + plan.consumed + ' → ' + rankLabel(rank + 1) + ' ×' + plan.count : rankLabel(rank) + ' → ' + rankLabel(rank + 1);
         buy.disabled = pendingMerge || !plan.ok;
@@ -4019,7 +4027,7 @@ function updateHelp() {
             'sword',
             tr('유닛이 앞장서고 마을이 따라와요', 'Your units lead and the village follows.'),
             tr(
-                '빈 땅을 누르면 전투 유닛이 진격하고, 적을 누르면 그 적을 겨냥해요. 전투 유닛이 충분히 앞서면 마을이 뒤따라요. 마을 이동을 선택하면 누른 곳으로 마을이 직접 이동해요. 집결은 유닛을 마을로 불러와요.',
+                '빈 땅을 누르면 전투 유닛이 진격하고, 적을 누르면 그 적을 겨냥해요. 전투 유닛이 충분히 앞서면 마을이 뒤따라요. 마을 이동을 선택하면 누른 곳으로 마을이 직접 이동해요. 집결은 유닛을 마을 둘레로 펼쳐서 불러와요.',
                 'Tap empty ground to advance, or tap an enemy to target it. The village follows once your combat units are far enough ahead. Select Move to send the village directly to the spot you tap. Rally calls your units back to the village.',
             ),
         ],

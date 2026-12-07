@@ -70,6 +70,7 @@ import {
 import { PathGrid, RouteFinder, UNREACHED } from '@gamekit/pathfield';
 import { terrainNavigation } from './terrain-navigation.js';
 import { createUnitImpact } from './unit-impact.js';
+import { buildRallySlots } from './rally-formation.js';
 import {
     CAMPAIGN_BOSS, MAX_ENCOUNTER_LEVEL, bossPatternsFor, campaignGrowthScore,
     encounterBossBudget, encounterLevelFloor, encounterPressure, fighterPower,
@@ -190,7 +191,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.28.0',
+    version: '0.29.0',
     units: {
         worker: {
             name: '일꾼',
@@ -627,7 +628,7 @@ export const FP = 100;
 const unitImpact = createUnitImpact(FP, TIME, CONFIG.impact, impactMass);
 const { isAirborne } = unitImpact;
 const IMPACT_REMAINDER_SCALE = 10000;
-const FOLLOW = { arrivalMs: 200, settleDistance: 1, spacing: 12, goldenAngle: 2.399963229728653 };
+const FOLLOW = Object.freeze({ arrivalMs: 200, settleDistance: 1, bodyGap: 6, hullClearance: 45, goldenAngle: 2.399963229728653 });
 const ATTACK_ADVANCE = { clearance: 100, startMargin: 25 };
 const COMBAT_AI = Object.freeze({
     responseMs: 20000,
@@ -1142,7 +1143,7 @@ function eligibleMaterial(state, unit) {
         unit.action !== 'attack' &&
         !unit.carry &&
         unit.nodeId == null &&
-        hullDistance(state.base, unit) <= CONFIG.mergeRadius
+        sameCombatBoard(worldOf(state), unit, state.base)
     );
 }
 const populationOf = (counts) => Object.values(counts).reduce((sum, count) => sum + count, 0);
@@ -1153,6 +1154,7 @@ function mergePlan(state, type) {
         recipe = batch.materials,
         counts = unitCounts(state),
         ready = {},
+        ownedMaterials = {},
         chosen = [];
     const unlocked = Boolean(state.research[TECH_FOR[type]]);
     let possible = Infinity,
@@ -1166,6 +1168,7 @@ function mergePlan(state, type) {
                 ? Math.max(0, Math.min(candidates.length, counts.worker - workforceTarget(state)))
                 : candidates.length;
         ready[material] = available;
+        ownedMaterials[material] = counts[material];
         possible = Math.min(possible, Math.floor(available / quantity));
         chosen.push(...candidates.slice(0, Math.min(available, quantity)));
         if (available < quantity && !reason)
@@ -1175,7 +1178,7 @@ function mergePlan(state, type) {
                     : CONFIG.units[material].name +
                       ' ' +
                       (quantity - available) +
-                      '기 부족 · 마을 근처 비전투 재료 필요';
+                      '기 부족 · 비전투·비운반 재료 필요';
     }
     const growth = batch.count - recipeSize(batch);
     const population = populationOf(counts);
@@ -1202,6 +1205,7 @@ function mergePlan(state, type) {
         recipe,
         count: batch.count,
         ready,
+        ownedMaterials,
         possible,
         populationBlocked,
         owned: counts[type],
@@ -2373,6 +2377,7 @@ function runtime(state) {
         path: [],
         connectors: [],
         formationPositions: new WeakMap(),
+        formationLayouts: new WeakMap(),
         live: [],
         liveIndices: [],
         bossUnits: [],
@@ -3388,6 +3393,7 @@ export function applyCommand(state, command) {
         state.order = { type: 'follow', x: state.base.x, y: state.base.y, targetId: null };
         setBaseDestination(state.base);
         state.recallRemaining = TIME.start(TIMING.recallDurationMs);
+        compactRallySlots(state);
         for (const unit of state.units)
             if (owned(state, unit)) {
                 unit.targetId = null;
@@ -4230,7 +4236,7 @@ function depositParts(state, amount, cooperative) {
 function workerGoal(state, rt, unit) {
     if (!TIME.done(state.recallRemaining)) {
         unit.action = 'return';
-        return formationGoal(state, unit);
+        return formationGoal(state, rt, unit);
     }
     if (nearestEnemy(state, rt, unit, SALVAGE.dangerRadius)) {
         assignWorkerNode(state, unit);
@@ -4245,7 +4251,7 @@ function workerGoal(state, rt, unit) {
         }
         return state.base;
     }
-    if (unit.nodeId == null) return formationGoal(state, unit);
+    if (unit.nodeId == null) return formationGoal(state, rt, unit);
     const node = state.nodes.find((item) => item.id === unit.nodeId);
     if (node && hasSalvage(node)) {
         if (node.force > 1) {
@@ -4264,7 +4270,7 @@ function workerGoal(state, rt, unit) {
         }
     }
     assignWorkerNode(state, unit);
-    return formationGoal(state, unit);
+    return formationGoal(state, rt, unit);
 }
 function assembledCrew(node, workerMap) {
     if (node.carriers.length !== node.force) return null;
@@ -4311,33 +4317,56 @@ function heavyCargo(state, rt, dtMs) {
         }
     }
 }
-function formationGoal(state, unit) {
-    // Slots belong to units, so production or a casualty cannot move everyone else's target.
-    const slot = unit.formationSlot;
-    const angle = slot * FOLLOW.goldenAngle;
-    const band =
-        hullExtent(state.base, Math.cos(angle), Math.sin(angle)) +
-        45 +
-        Math.sqrt(slot) * FOLLOW.spacing;
-    const role = CONFIG.units[unit.type].frontOffset;
-    let offsetX = Math.cos(angle) * band;
-    let offsetY = Math.sin(angle) * band;
-    if (role != null && TIME.done(state.recallRemaining)) {
-        const forward =
-            Math.sign(role) *
-                hullExtent(state.base, Math.cos(state.base.dir), Math.sin(state.base.dir)) +
-            role +
-            offsetX / 3;
-        const cos = Math.cos(state.base.dir);
-        const sin = Math.sin(state.base.dir);
-        offsetX = cos * forward - sin * offsetY;
-        offsetY = sin * forward + cos * offsetY;
+// Explicit rally may compact old holes; ordinary production/death keep logical slots.
+function compactRallySlots(state) {
+    const units = state.units.filter(u => owned(state, u) && u.hp > 0)
+        .sort((a, b) => (a.formationSlot ?? a.id) - (b.formationSlot ?? b.id) || a.id - b.id);
+    for (let i = 0; i < units.length; i++) units[i].formationSlot = i;
+}
+function prepareFormationLayouts(state, rt) {
+    const groups = new Map(state.villages.map(v => [v.id, { base: v.base, units: [], radius: 0, highest: -1 }]));
+    for (const unit of rt.live) {
+        const group = groups.get(unit.villageId);
+        if (!group) continue;
+        group.units.push(unit);
+        group.radius = Math.max(group.radius, unit.radius);
+        group.highest = Math.max(group.highest, unit.formationSlot ?? 0);
     }
+    for (const { base, units, radius, highest } of groups.values()) {
+        if (!units.length) continue;
+        // A malformed or old sparse slot number must never allocate an unbounded layout.
+        const limit = Math.max(MAX_VILLAGE_UNITS, units.length) * 2;
+        const dense = highest >= limit || units.some(u => !Number.isSafeInteger(u.formationSlot) || u.formationSlot < 0);
+        const indices = dense ? new Map(units.sort((a, b) =>
+            (a.formationSlot ?? a.id) - (b.formationSlot ?? b.id) || a.id - b.id).map((u, i) => [u.id, i])) : null;
+        const count = dense ? units.length : highest + 1;
+        const shape = villageShape(base);
+        let layout = rt.formationLayouts.get(base);
+        if (!layout || layout.radius !== radius || layout.width !== shape.halfWidth ||
+            layout.height !== shape.halfHeight || layout.offsets.length < count) {
+            layout = {
+                width: shape.halfWidth,
+                height: shape.halfHeight,
+                radius,
+                offsets: buildRallySlots(shape.halfWidth, shape.halfHeight, radius,
+                    FOLLOW.bodyGap, FOLLOW.hullClearance, count),
+            };
+            rt.formationLayouts.set(base, layout);
+        }
+        layout.indices = indices;
+    }
+}
+function formationGoal(state, rt, unit) {
+    const layout = rt.formationLayouts.get(state.base);
+    const offset = layout.offsets[layout.indices?.get(unit.id) ?? unit.formationSlot];
+    const goal = localToWorld(state.base, offset.x, offset.y);
+    const edge = Math.max(20, unit.radius + 1 / FP);
+    const map = getWorldMap(state);
     return {
-        x: clamp(state.base.x + offsetX, 20, getWorldMap(state).width - 20),
-        y: clamp(state.base.y + offsetY, 20, getWorldMap(state).height - 20),
-        offsetX,
-        offsetY,
+        x: clamp(goal.x, edge, map.width - edge),
+        y: clamp(goal.y, edge, map.height - edge),
+        offsetX: goal.x - state.base.x,
+        offsetY: goal.y - state.base.y,
         followBase: true,
     };
 }
@@ -4367,9 +4396,10 @@ function settledFormationPosition(state, rt, unit, goal, minDistance) {
     rt.formationPositions.set(unit, saved);
     return saved;
 }
-function formationArrived(state, rt, unit, goal, baseMoving) {
+function formationArrived(state, rt, unit, goal, baseMoving, projected = false) {
     const remaining = DISTANCE(unit, goal);
     if (remaining <= FOLLOW.settleDistance) return true;
+    if (!projected) return false;
     const reach = unit.radius + NAVIGATION.smallRadius;
     if (
         baseMoving ||
@@ -4378,7 +4408,7 @@ function formationArrived(state, rt, unit, goal, baseMoving) {
     )
         return false;
 
-    // Close ranks can end at contact when two valid slots are less than a body apart.
+    // Only terrain-projected slots may share a destination. Normal slots stay separated.
     rt.spatial.queryCircle(
         unit.x,
         unit.y,
@@ -4416,7 +4446,7 @@ function formationStep(state, rt, unit, goal, baseDesired, speed, dtMs) {
             rawTargetAllowed && rt.field.pointClear(goal.x, goal.y, unit.radius)
                 ? goal
                 : settledFormationPosition(state, rt, unit, goal, minDistance);
-        if (!validGoal || formationArrived(state, rt, unit, validGoal, state.base.moving)) {
+        if (!validGoal || formationArrived(state, rt, unit, validGoal, state.base.moving, validGoal !== goal)) {
             unit.action = 'idle';
             return { x: unit.x, y: unit.y };
         }
@@ -4425,8 +4455,10 @@ function formationStep(state, rt, unit, goal, baseDesired, speed, dtMs) {
     }
     // Feed forward the moving slot, then smoothly close the remaining formation error.
     // A hard arrival radius on a moving target made followers alternate walk/idle every tick.
-    const leaderX = clamp(baseDesired.x + goal.offsetX, 20, getWorldMap(state).width - 20) - goal.x;
-    const leaderY = clamp(baseDesired.y + goal.offsetY, 20, getWorldMap(state).height - 20) - goal.y;
+    const edge = Math.max(20, unit.radius + 1 / FP);
+    const map = getWorldMap(state);
+    const leaderX = clamp(baseDesired.x + goal.offsetX, edge, map.width - edge) - goal.x;
+    const leaderY = clamp(baseDesired.y + goal.offsetY, edge, map.height - edge) - goal.y;
     const errorX = goal.x - unit.x;
     const errorY = goal.y - unit.y;
     const moving = Math.hypot(leaderX, leaderY) > 1 / FP;
@@ -4487,7 +4519,7 @@ function combatGoal(state, rt, unit) {
     const def = CONFIG.units[unit.type];
     if (unit.villageId != null && !TIME.done(state.recallRemaining)) {
         unit.action = 'return';
-        return formationGoal(state, unit);
+        return formationGoal(state, rt, unit);
     }
     const target = combatTarget(state, rt, unit);
     if (target) {
@@ -4574,7 +4606,7 @@ function combatGoal(state, rt, unit) {
         unit.action = 'idle';
         return null;
     }
-    return formationGoal(state, unit);
+    return formationGoal(state, rt, unit);
 }
 
 function planAttackAdvance(state, rt) {
@@ -4956,6 +4988,7 @@ function flushRamContacts(state, rt) {
 }
 
 function moveBodies(state, rt, dtMs) {
+    prepareFormationLayouts(state, rt);
     const live = rt.live;
     const movers = rt.deadImpacts.length ? live.concat(rt.deadImpacts) : live;
     rt.landings.clear();
