@@ -94,3 +94,15 @@ export function trainingDescription(type, rank, language = 'ko') {
     const damage = (en ? 'Damage +' : '공격력 +') + percent(bonus.damage - 1);
     return detail ? detail + (bonus.damage > 1 ? ' · ' + damage : '') : damage;
 }
+
+// Individual compression rank is separate from the shared chip level.
+export const FUSION_GROWTH = Object.freeze({
+    materials: 5,
+    performanceStep: 2,
+    sizeStep: 0.25,
+    maxSize: 2.25,
+    maxRank: 20, // Technical bound, not a progression target.
+});
+export const fusionRankOf = (unit) => unit.fusionRank ?? 1;
+export const fusionPower = (rank) => FUSION_GROWTH.performanceStep ** (rank - 1);
+export const fusionSize = (rank) => Math.min(FUSION_GROWTH.maxSize, 1 + FUSION_GROWTH.sizeStep * (rank - 1));

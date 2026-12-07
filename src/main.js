@@ -21,6 +21,8 @@ import {
     getTurretStatus,
     canResearch,
     getUnitProgress,
+    getFusionGroups,
+    getFusionPlan,
     snapshotGame,
     restoreGame,
     OUTDATED_SAVE,
@@ -39,7 +41,7 @@ import { afterNextPaint } from './duel-preparation.js';
 import { openDuelRoom, duelConnectionError, DUEL_NETWORK_VERSION, DUEL_CONNECTION } from '@game/duel-net';
 import { villageHeading, hullFarthestDistance } from '@game/village-footprint';
 import { BASIC_TYPES, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS, WORLD_LINKS, TUNING_STEP } from '@game/content';
-import { unitTrainingId, trainingDescription, chipChanceLabel } from '@game/unit-growth';
+import { unitTrainingId, trainingDescription, chipChanceLabel, FUSION_GROWTH } from '@game/unit-growth';
 import { GameRenderer } from '@game/renderer';
 import { createMinimapSpace, minimapViewBox } from '@game/minimap-projection';
 import { menuPictures } from '@game/art';
@@ -545,7 +547,11 @@ let paused = false,
     hoverWorld = null,
     hoveredCell = null,
     resultShown = false;
-const facilityUpgrade = { level: null, groupKey: '', group: null, individual: null };
+const facilityUpgrade = { level: null, group: null, individual: null };
+let armyMode = 'production', selectedMerge = 'shield';
+const fusionUI = { rank: null, plan: null, locked: false };
+const RANK_LABELS = ['', 'Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ', 'Ⅵ', 'Ⅶ', 'Ⅷ', 'Ⅸ', 'Ⅹ'];
+const rankLabel = (rank) => rank <= 10 ? RANK_LABELS[rank] : 'Ⅹ' + RANK_LABELS[rank - 10];
 let resourceFocus = null,
     facilityMode = null,
     guidedBuildComplete = null,
@@ -981,6 +987,7 @@ const navigation = createNavigation({
             return { screen: 'main' };
         if (screen === 'build' && !placeable(item)) item = 'generator';
         if (screen === 'tech' && !Object.hasOwn(CONFIG.techs, item)) item = undefined;
+        if (screen === 'army' && query.get('mode') === 'merge' && !Object.hasOwn(RECIPES, item)) item = 'shield';
         return { screen, item, query };
     },
 });
@@ -1031,6 +1038,8 @@ function setRoute(route) {
     const wasPlanning = facilityPlanning();
     const wasUpgrading = upgradingFacilities();
     const previousBuilding = selectedBuilding;
+    const previousMerge = selectedMerge;
+    const previousArmyMode = armyMode;
     activeScreen = route.screen;
     if (activeScreen === 'main' && duelActive) closeDuel();
     if (activeScreen !== 'main' && !duelActive && !$('duel-lobby').hidden) {
@@ -1038,6 +1047,9 @@ function setRoute(route) {
         modalOpen = false;
     }
     if (duelMode() && activeScreen === 'expedition') { navigate('army'); return; }
+    armyMode = activeScreen === 'army' && route.query.get('mode') === 'merge' ? 'merge' : 'production';
+    if (armyMode === 'merge') selectedMerge = Object.hasOwn(RECIPES, route.item) ? route.item : 'shield';
+    if (old !== 'army' || previousArmyMode !== armyMode || previousMerge !== selectedMerge) fusionUI.rank = null;
     const stage = route.query.get('stage');
     facilityMode = activeScreen !== 'build'
         ? null
@@ -1263,7 +1275,7 @@ function issue(command) {
             )
         )
             return;
-        if (['upgrade-facilities', 'expand-village'].includes(command.type) &&
+        if (['upgrade-facilities', 'expand-village', 'merge'].includes(command.type) &&
             pending.some((next) => next.type === command.type)) return;
         pending.push(command);
     }
@@ -1320,6 +1332,7 @@ function handleEvents(current, { confirmedResearch = true } = {}) {
             hoverWorld = null;
             scheduleVillageFrame();
         }
+        if (event.type === 'merge' && event.unitType === selectedMerge) fusionUI.rank = null;
         if (event.type === 'build' && event.upgrade) {
             facilityUpgrade.level = null;
             pulseResource('parts');
@@ -1432,7 +1445,9 @@ function eventEnglish(event) {
     if (event.type === 'unlock' && event.worldOpened) return 'Training complete. Explore the world through portals!';
     if (event.type === 'unlock')
         return event.regionCleared ? 'Regional stronghold defeated.' : 'A new circuit is open!';
-    if (event.type === 'merge') return `${unitName(event.unitType)} ×${event.count} fused.`;
+    if (event.type === 'merge') return event.fusionRank
+        ? `${unitName(event.unitType)} ${rankLabel(event.fusionRank)} ×${event.count} fused · ${event.freed} population freed.`
+        : `${unitName(event.unitType)} ×${event.count} fused.`;
     if (event.type === 'chip') return unitName(event.unitType) + ' chip +1';
     if (event.type === 'chip-unlock') return 'New unit discovered · ' + unitName(event.unitType);
     if (event.type === 'chip-level') return unitName(event.unitType) + ' Lv.' + event.level + '!';
@@ -3046,15 +3061,12 @@ function buildArmyUI() {
             <b class="merge-owned" id="owned-${type}"></b>
             <span class="merge-level" id="progress-${type}"></span>
             <img data-art="units:${type}" alt="">
-            <span class="merge-name">${unitName(type)} <b class="merge-batch">+${RECIPES[type].count}</b></span>
+            <span class="merge-name">${unitName(type)}</span>
             <small id="materials-${type}"></small>
         </button>`,
         )
         .join('');
-    setText(
-        $('merge-hint'),
-        tr('병종 발견 · 한 번 눌러 부대 합성', 'Discover units · tap once to fuse a squad'),
-    );
+    setText($('merge-hint'), '');
     fillPictures();
 }
 function unitDescription(type) {
@@ -3100,34 +3112,95 @@ function unitProgressText(type) {
     const p = getUnitProgress(state, type);
     return p.unlocked ? 'Lv.' + p.level + ' ' + p.xp + '/' + p.next : tr('미발견', 'Undiscovered');
 }
-function updateMergeCards(merges) {
+function mergeMaterials(merge) {
+    return Object.entries(merge.recipe).map(([type, required]) =>
+        unitName(type) + ' ' + (merge.ready[type] ?? 0) + '/' + required).join(' · ');
+}
+function populationChange(freed) {
+    return freed >= 0 ? tr('인구 ' + freed + '칸 확보', freed + ' population freed')
+        : tr('인구 ' + (-freed) + '기 사용', (-freed) + ' population used');
+}
+function updateMergeCards(merges, distribution) {
     for (const merge of merges) {
-        const { type, recipe, count, ready, unlocked, owned, possible, ok } = merge;
+        const { type, unlocked, owned, ok } = merge;
         const tile = $('merge-' + type);
+        const ready = distribution.get(type).some(g => g.ready >= FUSION_GROWTH.materials && g.rank < FUSION_GROWTH.maxRank);
         tile.classList.toggle('locked', !unlocked);
-        tile.classList.toggle('ready', unlocked && ok && possible > 0);
-        tile.dataset.unlocked = String(unlocked);
+        tile.classList.toggle('ready', unlocked && (ok || ready));
+        setAttribute(tile, 'aria-pressed', type === selectedMerge);
         setText($('owned-' + type), String(owned));
         setText($('progress-' + type), unitProgressText(type));
-        const materials = Object.entries(recipe)
-            .map(
-                ([material, required]) =>
-                    `${tr({ melee: '근', ranged: '원', worker: '일' }[material], { melee: 'M', ranged: 'R', worker: 'W' }[material])} ${ready[material] ?? 0}/${required}`,
-            )
-            .join(' ');
-        const state_ = unlocked ? materials : tr('처치 보상', 'Kill reward');
-        setText($('materials-' + type), state_);
-        setAttribute(
-            tile,
-            'aria-label',
-            unlocked
-                ? tr(`${unitName(type)} ${count}기 합성 · ${unitProgressText(type)} · ${materials} · 보유 ${owned}`, `Fuse ${count} ${unitName(type)} · ${materials} · owned ${owned}`)
-                : tr(`${unitName(type)} 합성 조건 보기`, `View ${unitName(type)} requirements`),
-        );
+        setText($('materials-' + type), !unlocked ? tr('미발견', 'Locked') : ready ? tr('승급 가능', 'Promote') : ok ? tr('생성 가능', 'Create') : '');
+        setAttribute(tile, 'aria-label', unitName(type) + ' · ' + unitProgressText(type) + ' · ' + owned);
     }
+}
+function updateFusionPanel(merges) {
+    const distribution = new Map(merges.map(merge => [merge.type, getFusionGroups(state, merge.type)]));
+    updateMergeCards(merges, distribution);
+    const merge = merges.find(p => p.type === selectedMerge);
+    if (!merge) return;
+    const groups = distribution.get(selectedMerge);
+    const { unlocked, owned } = merge;
+    const baseSelect = $('merge-create-select');
+    const eligible = groups.filter(g => g.ready >= FUSION_GROWTH.materials && g.rank < FUSION_GROWTH.maxRank);
+    if (fusionUI.rank === null || (fusionUI.rank > 0 && !groups.some(g => g.rank === fusionUI.rank)))
+        fusionUI.rank = eligible[0]?.rank ?? 0;
+    const rank = fusionUI.rank;
+    const plan = rank > 0 ? getFusionPlan(state, selectedMerge, rank) : null;
+    fusionUI.plan = plan;
+    fusionUI.locked = !unlocked;
+    setText($('merge-name'), unitName(selectedMerge) + ' · ' + unitProgressText(selectedMerge) + ' · ' + tr('보유 ', 'Owned ') + owned);
+    setText(baseSelect, tr('기본 합성 +' + merge.count, 'Create +' + merge.count));
+    setAttribute(baseSelect, 'aria-pressed', rank === 0);
+    refreshLevelDistribution(groups.map(g => ({ level: g.rank, count: g.count })), rank,
+        'merge-level-bar', rankLabel, selectedMerge, tr('합성 병력 없음', 'No fused units'));
+    const pendingMerge = pending.some(command => command.type === 'merge');
+    const buy = $('merge-purchase');
+    let effect = '', note = '', action = '', result = '';
+    if (!unlocked) {
+        effect = unitDescription(selectedMerge);
+        note = tr('적 처치 보상으로 병종 칩을 발견하세요.', 'Discover this unit chip by defeating enemies.');
+        action = tr('발견 조건 보기', 'View discovery');
+        buy.disabled = false;
+    } else if (rank === 0) {
+        const materials = Object.values(merge.recipe).reduce((n, v) => n + v, 0);
+        effect = mergeMaterials(merge);
+        note = tr('기본 합성 · ', 'Base fusion · ') + populationChange(materials - merge.count);
+        action = tr('기본 합성', 'Create squad');
+        result = rankLabel(1) + ' ×' + merge.count;
+        buy.disabled = pendingMerge || !merge.ok;
+    } else {
+        const stat = selectedMerge === 'repair' ? tr('수리', 'Heal') : CONFIG.units[selectedMerge].special
+            ? tr('주력 피해', 'Main damage') : tr('공격력', 'Damage');
+        const n = v => v.toLocaleString(settings.language, { maximumFractionDigits: 2 });
+        if (plan.before && plan.after)
+            effect = 'HP ' + n(plan.before.hp) + '→' + n(plan.after.hp) + ' · ' + stat + ' ' +
+                n(plan.before.value) + '→' + n(plan.after.value) + ' · ' +
+                tr('크기 ', 'Size ') + '×' + plan.before.size + '→×' + plan.after.size;
+        note = plan.ok ? populationChange(plan.freed) + ' · ' + tr('준비 ', 'Ready ') + plan.ready
+            : plan.code === 'limit' ? tr('수치 안전 상한', 'Rank limit')
+            : tr('마을 근처 비전투 병력 ', 'Idle near village ') + plan.ready + '/' + FUSION_GROWTH.materials;
+        action = plan.ok ? tr(plan.count + '기 일괄 합성', 'Fuse all ' + plan.count) : tr('합성 불가', 'Unavailable');
+        result = plan.ok ? rankLabel(rank) + ' ×' + plan.consumed + ' → ' + rankLabel(rank + 1) + ' ×' + plan.count : rankLabel(rank) + ' → ' + rankLabel(rank + 1);
+        buy.disabled = pendingMerge || !plan.ok;
+    }
+    setText($('merge-effect'), effect);
+    setText($('merge-hint'), note);
+    setText($('merge-action'), action);
+    setText($('merge-result'), result);
 }
 function updateArmy(view) {
     buildArmyUI();
+    $('army-production').hidden = armyMode !== 'production';
+    $('army-merge').hidden = armyMode !== 'merge';
+    setText($('army-mode-production'), tr('생산', 'Production'));
+    setText($('army-mode-merge'), tr('합성', 'Fusion'));
+    setAttribute($('army-mode-production'), 'aria-pressed', armyMode === 'production');
+    setAttribute($('army-mode-merge'), 'aria-pressed', armyMode === 'merge');
+    if (armyMode === 'merge') {
+        updateFusionPanel(view.merges);
+        return;
+    }
     const pendingRatios = pending.findLast((command) => command.type === 'ratios')?.values;
     for (const type of UNIT_TYPES) {
         const input = $('share-' + type);
@@ -3145,7 +3218,6 @@ function updateArmy(view) {
             open ? `${view.counts[type]}/${target}` : tr('연구 필요', 'Research'),
         );
     }
-    updateMergeCards(view.merges);
     const productionAction = state.productionPaused
         ? tr('생산 재개', 'Resume')
         : tr('생산 중지', 'Pause');
@@ -3422,19 +3494,21 @@ function upgradePending() {
     return pending.some((command) => command.type === 'upgrade-facilities');
 }
 
-function refreshLevelDistribution(groups, selected) {
-    const bar = $('facility-level-bar');
-    // Preserve DOM identity and focus across ordinary HUD updates.
-    const key = JSON.stringify([selectedBuilding, settings.language, groups]);
-    if (key !== facilityUpgrade.groupKey) {
-        facilityUpgrade.groupKey = key;
+function refreshLevelDistribution(groups, selected, barId = 'facility-level-bar',
+    labelFor = level => 'Lv.' + level, keyPrefix = selectedBuilding,
+    emptyText = tr('강화할 시설 없음', 'No completed facilities')) {
+    const bar = $(barId);
+    // The same continuous distribution control is used for facilities and unit ranks.
+    const key = JSON.stringify([keyPrefix, settings.language, groups]);
+    if (key !== bar.dataset.key) {
+        bar.dataset.key = key;
         bar.replaceChildren(...groups.map(({ level, count }) => {
             const button = document.createElement('button');
             button.type = 'button';
             button.dataset.level = level;
             button.style.flexGrow = count;
             const rank = document.createElement('b');
-            rank.textContent = 'Lv.' + level;
+            rank.textContent = labelFor(level);
             const quantity = document.createElement('span');
             quantity.textContent = tr(count + '개', '×' + count);
             button.append(rank, quantity);
@@ -3443,7 +3517,7 @@ function refreshLevelDistribution(groups, selected) {
         if (!groups.length) {
             const empty = document.createElement('span');
             empty.className = 'facility-level-empty';
-            empty.textContent = tr('강화할 시설 없음', 'No completed facilities');
+            empty.textContent = emptyText;
             bar.append(empty);
         }
     }
@@ -4581,18 +4655,31 @@ function bindButtons() {
     $('ratio-rows').oninput = ({ target }) => {
         if (target.dataset.unit) changeUnitShare(target.dataset.unit, Number(target.value));
     };
-    const mergeCards = $('merge-cards');
-    mergeCards.addEventListener('pointerdown', (event) => {
-        // 누른 병사가 하는 일을 안내 줄에 보여 준다.
+    const openFusion = (type = selectedMerge) => navigation.navigate({ screen: 'army', item: type, query: { mode: 'merge' } });
+    $('army-mode-production').onclick = () => navigate('army');
+    $('army-mode-merge').onclick = () => openFusion();
+    $('merge-cards').onclick = (event) => {
         const type = event.target.closest('[data-merge]')?.dataset.merge;
-        if (type) setText($('merge-hint'), `${unitName(type)} +${RECIPES[type].count} · ${unitDescription(type)}`);
-    });
-    mergeCards.onclick = (event) => {
-        const button = event.target.closest('[data-merge]');
+        if (type) openFusion(type);
+    };
+    $('merge-create-select').onclick = () => {
+        fusionUI.rank = 0;
+        updateArmy(getView(state));
+    };
+    $('merge-level-bar').onclick = (event) => {
+        const button = event.target.closest('[data-level]');
         if (!button) return;
-        const unitType = button.dataset.merge;
-        if (button.dataset.unlocked !== 'true') navigate('tech', TECH_FOR[unitType]);
-        else if (!resourceFocus) issue({ type: 'merge', unitType });
+        fusionUI.rank = Number(button.dataset.level);
+        updateArmy(getView(state));
+    };
+    $('merge-purchase').onclick = () => {
+        if (fusionUI.locked) return navigate('tech', TECH_FOR[selectedMerge]);
+        if (resourceFocus) return;
+        const p = fusionUI.plan;
+        if (fusionUI.rank > 0) {
+            if (p?.ok) issue({ type: 'merge', unitType: selectedMerge, rank: p.rank, targets: p.targets });
+        } else issue({ type: 'merge', unitType: selectedMerge });
+        if (armyMode === 'merge') updateArmy(getView(state));
     };
     $('world-progress').onclick = () => navigate('expedition');
     $('production-toggle').onclick = () => {

@@ -390,17 +390,40 @@
                 ></button>
             </nav>
             <div id="army-tab" class="tab-content">
-                <div class="production-line">
-                    <p id="production-status"></p>
-                    <div class="meter"><span id="queue-progress"></span></div>
-                    <button id="production-toggle" class="production-toggle">
-                        <i id="production-icon" data-icon="pause"></i>
-                        <span id="production-action">생산 중지</span>
-                    </button>
+                <nav class="segmented facility-mode" aria-label="유닛">
+                    <button id="army-mode-production" type="button" aria-pressed="true">생산</button>
+                    <button id="army-mode-merge" type="button" aria-pressed="false">합성</button>
+                </nav>
+                <div id="army-production">
+                    <div class="production-line">
+                        <p id="production-status"></p>
+                        <div class="meter"><span id="queue-progress"></span></div>
+                        <button id="production-toggle" class="production-toggle">
+                            <i id="production-icon" data-icon="pause"></i>
+                            <span id="production-action">생산 중지</span>
+                        </button>
+                    </div>
+                    <div id="ratio-rows"></div>
                 </div>
-                <div id="ratio-rows"></div>
-                <p id="merge-hint"></p>
-                <div id="merge-cards"></div>
+                <div id="army-merge" hidden>
+                    <div id="merge-cards"></div>
+                    <section id="merge-panel" class="facility-upgrade-panel" aria-labelledby="merge-name">
+                        <div class="facility-upgrade-heading">
+                            <b id="merge-name"></b>
+                            <button id="merge-create-select" type="button" aria-pressed="false">기본 합성</button>
+                        </div>
+                        <div id="merge-level-bar" class="level-distribution" role="group" aria-label="합성 등급"></div>
+                        <div class="facility-upgrade-preview">
+                            <p id="merge-effect"></p>
+                            <p id="merge-hint" role="status"></p>
+                        </div>
+                        <div class="facility-upgrade-actions">
+                            <button id="merge-purchase" type="button" class="primary">
+                                <b id="merge-action"></b><span id="merge-result"></span>
+                            </button>
+                        </div>
+                    </section>
+                </div>
             </div>
             <div id="build-tab" class="tab-content" hidden>
                 <nav class="segmented facility-mode" aria-label="시설">
@@ -431,12 +454,12 @@
                             <button id="facility-place" class="primary">배치</button>
                         </div>
                     </section>
-                    <section id="facility-upgrade-panel" aria-labelledby="facility-upgrade-name" hidden>
+                    <section id="facility-upgrade-panel" class="facility-upgrade-panel" aria-labelledby="facility-upgrade-name" hidden>
                         <div class="facility-upgrade-heading">
                             <b id="facility-upgrade-name"></b>
                             <span id="facility-upgrade-stock"></span>
                         </div>
-                        <div id="facility-level-bar" role="group" aria-label="시설 레벨" hidden></div>
+                        <div id="facility-level-bar" class="level-distribution" role="group" aria-label="시설 레벨" hidden></div>
                         <div class="facility-upgrade-preview">
                             <p id="facility-upgrade-effect"></p>
                             <p id="facility-upgrade-note" role="status"></p>
