@@ -1,130 +1,94 @@
-name: QA growth score regression (temporary)
+name: QA growth score high pressure (temporary)
 on:
   push:
     branches: [qa/campaign-growth-score-final-74]
 permissions:
   contents: read
 jobs:
-  regression:
+  high-pressure:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          ref: 2e100f92c84f426d81e8fef200aa8b1456530abc
-          path: baseline
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - name: Native browser regression
+      - name: Native browser late campaign
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
-          import { readFile } from 'node:fs/promises';
-          import { createServer } from 'node:http';
-          import { resolve, sep } from 'node:path';
-          import { createHash } from 'node:crypto';
-          import { chromium } from 'playwright';
-          
-          const root = process.cwd();
-          const server = createServer(async (req, res) => {
-            try {
-              const url = new URL(req.url, 'http://localhost');
-              const path = decodeURIComponent(url.pathname);
-              const file = resolve(root, '.' + path);
-              if (!file.startsWith(root + sep)) return res.writeHead(403).end();
-              if (path.endsWith('/qa.html')) {
-                const html = await readFile(file.replace(/qa\.html$/, 'index.html'), 'utf8');
-                const map = html.match(/<script type="importmap">[\s\S]*?<\/script>/)[0];
-                return res.writeHead(200, {'Content-Type':'text/html'}).end('<!doctype html>'+map);
-              }
-              const bytes = await readFile(file);
-              res.writeHead(200, {'Content-Type':'text/javascript'}).end(bytes);
-            } catch(e) { res.writeHead(404).end(String(e)); }
-          });
-          await new Promise(r => server.listen(0, '127.0.0.1', r));
-          const browser = await chromium.launch({args:['--enable-unsafe-swiftshader']});
-          const origin = 'http://127.0.0.1:'+server.address().port;
-          const seed = 271828;
-          const hash = s => createHash('sha256').update(s).digest('hex');
-          try {
-            const a = await browser.newPage(), b = await browser.newPage();
-            await a.goto(origin+'/baseline/qa.html');
-            await b.goto(origin+'/qa.html');
-            const duelCase = async seed => {
-              const sim = await import('@game/sim');
-              const d = sim.createGame({mode:'duel',seed});
-              const start = sim.serializeDuel(d);
-              for(let i=0;i<100;i++)sim.stepGame(d);
-              const at100 = sim.serializeDuel(d);
-              for(let i=0;i<50;i++)sim.stepGame(d);
-              const at150 = sim.serializeDuel(d);
-              return {start,at100,at150};
-            };
-            const oldD = await a.evaluate(duelCase,seed);
-            const newD = await b.evaluate(duelCase,seed);
-            for(const k of ['start','at100','at150']) {
-              assert.equal(hash(newD[k]),hash(oldD[k]),'duel baseline divergence: '+k);
-              console.log('DUEL '+k+' identical '+hash(newD[k]));
+          import {readFile} from 'node:fs/promises';
+          import {createServer} from 'node:http';
+          import {resolve,sep} from 'node:path';
+          import {chromium} from 'playwright';
+          const root=process.cwd();
+          const server=createServer(async(req,res)=>{
+           try {
+            const file=resolve(root,'.'+decodeURIComponent(new URL(req.url,'http://localhost').pathname));
+            if(!file.startsWith(root+sep))return res.writeHead(403).end();
+            if(file.endsWith('/qa.html')){
+             const html=await readFile(file.replace(/qa\.html$/,'index.html'),'utf8');
+             return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html>'+html.match(/<script type="importmap">[\s\S]*?<\/script>/)[0]);
             }
-            const replay = await b.evaluate(async data=>{
-              const sim = await import('@game/sim');
-              const d=sim.restoreDuel(data);
-              for(let i=0;i<50;i++)sim.stepGame(d);
-              return sim.serializeDuel(d);
-            }, newD.at100);
-            assert.equal(hash(replay),hash(newD.at150),'duel rollback divergence');
-            console.log('DUEL restore and replay 50 ticks identical');
-            const oldSave = await a.evaluate(async seed=>{
-              const sim=await import('@game/sim');
-              return sim.snapshotGame(sim.createGame({mode:'campaign',seed}));
-            },seed);
-            const oldRestore = await b.evaluate(async snapshot=>{
-              const sim=await import('@game/sim');
-              const g=sim.restoreGame(snapshot);
-              return {tick:g.tick,score:sim.getCampaignGrowthScore(g)};
-            },oldSave);
-            assert.deepEqual(oldRestore,{tick:0,score:3});
-            console.log('CAMPAIGN old main save restores',oldRestore);
-            const result = await b.evaluate(async seed=>{
-              const sim=await import('@game/sim');
-              const enc=await import('./src/campaign-encounters.js');
-              const eco=await import('@game/world-ecology');
-              const ok=(v,m)=>{if(!v)throw Error(m)};
-              for(const [p,band,bosses] of [[0,0,0],[19.99,0,0],[20,1,1],[59.99,1,1],[60,2,1],[179.99,2,1],[180,3,2],[499.99,3,2],[500,3,3]]) {
-                ok(enc.encounterPressure(p)===band,'pressure '+p);
-                ok(enc.encounterBossBudget(band,p)===bosses,'boss budget '+p);
-              }
-              ok(enc.encounterLevelRange([20,40],[10,16],5).join(',')==='20,40','region floor');
-              const g=sim.createGame({mode:'campaign',seed});
-              const score=()=>sim.getCampaignGrowthScore(g);
-              ok(score()===3,'start score');
-              const originalParts=g.resources.parts;
-              g.resources.parts+=500;
-              ok(score()===3,'resource excluded');
-              g.resources.parts=originalParts;
-              let placed=false;
-              for(let row=0;row<g.base.rows&&!placed;row++)for(let col=0;col<g.base.cols&&!placed;col++)
-                if(sim.getBuildPreview(g,'rapidTurret',col,row).ok) {
-                  sim.applyCommand(g,{type:'build',buildingType:'rapidTurret',col,row});placed=true;
-                }
-              ok(placed&&score()===3,'incomplete facility excluded');
-              for(let i=0;i<50;i++)sim.stepGame(g);
-              ok(score()===6,'completed turret score');
-              g.resources.parts+=500;
-              const t=g.buildings.find(b=>b.type==='rapidTurret');
-              const plan=sim.getFacilityUpgradePlan(g,{buildingId:t.id});
-              ok(plan.count===1,'turret upgrade plan');
-              sim.applyCommand(g,{type:'upgrade-facilities',buildingId:t.id,targets:plan.targets});
-              ok(Math.abs(score()-6.6)<1e-9,'turret +20% damage contribution');
-              const restored=sim.restoreGame(sim.snapshotGame(g));
-              ok(restored.tick===g.tick&&sim.getCampaignGrowthScore(restored)===score(),'new save restore');
-              return {score:score(),tick:g.tick,thresholds:[20,60,180,500],regionFloor:'20-40',restore:'PASS'};
-            },seed);
-            console.log('GROWTH score and restore PASS',JSON.stringify(result));
-          } finally {await browser.close();await new Promise(r=>server.close(r));}
+            res.writeHead(200,{'Content-Type':'text/javascript'}).end(await readFile(file));
+           }catch(e){res.writeHead(404).end(String(e))}
+          });
+          await new Promise(r=>server.listen(0,'127.0.0.1',r));
+          const browser=await chromium.launch();
+          try{
+           const page=await browser.newPage();
+           await page.goto('http://127.0.0.1:'+server.address().port+'/qa.html');
+           const result=await page.evaluate(async()=>{
+            const sim=await import('@game/sim'),enc=await import('./src/campaign-encounters.js');
+            const g=sim.createGame({mode:'campaign',seed:271828}),start={x:g.base.x,y:g.base.y};
+            const dist=u=>Math.hypot(u.x-g.base.x,u.y-g.base.y);
+            const groups=()=>g.openWorld.boards[g.openWorld.currentBoardId].ecology.groups;
+            const combat=()=>g.units.filter(u=>u.villageId===0&&u.hp>0&&u.type!=='worker'&&u.type!=='repair').length;
+            const score=()=>sim.getCampaignGrowthScore(g);
+            const summary=()=>({tick:g.tick,score:Math.round(score()*100)/100,combat:combat(),hp:g.base.hp,maxHp:g.base.maxHp,kills:g.stats.kills,losses:g.stats.losses,status:g.status});
+            const cmd=c=>sim.applyCommand(g,c);
+            const step=(n,until=()=>false)=>{for(let i=0;i<n&&g.status==='playing'&&!until();i++)sim.stepGame(g)};
+            const build=type=>{for(let row=0;row<g.base.rows;row++)for(let col=0;col<g.base.cols;col++)if(sim.getBuildPreview(g,type,col,row).ok){cmd({type:'build',buildingType:type,col,row});return true}return false};
+            const research=id=>{if(sim.canResearch(g,id).ok)cmd({type:'research',id})};
+            const upgrade=(type,to)=>{for(const b of g.buildings.filter(b=>b.type===type))for(let i=b.level??1;i<to;i++){const p=sim.getFacilityUpgradePlan(g,{buildingId:b.id});if(!p.count)break;cmd({type:'upgrade-facilities',buildingId:b.id,targets:p.targets})}};
+            g.resources.parts=200000;
+            cmd({type:'production',paused:true});
+            for(const t of ['rapidTurret','lab','generator'])build(t);
+            step(50);
+            for(const t of ['ranged','expansion','overclock','durability','reinforcedArmor','focusedFire'])research(t);
+            for(let i=0;i<4;i++)cmd({type:'expand-village',level:sim.getVillageLevel(g.base)});
+            for(let i=0;i<3;i++){build('factory');build('generator');build('housing')}
+            for(const t of ['rapidTurret','rapidTurret','repair','repair'])build(t);
+            step(50);upgrade('factory',6);upgrade('generator',5);upgrade('housing',3);upgrade('rapidTurret',5);upgrade('repair',3);
+            for(let i=0;i<8;i++){research('attackTuning');research('hullTuning')}
+            cmd({type:'ratios',values:{worker:20,melee:60,ranged:20}});
+            cmd({type:'production',paused:false});step(500,()=>combat()>=190&&score()>=500);
+            cmd({type:'production',paused:true});step(20);
+            const prepared=summary();
+            if(score()<500)throw Error('Could not prepare >=500 growth: '+JSON.stringify(prepared));
+            const id=groups().filter(x=>x.classId===3&&x.home).sort((a,b)=>dist(a.home)-dist(b.home))[0].id;
+            const group=()=>groups()[id],alive=()=>group().members.filter(m=>m.entityId!==null).length;
+            const info=()=>({id,gen:group().generation,level:group().level,count:group().members.length,alive:alive(),bosses:group().members.filter(m=>m.boss).length,pressure:group().pressure??0});
+            const target=()=>g.units.filter(u=>u.spawnOrigin?.groupId===id&&u.hp>0).sort((a,b)=>dist(a)-dist(b))[0]??group().home;
+            const approach=()=>{const t=target(),d=dist(t);if(d>400)cmd({type:'move',x:Math.round(t.x-(t.x-g.base.x)/d*350),y:Math.round(t.y-(t.y-g.base.y)/d*350)})};
+            approach();step(330,()=>alive()===0);
+            const first={...summary(),group:info()};
+            cmd({type:'move',...start});step(650,()=>group().generation>1);
+            const regen={...summary(),group:info()};
+            if(regen.group.gen<2||regen.group.bosses!==3||regen.group.pressure!==3)throw Error('Expected three-boss generation '+JSON.stringify(regen));
+            const restored=sim.restoreGame(sim.snapshotGame(g));
+            if(sim.getCampaignGrowthScore(restored)!==score())throw Error('growth restore mismatch');
+            const rb=restored.openWorld.boards[restored.openWorld.currentBoardId].ecology.groups[id];
+            if(rb.level!==group().level||rb.growthLevel!==group().growthLevel)throw Error('group restore mismatch');
+            const before=summary(),t=target();
+            cmd({type:'attack',x:t.x,y:t.y,targetId:t.id??null});
+            step(450,()=>alive()===0);
+            return {prepared,first,regen,battle:{...summary(),group:info(),killDelta:g.stats.kills-before.kills,lossDelta:g.stats.losses-before.losses,elapsed:g.tick-before.tick},restore:'PASS'};
+           });
+           console.log('LATE_CAMPAIGN '+JSON.stringify(result));
+           assert.equal(result.regen.group.bosses,3);
+          }finally{await browser.close();await new Promise(r=>server.close(r))}
           
           JS
