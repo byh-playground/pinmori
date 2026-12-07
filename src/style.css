@@ -3001,12 +3001,12 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
 }
 
 /* Duel status is independent of the existing resource bar and panels. */
-#duel-hud { position: absolute; top: 88px; left: 50%; transform: translateX(-50%); z-index: 5;
+#multiplayer-hud { position: absolute; top: 88px; left: 50%; transform: translateX(-50%); z-index: 5;
     display: flex; align-items: center; gap: 8px; padding: 7px 13px; border-radius: 16px;
     color: #51446d; background: #f2eef6; font-size: 12px; box-shadow: 0 2px 10px #192e3633;
     white-space: nowrap; pointer-events: none; }
-#duel-hud[hidden] { display: none; }
-#duel-hud.danger { color: #923e4d; background: #fff0ed; }
+#multiplayer-hud[hidden] { display: none; }
+#multiplayer-hud.danger { color: #923e4d; background: #fff0ed; }
 .duel-dialog, .duel-online { display: grid; gap: 12px; }
 .duel-dialog { padding: 22px; }
 .duel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }

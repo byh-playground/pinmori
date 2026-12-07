@@ -7,7 +7,8 @@
         "smoke:startup": "node scripts/startup-smoke.mjs",
         "smoke:multiplayer": "node scripts/multiplayer-smoke.mjs",
         "server:multiplayer": "node server/multiplayer-relay.mjs",
-        "smoke:multiplayer:network": "node scripts/multiplayer-network-smoke.mjs"
+        "smoke:multiplayer:network": "node scripts/multiplayer-network-smoke.mjs",
+        "smoke:multiplayer:browser": "node scripts/multiplayer-browser-smoke.mjs"
     },
     "devDependencies": {
         "playwright": "1.63.0"
