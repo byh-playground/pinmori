@@ -77,7 +77,7 @@ import { createUnitImpact } from './unit-impact.js';
 import { buildRallySlots } from './rally-formation.js';
 import {
     CAMPAIGN_BOSS, unitBodyScale, encounterLevelThreshold, bossPatternsFor, campaignGrowthScore,
-    encounterBossBudget, encounterPressure, fighterPower,
+    encounterBossLimit, fighterPower,
 } from './campaign-encounters.js';
 import { BOSS_PATTERN_EFFECT, stepBossPatterns, validBossPatterns } from './boss-patterns.js';
 import { bossStrikeTouches, createBossStrikeShape } from './boss-pattern-geometry.js';
@@ -195,7 +195,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.31.0',
+    version: '0.32.1',
     units: {
         worker: {
             name: '일꾼',
@@ -612,7 +612,7 @@ const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_R
 // 스키마 3/4는 30 TPS 타이머 인코딩, 스키마 5는 새 고정 시간 간격을 사용한다.
 export const SAVE_FORMAT = 5;
 export const DUEL_FORMAT = 8;
-export const MULTIPLAYER_FORMAT = 10;
+export const MULTIPLAYER_FORMAT = 11;
 const LEGACY_TICK_RATE = 30;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
@@ -1949,15 +1949,7 @@ function serviceOpenBoard(state, initial = false, chunks = simulationChunks(stat
         let encounter = null;
         if (!initial && rulesOf(state).fieldPressure && onPlayerBoard(state)) {
             const force = rulesOf(state).multiplayer ? Math.max(0,...state.villages.filter(v=>playerOwned(v)&&v.base.hp>0).map(getCampaignGrowthScore)) : getCampaignGrowthScore(state);
-            let nearbyBosses = 0;
-            for (const unit of record.units) {
-                if (unit.hp > 0 && unit.boss && near(unit)) nearbyBosses++;
-            }
-            const pressure = encounterPressure(force);
-            encounter = {
-                pressure, near, force,
-                bossBudget: encounterBossBudget(pressure, force), nearbyBosses,
-            };
+            encounter = { near, force };
         }
         serviceFields(def, ecology, now, adapter, fieldEligible, encounter);
     }
@@ -2428,7 +2420,8 @@ export function restoreDuel(snapshot) {
         || ecology.villageSlots.length !== definition.villages.length
         || ecology.groups.some((group, index) => group?.id !== index || !Array.isArray(group.members)
             || group.pressure !== undefined || group.growthLevel !== undefined || group.growthForce !== undefined ||
-            group.level !== undefined || group.members.some((member) => member?.boss !== undefined || !validUnitLevel(member?.level)))
+            group.level !== undefined || group.continuousComposition !== undefined ||
+            group.members.some((member) => member?.boss !== undefined || !validUnitLevel(member?.level)))
         || owners.size !== villages.length || state.duel.playerIds.some(id => !activeOwners.has(id))
         || state.villages[0]?.id !== state.duel.playerIds[0]
         || state.duel.playerIds[0] === state.duel.playerIds[1]
@@ -7582,7 +7575,7 @@ function restoreOpenCampaign(snapshot) {
     const migrate = state.schema === 6;
     const migrateLevels = state.schema === 6 || state.schema === 7;
     const migrateGroups = migrateLevels || state.schema === 8;
-    if (migrateGroups) state.schema = OPEN_WORLD.schema;
+    if (migrateGroups || state.schema === 9) state.schema = OPEN_WORLD.schema;
     const fail = () => { throw new Error('대형 원정 저장 데이터 오류'); };
     if (state.mode !== 'campaign' || ![1, OPEN_WORLD.generationVersion].includes(data?.generationVersion) ||
         !Array.isArray(data.boards) || data.boards.length !== CONFIG.boards.length ||
@@ -7674,16 +7667,21 @@ function restoreOpenCampaign(snapshot) {
                 (group.pressure !== undefined && (!Number.isInteger(group.pressure) ||
                     group.pressure < 1 || group.pressure > 3 || group.generation < 2)) ||
                 group.level !== undefined || group.growthLevel !== undefined ||
+                (group.continuousComposition !== undefined && (group.continuousComposition !== true ||
+                    group.pressure !== undefined || group.growthForce === undefined || group.generation < 2)) ||
                 (group.growthForce !== undefined && (!Number.isFinite(group.growthForce) ||
                     group.growthForce < 0 || group.generation < 2))) fail();
             if (!group.generation) { if(group.members.length || group.home!==null) fail(); return; }
             const bossCount = group.members.reduce((count, member) => count + Number(member?.boss === true), 0);
             const { size: [min,max], levels: [lo,hi], pool, maxBosses } = fieldGroupRules(def, group, group.pressure, bossCount);
             const size = group.members.length;
-            const earlierPack = bossCount === 1 && group.pressure >= 2 ? fieldGroupRules(def, group).size : null;
-            const validSize = (size >= min && size <= max) || (earlierPack && size >= earlierPack[0] && size <= earlierPack[1]);
+            const earlierPack = !group.continuousComposition && bossCount === 1 && group.pressure >= 2
+                ? fieldGroupRules(def, group).size : null;
+            const validSize = (size >= Math.floor(min) && size <= Math.ceil(max)) ||
+                (earlierPack && size >= earlierPack[0] && size <= earlierPack[1]);
+            const bossLimit = group.continuousComposition ? encounterBossLimit(group.growthForce, size) : maxBosses;
             if (!fieldGroupHomeAllowed(def, group, group.home) ||
-                !validSize || bossCount > maxBosses) fail();
+                !validSize || bossCount > bossLimit) fail();
             const bossTypes = bossCount > 1 ? new Set() : null;
             group.members.forEach((member,i)=>{
                 if (!member) fail();
@@ -7743,7 +7741,7 @@ function restoreOpenCampaign(snapshot) {
     return state;
 }
 export function restoreGame(snapshot) {
-    if ([6, 7, 8, OPEN_WORLD.schema].includes(snapshot?.schema)) return restoreOpenCampaign(snapshot);
+    if ([6, 7, 8, 9, OPEN_WORLD.schema].includes(snapshot?.schema)) return restoreOpenCampaign(snapshot);
     if (![3, 4, SAVE_FORMAT].includes(snapshot?.schema)) throw new Error(OUTDATED_SAVE);
     const state = JSON.parse(JSON.stringify(snapshot));
     migrateChipGrowth(state);
