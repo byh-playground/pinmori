@@ -9,6 +9,7 @@ import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
 import { DEPOSITS, PORTAL } from '@game/content';
+import { fusionRankOf, fusionSize } from '@game/unit-growth';
 import { villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
 import { createFacePainter, projectedAxes, visibleSides } from './facility-face-probe.js';
 import { CAMPAIGN_BOSS } from './campaign-encounters.js';
@@ -59,7 +60,8 @@ const UNIT_FRAME_KEYS = Object.fromEntries(Object.keys(CONFIG.units).map(type =>
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const phaseProgress = ({ remainingMs, durationMs }) => clamp(1 - remainingMs / durationMs, 0, 1);
 const airborne = (unit) => unit.z > 0 || unit.impact?.vzFP > 0;
-const unitScale = (unit) => (SPECIAL_ART[unit.type]?.scale ?? 0.76) * (unit.boss ? CAMPAIGN_BOSS.scale : 1);
+const unitScale = (unit) => (SPECIAL_ART[unit.type]?.scale ?? 0.76) *
+    (unit.boss ? CAMPAIGN_BOSS.scale : fusionSize(fusionRankOf(unit)));
 const presentUnit = (unit) =>
     unit.hp > 0 ||
     airborne(unit) ||
@@ -155,6 +157,7 @@ class UnitPose extends RenderObject {
         board: this.STEP,
         boardId: this.STEP,
         level: this.STEP,
+        fusionRank: this.STEP,
         carry: this.STEP,
         attackMs: this.DECAY,
         hitMs: this.DECAY,
@@ -2439,7 +2442,7 @@ export class GameRenderer {
             : factionColor(unit.factionId ?? 1);
         const ctx = this.ctx;
         const alpha = (unit.side === 0 ? 0.43 : 0.7) * (1 - clearance * 0.52);
-        const radius = unit.boss ? unit.radius : 9.8;
+        const radius = unit.boss || fusionRankOf(unit) > 1 ? unit.radius : 9.8;
         if (this.primitivePaint(color, alpha)) {
             this.submitFilledPrimitive(0, point.x, point.y + 1, radius, radius * PITCH_SIN, this.worldTransform ?? ctx.getTransform());
             ctx.globalAlpha = 1;
@@ -2515,7 +2518,7 @@ export class GameRenderer {
             this.bar(
                 sx,
                 sy - (specialArt?.top ?? 46) * magnitude,
-                18,
+                18 * fusionSize(fusionRankOf(unit)),
                 unit.hp / unit.maxHp,
                 unit.side ? factionColor(unit.factionId ?? 1) : '#93e9b9',
                 2,
@@ -3201,7 +3204,7 @@ export class GameRenderer {
             if (unit.bossAction?.radius > 0) bossWarnings.push(unit);
             if (groundThreat(unit.special)) this.drawSpecialWarning(unit);
             const p = project(unit.x, unit.y);
-            const margin = unit.boss ? 58 * CAMPAIGN_BOSS.scale : 44;
+            const margin = unit.boss ? 58 * CAMPAIGN_BOSS.scale : 44 * fusionSize(fusionRankOf(unit));
             if (!this.visible(p.x, p.y, margin) && !(height > 0 && this.visible(p.x, p.y - height * PITCH_COS, margin))) continue;
             if (height > 0) {
                 this.drawUnitGroundMarks(unit, p, height);
