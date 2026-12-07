@@ -66,7 +66,10 @@ import {
 import { PathGrid, RouteFinder, UNREACHED } from '@gamekit/pathfield';
 import { terrainNavigation } from './terrain-navigation.js';
 import { createUnitImpact } from './unit-impact.js';
-import { CAMPAIGN_BOSS, bossPatternsFor, encounterBossBudget, encounterPressure, fighterPower } from './campaign-encounters.js';
+import {
+    CAMPAIGN_BOSS, MAX_ENCOUNTER_LEVEL, bossPatternsFor, campaignGrowthScore,
+    encounterBossBudget, encounterLevelFloor, encounterPressure, fighterPower,
+} from './campaign-encounters.js';
 import { BOSS_PATTERN_EFFECT, stepBossPatterns, validBossPatterns } from './boss-patterns.js';
 import { bossStrikeTouches, createBossStrikeShape } from './boss-pattern-geometry.js';
 
@@ -183,7 +186,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.24.0',
+    version: '0.25.0',
     units: {
         worker: {
             name: '일꾼',
@@ -1731,6 +1734,28 @@ function boardSpawnAdapter(state, definition) {
     };
 }
 
+// Growth is derived from authoritative state; not a second progression save or a HUD estimate.
+export function getCampaignGrowthScore(state) {
+    let armyPower = 0;
+    let supportCount = 0;
+    for (const unit of state.units) {
+        if (!owned(state, unit) || unit.hp <= 0) continue;
+        if (unit.type === 'worker' || unit.type === 'repair') supportCount++;
+        else armyPower += fighterPower(CONFIG.units[unit.type], unit.maxHp, unitDamageMultiplier(state, unit));
+    }
+    return campaignGrowthScore({
+        armyPower, supportCount, buildings: state.buildings.map(b => ({
+            type: b.type, progress: b.progress,
+            level: CONFIG.buildings[b.type]?.upgrade === 'damage'
+                ? turretDamage(state, b.type, facilityLevel(b)) / CONFIG.buildings[b.type].weapon.damage
+                : facilityLevel(b),
+        })),
+        research: state.research, upgrades: state.upgrades,
+        unitLevels: Object.keys(CONFIG.units).map(type => getUnitProgress(state, type).level),
+        villageLevel: getVillageLevel(state.base),
+    });
+}
+
 function serviceOpenBoard(state, initial = false, chunks = simulationChunks(state)) {
     const record = boardRecord(state), ecology = record.ecology, now = state.elapsedMs;
     const def = boardDefinition(state);
@@ -1757,17 +1782,17 @@ function serviceOpenBoard(state, initial = false, chunks = simulationChunks(stat
     adapter.refreshChunks();
     if (fieldDue) {
         let encounter = null;
-        if (!initial && rulesOf(state).fieldPressure && onPlayerBoard(state) && state.base.stage > 0) {
-            let force = 0;
+        if (!initial && rulesOf(state).fieldPressure && onPlayerBoard(state)) {
+            const force = getCampaignGrowthScore(state);
             let nearbyBosses = 0;
             for (const unit of record.units) {
-                if (unit.hp <= 0) continue;
-                if (unit.villageId === 0 && unit.type !== 'worker' && unit.type !== 'repair') {
-                    force += fighterPower(CONFIG.units[unit.type], unit.maxHp, unitDamageMultiplier(state, unit));
-                } else if (unit.boss && near(unit)) nearbyBosses++;
+                if (unit.hp > 0 && unit.boss && near(unit)) nearbyBosses++;
             }
-            const pressure = encounterPressure(state.base.stage, force);
-            encounter = { pressure, near, bossBudget: encounterBossBudget(pressure, force), nearbyBosses };
+            const pressure = encounterPressure(force);
+            encounter = {
+                pressure, near, levelFloor: encounterLevelFloor(force),
+                bossBudget: encounterBossBudget(pressure, force), nearbyBosses,
+            };
         }
         serviceFields(def, ecology, now, adapter, fieldEligible, encounter);
     }
@@ -2102,7 +2127,7 @@ export function restoreDuel(snapshot) {
     if (ecology.groups.length !== definition.groups.length
         || ecology.villageSlots.length !== definition.villages.length
         || ecology.groups.some((group, index) => group?.id !== index || !Array.isArray(group.members)
-            || group.pressure !== undefined || group.members.some((member) => member?.boss !== undefined))
+            || group.pressure !== undefined || group.growthLevel !== undefined || group.members.some((member) => member?.boss !== undefined))
         || owners.size !== villages.length || state.duel.playerIds.some(id => !activeOwners.has(id))
         || state.villages[0]?.id !== state.duel.playerIds[0]
         || state.duel.playerIds[0] === state.duel.playerIds[1]
@@ -7194,7 +7219,10 @@ function restoreOpenCampaign(snapshot) {
             if (group.id!==index || group.zoneId!==template.zoneId || group.classId!==template.classId ||
                 !deadline(group.generation) || !deadline(group.attempt) || !deadline(group.dueMs) || !Array.isArray(group.members) ||
                 (group.pressure !== undefined && (!Number.isInteger(group.pressure) ||
-                    group.pressure < 1 || group.pressure > 3 || group.generation < 2))) fail();
+                    group.pressure < 1 || group.pressure > 3 || group.generation < 2)) ||
+                (group.growthLevel !== undefined && (!group.pressure ||
+                    !Number.isInteger(group.growthLevel) || group.growthLevel < 1 ||
+                    group.growthLevel > MAX_ENCOUNTER_LEVEL))) fail();
             if (!group.generation) { if(group.members.length || group.home!==null || group.level!==0) fail(); return; }
             const bossCount = group.members.reduce((count, member) => count + Number(member?.boss === true), 0);
             const { size: [min,max], levels: [lo,hi], pool, maxBosses } = fieldGroupRules(def, group, group.pressure, bossCount);

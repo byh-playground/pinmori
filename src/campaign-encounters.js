@@ -24,15 +24,57 @@ export const ENCOUNTER_PRESSURE = Object.freeze([
     pressureBand([25, 44], [10, 16], 3),
 ]);
 
-const FORCE_THRESHOLDS = Object.freeze([12, 30, 65]);
-const TRIPLE_BOSS_FORCE = 110;
+// All growth inputs are expressed in base melee-equivalent points. Initial tuning, not UI rounding.
+export const GROWTH_WEIGHTS = Object.freeze({
+    army: 1,
+    support: 0.25,
+    facility: Object.freeze({
+        factory: 0.25, generator: 0.25, housing: 0.25, lab: 0.25, repair: 1,
+        rapidTurret: 3, capacitorTurret: 3, coilTurret: 3,
+    }),
+    research: 2,
+    repeatRank: 1,
+    unitLevel: 0.5,
+    villageLevel: 2,
+    levelPerSqrtPoint: 1,
+});
+export const MAX_ENCOUNTER_LEVEL = 100000;
 
-export function encounterPressure(stage, force) {
-    if (stage === 0) return 0;
-    const limit = stage === 1 ? 2 : FORCE_THRESHOLDS.length;
+export function campaignGrowthScore({
+    armyPower, supportCount, buildings, research, upgrades, unitLevels, villageLevel,
+}) {
+    const w = GROWTH_WEIGHTS;
+    const facilities = buildings.reduce((sum, b) =>
+        sum + (b.progress >= 1 ? (Object.hasOwn(w.facility, b.type) ? w.facility[b.type] : 0) * (b.level ?? 1) : 0), 0);
+    const completedResearch = Object.values(research).filter(Boolean).length;
+    const repeatRanks = Object.values(upgrades).reduce((sum, rank) => sum + rank, 0);
+    const levels = unitLevels.reduce((sum, level) => sum + Math.max(0, level - 1), 0);
+    return armyPower * w.army + supportCount * w.support + facilities +
+        completedResearch * w.research + repeatRanks * w.repeatRank +
+        levels * w.unitLevel + Math.max(0, villageLevel - 1) * w.villageLevel;
+}
+
+const FORCE_THRESHOLDS = Object.freeze([20, 60, 180]);
+const TRIPLE_BOSS_FORCE = 500;
+
+export function encounterPressure(force) {
     let band = 0;
-    while (band < limit && force >= FORCE_THRESHOLDS[band]) band++;
+    while (band < FORCE_THRESHOLDS.length && force >= FORCE_THRESHOLDS[band]) band++;
     return band;
+}
+
+export function encounterLevelFloor(force) {
+    // HP and damage both grow with level; a linear level curve compounds encounter strength.
+    return Math.min(MAX_ENCOUNTER_LEVEL, Math.max(1,
+        Math.floor(Math.sqrt(Math.max(0, force)) * GROWTH_WEIGHTS.levelPerSqrtPoint) - 1));
+}
+
+export function encounterLevelRange(levels, pressureLevels, floor = 0) {
+    const spread = pressureLevels[1] - pressureLevels[0];
+    return [
+        Math.max(levels[0], pressureLevels[0], floor),
+        Math.min(MAX_ENCOUNTER_LEVEL, Math.max(levels[1], pressureLevels[1], floor + spread)),
+    ];
 }
 
 export function encounterBossBudget(pressure, force) {
