@@ -4687,6 +4687,8 @@ async function boot() {
             audio: audio.snapshot(),
             mode: state.mode,
             multiplayerPlayers: state?.multiplayer?.players.length ?? 0,
+            multiplayerGroup: multiplayer?.group?.id ?? null,
+            multiplayerRegionZones: state?.multiplayer?.region?.zones.length ?? 0,
             multiplayerLocalId: multiplayer?.id ?? null,
             multiplayerTransitioning: multiplayer?.transitioning ?? false,
             productionPaused: state?.productionPaused ?? null,

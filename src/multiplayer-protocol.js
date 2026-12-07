@@ -6,3 +6,5 @@ export const MULTIPLAYER_LIMITS = Object.freeze({ inputDelayTicks: 2, maxBuffere
 export const SNAPSHOT_MARKER = 255;
 export const SNAPSHOT_LIMIT = 32 * 1024 * 1024;
 export const COMMAND_LIMIT = 2048;
+export const REGION_REPORT_INTERVAL = 4;
+export const SNAPSHOT_RAW_LIMIT = 128 * 1024 * 1024;

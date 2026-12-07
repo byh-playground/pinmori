@@ -177,6 +177,17 @@ export function projectRegionSnapshot(snapshot, group, zones, initializedBoards)
     state.openWorld.currentBoardId=board.boardId;
     return {state,travels:snapshot.travels.filter(t=>playerSet.has(t.id))};
 }
+// No active player exists in an abandoned shard. A replacement is initialized
+// from the shared world seed only when a live group needs its authority.
+export function extractAbandonedShards(snapshot,zones,epoch,initializedBoards) {
+    const state=clone(snapshot.state),owned=new Set(zones),players=new Set();
+    state.multiplayer.players=[];
+    state.multiplayer.deferredCommands=[];state.multiplayer.held=false;
+    state.multiplayer.region={id:'abandoned-'+epoch,epoch,zones:[...zones],initializedBoards:[...initializedBoards]};
+    state.openWorld.boards=state.openWorld.boards.map((board,id)=>board&&initializedBoards.includes(id)&&boardZones(id).some(z=>owned.has(z))?projectBoard(board,owned,players):null);
+    state.openedRegions=state.openWorld.boards.flatMap((b,i)=>b?[i]:[]);
+    return {state,travels:[]};
+}
 function unique(items,key='id') {
     const set=new Set();
     for (const item of items) {if(set.has(item[key]))throw new Error('Duplicate region entity '+item[key]);set.add(item[key]);}

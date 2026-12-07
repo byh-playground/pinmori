@@ -39,7 +39,7 @@ import {
 import { serializeSleepingUnits, decodeSleepingUnits } from './duel-sleeping-snapshot.js';
 import { rulesOf } from './mode-rules.js';
 import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, boardZones, regionZone, zonesAround } from './multiplayer-grid.js';
-import { analyzeRegion, entityRegion, ownsRegion, stampRegionBoard, projectRegionSnapshot, composeRegionSnapshots } from './multiplayer-region.js';
+import { analyzeRegion, entityRegion, ownsRegion, stampRegionBoard, projectRegionSnapshot, composeRegionSnapshots, extractAbandonedShards, REGION_ID_STRIDE } from './multiplayer-region.js';
 import {
     UNIT_CHIP_WEIGHTS,
     UNIT_GROWTH,
@@ -2117,8 +2117,9 @@ function initialGameState(mode, seed) {
     };
 }
 
-export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 100 } = {}) {
+export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 100, idBase = 0 } = {}) {
     const state = initialGameState(mode, seed);
+    state.nextId=idBase;
     initializeWorld(state);
     if (mode === 'campaign') state.portalWorld = true;
     if (mode === 'duel') return initializeDuel(state);
@@ -2191,9 +2192,9 @@ export function multiplayerPlayer(world, playerId) {
     }
     return null;
 }
-export function createMultiplayerWorld({ seed = CONFIG.seed, playerId } = {}) {
+export function createMultiplayerWorld({ seed = CONFIG.seed, playerId, idBase = 0 } = {}) {
     if (typeof playerId !== 'string' || !playerId) throw new Error('Player ID required');
-    const world = createGame({ mode: 'campaign', seed });
+    const world = createGame({ mode: 'campaign', seed, idBase });
     const first = world.villages[0];
     first.unitExperience = world.unitExperience;
     first.rngState = world.rngState;
@@ -2350,6 +2351,22 @@ export function configureMultiplayerRegion(world, group, zones, initializedBoard
 }
 export function composeMultiplayerRegions(snapshots) {
     return restoreMultiplayer(composeRegionSnapshots(snapshots));
+}
+export function recoverAbandonedMultiplayerRegions(world,zones,epoch,initializedBoards) {
+    if(!zones.length)return world;
+    const replacement=createMultiplayerWorld({seed:world.seed,playerId:'__abandoned__',idBase:epoch*REGION_ID_STRIDE});
+    replacement.tick=world.tick;replacement.elapsedMs=world.elapsedMs;
+    replacement.clearedRegions=[...world.clearedRegions];
+    for(const id of initializedBoards)if(id!==0&&boardZones(id).some(z=>zones.includes(z)))initializeOpenBoard(replacement,id);
+    // Abandoned NPCs may regenerate, but do not restore a cleared world objective.
+    for(const board of replacement.openWorld.boards)if(board&&world.clearedRegions.includes(board.boardId)) {
+        const removed=new Set([...board.villages,...board.ecology.dormantVillages.map(e=>e.village)].filter(v=>v.giant||v.gate!==undefined).map(v=>v.id));
+        board.villages=board.villages.filter(v=>!removed.has(v.id));
+        board.units=board.units.filter(u=>!removed.has(u.villageId));
+        board.ecology.dormantVillages=board.ecology.dormantVillages.filter(e=>!removed.has(e.village.id));
+    }
+    const cold=extractAbandonedShards(snapshotMultiplayer(replacement),zones,epoch,initializedBoards);
+    return composeMultiplayerRegions([snapshotMultiplayer(world),cold]);
 }
 
 function initializeDuel(state) {
