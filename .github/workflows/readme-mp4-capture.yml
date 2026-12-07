@@ -1,0 +1,44 @@
+name: Temporary README gameplay MP4 capture
+on:
+  push:
+    branches: [qa/readme-gameplay-mp4]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        game: [pinmori, bloom-numori, rally-frontier, bloom-takraw]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare browser and encoder
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
+      - name: Render native game frames at 60 Hz virtual time
+        run: node scripts/readme-mp4-capture.mjs ${{ matrix.game }}
+      - name: Encode the rendered frames as H.264
+        if: always()
+        run: |
+          mkdir -p mp4
+          if [ ! -f frames/00359.jpg ]; then echo "Not enough captured frames for requested sequence"; exit 1; fi
+          ffmpeg -hide_banner -loglevel error -y -framerate 60 -i frames/%05d.jpg -vf 'scale=trunc(iw/2)*2:trunc(ih/2)*2' -c:v libx264 -preset fast -crf 19 -maxrate 3M -bufsize 6M -pix_fmt yuv420p -movflags +faststart -an mp4/${{ matrix.game }}.mp4
+          ffprobe -v error -show_entries stream=width,height,r_frame_rate,avg_frame_rate,nb_frames:format=duration,size -of json mp4/${{ matrix.game }}.mp4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mp4-${{ matrix.game }}
+          path: |
+            mp4/*.mp4
+            capture-report.json
+            first-frame.jpg
+            last-frame.jpg
+          retention-days: 3
