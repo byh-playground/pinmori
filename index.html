@@ -116,7 +116,7 @@
                         <span data-t="continue">이어서 원정</span></button
                     ><button id="start-button" class="primary">
                         <span data-t="newGame">새 원정 시작</span></button
-                    ><button id="duel-button" class="primary">1 VS 1 대전</button>
+                    ><button id="duel-button" class="primary">멀티플레이</button>
                 </div>
                 <div id="save-notice" class="notice" hidden></div>
                 <div class="home-footer">
@@ -631,6 +631,19 @@
                 <button id="help-done" class="primary" data-t="gotIt">좋아, 출발하자</button>
             </section>
         </div>
+        <div id="multiplayer-lobby" class="full-overlay" hidden data-gamekit-ui>
+            <section class="dialog duel-dialog" role="dialog" aria-modal="true" aria-labelledby="multiplayer-title">
+                <h2 id="multiplayer-title">멀티 원정</h2>
+                <p id="multiplayer-description">다른 플레이어와 같은 기판에서 마을을 성장시키세요.</p>
+                <div class="duel-online">
+                    <label for="multiplayer-url">서버 주소</label>
+                    <input id="multiplayer-url" type="url" autocomplete="off" placeholder="wss://…/multiplayer">
+                    <p id="multiplayer-status" role="status"></p>
+                    <button id="multiplayer-join" class="primary">참가</button>
+                    <button id="multiplayer-close" class="secondary">닫기</button>
+                </div>
+            </section>
+        </div>
         <div id="duel-lobby" class="full-overlay" hidden data-gamekit-ui>
             <section class="dialog duel-dialog" role="dialog" aria-modal="true" aria-labelledby="duel-title">
                 <header class="duel-heading">
@@ -753,26 +766,27 @@
                     "@game/unit-growth": "./src/unit-growth.js",
                     "@game/unit-rig": "./src/unit-rig.js",
                     "@game/village-footprint": "./src/village-footprint.js",
-                    "@gamekit/audio": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/audio.js",
-                    "@gamekit/camera": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/camera.js",
-                    "@gamekit/contact-solver": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/contact-solver.js",
-                    "@gamekit/debug-tools": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/debug-tools.js",
-                    "@gamekit/deterministic": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/deterministic.js",
-                    "@gamekit/geometry": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/geometry.js",
-                    "@gamekit/input": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/input.js",
-                    "@gamekit/interpolation": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/interpolation.js",
-                    "@gamekit/navigation": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/navigation.js",
-                    "@gamekit/pathfield": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/pathfield.js",
-                    "@gamekit/presentation-events": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/presentation-events.js",
-                    "@gamekit/pwa": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/pwa.js",
-                    "@gamekit/rendering": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/rendering.js",
-                    "@gamekit/rollback": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/rollback.js",
-                    "@gamekit/save": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/save.js",
-                    "@gamekit/scenario": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/scenario.js",
-                    "@gamekit/simloop": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/simloop.js",
-                    "@gamekit/spatial": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/spatial.js",
-                    "@gamekit/tech-tree": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/tech-tree.js",
-                    "@gamekit/transport": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@407e540364a838e6fb3e90c243124756b2443b51/transport.js"
+                    "@gamekit/audio": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/audio.js",
+                    "@gamekit/camera": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/camera.js",
+                    "@gamekit/contact-solver": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/contact-solver.js",
+                    "@gamekit/debug-tools": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/debug-tools.js",
+                    "@gamekit/deterministic": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/deterministic.js",
+                    "@gamekit/geometry": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/geometry.js",
+                    "@gamekit/input": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/input.js",
+                    "@gamekit/interpolation": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/interpolation.js",
+                    "@gamekit/navigation": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/navigation.js",
+                    "@gamekit/pathfield": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/pathfield.js",
+                    "@gamekit/presentation-events": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/presentation-events.js",
+                    "@gamekit/pwa": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/pwa.js",
+                    "@gamekit/rendering": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/rendering.js",
+                    "@gamekit/region-sync": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/region-sync.js",
+                    "@gamekit/rollback": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/rollback.js",
+                    "@gamekit/save": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/save.js",
+                    "@gamekit/scenario": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/scenario.js",
+                    "@gamekit/simloop": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/simloop.js",
+                    "@gamekit/spatial": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/spatial.js",
+                    "@gamekit/tech-tree": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/tech-tree.js",
+                    "@gamekit/transport": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f/transport.js"
                 }
             }
         </script>
