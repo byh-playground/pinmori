@@ -560,7 +560,7 @@ function planMember(def, group, member, index, adapter, near, formationPoint) {
                 x: group.home.x + int(rng, -spread, spread), y: group.home.y + int(rng, -spread, spread),
             } : spawnPoint(area, rng, C.fieldRadius);
         if (slot.originChunk !== undefined && chunkAt(p.x, p.y) !== slot.originChunk) continue;
-        if ((!member.boss || near(p)) && fieldSpawnAllowed(def, group, p) &&
+        if ((!member.boss || near?.(p)) && fieldSpawnAllowed(def, group, p) &&
             adapter.canPlace(p, member.type, z, group, member.boss, member.level)) return p;
     }
     return null;
@@ -611,13 +611,13 @@ export function hasDueFields(ecology, nowMs, eligible = () => true) {
     for (const [id, due] of pending(ecology)) if (due <= nowMs && eligible(ecology.groups[id])) return true;
     return false;
 }
-function planEncounterGroup(def, group, adapter, bossBudget, near, growthForce) {
+function planEncounterGroup(def, group, adapter, near, growthForce) {
     const generation = group.generation + 1;
     const template = generationTemplate(def, group, generation, growthForce);
     const roll = rand(def.seed, def.boardId, 408, group.id, generation).nextUint32() / 4294967296;
     const quota = growthForce == null ? 0 : encounterBossQuota(growthForce, template.types.length, roll);
-    // Budget is a cap, not a guaranteed spawn. Placement fallback never changes total count or levels.
-    for (let bosses = Math.min(quota, bossBudget); bosses >= 0; bosses--) {
+    // Placement fallback never changes the total count or levels.
+    for (let bosses = quota; bosses >= 0; bosses--) {
         const plan = planNewGroup(def, group, adapter, bosses, near, growthForce, template);
         if (plan) return plan;
     }
@@ -628,7 +628,6 @@ export function serviceFields(def, ecology, nowMs, adapter, eligible = () => tru
     const due = [...index].filter(([id, at]) => at <= nowMs && eligible(ecology.groups[id])).map(([id]) => id).sort((a,b) => a-b);
     let created = 0;
     const campaign = def.starts ? null : encounter;
-    let bossBudget = Math.max(0, (campaign?.bossBudget ?? 0) - (campaign?.nearbyBosses ?? 0));
     for (const id of due) {
         const group = ecology.groups[id];
         const origin = memberIndex => ({ boardId: def.boardId, zoneId: group.zoneId, groupId: group.id, generation: group.generation, memberIndex });
@@ -636,7 +635,7 @@ export function serviceFields(def, ecology, nowMs, adapter, eligible = () => tru
             // Only a fresh generation changes strength. Individual replacements keep their assigned role.
             const adaptive = campaign && group.home && campaign.near(group.home);
             const growthForce = adaptive ? campaign.force : undefined;
-            const plan = planEncounterGroup(def, group, adapter, bossBudget, campaign?.near, growthForce);
+            const plan = planEncounterGroup(def, group, adapter, campaign?.near, growthForce);
             if (!plan) { group.attempt++; group.dueMs = nowMs + C.retryMs; refreshPending(ecology, group); continue; }
             group.generation = plan.generation;
             group.home = plan.home;
@@ -661,17 +660,12 @@ export function serviceFields(def, ecology, nowMs, adapter, eligible = () => tru
                     ...(boss && { boss: true }),
                 };
             });
-            bossBudget -= plan.bossCount;
             created += plan.types.length;
         } else {
             let formation;
             for (let i = 0; i < group.members.length; i++) {
                 const m = group.members[i];
                 if (occupied(m) || m.dueMs > nowMs) continue;
-                if (m.boss && !bossBudget) {
-                    m.dueMs = nowMs + C.retryMs;
-                    continue;
-                }
                 if (!formation) {
                     const bossCount = group.members[0].boss ? group.members.filter(member => member.boss).length : 0;
                     const layout = fieldFormation(group.members.map(member => member.type), bossCount, adapter.radiusOf, group.members.map(member => member.level));
@@ -685,7 +679,6 @@ export function serviceFields(def, ecology, nowMs, adapter, eligible = () => tru
                 m.entityId = adapter.create(m.type, p, group.home, m.level, origin(i), m.boss);
                 m.dueMs = 0;
                 m.attempt = 0;
-                if (m.boss) bossBudget--;
                 created++;
             }
         }

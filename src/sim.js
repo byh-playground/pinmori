@@ -75,7 +75,7 @@ import { createUnitImpact } from './unit-impact.js';
 import { buildRallySlots } from './rally-formation.js';
 import {
     CAMPAIGN_BOSS, unitBodyScale, encounterLevelThreshold, bossPatternsFor, campaignGrowthScore,
-    ENCOUNTER_COMPOSITION, encounterBossLimit, fighterPower,
+    encounterBossLimit, fighterPower,
 } from './campaign-encounters.js';
 import { BOSS_PATTERN_EFFECT, stepBossPatterns, validBossPatterns } from './boss-patterns.js';
 import { bossStrikeTouches, createBossStrikeShape } from './boss-pattern-geometry.js';
@@ -193,7 +193,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.32.0',
+    version: '0.32.1',
     units: {
         worker: {
             name: '일꾼',
@@ -1925,14 +1925,7 @@ function serviceOpenBoard(state, initial = false, chunks = simulationChunks(stat
         let encounter = null;
         if (!initial && rulesOf(state).fieldPressure && onPlayerBoard(state)) {
             const force = getCampaignGrowthScore(state);
-            let nearbyBosses = 0;
-            for (const unit of record.units) {
-                if (unit.hp > 0 && unit.boss && near(unit)) nearbyBosses++;
-            }
-            encounter = {
-                near, force,
-                bossBudget: ENCOUNTER_COMPOSITION.maxNearbyBosses, nearbyBosses,
-            };
+            encounter = { near, force };
         }
         serviceFields(def, ecology, now, adapter, fieldEligible, encounter);
     }
