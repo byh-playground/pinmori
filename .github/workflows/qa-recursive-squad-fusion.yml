@@ -66,7 +66,7 @@ jobs:
               const n=oldCount+i,angle=n*2.399963229728653,r=120+Math.floor(n/20)%4*25;
               const hp=def.hp*growth.fusionPower(rank);
               const u={...template,id:++g.nextId,type,x:g.base.x+Math.cos(angle)*r,y:g.base.y+Math.sin(angle)*r,
-               hp,maxHp:hp,radius:def.radius*growth.fusionSize(rank),formationSlot:1000+n,action:'idle',hitMs:0,attackMs:0,targetId:null,nodeId:null,carry:0,fireAcc:0};
+               hp,maxHp:hp,radius:def.radius*growth.fusionSize(rank),formationSlot:g.nextId,action:'idle',hitMs:0,attackMs:0,targetId:null,nodeId:null,carry:0,fireAcc:0};
               if(rank>1)u.fusionRank=rank;else delete u.fusionRank;
               g.units.push(u);
              }
