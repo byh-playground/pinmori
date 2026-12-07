@@ -227,7 +227,6 @@ export function extendContent(config) {
     }));
     config.factions = FACTIONS;
     config.recipes = RECIPES;
-    config.mergeRadius = 250;
     config.buildings.core.description = '마을의 중심이며 파괴되면 안전 지점에서 재건합니다.';
     config.techs.shields.description = '전면 피해를 줄이는 방패병 부대를 합성합니다.';
     Object.assign(config.units.shield, {
