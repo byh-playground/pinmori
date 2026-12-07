@@ -18,9 +18,9 @@ git clone --no-checkout https://github.com/byh-playground/bloom-gamekit.git .qa-
 git -C .qa-gamekit fetch --depth=1 origin b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f
 git -C .qa-gamekit checkout --detach b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f
 test "$(git -C .qa-gamekit rev-parse HEAD)" = b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f
-npx wrangler deploy --dry-run
+npx --yes wrangler@4.171.0 deploy --dry-run
 # 최종 검수 통과 뒤, 사용자의 Cloudflare 계정에서만:
-npx wrangler deploy
+npx --yes wrangler@4.171.0 deploy
 ```
 
 SDK는 고정 배포 커밋에서 읽고 임의 최신 버전을 설치하지 않는다. 실제로 받은 HTTPS Worker URL의 `/health` 및 WSS `/multiplayer`를 검증한다. 배포 결과 URL을 `index.html`의 `<meta name="pinmori-multiplayer-endpoint" content="wss://실제-주소/multiplayer">`로 설정한다. 확인 전 주소를 추측해서 등록하지 않는다. 공개 페이지에서 멀티 버튼 한 번으로 입장·다인 연결·지역 분리/병합·퇴장·싱글 복귀를 확인한다.

@@ -367,8 +367,8 @@ function fail(error) {
               'WebGL 2 is not available in this browser. Open this HTML in a recent Chrome or Edge with graphics acceleration available.',
           )
         : tr(
-              '게임을 불러오는 중 문제가 생겼어요. 인터넷 연결을 확인한 뒤 다시 열어주세요. 기존 저장은 유지됩니다. ',
-              'The game could not load. Check your connection and try again. Existing saves are preserved. ',
+              '게임 실행 중 문제가 생겼어요. 페이지를 새로고침해 주세요. 기존 저장은 유지됩니다. 오류: ',
+              'An error occurred while running the game. Reload the page to try again. Existing saves are preserved. Error: ',
           ) + (error?.message || String(error));
     loop?.stop();
     void audio.dispose();

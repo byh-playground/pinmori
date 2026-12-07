@@ -8,7 +8,7 @@ permissions:
 jobs:
   review:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -27,3 +27,33 @@ jobs:
       - run: node scripts/multiplayer-spatial-network-smoke.mjs
       - run: npx playwright install --with-deps chromium
       - run: node scripts/multiplayer-browser-smoke.mjs
+  worker-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: byh-playground/bloom-gamekit
+          ref: b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f
+          path: .qa-gamekit
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - name: Bundle-only Worker check (no deployment)
+        run: npx --yes wrangler@4.171.0 deploy --dry-run --outdir /tmp/pinmori-worker
+      - name: Local Durable Object WebSocket check
+        run: |
+          npx --yes wrangler@4.171.0 dev --local --ip 127.0.0.1 --port 8788 > /tmp/pinmori-worker.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/pinmori-worker.log' EXIT
+          for attempt in $(seq 1 90); do
+            if curl --fail --silent http://127.0.0.1:8788/health; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8788/health
+          PINMORI_RELAY_URL=ws://127.0.0.1:8788/multiplayer node scripts/multiplayer-network-smoke.mjs

@@ -10,7 +10,7 @@ registerHooks({resolve(spec,context,next){
 }});
 const {createMultiplayerWorld,joinMultiplayer,multiplayerPlayer,stepGame,snapshotMultiplayer,
     configureMultiplayerRegion,composeMultiplayerRegions,multiplayerRegionReport,recoverAbandonedMultiplayerRegions,
-    getWorldPortals}=await import('../src/sim.js');
+    getWorldPortals,restoreMultiplayer}=await import('../src/sim.js');
 const {ALL_ZONES,planRegionPartitions}=await import('../src/multiplayer-grid.js');
 const {savedBoardUnits,savedBoardVillages}=await import('../src/board-runtime.js');
 const group=(epoch,players)=>({id:'region-'+epoch,epoch,hostId:'relay',hostKind:'server',players});
@@ -68,3 +68,24 @@ const survivor=configureMultiplayerRegion(world,group(5,['a']),ab.zones,[0]);
 const recovered=recoverAbandonedMultiplayerRegions(survivor,ALL_ZONES.filter(z=>!ab.zones.includes(z)),6,[0]);
 assert.equal(recovered.multiplayer.players.length,1);entityIds(recovered);
 console.log('Abandoned empty region reset without live player duplication: PASS');
+
+let portalWorld=createMultiplayerWorld({seed:271828,playerId:'portal-player'});
+portalWorld=configureMultiplayerRegion(portalWorld,group(7,['portal-player']),ALL_ZONES,[0]);
+const entrance=getWorldPortals(multiplayerPlayer(portalWorld,'portal-player'))[0];
+assert.ok(entrance);
+relocate(portalWorld,'portal-player',entrance.x,entrance.y);
+stepGame(portalWorld,[{playerId:'portal-player',type:'portal',to:entrance.to}]);
+let portalCopy=restoreMultiplayer(snapshotMultiplayer(portalWorld));
+for(let i=0;i<60&&multiplayerPlayer(portalWorld,'portal-player').boardId!==entrance.to;i++){
+    stepGame(portalWorld);stepGame(portalCopy);
+}
+assert.equal(multiplayerPlayer(portalWorld,'portal-player').boardId,entrance.to,'Portal arrival');
+assert.deepEqual(snapshotMultiplayer(portalWorld),snapshotMultiplayer(portalCopy),'Portal checkpoint continuity');
+const exit=getWorldPortals(multiplayerPlayer(portalWorld,'portal-player')).find(p=>p.to===entrance.from);
+assert.ok(exit);
+relocate(portalWorld,'portal-player',exit.x,exit.y);
+for(let i=0;i<60&&multiplayerPlayer(portalWorld,'portal-player').boardId!==entrance.from;i++)
+    stepGame(portalWorld,i===0?[{playerId:'portal-player',type:'portal',to:entrance.from}]:[]);
+assert.equal(multiplayerPlayer(portalWorld,'portal-player').boardId,entrance.from,'Portal return');
+entityIds(portalWorld);
+console.log('Actual portal commands, checkpoint continuation and return: PASS');
