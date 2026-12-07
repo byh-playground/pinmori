@@ -550,8 +550,7 @@ let paused = false,
 const facilityUpgrade = { level: null, group: null, individual: null };
 let armyMode = 'production', selectedMerge = 'shield';
 const fusionUI = { rank: null, plan: null, locked: false };
-const RANK_LABELS = ['', 'Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ', 'Ⅵ', 'Ⅶ', 'Ⅷ', 'Ⅸ', 'Ⅹ'];
-const rankLabel = (rank) => rank <= 10 ? RANK_LABELS[rank] : 'Ⅹ' + RANK_LABELS[rank - 10];
+const rankLabel = (rank) => 'Lv.' + rank;
 let resourceFocus = null,
     facilityMode = null,
     guidedBuildComplete = null,
@@ -3129,7 +3128,7 @@ function updateMergeCards(merges, distribution) {
         tile.classList.toggle('ready', unlocked && (ok || ready));
         setAttribute(tile, 'aria-pressed', type === selectedMerge);
         setText($('owned-' + type), String(owned));
-        setText($('progress-' + type), unitProgressText(type));
+        setText($('progress-' + type), unlocked ? tr('칩 ', 'Chip ') + unitProgressText(type) : unitProgressText(type));
         setText($('materials-' + type), !unlocked ? tr('미발견', 'Locked') : ready ? tr('승급 가능', 'Promote') : ok ? tr('생성 가능', 'Create') : '');
         setAttribute(tile, 'aria-label', unitName(type) + ' · ' + unitProgressText(type) + ' · ' + owned);
     }
@@ -3141,19 +3140,19 @@ function updateFusionPanel(merges) {
     if (!merge) return;
     const groups = distribution.get(selectedMerge);
     const { unlocked, owned } = merge;
-    const baseSelect = $('merge-create-select');
     const eligible = groups.filter(g => g.ready >= FUSION_GROWTH.materials && g.rank < FUSION_GROWTH.maxRank);
     if (fusionUI.rank === null || (fusionUI.rank > 0 && !groups.some(g => g.rank === fusionUI.rank)))
-        fusionUI.rank = eligible[0]?.rank ?? 0;
+        fusionUI.rank = merge.ok ? 0 : eligible[0]?.rank ?? 0;
     const rank = fusionUI.rank;
     const plan = rank > 0 ? getFusionPlan(state, selectedMerge, rank) : null;
     fusionUI.plan = plan;
     fusionUI.locked = !unlocked;
-    setText($('merge-name'), unitName(selectedMerge) + ' · ' + unitProgressText(selectedMerge) + ' · ' + tr('보유 ', 'Owned ') + owned);
-    setText(baseSelect, tr('기본 합성 +' + merge.count, 'Create +' + merge.count));
-    setAttribute(baseSelect, 'aria-pressed', rank === 0);
-    refreshLevelDistribution(groups.map(g => ({ level: g.rank, count: g.count })), rank,
-        'merge-level-bar', rankLabel, selectedMerge, tr('합성 병력 없음', 'No fused units'));
+    setText($('merge-name'), unitName(selectedMerge) + ' · ' +
+        (unlocked ? tr('칩 ', 'Chip ') : '') + unitProgressText(selectedMerge) + ' · ' + tr('보유 ', 'Owned ') + owned);
+    // Lv.0 represents complete recipe batches, not an owned unit rank.
+    const levels = [{ level: 0, count: merge.possible, quantity: tr(merge.possible + '회', merge.possible + ' batches') },
+        ...groups.map(g => ({ level: g.rank, count: g.count, quantity: tr(g.count + '기', '×' + g.count) }))];
+    refreshLevelDistribution(levels, rank, 'merge-level-bar', rankLabel, selectedMerge);
     const pendingMerge = pending.some(command => command.type === 'merge');
     const buy = $('merge-purchase');
     let effect = '', note = '', action = '', result = '';
@@ -3165,9 +3164,12 @@ function updateFusionPanel(merges) {
     } else if (rank === 0) {
         const materials = Object.values(merge.recipe).reduce((n, v) => n + v, 0);
         effect = mergeMaterials(merge);
-        note = tr('기본 합성 · ', 'Base fusion · ') + populationChange(materials - merge.count);
-        action = tr('기본 합성', 'Create squad');
-        result = rankLabel(1) + ' ×' + merge.count;
+        note = merge.populationBlocked
+            ? tr('정원 초과 · 인구 증가 합성 불가', 'Population limit · increasing fusion unavailable')
+            : populationChange(materials - merge.count) + ' · ' +
+                tr('합성 가능 ' + merge.possible + '회', merge.possible + ' batches available');
+        action = tr(merge.count + '기 합성', 'Fuse ' + merge.count);
+        result = rankLabel(0) + ' → ' + rankLabel(1) + ' ×' + merge.count;
         buy.disabled = pendingMerge || !merge.ok;
     } else {
         const stat = selectedMerge === 'repair' ? tr('수리', 'Heal') : CONFIG.units[selectedMerge].special
@@ -3502,15 +3504,15 @@ function refreshLevelDistribution(groups, selected, barId = 'facility-level-bar'
     const key = JSON.stringify([keyPrefix, settings.language, groups]);
     if (key !== bar.dataset.key) {
         bar.dataset.key = key;
-        bar.replaceChildren(...groups.map(({ level, count }) => {
+        bar.replaceChildren(...groups.map(({ level, count, quantity: label }) => {
             const button = document.createElement('button');
             button.type = 'button';
             button.dataset.level = level;
-            button.style.flexGrow = count;
+            button.style.flexGrow = Math.max(1, count);
             const rank = document.createElement('b');
             rank.textContent = labelFor(level);
             const quantity = document.createElement('span');
-            quantity.textContent = tr(count + '개', '×' + count);
+            quantity.textContent = label ?? tr(count + '개', '×' + count);
             button.append(rank, quantity);
             return button;
         }));
@@ -4661,10 +4663,6 @@ function bindButtons() {
     $('merge-cards').onclick = (event) => {
         const type = event.target.closest('[data-merge]')?.dataset.merge;
         if (type) openFusion(type);
-    };
-    $('merge-create-select').onclick = () => {
-        fusionUI.rank = 0;
-        updateArmy(getView(state));
     };
     $('merge-level-bar').onclick = (event) => {
         const button = event.target.closest('[data-level]');

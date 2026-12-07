@@ -190,7 +190,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.27.0',
+    version: '0.28.0',
     units: {
         worker: {
             name: '일꾼',
@@ -1142,7 +1142,7 @@ function eligibleMaterial(state, unit) {
         unit.action !== 'attack' &&
         !unit.carry &&
         unit.nodeId == null &&
-        DISTANCE(unit, state.base) <= CONFIG.mergeRadius
+        hullDistance(state.base, unit) <= CONFIG.mergeRadius
     );
 }
 const populationOf = (counts) => Object.values(counts).reduce((sum, count) => sum + count, 0);
@@ -1179,13 +1179,18 @@ function mergePlan(state, type) {
     }
     const growth = batch.count - recipeSize(batch);
     const population = populationOf(counts);
-    // A batch can cross the local stage quota once, within the absolute village limit.
+    let populationBlocked = false;
+    // A reduction is always allowed by population, even above the hard cap after a load.
+    // Only population-increasing recipes are subject to the existing quota rules.
     if (growth > 0) {
         const room = capacity(state) - population;
         const hardLimitBatches = Math.max(0, Math.floor((MAX_VILLAGE_UNITS - population) / growth));
         const batches = room < 0 ? 0 : Math.min(Math.floor(room / growth) + 1, hardLimitBatches);
         possible = Math.min(possible, batches);
-        if (!batches) reason = '정원 초과 · 인구가 늘어나는 합성은 대기합니다.';
+        if (!batches) {
+            populationBlocked = true;
+            reason = '정원 초과 · 인구가 늘어나는 합성은 대기합니다.';
+        }
     }
     if (!unlocked) {
         possible = 0;
@@ -1198,6 +1203,7 @@ function mergePlan(state, type) {
         count: batch.count,
         ready,
         possible,
+        populationBlocked,
         owned: counts[type],
         unlocked,
         ok: possible > 0,
@@ -1255,7 +1261,7 @@ function fuseRankBatch(state, type, rank, targets) {
     const consumed = new Set(p.targets.map(id => byId.get(id)));
     const exits = [];
     for (let i = 0; i < p.count; i++) {
-        const exit = birthPosition(state, type, consumed, exits, rank + 1);
+        const exit = fusionBirthPosition(state, type, consumed, exits, rank + 1);
         if (!exit) {
             event(state, 'warning', '합성 부대의 출구가 막혀 있습니다.');
             return false;
@@ -1282,6 +1288,36 @@ function fuseRankBatch(state, type, rank, targets) {
     return true;
 }
 
+// Compression releases the material footprints. Reuse those positions rather than
+// requiring the already overcrowded village perimeter to hold additional bodies.
+function canPlaceBirth(state, x, y, radius, consumed, reserved) {
+    return !state.units.some(u => !consumed?.has(u) && u.hp > 0 &&
+        Math.hypot(u.x - x, u.y - y) < u.radius + radius) &&
+        !reserved.some(point => Math.hypot(point.x - x, point.y - y) < 2 * radius) &&
+        !state.villages.some(v => hullDistance(v.base, { x, y }) < radius) &&
+        (!hasBoardEcology(state) || (
+            !boardRecord(state).ecology.dormantVillages.some(({ village }) => hullDistance(village.base, { x, y }) < radius) &&
+            !sleepingNear(boardRecord(state).ecology, { x, y }, radius + actorRadiusLimit(state))
+                .some(u => DISTANCE(u, { x, y }) < u.radius + radius)
+        ));
+}
+function fusionBirthPosition(state, type, consumed, reserved, rank = 1) {
+    const rt = runtime(state);
+    const radius = CONFIG.units[type].radius * fusionSize(rank);
+    const accept = (x, y) => canPlaceBirth(state, x, y, radius, consumed, reserved);
+    for (const unit of consumed) {
+        const x = rt.surface.round(unit.x), y = rt.surface.round(unit.y);
+        if (rt.field.pointClear(x, y, radius) && accept(x, y)) return { x, y };
+    }
+    // The larger result may need a small shift around one of the vacated sites.
+    for (const unit of consumed) {
+        if (nearbyPosition(rt, unit.x, unit.y, radius, radius * 3,
+            (x, y) => accept(x, y) && rt.field.segmentClear(unit.x, unit.y, x, y, radius, null, true, 0)))
+            return { x: rt.motion.x, y: rt.motion.y };
+    }
+    return birthPosition(state, type, consumed, reserved, rank);
+}
+
 function birthPosition(state, type, consumed = null, reserved = [], rank = 1) {
     const rt = runtime(state),
         base = state.base,
@@ -1306,16 +1342,7 @@ function birthPosition(state, type, consumed = null, reserved = [], rank = 1) {
         )
             continue;
         const { x, y } = rt.motion;
-        if (
-            state.units.some((u) => !consumed?.has(u) && u.hp > 0 && Math.hypot(u.x - x, u.y - y) < u.radius + radius) ||
-            reserved.some((point) => Math.hypot(point.x - x, point.y - y) < 2 * radius) ||
-            state.villages.some((v) => hullDistance(v.base, { x, y }) < radius) ||
-            (hasBoardEcology(state) && (
-                boardRecord(state).ecology.dormantVillages.some(({ village }) => hullDistance(village.base, { x, y }) < radius) ||
-                sleepingNear(boardRecord(state).ecology, {x,y}, radius + actorRadiusLimit(state)).some(u => DISTANCE(u,{x,y}) < u.radius + radius)
-            ))
-        )
-            continue;
+        if (!canPlaceBirth(state, x, y, radius, consumed, reserved)) continue;
         return { x, y };
     }
     return null;
@@ -1331,7 +1358,9 @@ function mergeBatch(state, type, quiet = false) {
     const exits = [];
     // Plan the entire squad without mutating the world; a blocked exit cannot eat materials.
     for (let i = 0; i < p.count; i++) {
-        const exit = birthPosition(state, type, consumed, exits);
+        const exit = p.count < consumed.size
+            ? fusionBirthPosition(state, type, consumed, exits)
+            : birthPosition(state, type, consumed, exits);
         if (!exit) {
             if (!quiet) event(state, 'warning', '합성 부대의 출구가 막혀 있습니다.');
             return false;

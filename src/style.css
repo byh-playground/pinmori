@@ -3535,8 +3535,6 @@ body.board-map.map-open #minimap [data-map-stronghold] { cursor: pointer; }
 #army-merge .merge-owned { right: 4px; font-size: 10px; }
 #army-merge .merge-level { left: 3px; font-size: 8px; max-width: calc(100% - 22px); }
 #merge-panel { gap: 4px; padding: 6px; }
-#merge-create-select { min-height: 44px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 10px; font-size: 11px; font-weight: 700; }
-#merge-create-select[aria-pressed='true'] { background: var(--accent); color: var(--accent-ink); }
 #merge-panel #merge-hint { margin: 0; min-height: 1.4em; font-size: 11px; }
 #merge-panel #merge-effect { font-size: 11px; }
 @media (orientation: landscape) and (max-height: 500px) {
