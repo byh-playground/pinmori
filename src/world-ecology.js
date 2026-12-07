@@ -4,7 +4,7 @@ import { SeededPRNG, statelessRandom } from '@gamekit/deterministic';
 import { ObstacleField } from '@gamekit/geometry';
 import { UniformGrid } from '@gamekit/spatial';
 import { UNIT_GROWTH } from '@game/unit-growth';
-import { CAMPAIGN_BOSS, ENCOUNTER_PRESSURE } from './campaign-encounters.js';
+import { CAMPAIGN_BOSS, ENCOUNTER_PRESSURE, encounterLevelRange } from './campaign-encounters.js';
 
 export const OPEN_WORLD = Object.freeze({
     generationVersion: 2,
@@ -372,7 +372,7 @@ export function createEcology(definition) {
         discovered: Array(Math.ceil(F * F / 32)).fill(0),
     };
 }
-export function fieldGroupRules(def, group, pressure = group.pressure, bossCount = 0) {
+export function fieldGroupRules(def, group, pressure = group.pressure, bossCount = 0, growthLevel = group.growthLevel ?? 0) {
     const z = def.zones[group.zoneId];
     const starter = def.starter && group.classId === C.starter.classId;
     const size = C.classSize[group.classId];
@@ -381,14 +381,14 @@ export function fieldGroupRules(def, group, pressure = group.pressure, bossCount
     if (!growth) return { size, levels, pool: starter ? ['melee'] : z.pool, maxBosses: 0 };
     return {
         size: bossCount ? growth.bossPackSize : [Math.max(size[0], growth.count[0]), Math.max(size[1], growth.count[1])],
-        levels: [Math.max(levels[0], growth.level[0]), Math.max(levels[1], growth.level[1])],
+        levels: encounterLevelRange(levels, growth.level, growthLevel),
         pool: starter ? ['melee', 'ranged', 'charger', 'shield', 'bomber'] : z.pool,
         maxBosses: growth.maxBosses,
     };
 }
-function generationTemplate(def, group, generation, pressure, bossCount) {
+function generationTemplate(def, group, generation, pressure, bossCount, growthLevel) {
     const rng = rand(def.seed, def.boardId, 401, def.groups[group.id].pairId ?? group.id, generation);
-    const { size, levels, pool } = fieldGroupRules(def, group, pressure, bossCount);
+    const { size, levels, pool } = fieldGroupRules(def, group, pressure, bossCount, growthLevel);
     const count = int(rng, ...size);
     const level = int(rng, ...levels);
     const primary = pool[rng.nextInt(pool.length)];
@@ -434,9 +434,9 @@ function formationPoints(home, count, mirror = false, layout = null) {
         };
     });
 }
-function planNewGroup(def, group, adapter, pressure, bossCount, near) {
+function planNewGroup(def, group, adapter, pressure, bossCount, near, growthLevel) {
     const generation = group.generation + 1;
-    const { level, types } = generationTemplate(def, group, generation, pressure, bossCount);
+    const { level, types } = generationTemplate(def, group, generation, pressure, bossCount, growthLevel);
     const z = def.zones[group.zoneId];
     const slot = def.groups[group.id];
     const area = slot.originChunk === undefined ? z : chunkBounds(slot.originChunk);
@@ -543,14 +543,14 @@ export function hasDueFields(ecology, nowMs, eligible = () => true) {
     for (const [id, due] of pending(ecology)) if (due <= nowMs && eligible(ecology.groups[id])) return true;
     return false;
 }
-function planEncounterGroup(def, group, adapter, pressure, bossBudget, near) {
+function planEncounterGroup(def, group, adapter, pressure, bossBudget, near, growthLevel) {
     const maxBosses = ENCOUNTER_PRESSURE[pressure]?.maxBosses ?? 0;
     const minimumPack = maxBosses > 1 ? 2 : 1;
     for (let bosses = Math.min(maxBosses, bossBudget); bosses >= minimumPack; bosses--) {
-        const plan = planNewGroup(def, group, adapter, pressure, bosses, near);
+        const plan = planNewGroup(def, group, adapter, pressure, bosses, near, growthLevel);
         if (plan) return plan;
     }
-    return planNewGroup(def, group, adapter, pressure, 0, near);
+    return planNewGroup(def, group, adapter, pressure, 0, near, growthLevel);
 }
 export function serviceFields(def, ecology, nowMs, adapter, eligible = () => true, encounter = null) {
     const index = pending(ecology);
@@ -564,7 +564,8 @@ export function serviceFields(def, ecology, nowMs, adapter, eligible = () => tru
         if (!group.members.some(occupied)) {
             // Only a fresh generation changes strength. Individual replacements keep their assigned role.
             const pressure = campaign?.pressure && group.home && campaign.near(group.home) ? campaign.pressure : 0;
-            const plan = planEncounterGroup(def, group, adapter, pressure, bossBudget, campaign?.near);
+            const growthLevel = pressure ? (campaign.levelFloor ?? 0) : 0;
+            const plan = planEncounterGroup(def, group, adapter, pressure, bossBudget, campaign?.near, growthLevel);
             if (!plan) { group.attempt++; group.dueMs = nowMs + C.retryMs; refreshPending(ecology, group); continue; }
             group.generation = plan.generation;
             group.home = plan.home;
@@ -573,6 +574,8 @@ export function serviceFields(def, ecology, nowMs, adapter, eligible = () => tru
             group.dueMs = 0;
             if (pressure) group.pressure = pressure;
             else delete group.pressure;
+            if (growthLevel) group.growthLevel = growthLevel;
+            else delete group.growthLevel;
             group.members = plan.types.map((type, i) => {
                 const boss = i < plan.bossCount;
                 return {
