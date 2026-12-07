@@ -186,7 +186,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.25.0',
+    version: '0.26.0',
     units: {
         worker: {
             name: '일꾼',
@@ -254,8 +254,8 @@ export const CONFIG = {
             storageCapacity: 100,
             levels: [
                 { powerPerSecond: 5 },
-                { powerPerSecond: 10, cost: { parts: 75, energy: 0 } },
-                { powerPerSecond: 20, cost: { parts: 150, energy: 0 } },
+                { powerPerSecond: 10 },
+                { powerPerSecond: 20 },
             ],
             color: '#64c8b2',
         },
@@ -668,7 +668,15 @@ export function getBuildingPosition(base, building, output = {}) {
 
 // Technical integer bound, not a progression tier. All effects derive from the facility's own level.
 const MAX_FACILITY_LEVEL = 1000000;
-const FACILITY_DAMAGE_STEP = 0.2;
+const FACILITY_GROWTH = Object.freeze({
+    damageStep: 0.5,
+    housingSlots: 25,
+    upgradePremiumPercent: 125,
+    upgradePremiumStepPercent: 10,
+    costQuantum: 5,
+    firstExpansionCellCost: 25,
+    expansionCellCostStep: 6.25,
+});
 const facilityLevel = (building) => building.level ?? 1;
 const sumBuiltLevels = (state, type) =>
     state.buildings.reduce(
@@ -720,7 +728,14 @@ function hullExtent(base, dx, dy) {
 export const getVillageLevel = (base) => (base.cols - 4) / 2;
 const gridDimensions = (level) => ({ cols: 4 + 2 * level, rows: 3 + level });
 const gridStage = (base) => getVillageLevel(base) - 1;
-const villageExpansionCost = (level) => ({ parts: 25 * level * (level + 3), energy: 0 });
+const villageExpansionCost = (level) => {
+    const current = gridDimensions(level);
+    const next = gridDimensions(level + 1);
+    const addedCells = next.cols * next.rows - current.cols * current.rows;
+    const cellCost = FACILITY_GROWTH.firstExpansionCellCost +
+        FACILITY_GROWTH.expansionCellCostStep * (level - 1);
+    return { parts: addedCells * cellCost, energy: 0 };
+};
 const gridRadiusLimit = (large) => large ? OPEN_WORLD.portalClearance / 2 : 1500 / 3;
 function validVillageGrid(base, large) {
     if (!base || ![0, 1, 2].includes(base.stage) ||
@@ -796,7 +811,7 @@ function expandVillage(state, expectedLevel) {
 
 const stageCapacity = (stage) => [25, 100, MAX_VILLAGE_UNITS][stage];
 const capacity = (state, additionalHousing = 0, stage = state.base.stage) =>
-    Math.min(MAX_VILLAGE_UNITS, stageCapacity(stage) + 25 * (sumBuiltLevels(state, 'housing') + additionalHousing));
+    Math.min(MAX_VILLAGE_UNITS, stageCapacity(stage) + FACILITY_GROWTH.housingSlots * (sumBuiltLevels(state, 'housing') + additionalHousing));
 export function getExpansionCapacity(state) {
     return { cap: capacity(state), nextCap: capacity(state, 0, 1) };
 }
@@ -2647,35 +2662,56 @@ export function getDemolitionPreview(state, buildingId) {
     };
 }
 
+// Base level performance is shared by upgrade quotes and actual facility effects.
+// Research multipliers never increase the price of an otherwise identical upgrade.
+function facilityBaseValue(type, level) {
+    const def = Object.hasOwn(CONFIG.buildings, type) && CONFIG.buildings[type];
+    switch (def?.upgrade) {
+        case 'power':
+            return getBuildingPowerPerSecond({ type, level, progress: 1 });
+        case 'slots':
+            return level;
+        case 'capacity':
+            return FACILITY_GROWTH.housingSlots * level;
+        case 'repair':
+            return CONFIG.repair.hpPerHub * level;
+        case 'damage':
+            return def.weapon.damage * (1 + FACILITY_GROWTH.damageStep * (level - 1));
+        default:
+            return null;
+    }
+}
+
 function facilityUpgradeCost(type, level) {
     const def = Object.hasOwn(CONFIG.buildings, type) && CONFIG.buildings[type];
     if (!def?.upgrade || !Number.isInteger(level) || level < 1 || level >= MAX_FACILITY_LEVEL)
         return null;
-    // Existing generator purchases retain their prices.
-    return def.levels?.[level]?.cost ?? {
-        parts: (def.levels?.[1]?.cost.parts ?? def.cost.parts) * level,
-        energy: 0,
-    };
+    const base = facilityBaseValue(type, 1);
+    const gain = facilityBaseValue(type, level + 1) - facilityBaseValue(type, level);
+    const { upgradePremiumPercent, upgradePremiumStepPercent, costQuantum } = FACILITY_GROWTH;
+    const premiumPercent = upgradePremiumPercent + upgradePremiumStepPercent * (level - 1);
+    const parts = Math.ceil(def.cost.parts * gain * premiumPercent /
+        (base * 100 * costQuantum)) * costQuantum;
+    return { parts, energy: 0 };
 }
 
 function turretDamage(state, type, level) {
     const def = CONFIG.buildings[type];
-    const scale = def.upgrade === 'damage' ? 1 + FACILITY_DAMAGE_STEP * (level - 1) : 1;
-    return def.weapon.damage * scale * tuningMultiplier(state, 'attackTuning');
+    const damage = def.upgrade === 'damage' ? facilityBaseValue(type, level) : def.weapon.damage;
+    return damage * tuningMultiplier(state, 'attackTuning');
 }
 
 export function getFacilityLevelValue(state, type, level) {
     const def = Object.hasOwn(CONFIG.buildings, type) && CONFIG.buildings[type];
+    const base = facilityBaseValue(type, level);
     switch (def?.upgrade) {
         case 'power':
-            return getBuildingPowerPerSecond({ type, level, progress: 1 }) *
-                tuningMultiplier(state, 'gridTuning');
+            return base * tuningMultiplier(state, 'gridTuning');
         case 'slots':
-            return level;
         case 'capacity':
-            return 25 * level;
+            return base;
         case 'repair':
-            return CONFIG.repair.hpPerHub * level * tuningMultiplier(state, 'serviceTuning');
+            return base * tuningMultiplier(state, 'serviceTuning');
         case 'damage':
             return turretDamage(state, type, level);
         default:
@@ -2764,7 +2800,7 @@ export function getFacilityUpgradePlan(state, selection = {}) {
             return result;
         }
     }
-    if (housingCount > Math.ceil((MAX_VILLAGE_UNITS - capacity(state)) / 25)) {
+    if (housingCount > Math.ceil((MAX_VILLAGE_UNITS - capacity(state)) / FACILITY_GROWTH.housingSlots)) {
         result.code = 'capacity';
         return result;
     }
@@ -6929,10 +6965,11 @@ function migrateBuildingInvestment(state) {
             const initial = village.id !== 0 || building.id <= (state.mode === 'showcase' ? 7 : 2);
             const invested = initial ? { parts: 0, energy: 0 } : { ...def.cost };
             for (let index = 1; index < (building.level ?? 1); index++) {
-                const cost = facilityUpgradeCost(building.type, index);
-                if (!cost) throw new Error('저장된 시설 단계가 잘못되었습니다.');
-                invested.parts += cost.parts;
-                invested.energy += cost.energy;
+                // These saves predate the new growth economy. Reconstruct historical
+                // payments using the old prices, never the current quote.
+                if (!def.upgrade || index >= MAX_FACILITY_LEVEL)
+                    throw new Error('저장된 시설 단계가 잘못되었습니다.');
+                invested.parts += (building.type === 'generator' ? 75 : def.cost.parts) * index;
             }
             building.invested = invested;
         }
