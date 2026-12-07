@@ -38,6 +38,8 @@ import {
 } from '@game/duel-rules';
 import { serializeSleepingUnits, decodeSleepingUnits } from './duel-sleeping-snapshot.js';
 import { rulesOf } from './mode-rules.js';
+import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, boardZones, regionZone, zonesAround } from './multiplayer-grid.js';
+import { analyzeRegion, entityRegion, ownsRegion, stampRegionBoard, projectRegionSnapshot, composeRegionSnapshots } from './multiplayer-region.js';
 import {
     UNIT_CHIP_WEIGHTS,
     UNIT_GROWTH,
@@ -612,7 +614,7 @@ const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_R
 // 스키마 3/4는 30 TPS 타이머 인코딩, 스키마 5는 새 고정 시간 간격을 사용한다.
 export const SAVE_FORMAT = 5;
 export const DUEL_FORMAT = 8;
-export const MULTIPLAYER_FORMAT = 11;
+export const MULTIPLAYER_FORMAT = 12;
 const LEGACY_TICK_RATE = 30;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
@@ -1007,6 +1009,7 @@ function makeSettlement(state, site) {
         name,
         factionId,
         board,
+        ...(worldOf(state).multiplayer && { regionZone: site.slotId != null ? boardRecord(state).ecology.villageSlots[site.slotId].regionZone : regionZone(processingBoardId(state),x,y) }),
         ...(hasBoardEcology(state) && { boardId: processingBoardId(state), ecologyLevel: site.level ?? 1, ...(site.slotId != null && { villageSlot: site.slotId }) }),
         formation,
         ...(gate !== undefined && { gate }),
@@ -1341,7 +1344,7 @@ function birthPosition(state, type, consumed = null, reserved = [], rank = recru
         base = state.base,
         radius = CONFIG.units[type].radius * unitLevelSize(rank);
 
-    const start = (worldOf(state).nextId + reserved.length) * FOLLOW.goldenAngle;
+    const start = ((worldOf(state).nextId % (2 ** 32)) + reserved.length) * FOLLOW.goldenAngle;
     // Try multiple perimeter exits; production reservations survive a blocked perimeter.
     for (let k = 0; k < (rank > 1 ? 192 : consumed ? 48 : 16); k++) {
         const angle = start + k * FOLLOW.goldenAngle;
@@ -1636,9 +1639,10 @@ function awardUnitChip(state, type, x, y) {
 function rollUnitChip(state, unit) {
     if (!rulesOf(state).unitChips) return;
     const world = worldOf(state);
-    const rng = new SeededPRNG(world.rngState);
+    const owner = world.multiplayer ? state : world;
+    const rng = new SeededPRNG(owner.rngState);
     const type = chipFromRoll(rng.nextInt(UNIT_GROWTH.rollScale));
-    world.rngState = rng.state;
+    owner.rngState = rng.state;
     if (type) awardUnitChip(state, type, unit.x, unit.y);
 }
 
@@ -1653,6 +1657,7 @@ function effect(state, type, x, y, details = {}) {
     if (PREPARING.has(state)) return;
     state.effects.push({
         id: nextId(state),
+        ...entityRegion(worldOf(state), state.world ? state : null, {boardId:processingBoardId(state),x,y}),
         ...(hasBoardEcology(state) && { boardId: processingBoardId(state) }),
         type,
         x,
@@ -1677,6 +1682,7 @@ function addUnit(state, type, side, x, y, extra = {}) {
     const maxHp = unitMaxHp(state, type, resident, rank) * (extra.boss ? CAMPAIGN_BOSS.hpMultiplier : 1);
     const unit = {
         id: nextId(state),
+        ...entityRegion(worldOf(state), resident ? (state.world ? state : primaryPlayer(state)) : null, {boardId:processingBoardId(state),x,y},extra.spawnOrigin),
         ...(hasBoardEcology(state) && { boardId: processingBoardId(state) }),
         level: rank,
         side: factionId === 0 ? 0 : 1,
@@ -1718,6 +1724,7 @@ function addNode(state, x, y, parts, force = 1, fixed = null) {
     if (!Number.isFinite(parts) || parts <= 0) return null;
     const node = {
         id: nextId(state),
+        ...entityRegion(worldOf(state), null, {boardId:processingBoardId(state),x,y}),
         ...(hasBoardEcology(state) && { boardId: processingBoardId(state) }),
         x,
         y,
@@ -1932,13 +1939,14 @@ function serviceOpenBoard(state, initial = false, chunks = simulationChunks(stat
     ));
     const near = (point) => chunks.has(chunkAt(point.x, point.y));
     const fieldEligible = (group) => {
+        if (group.regionAbsent || (worldOf(state).multiplayer && !ownsRegion(worldOf(state),group.regionZone))) return false;
         if (initial) return true;
         if (group.home) return near(group.home);
         if (!rulesOf(state).chunkEcology) return zones.has(group.zoneId);
         const slot = def.groups[group.id];
         return slot.starterHome ? near(slot.starterHome) : chunks.has(slot.originChunk);
     };
-    const villageEligible = (slot) => initial || near(def.villages[slot.id].home);
+    const villageEligible = (slot) => !slot.regionAbsent && (!worldOf(state).multiplayer || ownsRegion(worldOf(state),slot.regionZone)) && (initial || near(def.villages[slot.id].home));
     const fieldDue = hasDueFields(ecology, now, fieldEligible);
     const villageDue = hasDueVillages(ecology, now, villageEligible);
     if (!fieldDue && !villageDue) return;
@@ -1966,7 +1974,12 @@ function placeBoardStronghold(state, definition, site) {
 
 function initializeOpenBoard(state, id, player = null, army = null, preferred = null) {
     if (boardRecord(state, id)) return boardRecord(state, id);
+    if (state.multiplayer?.region && boardZones(id).some(z=>!ownsRegion(state,z))) throw new Error('Board initialization requires full board authority');
     const record = newBoardRecord(state, id), def = boardDefinition(state, id);
+    if(state.multiplayer) {
+        stampRegionBoard(state,record,def);
+        if(state.multiplayer.region&&!state.multiplayer.region.initializedBoards.includes(id))state.multiplayer.region.initializedBoards.push(id);
+    }
     withBoard(state, id, () => {
         if (player) {
             player.boardId = id;
@@ -2183,30 +2196,34 @@ export function createMultiplayerWorld({ seed = CONFIG.seed, playerId } = {}) {
     const world = createGame({ mode: 'campaign', seed });
     const first = world.villages[0];
     first.unitExperience = world.unitExperience;
+    first.rngState = world.rngState;
     first.status = 'playing';
     first.name = '플레이어 1';
     delete world.unitExperience;
     world.mode = 'multiplayer';
     world.schema = MULTIPLAYER_FORMAT;
-    world.multiplayer = { players: [{ id: playerId, villageId: first.id }] };
+    world.multiplayer = { players: [{ id: playerId, villageId: first.id }], deferredCommands: [], held: false };
+    if(CONFIG.boards.length!==BOARD_COUNT)throw new Error('Region grid board contract mismatch');
+    for(const record of world.openWorld.boards)if(record)stampRegionBoard(world,record,boardDefinition(world,record.boardId));
     attachPlayerFields(world);
     // The first board was prepared with the smaller single-player faction grid.
     for (const board of world.openWorld.boards) if (board) RUNTIMES.delete(board);
     return world;
 }
-export function joinMultiplayer(world, playerId) {
+export function joinMultiplayer(world, playerId, assignedFaction = undefined) {
     const players = world.multiplayer?.players;
     if (!players || typeof playerId !== 'string' || !playerId || players.some(p => p.id === playerId) ||
         players.length >= MULTIPLAYER_MAX_PLAYERS) throw new Error('Invalid multiplayer admission');
     const factions = new Set(players.map(p => multiplayerPlayer(world,p.id).factionId));
-    const factionId = MULTIPLAYER_PLAYER_FACTIONS.find(id => !factions.has(id));
+    const factionId = assignedFaction ?? MULTIPLAYER_PLAYER_FACTIONS.find(id => !factions.has(id));
+    if (!MULTIPLAYER_PLAYER_FACTIONS.includes(factionId)||factions.has(factionId))throw new Error('Invalid multiplayer faction assignment');
     return withBoard(world, 0, () => {
         const fresh = initialGameState('campaign', world.seed);
         const army = STARTING_ARMY.map(type => ({ radius: CONFIG.units[type].radius }));
         const plan = planLocalArrival(world, boardDefinition(world).start, army, fresh.base, -1);
         if (!plan) throw new Error('No free starting position');
         const player = { id: nextId(world), name: '플레이어 ' + (factionId === 0 ? 1 : factionId - 3),
-            factionId, boardId: 0, status: 'playing', unitExperience: {} };
+            factionId, boardId: 0, status: 'playing', unitExperience: {}, rngState:statelessRandom(world.seed,factionId+1),regionPlayer:playerId };
         for (const key of VILLAGE_FIELDS) player[key] = fresh[key];
         Object.assign(player.base, plan.base);
         player.order = { type: 'follow', ...plan.base, targetId: null };
@@ -2260,6 +2277,7 @@ export function applyMultiplayerCommand(world, command) {
 // save migration, which deliberately drops in-flight portal movement and presentation state.
 export function snapshotMultiplayer(world) {
     if (!world.multiplayer) throw new Error('Not a multiplayer expedition');
+    for(const record of world.openWorld.boards)if(record)stampRegionBoard(world,record,boardDefinition(world,record.boardId));
     const { events, ...state } = world;
     const travels = world.multiplayer.players.flatMap(({id}) => {
         const travel=PORTAL_TRAVEL.get(multiplayerPlayer(world,id));
@@ -2282,6 +2300,7 @@ export function restoreMultiplayer(snapshot) {
     attachCampaignRuntime(world,CONFIG);
     for (const board of world.openWorld.boards) if (board)
         for (const v of savedBoardVillages(board)) attachVillage(world,v);
+    for(const record of world.openWorld.boards)if(record)stampRegionBoard(world,record,boardDefinition(world,record.boardId));
     const players=roster.map(p=>multiplayerPlayer(world,p.id));
     if (players.some(v=>!v||!MULTIPLAYER_PLAYER_FACTIONS.includes(v.factionId)) ||
         new Set(players.map(v=>v.factionId)).size!==players.length) throw new Error('Invalid multiplayer roster');
@@ -2295,6 +2314,42 @@ export function restoreMultiplayer(snapshot) {
         PORTAL_TRAVEL.set(player,{...data,nav,yielding:new Set(data.yielding)});
     }
     return world;
+}
+
+// Spatial control is derived solely from deterministic state, never camera position.
+export function multiplayerRegionReport(world) {
+    const extra=[];
+    const margin=OPEN_WORLD.activeRadius+(OPEN_WORLD.retentionChunks+1)*OPEN_WORLD.simulationChunk;
+    const seenBoards=new Set(world.multiplayer.region?.initializedBoards??[]);
+    for(const record of world.openWorld.boards)if(record) {
+        seenBoards.add(record.boardId);stampRegionBoard(world,record,boardDefinition(world,record.boardId));
+    }
+    for(const {id} of world.multiplayer.players) {
+        const v=multiplayerPlayer(world,id);
+        if(v.status==='defeat')extra.push({id,boardId:v.boardId,point:boardDefinition(world,v.boardId).start,radius:margin+PORTAL.exitSearchRadius});
+        const travel=PORTAL_TRAVEL.get(v);
+        for(const portal of portalsFor(v)) {
+            if(travel?.to!==portal.to&&DISTANCE(v.base,portal)>PORTAL.radius+2*OPEN_WORLD.simulationChunk)continue;
+            extra.push({id,boardId:portal.to,point:portal.exit,radius:margin+OPEN_WORLD.portalClearance,whole:!seenBoards.has(portal.to)});
+        }
+    }
+    const report=analyzeRegion(world,extra);
+    // Entry-zone metadata is available even when board zero has no local shards.
+    report.entryZones=zonesAround(0,boardDefinition(world,0).start,margin+OPEN_WORLD.portalClearance);
+    return report;
+}
+function hasMultiplayerRegionAuthority(world) {
+    if(!world.multiplayer?.region || world.multiplayer.region.zones.length===ALL_ZONES.length)return true;
+    return multiplayerRegionReport(world).required.every(z=>ownsRegion(world,z));
+}
+export function configureMultiplayerRegion(world, group, zones, initializedBoards) {
+    const next=restoreMultiplayer(projectRegionSnapshot(snapshotMultiplayer(world),group,zones,initializedBoards));
+    for(const board of next.openWorld.boards)if(board)
+        withBoard(next,board.boardId,()=>settleNeighborhood(next,u=>assignWorkerNode(next,u),true));
+    return next;
+}
+export function composeMultiplayerRegions(snapshots) {
+    return restoreMultiplayer(composeRegionSnapshots(snapshots));
 }
 
 function initializeDuel(state) {
@@ -3437,6 +3492,7 @@ function updatePortalTravel(state) {
     setBaseDestination(state.base);
     if (state.elapsedMs < portal.retryAtMs && portal.waiting) return;
     if (state.units.some(u => owned(state,u) && (isAirborne(u) || (u.hp <= 0 && awaitingFuseBurst(u))))) return;
+    if (worldOf(state).multiplayer?.region && !hasMultiplayerRegionAuthority(worldOf(state))) return;
     initializeOpenBoard(worldOf(state), portal.to);
     const army = state.units.filter((u) => owned(state, u) && u.hp > 0);
     const plan = portalPlacement(state, portal, army);
@@ -4075,6 +4131,7 @@ function recordCombatAlert(state, target, source) {
     };
     if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !sameCombatBoard(world, target, point)) return;
     (world.combatAlerts ??= {})[key] = {
+        ...(world.multiplayer && {regionZone:target.regionZone ?? (target.isCore ? state.villages.find(v=>v.id===target.villageId)?.regionZone : undefined) ?? (target.spawnOrigin ? target.spawnOrigin.boardId*ZONES_PER_BOARD+target.spawnOrigin.zoneId : regionZone(processingBoardId(state),target.x,target.y))}),
         sourceId, factionId: source.factionId ?? source.side ?? 0,
         x: point.x, y: point.y, expiresMs: world.elapsedMs + COMBAT_AI.responseMs,
     };
@@ -5340,8 +5397,11 @@ function damage(state, target, amount, source, contact = null) {
 }
 
 function launchProjectile(state, source, target, amount, profile, details = {}) {
+    const world=worldOf(state);
+    const owner=world.multiplayer?state.villages.find(v=>v.factionId===(source.factionId??source.side??0)&&playerOwned(v)):null;
     state.projectiles.push({
         id: nextId(state),
+        ...entityRegion(world,owner,{boardId:processingBoardId(state),x:source.x,y:source.y}),
         ...(hasBoardEcology(state) && { boardId: processingBoardId(state) }),
         x: source.x,
         y: source.y,
@@ -6300,6 +6360,16 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs, profile = nul
         beginPresentationTick(state);
         return state;
     }
+    if(rules.multiplayer && state.multiplayer.region) {
+        const m=state.multiplayer;
+        if(!hasMultiplayerRegionAuthority(state)) {
+            if(m.deferredCommands.length+commands.length>4096)throw new Error('Region boundary input queue exceeded');
+            commands.forEach((command,index)=>m.deferredCommands.push({tick:state.tick,epoch:m.region.epoch,index,command}));
+            m.held=true;state.tick++;state.elapsedMs=TIME.tickToMs(state.tick);state.revision++;return state;
+        }
+        m.held=false;
+        commands=[...m.deferredCommands.map(c=>c.command),...commands];m.deferredCommands=[];
+    }
     for (const command of commands) rules.command(state, command);
     if (state.status !== 'playing') return state;
     state.tick++;
@@ -6370,11 +6440,13 @@ function stepBoard(state, dtMs, profile) {
     const rt = runtime(state);
     buildSpatial(state, rt);
     mark('simSpatial');
-    state.aiAcc = TIME.every(state.aiAcc, TIMING.aiIntervalMs, () => {
+    const updateAI=()=> {
         think(state, rt);
         for (const v of state.villages) if (v.order.type === 'attack') planAttackAdvance(v, rt);
         discoverVillages(state);
-    });
+    };
+    if(rulesOf(state).multiplayer) { if(periodDue(state,TIMING.aiIntervalMs))updateAI(); }
+    else state.aiAcc=TIME.every(state.aiAcc,TIMING.aiIntervalMs,updateAI);
     mark('simAI');
     heavyCargo(state, rt, dtMs);
     moveBodies(state, rt, dtMs);

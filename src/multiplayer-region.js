@@ -15,7 +15,7 @@ export function ownsRegion(world, zone) {
 }
 export function entityRegion(world, state, point, origin = null) {
     if (!world.multiplayer) return {};
-    const id = playerId(world, state?.id);
+    const id = state ? playerId(world, state.id) : undefined;
     if (id !== undefined) return { regionPlayer: id };
     if (Number.isInteger(state?.regionZone)) return { regionZone: state.regionZone };
     return { regionZone: origin ? origin.boardId * ZONES_PER_BOARD + origin.zoneId : regionZone(point.boardId,point.x,point.y) };
@@ -44,7 +44,7 @@ export function stampRegionBoard(world, record, definition) {
         Object.assign(p,id!==undefined?{regionPlayer:id}:{regionZone:regionZone(boardId,p.originX??p.x,p.originY??p.y)});
     }
     for (const item of [...record.nodes,...record.effects])
-        item.regionZone ??= regionZone(boardId,item.x,item.y);
+        if(!isPlayer(item))item.regionZone ??= regionZone(boardId,item.x,item.y);
     for (const [key,alert] of Object.entries(record.combatAlerts)) {
         if (Number.isInteger(alert.regionZone)) continue;
         const [kind,id]=key.split(':');
