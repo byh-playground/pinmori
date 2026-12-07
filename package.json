@@ -4,7 +4,8 @@
     "scripts": {
         "pwa:build": "node scripts/pwa.mjs",
         "pwa:check": "node scripts/pwa.mjs --check",
-        "smoke:startup": "node scripts/startup-smoke.mjs"
+        "smoke:startup": "node scripts/startup-smoke.mjs",
+        "smoke:multiplayer": "node scripts/multiplayer-smoke.mjs"
     },
     "devDependencies": {
         "playwright": "1.63.0"

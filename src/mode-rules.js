@@ -8,7 +8,9 @@ import { OPEN_WORLD } from '@game/world-ecology';
 import { hullFarthestDistance } from '@game/village-footprint';
 import {
     DUEL_FORMAT,
+    MULTIPLAYER_FORMAT,
     SAVE_FORMAT,
+    applyMultiplayerCommand,
     TIME,
     applyCommand,
     defeatPlayer,
@@ -142,6 +144,25 @@ export const CAMPAIGN_RULES = extend(BASE_RULES, {
     workerRecovery: true,
 });
 
+// A shared expedition never ends because one core is lost.
+export const MULTIPLAYER_RULES = extend(CAMPAIGN_RULES, {
+    command: applyMultiplayerCommand,
+    multiplayer: true,
+    perPlayerState: true,
+    schema: () => MULTIPLAYER_FORMAT,
+    judgeOutcome(state) {
+        for (const v of state.villages) {
+            if (playerOwned(v) && v.base.hp <= 0 && v.status !== 'defeat') defeatPlayer(v);
+        }
+        return false;
+    },
+    killOutcome(state, unit) {
+        const victim = state.villages.find(v => v.id === unit.villageId && playerOwned(v)) ?? null;
+        const killer = state.villages.find(v => v.factionId === unit.lastHitFaction && playerOwned(v) && hostile(v, unit)) ?? null;
+        return { victim, killer, loot: !victim || !!killer };
+    },
+});
+
 export const SHOWCASE_RULES = extend(BASE_RULES, {
     objective: '대규모 전투 체험 · 공격 위치를 바꾸며 전선을 지휘하세요',
 });
@@ -184,7 +205,7 @@ export const DUEL_RULES = extend(BASE_RULES, {
     startsOnFreshBoard: (world) => hasBoardEcology(world),
 });
 
-const RULES = { campaign: CAMPAIGN_RULES, duel: DUEL_RULES, showcase: SHOWCASE_RULES };
+const RULES = { campaign: CAMPAIGN_RULES, multiplayer: MULTIPLAYER_RULES, duel: DUEL_RULES, showcase: SHOWCASE_RULES };
 
 // 알 수 없는 모드(또는 상태 없음)는 기본 규칙을 쓴다.
 export const rulesOf = (state) =>

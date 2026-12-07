@@ -1,0 +1,23 @@
+name: Pinmori multiplayer review
+on:
+  push:
+    branches: [codex/multiplayer-campaign]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: byh-playground/bloom-gamekit
+          ref: b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f
+          path: .qa-gamekit
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node scripts/multiplayer-smoke.mjs
