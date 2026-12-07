@@ -54,13 +54,50 @@ export function campaignGrowthScore({
         levels * w.unitLevel + Math.max(0, villageLevel - 1) * w.villageLevel;
 }
 
-const FORCE_THRESHOLDS = Object.freeze([20, 60, 180]);
-const TRIPLE_BOSS_FORCE = 500;
+// Old pressure bands are retained only for existing save validation and size anchors.
+export const ENCOUNTER_COMPOSITION = Object.freeze({
+    forceAnchors: Object.freeze([1, 20, 60, 180]),
+    lateHalfForce: 500,
+    maxBossRatio: 0.03,
+    maxNearbyBosses: 3,
+});
 
-export function encounterPressure(force) {
-    let band = 0;
-    while (band < FORCE_THRESHOLDS.length && force >= FORCE_THRESHOLDS[band]) band++;
-    return band;
+export function encounterGroupSize(force, baseSize, lateSize) {
+    const { forceAnchors, lateHalfForce } = ENCOUNTER_COMPOSITION;
+    const score = Math.max(forceAnchors[0], force);
+    const last = forceAnchors.length - 1;
+    let lo, hi, fraction;
+    if (score >= forceAnchors[last]) {
+        lo = ENCOUNTER_PRESSURE[last].count;
+        hi = lateSize;
+        const excess = score - forceAnchors[last];
+        fraction = excess / (excess + lateHalfForce - forceAnchors[last]);
+    } else {
+        const next = forceAnchors.findIndex((anchor) => anchor > score);
+        lo = ENCOUNTER_PRESSURE[next - 1]?.count ?? [1, 1];
+        hi = ENCOUNTER_PRESSURE[next].count;
+        fraction = (score - forceAnchors[next - 1]) /
+            (forceAnchors[next] - forceAnchors[next - 1]);
+    }
+    return lo.map((value, i) => Math.max(baseSize[i], value + (hi[i] - value) * fraction));
+}
+
+export function encounterBossRatio(force) {
+    const { forceAnchors, maxBossRatio } = ENCOUNTER_COMPOSITION;
+    const excess = Math.max(0, force - forceAnchors[1]);
+    const halfSpan = forceAnchors[3] - forceAnchors[1];
+    return maxBossRatio * (excess / (excess + halfSpan));
+}
+
+export function encounterBossQuota(force, count, roll) {
+    const expected = count * encounterBossRatio(force);
+    return Math.min(ENCOUNTER_COMPOSITION.maxNearbyBosses,
+        Math.floor(expected) + Number(roll < expected % 1));
+}
+
+export function encounterBossLimit(force, count) {
+    return Math.min(ENCOUNTER_COMPOSITION.maxNearbyBosses,
+        Math.ceil(count * encounterBossRatio(force)));
 }
 
 // Preserve the established level boundaries but interpolate the population mix
@@ -77,12 +114,6 @@ export function encounterLevelMix(force, regionalFloor = 1) {
     const end = encounterLevelThreshold(upper);
     const fraction = upper === lower ? 0 : Math.max(0, Math.min(1, (score - start) / (end - start)));
     return { lower, upper: fraction > 0 ? upper : lower, fraction };
-}
-
-export function encounterBossBudget(pressure, force) {
-    const maximum = ENCOUNTER_PRESSURE[pressure]?.maxBosses ?? 0;
-    if (maximum === 3 && force < TRIPLE_BOSS_FORCE) return 2;
-    return maximum;
 }
 
 export const CAMPAIGN_BOSS = Object.freeze({
