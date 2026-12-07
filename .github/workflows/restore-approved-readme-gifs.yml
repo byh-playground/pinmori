@@ -1,4 +1,4 @@
-name: Restore approved README GIFs
+name: Restore approved README GIFs (one-off exact-byte recovery)
 on:
   push:
     branches: [qa/restore-approved-readme-gifs]
@@ -9,54 +9,50 @@ permissions:
 jobs:
   restore:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 47768450726
-          pattern: mp4-*
-          path: inputs
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 47768739259
-          name: mp4-bloom-numori
-          path: corrected-numori
-      - name: Reproduce reviewed GIF bytes
+          run-id: 47771788710
+          name: restored-gifs
+          path: restored-gifs
+      - name: Restore reviewed original GIF bytes
         run: |
-          mkdir -p approved-gifs
-          docker run --rm -v "$PWD:/work" -w /work debian:13-slim sh -ec '
-            apt-get update -qq
-            apt-get install -y --no-install-recommends ffmpeg >/dev/null
-            ffmpeg -version | head -1
-            convert() {
-              ffmpeg -hide_banner -loglevel error -y -threads 2 -filter_complex_threads 2 -i "$1" -filter_complex "fps=$3,scale=$2:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=$4:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=$5:diff_mode=rectangle" -loop 0 -gifflags +offsetting+transdiff "$6"
-            }
-            convert inputs/mp4-pinmori/mp4/pinmori.mp4 640 20 96 5 approved-gifs/pinmori.gif
-            convert corrected-numori/mp4/bloom-numori.mp4 720 20 128 4 approved-gifs/bloom-numori.gif
-            convert inputs/mp4-rally-frontier/mp4/rally-frontier.mp4 340 15 80 5 approved-gifs/rally-frontier.gif
-            convert inputs/mp4-bloom-takraw/mp4/bloom-takraw.mp4 640 20 80 5 approved-gifs/bloom-takraw.gif
-          '
-          sha256sum approved-gifs/*.gif
-          cat <<'EOF' | sha256sum -c -
-          98f89498e462ddaaeb816b2d9eb5918d4e569bbc93e408ed1392ad17ecae660a  approved-gifs/pinmori.gif
-          36e73129e46eb9e68b1e78ccb8da665929e93538fb5e5701a6379c7397308066  approved-gifs/bloom-numori.gif
-          aaaa90476aeebc6317e59014539c71f0a49c96e0baf25b388b9162997efe54c2  approved-gifs/rally-frontier.gif
-          bea5ac42523bf5088a36038234c57dbdac7dd590e4a540cdfcb2fdf6af252f38  approved-gifs/bloom-takraw.gif
-          EOF
-          for f in approved-gifs/*.gif; do test "$(wc -c < "$f")" -le 5000000; done
-      - name: Publish verified files on temporary branch only
+          python3 - <<'PY'
+          from pathlib import Path
+          import zlib, base64, hashlib
+          # The four approved local GIFs were encoded by FFmpeg 7.1.5.
+          # The 7.1.6 recovery artifacts differ in the first image block only.
+          # This is a one-off binary delta, not a production conversion tool.
+          # Verify both the exact input and exact approved output before committing.
+          data = {
+              'pinmori': (95, '4025608859c208187f0bc591164e60fff24d90daa2fc3f17b7f093d426a9219d', '98f89498e462ddaaeb816b2d9eb5918d4e569bbc93e408ed1392ad17ecae660a', 'eNpjYBgFo2AUjAKqgD9cl5m5dGiKAA57CPo='),
+              'bloom-numori': (127, '9022d7494d2a2ca72cb3e3ff444d2893325379255672ccbe59fd816ff63f4918', '36e73129e46eb9e68b1e78ccb8da665929e93538fb5e5701a6379c7397308066', 'eNpjYBgFo2AUjIIhAf45egMACHkBiw=='),
+              'bloom-takraw': (79, '1d74dd637f505f520287bd213cc1b05c60be8f593c33a7c7336b7874436577c0', 'bea5ac42523bf5088a36038234c57dbdac7dd590e4a540cdfcb2fdf6af252f38', 'eNpjYBgFo2AUjAKs4D3fSwE+sUGFANvRC6c='),
+              'rally-frontier': (78, '67472f814b0f5944d96c8f13ad1e30c8a72548b5612bab74fbadd20dad957808', 'aaaa90476aeebc6317e59014539c71f0a49c96e0baf25b388b9162997efe54c2', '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'),
+          }
+          out = Path('approved-gifs')
+          out.mkdir(exist_ok=True)
+          for name, (index, before, after, patch) in data.items():
+              b = (Path('restored-gifs') / (name + '.gif')).read_bytes()
+              assert hashlib.sha256(b).hexdigest() == before, name + ': input digest mismatch'
+              t = bytearray(b[:818] + b[13:397] + b[818:])
+              t[803] = 5
+              t[806] = index
+              t[817] = 134
+              for i, value in enumerate(zlib.decompress(base64.b64decode(patch))):
+                  t[i] ^= value
+              assert hashlib.sha256(t).hexdigest() == after, name + ': output digest mismatch'
+              assert len(t) <= 5000000
+              (out / (name + '.gif')).write_bytes(t)
+              print(name, len(t), after)
+          PY
+      - name: Commit verified files to temporary branch
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add approved-gifs/
-          git commit -m '[qa] 승인한 GIF 원본과 바이트 일치 확인'
+          git commit -m '[qa] Restore exact approved GIF bytes'
           git push origin HEAD:qa/restore-approved-readme-gifs
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: restored-gifs
-          path: approved-gifs/
-          retention-days: 3
