@@ -95,14 +95,20 @@ export function trainingDescription(type, rank, language = 'ko') {
     return detail ? detail + (bonus.damage > 1 ? ' · ' + damage : '') : damage;
 }
 
-// Individual compression rank is separate from the shared chip level.
-export const FUSION_GROWTH = Object.freeze({
-    materials: 5,
+// Every individual actor, regardless of faction, uses this same level scale.
+// Chip level and specialty research are separate shared bonuses.
+export const UNIT_LEVEL = Object.freeze({
+    fusionMaterials: 5,
     performanceStep: 2,
     sizeStep: 0.25,
     maxSize: 2.25,
-    maxRank: 20, // Technical bound, not a progression target.
+    maxLevel: 20, // Technical bound, not a progression target.
 });
-export const fusionRankOf = (unit) => unit.fusionRank ?? 1;
-export const fusionPower = (rank) => FUSION_GROWTH.performanceStep ** (rank - 1);
-export const fusionSize = (rank) => Math.min(FUSION_GROWTH.maxSize, 1 + FUSION_GROWTH.sizeStep * (rank - 1));
+export const unitLevelOf = (unit) => unit.level ?? 1;
+export const unitLevelPower = (level) => UNIT_LEVEL.performanceStep ** (level - 1);
+export const unitLevelSize = (level) => Math.min(UNIT_LEVEL.maxSize, 1 + UNIT_LEVEL.sizeStep * (level - 1));
+export function unitLevelForPower(power) {
+    return Math.min(UNIT_LEVEL.maxLevel, Math.max(1,
+        1 + Math.floor(Math.log2(Math.max(1, power)) / Math.log2(UNIT_LEVEL.performanceStep))));
+}
+export const validUnitLevel = level => Number.isInteger(level) && level >= 1 && level <= UNIT_LEVEL.maxLevel;
