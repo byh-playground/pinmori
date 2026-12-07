@@ -4,6 +4,10 @@
 
 **[바로 플레이](https://byh-playground.github.io/pinmori/)** · [BLOOM PLAYGROUND](https://byh-playground.github.io/bloom-world/playground/)
 
+## 플레이 화면
+
+![핀모리 실제 플레이](docs/media/gameplay.gif)
+
 ## 주요 특징
 
 - 이동식 IC 마을의 격자를 확장하고 시설을 건설·강화합니다.
