@@ -1,0 +1,185 @@
+name: QA shared unit level (temporary)
+on:
+  push:
+    branches: [qa/shared-unit-level]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 601288cd6580228d991a5b51db4bda1965877f96
+          path: baseline
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run smoke:startup
+      - name: Shared level migration and actual battle
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFile} from 'node:fs/promises';
+          import {createServer} from 'node:http';
+          import {resolve,sep,extname} from 'node:path';
+          import {chromium} from 'playwright';
+          const root=process.cwd(),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp'};
+          const server=createServer(async(req,res)=>{
+           try{
+            const path=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
+            const file=resolve(root,path==='/'?'index.html':'.'+path);
+            if(!file.startsWith(root+sep))return res.writeHead(403).end();
+            if(path.endsWith('/qa.html')){
+             const html=await readFile(file.replace(/qa\.html$/,'index.html'),'utf8');
+             return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html>'+html.match(/<script type="importmap">[\s\S]*?<\/script>/)[0]);
+            }
+            res.writeHead(200,{'Content-Type':mime[extname(file)]??'application/octet-stream'}).end(await readFile(file));
+           }catch(e){res.writeHead(404).end(String(e))}
+          });
+          await new Promise(r=>server.listen(0,'127.0.0.1',r));
+          const browser=await chromium.launch({args:['--enable-unsafe-swiftshader']});
+          const url='http://127.0.0.1:'+server.address().port, seed=271828;
+          try{
+           const old=await browser.newPage(),next=await browser.newPage();
+           await old.goto(url+'/baseline/qa.html');await next.goto(url+'/qa.html');
+           const prev=await old.evaluate(async seed=>{
+            const s=await import('@game/sim'),g=s.createGame({mode:'campaign',seed});
+            g.research.shields=true;g.productionPaused=true;
+            const template=g.units.find(u=>u.villageId===0&&u.type==='melee');
+            for(let i=0;i<5;i++){
+             const id=++g.nextId,x=g.base.x+200+(i%3)*35,y=g.base.y+Math.floor(i/3)*40;
+             const hp=s.CONFIG.units.shield.hp;
+             g.units.push({...template,id,type:'shield',x,y,homeX:x,homeY:y,hp:hp*.6,maxHp:hp,radius:s.CONFIG.units.shield.radius,formationSlot:id,action:'idle',targetId:null,hitMs:0,attackMs:0});
+            }
+            const p=s.getFusionPlan(g,'shield',1);
+            if(!p.ok)throw Error('old fixture ready');
+            s.applyCommand(g,{type:'merge',unitType:'shield',rank:1,targets:p.targets});
+            const promoted=g.units.find(u=>u.fusionRank===2&&u.villageId===0);
+            if(!promoted)throw Error('old actual merge failed');
+            const snap=s.snapshotGame(g),record=snap.openWorld.boards[snap.openWorld.currentBoardId];
+            const units=[...record.units,...Object.values(record.ecology.sleeping).flat(),...record.ecology.dormantVillages.flatMap(v=>v.units)];
+            return {snapshot:snap,promoted:{id:promoted.id,hp:promoted.hp,maxHp:promoted.maxHp,radius:promoted.radius},enemyLevels:[...new Set(units.filter(u=>u.spawnOrigin).map(u=>u.level))].sort((a,b)=>a-b)};
+           },seed);
+           const regression=await next.evaluate(async prev=>{
+            const s=await import('@game/sim'),u=await import('@game/unit-growth'),enc=await import('./src/campaign-encounters.js'),eco=await import('@game/world-ecology');
+            const ok=(v,m)=>{if(!v)throw Error(m)},near=(a,b)=>Math.abs(a-b)<1e-7;
+            const all=g=>{const snap=s.snapshotGame(g);return snap.openWorld.boards.filter(Boolean).flatMap(r=>[...r.units,...Object.values(r.ecology.sleeping).flat(),...r.ecology.dormantVillages.flatMap(v=>v.units)])};
+            const g=s.restoreGame(prev.snapshot);
+            const p=g.units.find(x=>x.id===prev.promoted.id);
+            ok(g.schema===8&&p.level===2&&p.fusionRank===undefined,'old ally field conversion');
+            ok(near(p.maxHp,prev.promoted.maxHp)&&near(p.hp,prev.promoted.hp)&&near(p.radius,prev.promoted.radius),'player investment and HP preserved');
+            const units=all(g);
+            ok(units.every(x=>u.validUnitLevel(x.level)&&x.fusionRank===undefined),'one canonical level');
+            const enemies=units.filter(x=>x.spawnOrigin);
+            for(const x of enemies){
+             ok(near(x.maxHp,s.CONFIG.units[x.type].hp*u.unitLevelPower(x.level)*(x.boss?enc.CAMPAIGN_BOSS.hpMultiplier:1)),'migrated enemy HP '+x.id);
+             ok(near(x.radius,s.CONFIG.units[x.type].radius*enc.unitBodyScale(x.level,x.boss)),'enemy radius');
+            }
+            const score=s.getCampaignGrowthScore(g);
+            const restored=s.restoreGame(s.snapshotGame(g));ok(near(s.getCampaignGrowthScore(restored),score),'schema8 roundtrip');
+            const d=s.createGame({mode:'duel',seed:271828});
+            const ds=s.serializeDuel(d),dr=s.restoreDuel(ds);
+            ok(dr.schema===7,'duel format');
+            for(let i=0;i<30;i++){s.stepGame(d);s.stepGame(dr)}
+            ok(s.serializeDuel(d)===s.serializeDuel(dr),'duel restore deterministic replay');
+            const fresh=s.createGame({mode:'campaign',seed:271828});
+            ok(fresh.units.filter(x=>x.villageId===0).every(x=>x.level===1),'all default Lv1');
+            const freshEnemies=all(fresh).filter(x=>x.spawnOrigin);
+            ok(freshEnemies.every(x=>u.validUnitLevel(x.level)&&near(x.maxHp,s.CONFIG.units[x.type].hp*u.unitLevelPower(x.level))&&near(x.radius,s.CONFIG.units[x.type].radius*u.unitLevelSize(x.level))&&x.loot===eco.worldLoot(x.level,s.CONFIG.units[x.type].loot??eco.OPEN_WORLD.baseLoot)),'new spawns use shared power, size, loot');
+            const thresholds=[0,20,60,180,399,400,500,3599,3600,19600].map(force=>[force,enc.encounterLevelFloor(force)]);
+            ok(thresholds.map(x=>x[1]).join(',')==='1,1,1,1,1,2,2,2,3,4','quantized thresholds');
+            // Actual player repeat merge and same-level field opponent.
+            fresh.research.shields=true;fresh.productionPaused=true;
+            const t=fresh.units.find(x=>x.villageId===0&&x.type==='melee');
+            for(let i=0;i<5;i++){
+             const id=++fresh.nextId,x=fresh.base.x+200+(i%3)*35,y=fresh.base.y+Math.floor(i/3)*40,hp=s.CONFIG.units.shield.hp;
+             fresh.units.push({...t,id,type:'shield',level:1,x,y,homeX:x,homeY:y,hp,maxHp:hp,radius:s.CONFIG.units.shield.radius,formationSlot:id,action:'idle',targetId:null,hitMs:0,attackMs:0});
+            }
+            const plan=s.getFusionPlan(fresh,'shield',1);
+            s.applyCommand(fresh,{type:'merge',unitType:'shield',rank:1,targets:plan.targets});
+            const merged=fresh.units.find(x=>x.villageId===0&&x.type==='shield'&&x.level===2);
+            ok(merged?.maxHp===600&&merged.radius===s.CONFIG.units.shield.radius*1.25&&plan.after.value===40,'new repeated fusion');
+            const same=freshEnemies.find(x=>x.type==='shield'&&x.level===2);
+            ok(same&&same.maxHp===merged.maxHp&&same.radius===merged.radius,'same faction independent HP and size');
+            // Direct melee duel: same level damage, no tech, no turrets.
+            const battle=s.createGame({mode:'showcase',seed:271828,armySize:20});
+            battle.research={};battle.upgrades={};battle.productionPaused=true;
+            const a=battle.units.find(x=>x.villageId===0&&x.type==='melee'),b=battle.units.find(x=>x.villageId===null&&x.type==='melee');
+            battle.units=[a,b];battle.nodes=[];battle.projectiles=[];battle.effects=[];
+            Object.assign(battle.base,{x:560,y:880,target:null,route:null,moving:false});
+            const radius=s.CONFIG.units.melee.radius*u.unitLevelSize(2),hp=s.CONFIG.units.melee.hp*u.unitLevelPower(2);
+            for(const [x,pos,dir] of [[a,950,0],[b,950+2*radius+1,Math.PI]]){
+             Object.assign(x,{level:2,x:pos,y:880,homeX:pos,homeY:880,maxHp:hp,hp,radius,dir,targetId:null,fireAcc:0,hitMs:0,attackMs:0,action:'idle'});
+            }
+            s.applyCommand(battle,{type:'attack',x:b.x,y:b.y,targetId:b.id});
+            let hits=null;
+            for(let i=0;i<40;i++){s.stepGame(battle);if(a.hp<hp&&b.hp<hp){hits={tick:battle.tick,aDamage:hp-a.hp,bDamage:hp-b.hp};break}}
+            ok(hits&&near(hits.aDamage,50)&&near(hits.bDamage,50),'actual equal damage '+JSON.stringify(hits));
+            return {schema:g.schema,oldLevels:prev.enemyLevels,newLevels:[...new Set(enemies.map(x=>x.level))].sort(),ally:{level:p.level,hp:p.hp,maxHp:p.maxHp,radius:p.radius},freshEnemies:freshEnemies.length,enemyLevelCounts:Object.fromEntries([1,2].map(l=>[l,freshEnemies.filter(x=>x.level===l).length])),same:{type:same.type,level:same.level,hp:same.maxHp,radius:same.radius},newMerge:{level:merged.level,hp:merged.maxHp,damage:plan.after.value},hits,thresholds,duel:'PASS',restore:'PASS'};
+           },prev);
+           console.log('SHARED_LEVEL '+JSON.stringify(regression));
+           for(const [page,kind] of [[old,'baseline'],[next,'candidate']]){
+            const result=await page.evaluate(async seed=>{
+             const sim=await import('@game/sim'),enc=await import('./src/campaign-encounters.js');
+             const g=sim.createGame({mode:'campaign',seed}),start={x:g.base.x,y:g.base.y};
+             const dist=u=>Math.hypot(u.x-g.base.x,u.y-g.base.y),groups=()=>g.openWorld.boards[g.openWorld.currentBoardId].ecology.groups;
+             const combat=()=>g.units.filter(u=>u.villageId===0&&u.hp>0&&u.type!=='worker'&&u.type!=='repair').length;
+             const score=()=>sim.getCampaignGrowthScore(g);
+             const summary=()=>({tick:g.tick,score:Math.round(score()*100)/100,combat:combat(),hp:g.base.hp,maxHp:g.base.maxHp,kills:g.stats.kills,losses:g.stats.losses,status:g.status});
+             const cmd=c=>sim.applyCommand(g,c);
+             const step=(n,until=()=>false)=>{for(let i=0;i<n&&g.status==='playing'&&!until();i++)sim.stepGame(g)};
+             const build=type=>{for(let row=0;row<g.base.rows;row++)for(let col=0;col<g.base.cols;col++)if(sim.getBuildPreview(g,type,col,row).ok){cmd({type:'build',buildingType:type,col,row});return true}return false};
+             const research=id=>{if(sim.canResearch(g,id).ok)cmd({type:'research',id})};
+             const upgrade=(type,to)=>{for(const b of g.buildings.filter(b=>b.type===type))for(let i=b.level??1;i<to;i++){const p=sim.getFacilityUpgradePlan(g,{buildingId:b.id});if(!p.count)break;cmd({type:'upgrade-facilities',buildingId:b.id,targets:p.targets})}};
+             g.resources.parts=200000;cmd({type:'production',paused:true});
+             for(const t of ['rapidTurret','lab','generator'])build(t);step(50);
+             for(const t of ['ranged','expansion','overclock','durability','reinforcedArmor','focusedFire'])research(t);
+             for(let i=0;i<4;i++)cmd({type:'expand-village',level:sim.getVillageLevel(g.base)});
+             for(let i=0;i<3;i++){build('factory');build('generator');build('housing')}
+             for(const t of ['rapidTurret','rapidTurret','repair','repair'])build(t);
+             step(50);upgrade('factory',6);upgrade('generator',5);upgrade('housing',3);upgrade('rapidTurret',5);upgrade('repair',3);
+             for(let i=0;i<8;i++){research('attackTuning');research('hullTuning')}
+             cmd({type:'ratios',values:{worker:20,melee:60,ranged:20}});
+             cmd({type:'production',paused:false});step(600,()=>combat()>=190&&score()>=500);
+             cmd({type:'production',paused:true});step(20);
+             const prepared=summary();
+             if(score()<500)throw Error('prepare score >=500 '+JSON.stringify(prepared));
+             const id=groups().filter(x=>x.classId===3&&x.home).sort((a,b)=>dist(a.home)-dist(b.home))[0].id;
+             const group=()=>groups()[id],alive=()=>group().members.filter(m=>m.entityId!==null).length;
+             const info=()=>({id,gen:group().generation,level:group().level,count:group().members.length,alive:alive(),bosses:group().members.filter(m=>m.boss).length,pressure:group().pressure??0});
+             const target=()=>g.units.filter(u=>u.spawnOrigin?.groupId===id&&u.hp>0).sort((a,b)=>dist(a)-dist(b))[0]??group().home;
+             const approach=()=>{const t=target(),d=dist(t);if(d>400)cmd({type:'move',x:Math.round(t.x-(t.x-g.base.x)/d*350),y:Math.round(t.y-(t.y-g.base.y)/d*350)})};
+             approach();step(450,()=>alive()===0);
+             const first={...summary(),group:info()};
+             cmd({type:'move',...start});step(750,()=>group().generation>1);
+             const regen={...summary(),group:info()};
+             if(regen.group.gen<2||regen.group.pressure!==3||regen.group.bosses!==3)throw Error('regen '+JSON.stringify(regen));
+             const restored=sim.restoreGame(sim.snapshotGame(g));
+             if(Math.abs(sim.getCampaignGrowthScore(restored)-score())>1e-7)throw Error('restored score mismatch');
+             const snapshot=sim.snapshotGame(g);
+             const before=summary(),t=target();cmd({type:'attack',x:t.x,y:t.y,targetId:t.id??null});step(600,()=>alive()===0);
+             return {version:sim.CONFIG.version,prepared,first,regen,battle:{...summary(),group:info(),elapsed:g.tick-before.tick,lossDelta:g.stats.losses-before.losses},snapshot};
+            },seed);
+            const snapshot=result.snapshot;delete result.snapshot;
+            console.log('BATTLE_LEVEL '+JSON.stringify({kind,...result}));
+            if(kind==='baseline'){
+             const migrated=await next.evaluate(async snapshot=>{
+              const s=await import('@game/sim'),g=s.restoreGame(snapshot),rec=g.openWorld.boards[g.openWorld.currentBoardId],groups=rec.ecology.groups.filter(x=>x.pressure===3&&x.generation>1);
+              return {schema:g.schema,groups:groups.map(x=>({level:x.level,live:x.members.filter(m=>m.entityId!==null).length,bosses:x.members.filter(m=>m.boss).length})),score:s.getCampaignGrowthScore(g)};
+             },snapshot);
+             console.log('ACTIVE_BOSS_MIGRATION '+JSON.stringify(migrated));
+             assert(migrated.groups.some(g=>g.level===2&&g.bosses===3),'old high group migrates');
+            }else{
+             assert.equal(result.regen.group.level,2);
+             assert.equal(result.battle.status,'playing');
+             assert.equal(result.battle.group.alive,0);
+            }
+           }
+          }finally{await browser.close();await new Promise(r=>server.close(r))}
+          
+          JS
