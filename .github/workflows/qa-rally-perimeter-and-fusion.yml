@@ -1,0 +1,151 @@
+name: QA rally perimeter and distant fusion (temporary)
+on:
+  push:
+    branches: [qa/rally-perimeter-and-fusion]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: d2c0e89e58e2022aea7162bda254cdca4bafb1e6
+          path: baseline
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run smoke:startup
+      - name: Native browser rally and fusion comparison
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFile} from 'node:fs/promises';
+          import {createServer} from 'node:http';
+          import {resolve,sep,extname} from 'node:path';
+          import {chromium} from 'playwright';
+          
+          const root=process.cwd(), mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp'};
+          const server=createServer(async(req,res)=>{
+           try{
+            const path=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
+            const file=resolve(root,path==='/'?'index.html':'.'+path);
+            if(!file.startsWith(root+sep))return res.writeHead(403).end();
+            if(path.endsWith('/qa.html')){
+             const html=await readFile(file.replace(/qa\.html$/,'index.html'),'utf8');
+             return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html>'+html.match(/<script type="importmap">[\s\S]*?<\/script>/)[0]);
+            }
+            res.writeHead(200,{'Content-Type':mime[extname(file)]??'application/octet-stream'}).end(await readFile(file));
+           }catch(e){res.writeHead(404).end(String(e))}
+          });
+          await new Promise(r=>server.listen(0,'127.0.0.1',r));
+          const browser=await chromium.launch({args:['--enable-unsafe-swiftshader']});
+          const origin='http://127.0.0.1:'+server.address().port;
+          try{
+           const pages=[];
+           for(const path of ['/baseline/qa.html','/qa.html']){
+            const page=await browser.newPage();await page.goto(origin+path);
+            const result=await page.evaluate(async()=>{
+             const s=await import('@game/sim'), growth=await import('@game/unit-growth'), footprint=await import('@game/village-footprint'), content=await import('@game/content');
+             const g=s.createGame({mode:'showcase',seed:271828,armySize:300});
+             g.units=g.units.filter(u=>u.villageId===0);
+             g.nodes=[];g.projectiles=[];g.effects=[];
+             g.productionPaused=true;
+             Object.assign(g.base,{x:900,y:750,dir:0,heading:0,target:null,moving:false,route:null});
+             const half=footprint.villageShape(g.base);
+             let promoted=0;
+             for(let i=0;i<g.units.length;i++){
+              const u=g.units[i],x=900+half.halfWidth+50+(i%15)*36,y=750-342+Math.floor(i/15)*36;
+              Object.assign(u,{x,y,homeX:x,homeY:y,targetId:null,action:'idle',fireAcc:0,attackMs:0,hitMs:0});
+              if(promoted<18&&Object.hasOwn(content.RECIPES,u.type)){
+               u.fusionRank=3;u.radius=s.CONFIG.units[u.type].radius*growth.fusionSize(3);
+               u.maxHp*=growth.fusionPower(3);u.hp=u.maxHp;promoted++;
+              }
+             }
+             const measure=()=>{
+              const units=g.units.filter(u=>u.villageId===0&&u.hp>0);
+              const sectors=Array(8).fill(0),sides=[0,0,0,0];
+              let overlapPairs=0,deepOverlapPairs=0,maxPenetration=0,maxGap=0;
+              for(let i=0;i<units.length;i++){
+               const u=units[i],p=footprint.worldToLocal(g.base,u.x,u.y);
+               const angle=(Math.atan2(p.y,p.x)+Math.PI*2+Math.PI/8)%(Math.PI*2);
+               sectors[Math.floor(angle/(Math.PI/4))]++;
+               if(Math.abs(p.x)/half.halfWidth>Math.abs(p.y)/half.halfHeight)sides[p.x>=0?0:2]++;
+               else sides[p.y>=0?1:3]++;
+               maxGap=Math.max(maxGap,footprint.hullDistance(g.base,u));
+               for(let j=0;j<i;j++){
+                const v=units[j],pen=u.radius+v.radius-Math.hypot(u.x-v.x,u.y-v.y);
+                if(pen>.25)overlapPairs++;
+                if(pen>2)deepOverlapPairs++;
+                maxPenetration=Math.max(maxPenetration,pen);
+               }
+              }
+              return {tick:g.tick,units:units.length,sectors,sides,idle:units.filter(u=>u.action==='idle').length,overlapPairs,deepOverlapPairs,maxPenetration:Math.round(maxPenetration*100)/100,maxGap:Math.round(maxGap)};
+             };
+             const initial=measure();s.applyCommand(g,{type:'recall'});
+             for(let i=0;i<70;i++)s.stepGame(g);
+             const seven=measure();
+             for(let i=0;i<230;i++)s.stepGame(g);
+             const settled=measure();
+             return {version:s.CONFIG.version,initial,seven,settled,promoted,recallRemaining:g.recallRemaining,status:g.status};
+            });
+            pages.push({page,result});console.log('RALLY_COMPARE '+JSON.stringify(result));
+           }
+           const [old,next]=pages.map(p=>p.result);
+           assert.equal(old.initial.units,300);assert.equal(next.initial.units,300);
+           assert.equal(next.settled.units,300);assert.equal(next.status,'playing');
+           assert.equal(next.recallRemaining,0);
+           assert(next.settled.sides.every(n=>n>=30),'all four sides need substantial occupancy');
+           assert(next.settled.sectors.every(n=>n>=12),'all eight directions need substantial occupancy');
+           assert(next.settled.deepOverlapPairs<=old.settled.deepOverlapPairs,'deep overlap must not worsen');
+           // Directly exercise old-save compatibility and both fusion paths with distant materials.
+           const prepared=await pages[0].page.evaluate(async()=>{
+            const s=await import('@game/sim'),foot=await import('@game/village-footprint');
+            const g=s.createGame({mode:'campaign',seed:271828});
+            g.resources.parts=2000;s.applyCommand(g,{type:'production',paused:true});
+            Object.assign(g.research,{ranged:true,shields:true,piercer:true,bomber:true});
+            const template=g.units.find(u=>u.villageId===0&&u.type==='melee');
+            let i=0;
+            for(const [type,count] of [['ranged',20],['shield',11],['melee',5]]){
+             for(let n=0;n<count;n++){
+              const angle=2*Math.PI*i++/36,r=850,x=g.base.x+Math.cos(angle)*r,y=g.base.y+Math.sin(angle)*r;
+              const id=++g.nextId,hp=s.CONFIG.units[type].hp;
+              g.units.push({...template,id,type,x,y,homeX:x,homeY:y,hp,maxHp:hp,radius:s.CONFIG.units[type].radius,formationSlot:id,action:'idle',hitMs:0,attackMs:0,targetId:null,nodeId:null,carry:0,fireAcc:0});
+             }
+            }
+            const shields=g.units.filter(u=>u.villageId===0&&u.type==='shield');shields.at(-1).attackMs=100;
+            const plan=s.getFusionPlan(g,'shield',1),base=s.getView(g).merges.find(m=>m.type==='piercer');
+            return {snapshot:s.snapshotGame(g),oldRankReady:plan.ready,oldBaseReady:base.ready.ranged,oldBaseOK:base.ok,basePos:{x:g.base.x,y:g.base.y},fixtureMinGap:Math.min(...shields.map(u=>foot.hullDistance(g.base,u)))};
+           });
+           const fusion=await pages[1].page.evaluate(async f=>{
+            const s=await import('@game/sim'),foot=await import('@game/village-footprint'),g=s.restoreGame(f.snapshot);
+            const owned=(type,rank=1)=>g.units.filter(u=>u.villageId===0&&u.hp>0&&u.type===type&&(u.fusionRank??1)===rank);
+            const v=()=>s.getView(g),lookup=type=>v().merges.find(m=>m.type===type),ok=(x,m)=>{if(!x)throw Error(m)};
+            const before=v().population,parts=g.resources.parts,basePlan=lookup('piercer'),p=s.getFusionPlan(g,'shield',1);
+            ok(basePlan.ok&&basePlan.ready.ranged===20,'distant ranged materials must be eligible');
+            ok(p.ready===10&&p.count===2&&p.freed===8,'busy shield must be excluded, other ten eligible');
+            ok(s.getFusionGroups(g,'shield')[0].count===11,'total count includes busy material');
+            const used=owned('shield').filter(u=>p.targets.includes(u.id)).map(u=>({x:u.x,y:u.y}));
+            s.applyCommand(g,{type:'merge',unitType:'piercer'});
+            ok(v().population===before-15&&owned('piercer').length===5,'actual distant base fusion');
+            s.applyCommand(g,{type:'merge',unitType:'shield',rank:1,targets:p.targets});
+            ok(v().population===before-23&&owned('shield',2).length===2&&owned('shield').length===1,'actual distant repeated fusion');
+            const reused=owned('shield',2).filter(u=>used.some(q=>Math.hypot(u.x-q.x,u.y-q.y)<.1)).length;
+            ok(g.resources.parts===parts,'no extra charge');
+            const roundtrip=s.restoreGame(s.snapshotGame(g));
+            ok(s.getView(roundtrip).population===v().population,'save restore');
+            s.applyCommand(roundtrip,{type:'recall'});
+            for(let i=0;i<20;i++)s.stepGame(roundtrip);
+            ok(roundtrip.tick===20,'restored campaign steps');
+            return {before,after:v().population,baseReady:basePlan.ready.ranged,rankReady:p.ready,rankOwned:11,reused,oldRankReady:f.oldRankReady,oldBaseReady:f.oldBaseReady,fixtureMinGap:f.fixtureMinGap,save:'PASS',busyExcluded:true};
+           },prepared);
+           console.log('DISTANT_FUSION '+JSON.stringify(fusion));
+           assert.equal(fusion.oldRankReady,0);assert.equal(fusion.oldBaseReady,0);
+           assert.equal(fusion.rankReady,10);
+          }finally{await browser.close();await new Promise(r=>server.close(r))}
+          
+          JS
