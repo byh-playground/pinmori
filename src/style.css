@@ -3216,7 +3216,7 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     font-weight: 700;
     color: var(--primary);
 }
-#facility-upgrade-panel {
+.facility-upgrade-panel {
     display: flex;
     flex-direction: column;
     flex: none;
@@ -3238,7 +3238,7 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     font-size: 11px;
     color: var(--accent-ink);
 }
-#facility-level-bar {
+.level-distribution {
     flex: none;
     display: flex;
     align-items: stretch;
@@ -3250,7 +3250,7 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     border-radius: 999px;
     background: #c0d4cf;
 }
-#facility-level-bar button {
+.level-distribution button {
     display: flex;
     flex: 1 1 0;
     justify-content: center;
@@ -3267,24 +3267,24 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     font-size: 11px;
     font-variant-numeric: tabular-nums;
 }
-#facility-level-bar button + button {
+.level-distribution button + button {
     box-shadow: inset 1px 0 #8baaa0;
 }
-#facility-level-bar button span {
+.level-distribution button span {
     font-size: 10px;
 }
-#facility-level-bar button[aria-pressed='true'] {
+.level-distribution button[aria-pressed='true'] {
     background: var(--accent);
     color: var(--accent-ink);
 }
-#facility-level-bar button:active:not(:disabled) {
+.level-distribution button:active:not(:disabled) {
     transform: none;
 }
-#facility-level-bar button:focus-visible {
+.level-distribution button:focus-visible {
     outline-offset: -3px;
     z-index: 1;
 }
-#facility-level-bar button:disabled {
+.level-distribution button:disabled {
     opacity: 0.5;
 }
 .facility-level-empty {
@@ -3372,7 +3372,7 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     #facility-browser[data-mode='build'] .building-option img {
         height: 30px;
     }
-    #facility-upgrade-panel {
+    .facility-upgrade-panel {
         gap: 5px;
         padding: 6px;
     }
@@ -3412,7 +3412,7 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     #facility-browser .facility-actions {
         width: 100%;
     }
-    #facility-upgrade-panel {
+    .facility-upgrade-panel {
         gap: 4px;
         padding: 5px;
         min-width: 0;
@@ -3521,4 +3521,25 @@ body.board-map.map-open #minimap [data-map-stronghold] { cursor: pointer; }
     body.board-map:not(.map-open) #stronghold-direction:not([hidden]) {
         margin-top: 0;
     }
+}
+
+/* Army modes and fusion share the facility distribution and action components. */
+#growth-panel #army-tab { display: flex; flex-direction: column; gap: 5px; }
+#army-production, #army-merge { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+#army-merge #merge-cards { gap: 3px; grid-template-columns: repeat(4,minmax(0,1fr)); }
+#army-merge .merge-tile { height: 48px; min-height: 44px; justify-content: flex-end; padding: 2px 1px; border-radius: 8px; }
+#army-merge .merge-tile img { max-height: 24px; max-width: 36px; }
+#army-merge .merge-tile .merge-name { font-size: 10px; white-space: nowrap; }
+#army-merge .merge-tile small { display: none; }
+#army-merge .merge-tile[aria-pressed='true'] { border: 2px solid var(--primary); background: var(--surface); }
+#army-merge .merge-owned { right: 4px; font-size: 10px; }
+#army-merge .merge-level { left: 3px; font-size: 8px; max-width: calc(100% - 22px); }
+#merge-panel { gap: 4px; padding: 6px; }
+#merge-create-select { min-height: 44px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 10px; font-size: 11px; font-weight: 700; }
+#merge-create-select[aria-pressed='true'] { background: var(--accent); color: var(--accent-ink); }
+#merge-panel #merge-hint { margin: 0; min-height: 1.4em; font-size: 11px; }
+#merge-panel #merge-effect { font-size: 11px; }
+@media (orientation: landscape) and (max-height: 500px) {
+    #army-merge { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.3fr); align-items: start; }
+    #army-merge #merge-cards { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
