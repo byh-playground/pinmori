@@ -12,7 +12,7 @@ import { DEPOSITS, PORTAL } from '@game/content';
 import { unitLevelOf, unitLevelSize } from '@game/unit-growth';
 import { villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
 import { createFacePainter, projectedAxes, visibleSides } from './facility-face-probe.js';
-import { CAMPAIGN_BOSS, unitBodyScale } from './campaign-encounters.js';
+import { unitBodyScale } from './campaign-encounters.js';
 import { BOSS_PATTERN_EFFECT, bossPatternGeometry, bossPatternSpec } from './boss-patterns.js';
 import {
     ART_ATLAS,
