@@ -453,7 +453,7 @@ function planNewGroup(def, group, adapter, pressure, bossCount, near, growthForc
     const margin = Math.ceil(Math.sqrt(types.length)) * layout.escortSpacing + (bossCount ? layout.bossSpacing : 0);
     const rng = rand(def.seed, def.boardId, 402, group.id, generation, group.attempt);
     const { starterHome, originHome } = slot;
-    const firstHome = (growthForce != null ? group.home : starterHome) ??
+    const firstHome = (pressure ? group.home : starterHome ?? (growthForce != null ? group.home : null)) ??
         (group.generation === 0 || group.attempt > 0 ? originHome : null);
     const starterShift = C.starter.separation / 2;
     for (let i = 0; i < (starterHome && !pressure ? 1 : C.attempts); i++) {
