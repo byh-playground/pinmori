@@ -1,0 +1,31 @@
+name: Temporary Numori GIF capture
+on:
+  push:
+    branches: [qa/readme-numori-gif]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: node scripts/readme-numori-gif.mjs
+      - run: |
+          ffmpeg -hide_banner -loglevel error -y -framerate 6 -i frames/%04d.jpg -vf "scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=192[p];[b][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle" -loop 0 bloom-numori.gif
+          ffprobe -v error -show_entries stream=width,height,nb_frames:format=duration,size -of json bloom-numori.gif
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: numori-gif-retry
+          path: |
+            bloom-numori.gif
+            first-frame.jpg
+            last-frame.jpg
+            capture-report.json
+          retention-days: 3
