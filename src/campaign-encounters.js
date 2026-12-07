@@ -55,7 +55,7 @@ export function campaignGrowthScore({
 }
 
 const FORCE_THRESHOLDS = Object.freeze([20, 60, 180]);
-const TRIPLE_BOSS_FORCE = 300;
+const TRIPLE_BOSS_FORCE = 500;
 
 export function encounterPressure(force) {
     let band = 0;
