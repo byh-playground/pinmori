@@ -59,7 +59,6 @@ export const ENCOUNTER_COMPOSITION = Object.freeze({
     forceAnchors: Object.freeze([1, 20, 60, 180]),
     lateHalfForce: 500,
     maxBossRatio: 0.03,
-    maxNearbyBosses: 3,
 });
 
 export function encounterGroupSize(force, baseSize, lateSize) {
@@ -91,13 +90,11 @@ export function encounterBossRatio(force) {
 
 export function encounterBossQuota(force, count, roll) {
     const expected = count * encounterBossRatio(force);
-    return Math.min(ENCOUNTER_COMPOSITION.maxNearbyBosses,
-        Math.floor(expected) + Number(roll < expected % 1));
+    return Math.floor(expected) + Number(roll < expected % 1);
 }
 
 export function encounterBossLimit(force, count) {
-    return Math.min(ENCOUNTER_COMPOSITION.maxNearbyBosses,
-        Math.ceil(count * encounterBossRatio(force)));
+    return Math.ceil(count * encounterBossRatio(force));
 }
 
 // Preserve the established level boundaries but interpolate the population mix
