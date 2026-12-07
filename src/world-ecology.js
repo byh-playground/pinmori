@@ -4,12 +4,12 @@ import { SeededPRNG, statelessRandom } from '@gamekit/deterministic';
 import { ObstacleField } from '@gamekit/geometry';
 import { UniformGrid } from '@gamekit/spatial';
 import { unitLevelPower } from '@game/unit-growth';
-import { CAMPAIGN_BOSS, ENCOUNTER_PRESSURE, encounterLevelRange } from './campaign-encounters.js';
+import { CAMPAIGN_BOSS, ENCOUNTER_PRESSURE, encounterLevelMix } from './campaign-encounters.js';
 
 export const OPEN_WORLD = Object.freeze({
     generationVersion: 2,
     terrainGenerationVersion: 1,
-    schema: 8,
+    schema: 9,
     boardSize: 40000,
     zoneSize: 5000,
     densityArea: 1500 ** 2,
@@ -363,7 +363,7 @@ export function makeBoardDefinition(
 
 export function createEcology(definition) {
     return {
-        groups: definition.groups.map(({ id, zoneId, classId }) => ({ id, zoneId, classId, generation: 0, home: null, level: 0, members: [], attempt: 0, dueMs: 0 })),
+        groups: definition.groups.map(({ id, zoneId, classId }) => ({ id, zoneId, classId, generation: 0, home: null, members: [], attempt: 0, dueMs: 0 })),
         villageSlots: definition.villages.map(v => ({ id: v.id, entityId: null, dueMs: 0, sequence: 0 })),
         sleeping: {},
         dormantVillages: [],
@@ -371,23 +371,34 @@ export function createEcology(definition) {
         discovered: Array(Math.ceil(F * F / 32)).fill(0),
     };
 }
-export function fieldGroupRules(def, group, pressure = group.pressure, bossCount = 0, growthLevel = group.growthLevel ?? 0) {
+export function fieldGroupRules(def, group, pressure = group.pressure, bossCount = 0, growthForce = group.growthForce) {
     const z = def.zones[group.zoneId];
     const starter = def.starter && group.classId === C.starter.classId;
     const size = C.classSize[group.classId];
-    const levels = starter ? C.starter.levelRange : C.levelRanges[z.tier];
+    const regional = starter ? C.starter.levelRange : C.levelRanges[z.tier];
+    const mix = !def.starts && growthForce != null ? encounterLevelMix(growthForce, regional[0]) : null;
+    const levels = mix ? [mix.lower, mix.upper] : regional;
     const growth = !def.starts && pressure && ENCOUNTER_PRESSURE[pressure];
-    if (!growth) return { size, levels, pool: starter ? ['melee'] : z.pool, maxBosses: 0 };
+    if (!growth) return { size, levels, mix, pool: starter ? ['melee'] : z.pool, maxBosses: 0 };
     return {
         size: bossCount ? growth.bossPackSize : [Math.max(size[0], growth.count[0]), Math.max(size[1], growth.count[1])],
-        levels: encounterLevelRange(levels, growthLevel),
+        levels, mix,
         pool: starter ? ['melee', 'ranged', 'charger', 'shield', 'bomber'] : z.pool,
         maxBosses: growth.maxBosses,
     };
 }
-function generationTemplate(def, group, generation, pressure, bossCount, growthLevel) {
+// Stochastic rounding is deterministic for a generation. The quota is within
+// one actor of the ideal, even for singletons; placement retries never reroll it.
+function mixedLevels(def, group, generation, count, mix, fallbackLevel) {
+    if (!mix || mix.lower === mix.upper) return Array(count).fill(mix?.lower ?? fallbackLevel);
+    const rng = rand(def.seed, def.boardId, 406, group.id, generation);
+    const expected = count * mix.fraction;
+    const upperCount = Math.floor(expected) + Number(rng.nextUint32() / 4294967296 < expected % 1);
+    return shuffle(Array.from({ length: count }, (_, i) => i < upperCount ? mix.upper : mix.lower), rng);
+}
+function generationTemplate(def, group, generation, pressure, bossCount, growthForce) {
     const rng = rand(def.seed, def.boardId, 401, def.groups[group.id].pairId ?? group.id, generation);
-    const { size, levels, pool } = fieldGroupRules(def, group, pressure, bossCount, growthLevel);
+    const { size, levels, pool, mix } = fieldGroupRules(def, group, pressure, bossCount, growthForce ?? null);
     const count = int(rng, ...size);
     const level = int(rng, ...levels);
     const primary = pool[rng.nextInt(pool.length)];
@@ -398,14 +409,14 @@ function generationTemplate(def, group, generation, pressure, bossCount, growthL
         const offset = rand(def.seed, def.boardId, 405, group.id).nextInt(bosses.length);
         for (let i = 0; i < bossCount; i++) types[i] = bosses[(offset + generation - 2 + i) % bosses.length];
     }
-    return { level, types };
+    return { levels: mixedLevels(def, group, generation, count, mix, level), types };
 }
-function fieldFormation(types, bossCount, radiusOf, level) {
+function fieldFormation(types, bossCount, radiusOf, levels) {
     let bossSpacing = C.formationSpacing * CAMPAIGN_BOSS.scale;
     let escortSpacing = C.formationSpacing;
     if (radiusOf) for (let i = 0; i < types.length; i++) {
         const boss = i < bossCount;
-        const space = 2 * radiusOf(types[i], boss, level) + 1;
+        const space = 2 * radiusOf(types[i], boss, levels[i]) + 1;
         if (boss) bossSpacing = Math.max(bossSpacing, space);
         else escortSpacing = Math.max(escortSpacing, space);
     }
@@ -432,17 +443,17 @@ function formationPoints(home, count, mirror = false, layout = null) {
         };
     });
 }
-function planNewGroup(def, group, adapter, pressure, bossCount, near, growthLevel) {
+function planNewGroup(def, group, adapter, pressure, bossCount, near, growthForce) {
     const generation = group.generation + 1;
-    const { level, types } = generationTemplate(def, group, generation, pressure, bossCount, growthLevel);
+    const { levels, types } = generationTemplate(def, group, generation, pressure, bossCount, growthForce);
     const z = def.zones[group.zoneId];
     const slot = def.groups[group.id];
     const area = slot.originChunk === undefined ? z : chunkBounds(slot.originChunk);
-    const layout = fieldFormation(types, bossCount, adapter.radiusOf, level);
+    const layout = fieldFormation(types, bossCount, adapter.radiusOf, levels);
     const margin = Math.ceil(Math.sqrt(types.length)) * layout.escortSpacing + (bossCount ? layout.bossSpacing : 0);
     const rng = rand(def.seed, def.boardId, 402, group.id, generation, group.attempt);
     const { starterHome, originHome } = slot;
-    const firstHome = (pressure ? group.home : starterHome) ??
+    const firstHome = (pressure ? group.home : starterHome ?? (growthForce != null ? group.home : null)) ??
         (group.generation === 0 || group.attempt > 0 ? originHome : null);
     const starterShift = C.starter.separation / 2;
     for (let i = 0; i < (starterHome && !pressure ? 1 : C.attempts); i++) {
@@ -450,12 +461,12 @@ function planNewGroup(def, group, adapter, pressure, bossCount, near, growthLeve
             x: starterHome.x + int(rng, -starterShift, starterShift),
             y: starterHome.y + int(rng, -starterShift, starterShift),
         } : spawnPoint(area, rng, margin);
-        if (pressure && (!near(home) || !fieldGroupHomeAllowed(def, group, home, pressure))) continue;
+        if (growthForce != null && (!near(home) || !fieldGroupHomeAllowed(def, group, home, pressure))) continue;
         if (!away(home, starterHome ? def.portals : def.reserved, C.portalClearance + (pressure ? 0 : margin))) continue;
         const points = formationPoints(home, types.length, slot.mirrorFormation, layout);
-        if (points.every((p, index) => (!pressure || near(p)) && fieldSpawnAllowed(def, group, p) &&
-            adapter.canPlace(p, types[index], z, group, index < bossCount, level)))
-            return { generation, home, level, types, points, bossCount };
+        if (points.every((p, index) => (growthForce == null || near(p)) && fieldSpawnAllowed(def, group, p) &&
+            adapter.canPlace(p, types[index], z, group, index < bossCount, levels[index])))
+            return { generation, home, levels, types, points, bossCount };
     }
     return null;
 }
@@ -491,7 +502,7 @@ function planMember(def, group, member, index, adapter, near, formationPoint) {
             } : spawnPoint(area, rng, C.fieldRadius);
         if (slot.originChunk !== undefined && chunkAt(p.x, p.y) !== slot.originChunk) continue;
         if ((!member.boss || near(p)) && fieldSpawnAllowed(def, group, p) &&
-            adapter.canPlace(p, member.type, z, group, member.boss, group.level)) return p;
+            adapter.canPlace(p, member.type, z, group, member.boss, member.level)) return p;
     }
     return null;
 }
@@ -541,14 +552,14 @@ export function hasDueFields(ecology, nowMs, eligible = () => true) {
     for (const [id, due] of pending(ecology)) if (due <= nowMs && eligible(ecology.groups[id])) return true;
     return false;
 }
-function planEncounterGroup(def, group, adapter, pressure, bossBudget, near, growthLevel) {
+function planEncounterGroup(def, group, adapter, pressure, bossBudget, near, growthForce) {
     const maxBosses = ENCOUNTER_PRESSURE[pressure]?.maxBosses ?? 0;
     const minimumPack = maxBosses > 1 ? 2 : 1;
     for (let bosses = Math.min(maxBosses, bossBudget); bosses >= minimumPack; bosses--) {
-        const plan = planNewGroup(def, group, adapter, pressure, bosses, near, growthLevel);
+        const plan = planNewGroup(def, group, adapter, pressure, bosses, near, growthForce);
         if (plan) return plan;
     }
-    return planNewGroup(def, group, adapter, pressure, 0, near, growthLevel);
+    return planNewGroup(def, group, adapter, pressure, 0, near, growthForce);
 }
 export function serviceFields(def, ecology, nowMs, adapter, eligible = () => true, encounter = null) {
     const index = pending(ecology);
@@ -561,24 +572,25 @@ export function serviceFields(def, ecology, nowMs, adapter, eligible = () => tru
         const origin = memberIndex => ({ boardId: def.boardId, zoneId: group.zoneId, groupId: group.id, generation: group.generation, memberIndex });
         if (!group.members.some(occupied)) {
             // Only a fresh generation changes strength. Individual replacements keep their assigned role.
-            const pressure = campaign?.pressure && group.home && campaign.near(group.home) ? campaign.pressure : 0;
-            const growthLevel = pressure ? (campaign.levelFloor ?? 0) : 0;
-            const plan = planEncounterGroup(def, group, adapter, pressure, bossBudget, campaign?.near, growthLevel);
+            const adaptive = campaign && group.home && campaign.near(group.home);
+            const pressure = adaptive ? campaign.pressure : 0;
+            const growthForce = adaptive ? campaign.force : undefined;
+            const plan = planEncounterGroup(def, group, adapter, pressure, bossBudget, campaign?.near, growthForce);
             if (!plan) { group.attempt++; group.dueMs = nowMs + C.retryMs; refreshPending(ecology, group); continue; }
             group.generation = plan.generation;
             group.home = plan.home;
-            group.level = plan.level;
             group.attempt = 0;
             group.dueMs = 0;
             if (pressure) group.pressure = pressure;
             else delete group.pressure;
-            if (growthLevel) group.growthLevel = growthLevel;
-            else delete group.growthLevel;
+            if (growthForce !== undefined) group.growthForce = growthForce;
+            else delete group.growthForce;
             group.members = plan.types.map((type, i) => {
                 const boss = i < plan.bossCount;
                 return {
                     type,
-                    entityId: adapter.create(type, plan.points[i], group.home, group.level, origin(i), boss),
+                    level: plan.levels[i],
+                    entityId: adapter.create(type, plan.points[i], group.home, plan.levels[i], origin(i), boss),
                     dueMs: 0,
                     attempt: 0,
                     ...(boss && { boss: true }),
@@ -597,12 +609,12 @@ export function serviceFields(def, ecology, nowMs, adapter, eligible = () => tru
                 }
                 if (!formation) {
                     const bossCount = group.members[0].boss ? group.members.filter(member => member.boss).length : 0;
-                    const layout = fieldFormation(group.members.map(member => member.type), bossCount, adapter.radiusOf, group.level);
+                    const layout = fieldFormation(group.members.map(member => member.type), bossCount, adapter.radiusOf, group.members.map(member => member.level));
                     formation = formationPoints(group.home, group.members.length, def.groups[id].mirrorFormation, layout);
                 }
                 const p = planMember(def, group, m, i, adapter, campaign?.near, formation[i]);
                 if (!p) { m.attempt++; m.dueMs = nowMs + C.retryMs; continue; }
-                m.entityId = adapter.create(m.type, p, group.home, group.level, origin(i), m.boss);
+                m.entityId = adapter.create(m.type, p, group.home, m.level, origin(i), m.boss);
                 m.dueMs = 0;
                 m.attempt = 0;
                 if (m.boss) bossBudget--;

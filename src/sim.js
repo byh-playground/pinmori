@@ -74,8 +74,8 @@ import { terrainNavigation } from './terrain-navigation.js';
 import { createUnitImpact } from './unit-impact.js';
 import { buildRallySlots } from './rally-formation.js';
 import {
-    CAMPAIGN_BOSS, unitBodyScale, MAX_ENCOUNTER_LEVEL, bossPatternsFor, campaignGrowthScore,
-    encounterBossBudget, encounterLevelFloor, encounterPressure, fighterPower,
+    CAMPAIGN_BOSS, unitBodyScale, encounterLevelThreshold, bossPatternsFor, campaignGrowthScore,
+    encounterBossBudget, encounterPressure, fighterPower,
 } from './campaign-encounters.js';
 import { BOSS_PATTERN_EFFECT, stepBossPatterns, validBossPatterns } from './boss-patterns.js';
 import { bossStrikeTouches, createBossStrikeShape } from './boss-pattern-geometry.js';
@@ -193,7 +193,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.30.0',
+    version: '0.31.0',
     units: {
         worker: {
             name: '일꾼',
@@ -609,7 +609,7 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 // 스키마 3/4는 30 TPS 타이머 인코딩, 스키마 5는 새 고정 시간 간격을 사용한다.
 export const SAVE_FORMAT = 5;
-export const DUEL_FORMAT = 7;
+export const DUEL_FORMAT = 8;
 const LEGACY_TICK_RATE = 30;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
@@ -1931,7 +1931,7 @@ function serviceOpenBoard(state, initial = false, chunks = simulationChunks(stat
             }
             const pressure = encounterPressure(force);
             encounter = {
-                pressure, near, levelFloor: encounterLevelFloor(force),
+                pressure, near, force,
                 bossBudget: encounterBossBudget(pressure, force), nearbyBosses,
             };
         }
@@ -2263,12 +2263,14 @@ export function restoreDuel(snapshot) {
         const group = ecology.groups[origin?.groupId];
         return unit.factionId === 1 && !!group && origin.boardId === definition.boardId &&
             group.zoneId === origin.zoneId && group.generation === origin.generation &&
-            group.members[origin.memberIndex]?.entityId === unit.id;
+            group.members[origin.memberIndex]?.entityId === unit.id &&
+            group.members[origin.memberIndex]?.level === unit.level;
     };
     if (ecology.groups.length !== definition.groups.length
         || ecology.villageSlots.length !== definition.villages.length
         || ecology.groups.some((group, index) => group?.id !== index || !Array.isArray(group.members)
-            || group.pressure !== undefined || group.growthLevel !== undefined || group.members.some((member) => member?.boss !== undefined))
+            || group.pressure !== undefined || group.growthLevel !== undefined || group.growthForce !== undefined ||
+            group.level !== undefined || group.members.some((member) => member?.boss !== undefined || !validUnitLevel(member?.level)))
         || owners.size !== villages.length || state.duel.playerIds.some(id => !activeOwners.has(id))
         || state.villages[0]?.id !== state.duel.playerIds[0]
         || state.duel.playerIds[0] === state.duel.playerIds[1]
@@ -7355,11 +7357,10 @@ function migrateBoardUnitLevels(def, ec, villages, units) {
         const previous = group.level;
         const desired = unitLevelForPower(legacyEnemyPower(previous));
         oldLevels.set(group.id, previous);
-        if (group.growthLevel !== undefined)
-            group.growthLevel = unitLevelForPower(legacyEnemyPower(group.growthLevel));
+        const floor = group.growthLevel !== undefined ? unitLevelForPower(legacyEnemyPower(group.growthLevel)) : 1;
         const bossCount = group.members.filter(member => member?.boss === true).length;
-        const { levels: [lo, hi] } = fieldGroupRules(def, group, group.pressure, bossCount);
-        group.level = clamp(desired, lo, hi);
+        const { levels: [lo, hi] } = fieldGroupRules(def, group, group.pressure, bossCount, null);
+        group.level = clamp(desired, Math.max(lo, floor), Math.max(hi, floor));
     }
     const oldVillageLevels = new Map();
     for (const village of villages) if (village.ecologyLevel !== undefined) {
@@ -7385,11 +7386,28 @@ function migrateBoardUnitLevels(def, ec, villages, units) {
     }
 }
 
+// Schema 8 still stored one uniform group level. Transfer it to every member,
+// including vacant slots; replacements must not reroll when a save is loaded.
+function migrateGroupMemberLevels(def, ecology) {
+    for (const group of ecology.groups) {
+        if (group.generation) {
+            if (!validUnitLevel(group.level)) throw new Error('이전 무리 레벨이 잘못되었습니다.');
+            const { levels: [lo, hi] } = fieldGroupRules(def, group, group.pressure, 0, null);
+            if (group.level < lo || (!group.pressure && group.level > hi))
+                throw new Error('이전 지역 무리 레벨이 잘못되었습니다.');
+            if (group.level > hi) group.growthForce = encounterLevelThreshold(group.level);
+            for (const member of group.members) member.level = group.level;
+        }
+        delete group.level;
+        delete group.growthLevel;
+    }
+}
 function restoreOpenCampaign(snapshot) {
     const state = JSON.parse(JSON.stringify(snapshot)), data = state.openWorld;
     const migrate = state.schema === 6;
     const migrateLevels = state.schema === 6 || state.schema === 7;
-    if (migrateLevels) state.schema = OPEN_WORLD.schema;
+    const migrateGroups = migrateLevels || state.schema === 8;
+    if (migrateGroups) state.schema = OPEN_WORLD.schema;
     const fail = () => { throw new Error('대형 원정 저장 데이터 오류'); };
     if (state.mode !== 'campaign' || ![1, OPEN_WORLD.generationVersion].includes(data?.generationVersion) ||
         !Array.isArray(data.boards) || data.boards.length !== CONFIG.boards.length ||
@@ -7437,6 +7455,7 @@ function restoreOpenCampaign(snapshot) {
         const units = savedBoardUnits(record), byId = new Map(units.map(u=>[u.id,u]));
         const villages = savedBoardVillages(record), shots = savedBoardProjectiles(record);
         if (migrateLevels) migrateBoardUnitLevels(def, ec, villages, units);
+        if (migrateGroups) migrateGroupMemberLevels(def, ec);
         const owners = new Map(villages.map(v=>[v.id,v]));
         const dormantIds = new Set(ec.dormantVillages.map((entry) => entry.village.id));
         if (record.units.some((u) => dormantIds.has(u.villageId))) fail();
@@ -7479,28 +7498,29 @@ function restoreOpenCampaign(snapshot) {
                 !deadline(group.generation) || !deadline(group.attempt) || !deadline(group.dueMs) || !Array.isArray(group.members) ||
                 (group.pressure !== undefined && (!Number.isInteger(group.pressure) ||
                     group.pressure < 1 || group.pressure > 3 || group.generation < 2)) ||
-                (group.growthLevel !== undefined && (!group.pressure ||
-                    !Number.isInteger(group.growthLevel) || group.growthLevel < 1 ||
-                    group.growthLevel > MAX_ENCOUNTER_LEVEL))) fail();
-            if (!group.generation) { if(group.members.length || group.home!==null || group.level!==0) fail(); return; }
+                group.level !== undefined || group.growthLevel !== undefined ||
+                (group.growthForce !== undefined && (!Number.isFinite(group.growthForce) ||
+                    group.growthForce < 0 || group.generation < 2))) fail();
+            if (!group.generation) { if(group.members.length || group.home!==null) fail(); return; }
             const bossCount = group.members.reduce((count, member) => count + Number(member?.boss === true), 0);
             const { size: [min,max], levels: [lo,hi], pool, maxBosses } = fieldGroupRules(def, group, group.pressure, bossCount);
             const size = group.members.length;
             const earlierPack = bossCount === 1 && group.pressure >= 2 ? fieldGroupRules(def, group).size : null;
             const validSize = (size >= min && size <= max) || (earlierPack && size >= earlierPack[0] && size <= earlierPack[1]);
             if (!fieldGroupHomeAllowed(def, group, group.home) ||
-                !validSize || bossCount > maxBosses || !Number.isInteger(group.level) || group.level<lo || group.level>hi) fail();
+                !validSize || bossCount > maxBosses) fail();
             const bossTypes = bossCount > 1 ? new Set() : null;
             group.members.forEach((member,i)=>{
                 if (!member) fail();
                 const validType = i < bossCount
                     ? member.boss === true && CAMPAIGN_BOSS.types.includes(member.type) && !bossTypes?.has(member.type)
                     : member.boss === undefined && pool.includes(member.type);
-                if (!validType || !deadline(member.dueMs) || !deadline(member.attempt)) fail();
+                if (!validType || !validUnitLevel(member.level) || member.level < lo || member.level > hi ||
+                    !deadline(member.dueMs) || !deadline(member.attempt)) fail();
                 if (i < bossCount) bossTypes?.add(member.type);
                 if (member.entityId===null) return;
                 const u=byId.get(member.entityId), o=u?.spawnOrigin;
-                if (!u || !o || u.type!==member.type || u.level!==group.level || u.boss !== member.boss ||
+                if (!u || !o || u.type!==member.type || u.level!==member.level || u.boss !== member.boss ||
                     o.boardId!==id || o.zoneId!==group.zoneId || o.groupId!==group.id ||
                     o.generation!==group.generation || o.memberIndex!==i || member.dueMs!==0 ||
                     (u.hp<=0 && !awaitingFuseBurst(u))) fail();
@@ -7548,7 +7568,7 @@ function restoreOpenCampaign(snapshot) {
     return state;
 }
 export function restoreGame(snapshot) {
-    if ([6, 7, OPEN_WORLD.schema].includes(snapshot?.schema)) return restoreOpenCampaign(snapshot);
+    if ([6, 7, 8, OPEN_WORLD.schema].includes(snapshot?.schema)) return restoreOpenCampaign(snapshot);
     if (![3, 4, SAVE_FORMAT].includes(snapshot?.schema)) throw new Error(OUTDATED_SAVE);
     const state = JSON.parse(JSON.stringify(snapshot));
     migrateChipGrowth(state);
