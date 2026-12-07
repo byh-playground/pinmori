@@ -112,10 +112,16 @@ function chunkBounds(id) {
     const size = C.simulationChunk;
     return { x: id % N * size, y: Math.floor(id / N) * size, w: size, h: size };
 }
-const spawnPoint = (z, rng, margin) => ({
-    x: int(rng, z.x + margin, z.x + z.w - margin - 1),
-    y: int(rng, z.y + margin, z.y + z.h - margin - 1),
-});
+// The PRNG accepts only positive integer bounds. Quantize the sampling inset,
+// not the physical collision radius or formation spacing.
+function spawnPoint(z, rng, margin) {
+    const inset = Math.ceil(margin);
+    if (2 * inset >= Math.min(z.w, z.h)) return null;
+    return {
+        x: int(rng, z.x + inset, z.x + z.w - inset - 1),
+        y: int(rng, z.y + inset, z.y + z.h - inset - 1),
+    };
+}
 const away = (p, points, radius) => points.every(q => distance2(p, q) >= radius ** 2);
 const oppositePoint = ({ x, y }) => ({ x: C.boardSize - x, y: C.boardSize - y });
 
@@ -520,6 +526,7 @@ function planNewGroup(def, group, adapter, bossCount, near, growthForce, templat
             x: starterHome.x + int(rng, -starterShift, starterShift),
             y: starterHome.y + int(rng, -starterShift, starterShift),
         } : spawnPoint(area, rng, margin);
+        if (!home) break;
         if (continuous && (!near(home) || !fieldGroupHomeAllowed(def, group, home, true))) continue;
         if (!away(home, starterHome ? def.portals : def.reserved, C.portalClearance + (continuous ? 0 : margin))) continue;
         const points = formationPoints(home, types.length, slot.mirrorFormation, layout, starterOrigin);
