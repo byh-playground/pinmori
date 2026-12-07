@@ -1,0 +1,95 @@
+name: Pinmori spawn bound QA
+on:
+  push:
+    branches: [qa/field-spawn-random-bound]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 3bad0c7084ad4da64aca724844e5737dc292b30d
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run smoke:startup
+      - name: Reproduce fractional spawn bound and test retry
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFile} from 'node:fs/promises';
+          import {createServer} from 'node:http';
+          import {resolve,sep,extname} from 'node:path';
+          import {chromium} from 'playwright';
+          const root=process.cwd(),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp'};
+          const server=createServer(async(req,res)=>{
+           try{
+            const path=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
+            const file=resolve(root,path==='/'?'index.html':'.'+path);
+            if(!file.startsWith(root+sep))return res.writeHead(403).end();
+            if(path.endsWith('/qa.html')){
+             const html=await readFile(file.replace(/qa\.html$/,'index.html'),'utf8');
+             return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html>'+html.match(/<script type="importmap">[\s\S]*?<\/script>/)[0]);
+            }
+            res.writeHead(200,{'Content-Type':mime[extname(file)]??'application/octet-stream'}).end(await readFile(file));
+           }catch(e){res.writeHead(404).end(String(e))}
+          });
+          await new Promise(r=>server.listen(0,'127.0.0.1',r));
+          const browser=await chromium.launch({args:['--enable-unsafe-swiftshader']});
+          const url='http://127.0.0.1:'+server.address().port,seed=271828;
+          try {
+           const old=await browser.newPage(),next=await browser.newPage();
+           await old.goto(url+'/baseline/qa.html');await next.goto(url+'/qa.html');
+           const snap=await old.evaluate(async seed=>{const s=await import('@game/sim');return s.snapshotGame(s.createGame({mode:'campaign',seed}))},seed);
+           const test=async (page,baseline)=>page.evaluate(async ({seed,baseline,snap})=>{
+            const sim=await import('@game/sim'),enc=await import('./src/campaign-encounters.js'),eco=await import('@game/world-ecology'),br=await import('@game/board-runtime');
+            const ok=(v,m)=>{if(!v)throw Error(m)};
+            const g=sim.restoreGame(snap),def=br.boardDefinition(g);
+            const prev=snap.openWorld.boards[snap.openWorld.currentBoardId].ecology.groups;
+            ok(JSON.stringify(prev)===JSON.stringify(g.openWorld.boards[g.openWorld.currentBoardId].ecology.groups),'save groups');
+            const restore=sim.restoreGame(sim.snapshotGame(g));
+            ok(sim.getCampaignGrowthScore(restore)===sim.getCampaignGrowthScore(g),'roundtrip');
+            const candidates=def.groups.filter(x=>!x.starterHome&&x.classId===2).slice(0,12);
+            ok(candidates.length===12,'candidates');
+            const result=[];
+            for(const c of candidates){
+             const e=eco.createEcology(def),eligible=x=>x.id===c.id,near=()=>true;
+             let serial=1000,calls=0,block=false,denyAll=false;
+             const a={radiusOf:(type,boss,level)=>sim.CONFIG.units[type].radius*enc.unitBodyScale(level,boss),canPlace:()=>{calls++;return !denyAll&&(!block||calls>1)},create:()=>serial++};
+             eco.serviceFields(def,e,0,a,eligible);
+             const gr=e.groups[c.id];ok(gr.generation===1,'initial');
+             for(let i=0;i<gr.members.length;i++)eco.fieldDeath(def,e,{boardId:def.boardId,zoneId:gr.zoneId,groupId:gr.id,generation:1,memberIndex:i},gr.members[i].entityId,100);
+             calls=0;block=true;
+             try {
+              eco.serviceFields(def,e,gr.dueMs,a,eligible,{force:3600,near});
+              if(!baseline)ok(gr.generation===2,'retry did not generate');
+              result.push({id:gr.id,count:gr.members.length,bosses:gr.members.filter(m=>m.boss).length,calls,generation:gr.generation});
+             }catch(e){if(!baseline||e.message!=='bound')throw e;result.push({id:gr.id,error:e.name+': '+e.message,stack:e.stack.split('\n').slice(0,5)});}
+             if(!baseline&&gr.generation===2){
+              for(let i=0;i<gr.members.length;i++)eco.fieldDeath(def,e,{boardId:def.boardId,zoneId:gr.zoneId,groupId:gr.id,generation:2,memberIndex:i},gr.members[i].entityId,100000);
+              denyAll=true;const due=gr.dueMs;
+              eco.serviceFields(def,e,due,a,eligible,{force:3600,near});
+              ok(gr.generation===2&&gr.dueMs===due+eco.OPEN_WORLD.retryMs,'blocked retry');
+             }
+            }
+            if(baseline)ok(result.some(r=>r.error==='RangeError: bound'),'baseline error reproduction');
+            if(!baseline)ok(result.every(r=>r.generation===2),'all retries passed');
+            const duel=sim.createGame({mode:'duel',seed}),copy=sim.restoreDuel(sim.serializeDuel(duel));
+            for(let i=0;i<30;i++){sim.stepGame(duel);sim.stepGame(copy);}
+            ok(sim.serializeDuel(duel)===sim.serializeDuel(copy),'duel roundtrip');
+            return {version:sim.CONFIG.version,save:'PASS',duel:'PASS',cases:result,placement:'mock'};
+           },{seed,baseline,snap});
+           const b=await test(old,true),a=await test(next,false);
+           assert.equal(a.version,'0.32.2');console.log('BOUND_QA_BASELINE '+JSON.stringify(b));console.log('BOUND_QA_CANDIDATE '+JSON.stringify(a));
+          } finally {await browser.close();await new Promise(r=>server.close(r))}
+          JS
