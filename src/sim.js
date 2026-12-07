@@ -1744,7 +1744,12 @@ export function getCampaignGrowthScore(state) {
         else armyPower += fighterPower(CONFIG.units[unit.type], unit.maxHp, unitDamageMultiplier(state, unit));
     }
     return campaignGrowthScore({
-        armyPower, supportCount, buildings: state.buildings,
+        armyPower, supportCount, buildings: state.buildings.map(b => ({
+            type: b.type, progress: b.progress,
+            level: CONFIG.buildings[b.type]?.upgrade === 'damage'
+                ? turretDamage(state, b.type, facilityLevel(b)) / CONFIG.buildings[b.type].weapon.damage
+                : facilityLevel(b),
+        })),
         research: state.research, upgrades: state.upgrades,
         unitLevels: Object.keys(CONFIG.units).map(type => getUnitProgress(state, type).level),
         villageLevel: getVillageLevel(state.base),
