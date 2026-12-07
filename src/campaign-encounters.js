@@ -1,4 +1,5 @@
 import { UNIT_STATS } from '@game/content';
+import { unitLevelForPower, unitLevelSize, UNIT_LEVEL } from '@game/unit-growth';
 
 // A deployed base melee unit contributes one point of fighting power.
 export function fighterPower(definition, maxHp, damageMultiplier) {
@@ -8,10 +9,9 @@ export function fighterPower(definition, maxHp, damageMultiplier) {
     return (maxHp / reference.hp + attack * damageMultiplier / reference.damage) / 2;
 }
 
-function pressureBand(count, level, maxBosses, bossPackSize = count) {
+function pressureBand(count, maxBosses, bossPackSize = count) {
     return Object.freeze({
         count: Object.freeze(count),
-        level: Object.freeze(level),
         maxBosses,
         bossPackSize: Object.freeze(bossPackSize),
     });
@@ -19,9 +19,9 @@ function pressureBand(count, level, maxBosses, bossPackSize = count) {
 
 export const ENCOUNTER_PRESSURE = Object.freeze([
     null,
-    pressureBand([8, 14], [3, 5], 1, [1, 1]),
-    pressureBand([14, 26], [6, 10], 1),
-    pressureBand([25, 44], [10, 16], 3),
+    pressureBand([8, 14], 1, [1, 1]),
+    pressureBand([14, 26], 1),
+    pressureBand([25, 44], 3),
 ]);
 
 // All growth inputs are expressed in base melee-equivalent points. Initial tuning, not UI rounding.
@@ -36,9 +36,9 @@ export const GROWTH_WEIGHTS = Object.freeze({
     repeatRank: 1,
     unitLevel: 0.5,
     villageLevel: 2,
-    levelPerSqrtPoint: 1,
+    powerPerSqrtPoint: 0.05,
 });
-export const MAX_ENCOUNTER_LEVEL = 100000;
+export const MAX_ENCOUNTER_LEVEL = UNIT_LEVEL.maxLevel;
 
 export function campaignGrowthScore({
     armyPower, supportCount, buildings, research, upgrades, unitLevels, villageLevel,
@@ -64,17 +64,13 @@ export function encounterPressure(force) {
 }
 
 export function encounterLevelFloor(force) {
-    // HP and damage both grow with level; a linear level curve compounds encounter strength.
-    return Math.min(MAX_ENCOUNTER_LEVEL, Math.max(1,
-        Math.floor(Math.sqrt(Math.max(0, force)) * GROWTH_WEIGHTS.levelPerSqrtPoint) - 1));
+    // The score controls target power, NOT a raw exponential unit level.
+    // Quantize down to avoid overshooting the established per-unit strength budget.
+    return unitLevelForPower(1 + Math.sqrt(Math.max(0, force)) * GROWTH_WEIGHTS.powerPerSqrtPoint);
 }
 
-export function encounterLevelRange(levels, pressureLevels, floor = 0) {
-    const spread = pressureLevels[1] - pressureLevels[0];
-    return [
-        Math.max(levels[0], pressureLevels[0], floor),
-        Math.min(MAX_ENCOUNTER_LEVEL, Math.max(levels[1], pressureLevels[1], floor + spread)),
-    ];
+export function encounterLevelRange(levels, floor = 0) {
+    return [Math.max(levels[0], floor), Math.min(MAX_ENCOUNTER_LEVEL, Math.max(levels[1], floor))];
 }
 
 export function encounterBossBudget(pressure, force) {
@@ -89,6 +85,10 @@ export const CAMPAIGN_BOSS = Object.freeze({
     hpMultiplier: 5,
     massMultiplier: 4,
 });
+
+// Boss is an independent role, not another level system.
+export const unitBodyScale = (level, boss = false) =>
+    unitLevelSize(level) * (boss ? CAMPAIGN_BOSS.scale : 1);
 
 const DEFAULT_BOSS_PATTERNS = Object.freeze(['shockwave']);
 const BOSS_PATTERNS_BY_ROLE = Object.freeze({
