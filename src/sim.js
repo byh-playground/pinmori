@@ -1440,7 +1440,7 @@ function unitRange(state, unit) {
             : 0);
 }
 function awardUnitChip(state, type, x, y) {
-    if (!['campaign', 'duel'].includes(state.mode) || !playerOwned(state) || !Object.hasOwn(UNIT_CHIP_WEIGHTS, type)) return;
+    if (!rulesOf(state).unitChips || !playerOwned(state) || !Object.hasOwn(UNIT_CHIP_WEIGHTS, type)) return;
     const progress = getUnitProgress(state, type);
     const tech = TECH_FOR[type];
     let kind = 'chip';
@@ -3477,7 +3477,7 @@ function productionDuration(state, type) {
 // Recover a missing workforce when there is capacity. Never create another unit at or above cap.
 // The emergency request can bypass the pause and socket checks, not the population check.
 function ensureWorker(state) {
-    if (!['campaign', 'duel'].includes(state.mode) || state.gate !== undefined || state.base.hp <= 0) return;
+    if (!rulesOf(state).workerRecovery || state.gate !== undefined || state.base.hp <= 0) return;
     if (populationOf(unitCounts(state)) + state.queue.length >= capacity(state)) return;
     if (state.queue.some((q) => q.type === 'worker')) return;
     if (state.units.some((u) => u.type === 'worker' && u.hp > 0 && owned(state, u))) return;

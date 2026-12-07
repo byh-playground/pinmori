@@ -88,7 +88,7 @@ export const BASE_RULES = Object.freeze({
     // 명령 한 건을 상태에 반영한다.
     command: applyCommand,
     // 틱마다 작용하는 환경 위험. 없으면 빈 배열이다.
-    hazards: [],
+    hazards: Object.freeze([]),
     // 코어 상태로 승패를 가른다. 경기가 끝났으면 true를 돌려 이후 정리를 멈춘다.
     judgeOutcome(state) {
         if (onPlayerBoard(state) && state.base.hp <= 0) defeatPlayer(state);
@@ -119,7 +119,9 @@ export const BASE_RULES = Object.freeze({
     // 포털로 기판을 오가고 재건·재생 광맥이 있는 원정 세계인가.
     expedition: false,
     // 처치 칩 보상을 쓰는가.
-    unitChips: true,
+    unitChips: false,
+    // 일꾼이 없으면 정원 안에서 자동으로 다시 만드는가.
+    workerRecovery: false,
     // 경기가 끝난 뒤에도 SDK 틱을 계속 진행하는가.
     ticksAfterFinish: false,
     // 모드가 고정한 목표 문구. 없으면 진행도로 정한다.
@@ -133,10 +135,14 @@ export const BASE_RULES = Object.freeze({
 
 const extend = (base, additions) => Object.freeze({ ...base, ...additions });
 
-export const CAMPAIGN_RULES = extend(BASE_RULES, { fieldPressure: true, expedition: true });
+export const CAMPAIGN_RULES = extend(BASE_RULES, {
+    fieldPressure: true,
+    expedition: true,
+    unitChips: true,
+    workerRecovery: true,
+});
 
 export const SHOWCASE_RULES = extend(BASE_RULES, {
-    unitChips: false,
     objective: '대규모 전투 체험 · 공격 위치를 바꾸며 전선을 지휘하세요',
 });
 
@@ -170,7 +176,8 @@ export const DUEL_RULES = extend(BASE_RULES, {
     perPlayerState: true,
     singleBoard: true,
     chunkEcology: true,
-    fieldPressure: false,
+    unitChips: true,
+    workerRecovery: true,
     ticksAfterFinish: true,
     objective: '상대 마을의 코어를 파괴하세요.',
     schema: () => DUEL_FORMAT,
@@ -180,4 +187,5 @@ export const DUEL_RULES = extend(BASE_RULES, {
 const RULES = { campaign: CAMPAIGN_RULES, duel: DUEL_RULES, showcase: SHOWCASE_RULES };
 
 // 알 수 없는 모드(또는 상태 없음)는 기본 규칙을 쓴다.
-export const rulesOf = (state) => RULES[state?.mode] ?? BASE_RULES;
+export const rulesOf = (state) =>
+    Object.hasOwn(RULES, state?.mode) ? RULES[state.mode] : BASE_RULES;
