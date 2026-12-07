@@ -3164,8 +3164,10 @@ function updateFusionPanel(merges) {
     } else if (rank === 0) {
         const materials = Object.values(merge.recipe).reduce((n, v) => n + v, 0);
         effect = mergeMaterials(merge);
-        note = populationChange(materials - merge.count) + ' · ' +
-            tr('합성 가능 ' + merge.possible + '회', merge.possible + ' batches available');
+        note = merge.populationBlocked
+            ? tr('정원 초과 · 인구 증가 합성 불가', 'Population limit · increasing fusion unavailable')
+            : populationChange(materials - merge.count) + ' · ' +
+                tr('합성 가능 ' + merge.possible + '회', merge.possible + ' batches available');
         action = tr(merge.count + '기 합성', 'Fuse ' + merge.count);
         result = rankLabel(0) + ' → ' + rankLabel(1) + ' ×' + merge.count;
         buy.disabled = pendingMerge || !merge.ok;
