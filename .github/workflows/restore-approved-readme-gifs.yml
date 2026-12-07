@@ -1,0 +1,62 @@
+name: Restore approved README GIFs
+on:
+  push:
+    branches: [qa/restore-approved-readme-gifs]
+    paths: ['.github/workflows/restore-approved-readme-gifs.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47768450726
+          pattern: mp4-*
+          path: inputs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47768739259
+          name: mp4-bloom-numori
+          path: corrected-numori
+      - name: Reproduce reviewed GIF bytes
+        run: |
+          mkdir -p approved-gifs
+          docker run --rm -v "$PWD:/work" -w /work debian:13-slim sh -ec '
+            apt-get update -qq
+            apt-get install -y --no-install-recommends ffmpeg >/dev/null
+            ffmpeg -version | head -1
+            convert() {
+              ffmpeg -hide_banner -loglevel error -y -threads 2 -filter_complex_threads 2 -i "$1" -filter_complex "fps=$3,scale=$2:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=$4:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=$5:diff_mode=rectangle" -loop 0 -gifflags +offsetting+transdiff "$6"
+            }
+            convert inputs/mp4-pinmori/mp4/pinmori.mp4 640 20 96 5 approved-gifs/pinmori.gif
+            convert corrected-numori/mp4/bloom-numori.mp4 720 20 128 4 approved-gifs/bloom-numori.gif
+            convert inputs/mp4-rally-frontier/mp4/rally-frontier.mp4 340 15 80 5 approved-gifs/rally-frontier.gif
+            convert inputs/mp4-bloom-takraw/mp4/bloom-takraw.mp4 640 20 80 5 approved-gifs/bloom-takraw.gif
+          '
+          sha256sum approved-gifs/*.gif
+          cat <<'EOF' | sha256sum -c -
+          98f89498e462ddaaeb816b2d9eb5918d4e569bbc93e408ed1392ad17ecae660a  approved-gifs/pinmori.gif
+          36e73129e46eb9e68b1e78ccb8da665929e93538fb5e5701a6379c7397308066  approved-gifs/bloom-numori.gif
+          aaaa90476aeebc6317e59014539c71f0a49c96e0baf25b388b9162997efe54c2  approved-gifs/rally-frontier.gif
+          bea5ac42523bf5088a36038234c57dbdac7dd590e4a540cdfcb2fdf6af252f38  approved-gifs/bloom-takraw.gif
+          EOF
+          for f in approved-gifs/*.gif; do test "$(wc -c < "$f")" -le 5000000; done
+      - name: Publish verified files on temporary branch only
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add approved-gifs/
+          git commit -m '[qa] 승인한 GIF 원본과 바이트 일치 확인'
+          git push origin HEAD:qa/restore-approved-readme-gifs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: restored-gifs
+          path: approved-gifs/
+          retention-days: 3
