@@ -109,6 +109,6 @@ export const unitLevelPower = (level) => UNIT_LEVEL.performanceStep ** (level - 
 export const unitLevelSize = (level) => Math.min(UNIT_LEVEL.maxSize, 1 + UNIT_LEVEL.sizeStep * (level - 1));
 export function unitLevelForPower(power) {
     return Math.min(UNIT_LEVEL.maxLevel, Math.max(1,
-        1 + Math.floor(Math.log(Math.max(1, power)) / Math.log(UNIT_LEVEL.performanceStep))));
+        1 + Math.floor(Math.log2(Math.max(1, power)) / Math.log2(UNIT_LEVEL.performanceStep))));
 }
 export const validUnitLevel = level => Number.isInteger(level) && level >= 1 && level <= UNIT_LEVEL.maxLevel;
