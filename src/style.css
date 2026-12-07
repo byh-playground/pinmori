@@ -3543,3 +3543,14 @@ body.board-map.map-open #minimap [data-map-stronghold] { cursor: pointer; }
     #army-merge { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.3fr); align-items: start; }
     #army-merge #merge-cards { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
+
+/* The desktop army sheet follows the same content-height rule as facilities. */
+@media (min-width: 761px) and (min-height: 501px) {
+    #growth-panel[data-screen='army'] {
+        bottom: auto;
+        height: auto;
+        max-height: calc(100dvh - 74px);
+        --panel-width: min(460px, 58vw);
+    }
+    #growth-panel[data-screen='army'] #army-tab { flex: 0 1 auto; }
+}
