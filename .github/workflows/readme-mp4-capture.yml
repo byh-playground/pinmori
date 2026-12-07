@@ -1,7 +1,7 @@
 name: Temporary README gameplay MP4 capture
 on:
   push:
-    branches: [qa/readme-gameplay-mp4]
+    branches: [qa/readme-numori-mp4-60]
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        game: [pinmori, bloom-numori, rally-frontier, bloom-takraw]
+        game: [bloom-numori]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

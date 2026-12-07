@@ -18,6 +18,15 @@ const page=await context.newPage();
 const errors=[],consoleErrors=[];
 page.on('pageerror',e=>errors.push(String(e)));
 page.on('console',m=>{if(m.type()==='error')consoleErrors.push(m.text());});
+if(game==='bloom-numori'){
+ await page.route('**/title-showcase.js*',async route=>{
+  const response=await route.fetch();
+  const original=await response.text();
+  const code=original.replace('now - lastFrame < 32','now - lastFrame < 15');
+  if(code===original)throw Error('Capture-only title frame cap not found');
+  await route.fulfill({response,body:code});
+ });
+}
 await page.clock.install();
 await mkdir('frames',{recursive:true});
 let frames=0,changed=0,lastHash='',clip=null,clockStart=null,clockEnd=null;
@@ -66,7 +75,7 @@ try{
  clockEnd=await page.evaluate(()=>performance.now());
  await copyFile('frames/00000.jpg','first-frame.jpg');
  await copyFile('frames/'+String(frames-1).padStart(5,'0')+'.jpg','last-frame.jpg');
- if(changed<total*0.65)throw Error('Insufficient visual change in stepped render: '+changed+'/'+total);
+ if(changed<total*0.85)throw Error('Insufficient visual change in stepped render: '+changed+'/'+total);
 }finally{
  await writeFile('capture-report.json',JSON.stringify({game,url:page.url(),frames,changedFrames:changed,uniqueFrames:hashes.size,requestedFrames:total,virtualElapsedMs:clockEnd===null?null:clockEnd-clockStart,viewport,clip,errors,consoleErrors:consoleErrors.slice(0,20)},null,2));
  await browser.close();
