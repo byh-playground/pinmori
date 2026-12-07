@@ -2221,7 +2221,24 @@ export function joinMultiplayer(world, playerId, assignedFaction = undefined) {
     return withBoard(world, 0, () => {
         const fresh = initialGameState('campaign', world.seed);
         const army = STARTING_ARMY.map(type => ({ radius: CONFIG.units[type].radius }));
-        const plan = planLocalArrival(world, boardDefinition(world).start, army, fresh.base, -1);
+        const start=boardDefinition(world).start;
+        const others=world.villages.filter(v=>playerOwned(v)&&v.base.hp>0);
+        const actors=[...others.map(v=>v.base),...world.units.filter(u=>others.some(v=>v.id===u.villageId)&&u.hp>0)];
+        // Existing campaign safe site, then nearby deterministic alternatives.
+        // New players should not spawn directly inside another player's army.
+        const candidates=[start];
+        for(let ring=1;ring<=3;ring++)for(let i=0;i<8;i++){
+            const angle=i*Math.PI/4;
+            candidates.push({x:Math.round(start.x+Math.cos(angle)*ring*OPEN_WORLD.simulationChunk),
+                y:Math.round(start.y+Math.sin(angle)*ring*OPEN_WORLD.simulationChunk)});
+        }
+        let plan=null;
+        for(const point of candidates){
+            if(actors.some(actor=>DISTANCE(actor,point)<OPEN_WORLD.exclusion+PORTAL.exitSearchRadius))continue;
+            if(world.multiplayer.region&&!zonesAround(0,point,PORTAL.exitSearchRadius+OPEN_WORLD.portalClearance).every(z=>ownsRegion(world,z)))continue;
+            plan=planLocalArrival(world,point,army,fresh.base,-1);
+            if(plan)break;
+        }
         if (!plan) throw new Error('No free starting position');
         const player = { id: nextId(world), name: '플레이어 ' + (factionId === 0 ? 1 : factionId - 3),
             factionId, boardId: 0, status: 'playing', unitExperience: {}, rngState:statelessRandom(world.seed,factionId+1),regionPlayer:playerId };

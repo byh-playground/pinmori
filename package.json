@@ -8,7 +8,9 @@
         "smoke:multiplayer": "node scripts/multiplayer-smoke.mjs",
         "server:multiplayer": "node server/multiplayer-relay.mjs",
         "smoke:multiplayer:network": "node scripts/multiplayer-network-smoke.mjs",
-        "smoke:multiplayer:browser": "node scripts/multiplayer-browser-smoke.mjs"
+        "smoke:multiplayer:browser": "node scripts/multiplayer-browser-smoke.mjs",
+        "smoke:multiplayer:region": "node scripts/multiplayer-region-smoke.mjs",
+        "smoke:multiplayer:spatial-network": "node scripts/multiplayer-spatial-network-smoke.mjs"
     },
     "devDependencies": {
         "playwright": "1.63.0"

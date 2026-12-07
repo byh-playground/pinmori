@@ -52,3 +52,6 @@ PINMORI_GAMEKIT_DIR=.qa-gamekit npm run server:multiplayer
 ```
 
 http://127.0.0.1:8787/ 을 여러 브라우저 창에서 열어 멀티플레이를 선택한다. 서버 주소 기본값은 로컬에서 동일 출처의 `/multiplayer`다. 공개 GitHub Pages에는 아직 운영 WSS endpoint가 없으며 `?relay=wss://...` 또는 서버 주소 입력으로 연결한다. 1개 공유 그룹 최대 8인 검증판이다. 공간 기준 영역 병합/분할은 아직 미구현이다. `npm run smoke:multiplayer`, `npm run smoke:multiplayer:network`로 검증한다.
+
+
+멀티 영역 소유권/배포 인계: [개발 및 Cloudflare 배포 계약](docs/multiplayer-deployment.md).

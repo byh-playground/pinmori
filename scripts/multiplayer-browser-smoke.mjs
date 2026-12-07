@@ -6,7 +6,7 @@ import { startMultiplayerRelay } from '../server/multiplayer-relay.mjs';
 
 const root=resolve(import.meta.dirname,'..');
 const sdk=process.env.PINMORI_GAMEKIT_DIR||resolve(root,'.qa-gamekit');
-const relay=await startMultiplayerRelay({port:0,sdkDir:sdk});
+const relay=await startMultiplayerRelay({port:0,sdkDir:sdk,seed:271828});
 const url='http://127.0.0.1:'+relay.server.address().port+'/?save=memory';
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader']});
 const contexts=[],errors=[];
@@ -47,8 +47,8 @@ try {
     await wait(b,()=>window.__pinVillage.diagnostics().productionPaused===true);
     assert.equal(await a.evaluate(()=>window.__pinVillage.diagnostics().productionPaused),false);
     const before=await a.evaluate(()=>window.__pinVillage.diagnostics().tick);
-    await b.locator('#settings-button').click();
-    await b.locator('#menu-button').click();
+    if(await b.locator('#result-overlay').isVisible())await b.locator('#result-menu').click();
+    else {await b.locator('#settings-button').click();await b.locator('#menu-button').click();}
     await wait(a,t=>{const d=window.__pinVillage.diagnostics();return d.multiplayerPlayers===1&&d.tick>t;},before);
     assert.equal(await b.locator('#home').isVisible(),true);
     await b.locator('#start-button').click();

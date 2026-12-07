@@ -23,5 +23,7 @@ jobs:
       - run: npm ci
       - run: node scripts/multiplayer-smoke.mjs
       - run: node scripts/multiplayer-network-smoke.mjs
+      - run: node scripts/multiplayer-region-smoke.mjs
+      - run: node scripts/multiplayer-spatial-network-smoke.mjs
       - run: npx playwright install --with-deps chromium
       - run: node scripts/multiplayer-browser-smoke.mjs

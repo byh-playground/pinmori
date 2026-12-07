@@ -11,7 +11,7 @@ registerHooks({resolve(spec,context,next){
 const {startMultiplayerRelay}=await import('../server/multiplayer-relay.mjs');
 const {connectMultiplayer}=await import('../src/multiplayer-net.js');
 const {snapshotMultiplayer}=await import('../src/sim.js');
-const relay=await startMultiplayerRelay({port:0,sdkDir:sdk,tickMs:100});
+const relay=await startMultiplayerRelay({port:0,sdkDir:sdk,tickMs:100,seed:271828});
 const url='ws://127.0.0.1:'+relay.server.address().port+'/multiplayer';
 const clients=[],errors=[];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));

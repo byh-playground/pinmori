@@ -7,10 +7,10 @@ import { MULTIPLAYER_TICK_MS, SNAPSHOT_LIMIT } from '../src/multiplayer-protocol
 import { createMultiplayerRelayCore } from './region-relay-core.mjs';
 
 // Local harness serves unchanged Pages source and the same coordinator as Workers.
-export async function startMultiplayerRelay({port=8787,hostname='127.0.0.1',sdkDir=process.env.PINMORI_GAMEKIT_DIR,tickMs=MULTIPLAYER_TICK_MS}={}) {
+export async function startMultiplayerRelay({port=8787,hostname='127.0.0.1',sdkDir=process.env.PINMORI_GAMEKIT_DIR,tickMs=MULTIPLAYER_TICK_MS,seed}={}) {
     if(!sdkDir)throw new Error('PINMORI_GAMEKIT_DIR must point at pinned GameKit dist');
     const sdk=await import(pathToFileURL(resolve(sdkDir,'region-sync.js')).href);
-    const core=createMultiplayerRelayCore({sdk});
+    const core=createMultiplayerRelayCore({sdk,...(seed!==undefined&&{randomSeed:()=>seed>>>0})});
     const root=resolve(import.meta.dirname,'..');
     const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.png':'image/png','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.webp':'image/webp'};
     const server=createServer(async(req,res)=>{
