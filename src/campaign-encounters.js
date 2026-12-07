@@ -29,14 +29,14 @@ export const GROWTH_WEIGHTS = Object.freeze({
     army: 1,
     support: 0.25,
     facility: Object.freeze({
-        factory: 1, generator: 1, housing: 1, lab: 1, repair: 2,
+        factory: 0.25, generator: 0.25, housing: 0.25, lab: 0.25, repair: 1,
         rapidTurret: 3, capacitorTurret: 3, coilTurret: 3,
     }),
     research: 2,
     repeatRank: 1,
     unitLevel: 0.5,
     villageLevel: 2,
-    pointsPerEnemyLevel: 5,
+    levelPerSqrtPoint: 1,
 });
 export const MAX_ENCOUNTER_LEVEL = 100000;
 
@@ -54,8 +54,8 @@ export function campaignGrowthScore({
         levels * w.unitLevel + Math.max(0, villageLevel - 1) * w.villageLevel;
 }
 
-const FORCE_THRESHOLDS = Object.freeze([12, 30, 65]);
-const TRIPLE_BOSS_FORCE = 110;
+const FORCE_THRESHOLDS = Object.freeze([20, 60, 180]);
+const TRIPLE_BOSS_FORCE = 300;
 
 export function encounterPressure(force) {
     let band = 0;
@@ -64,7 +64,9 @@ export function encounterPressure(force) {
 }
 
 export function encounterLevelFloor(force) {
-    return Math.min(MAX_ENCOUNTER_LEVEL, Math.max(1, Math.floor(force / GROWTH_WEIGHTS.pointsPerEnemyLevel)));
+    // HP and damage both grow with level; a linear level curve compounds encounter strength.
+    return Math.min(MAX_ENCOUNTER_LEVEL, Math.max(1,
+        Math.floor(Math.sqrt(Math.max(0, force)) * GROWTH_WEIGHTS.levelPerSqrtPoint) - 1));
 }
 
 export function encounterLevelRange(levels, pressureLevels, floor = 0) {
