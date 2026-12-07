@@ -1,0 +1,186 @@
+name: QA continuous encounter level mix (temporary)
+on:
+  push:
+    branches: [qa/continuous-encounter-level-mix]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: b3ef94c90e602aa0df8282d8b5549de74adf2965
+          path: baseline
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run smoke:startup
+      - name: Mixed generation quotas and real A-B battles
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFile} from 'node:fs/promises';
+          import {createServer} from 'node:http';
+          import {resolve,sep,extname} from 'node:path';
+          import {chromium} from 'playwright';
+          const root=process.cwd(),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp'};
+          const server=createServer(async(req,res)=>{
+           try{
+            const path=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
+            const file=resolve(root,path==='/'?'index.html':'.'+path);
+            if(!file.startsWith(root+sep))return res.writeHead(403).end();
+            if(path.endsWith('/qa.html')){
+             const html=await readFile(file.replace(/qa\.html$/,'index.html'),'utf8');
+             return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html>'+html.match(/<script type="importmap">[\s\S]*?<\/script>/)[0]);
+            }
+            res.writeHead(200,{'Content-Type':mime[extname(file)]??'application/octet-stream'}).end(await readFile(file));
+           }catch(e){res.writeHead(404).end(String(e))}
+          });
+          await new Promise(r=>server.listen(0,'127.0.0.1',r));
+          const browser=await chromium.launch({args:['--enable-unsafe-swiftshader']});
+          const url='http://127.0.0.1:'+server.address().port, seed=271828;
+          try{
+           const old=await browser.newPage(),next=await browser.newPage();
+           await old.goto(url+'/baseline/qa.html');await next.goto(url+'/qa.html');
+           const curve=await next.evaluate(async seed=>{
+            const sim=await import('@game/sim'),enc=await import('./src/campaign-encounters.js'),eco=await import('@game/world-ecology'),br=await import('@game/board-runtime'),ug=await import('@game/unit-growth');
+            const ok=(v,m)=>{if(!v)throw Error(m)};
+            const g=sim.createGame({mode:'campaign',seed}),def=br.boardDefinition(g);
+            const samples=[1,20,50,100,200,300,399,400,401,1200,2000,3599,3600,11600,19600];
+            const rows=[];
+            const candidates=def.groups.filter(x=>!x.starterHome&&def.zones[x.zoneId].tier===0&&x.classId===1).slice(0,30);
+            ok(candidates.length>=10,'enough samples');
+            for(const score of samples){
+             const ec=eco.createEcology(def);
+             const ids=new Set(candidates.map(c=>c.id));let serial=1000;
+             const adapter={radiusOf:(type,boss,level)=>sim.CONFIG.units[type].radius*enc.unitBodyScale(level,boss),canPlace:()=>true,create:()=>serial++};
+             const eligible=x=>ids.has(x.id), near=()=>true;
+             eco.serviceFields(def,ec,0,adapter,eligible);
+             let ready=0;
+             for(const id of ids){
+              const group=ec.groups[id];ok(group.generation===1,'initial group');
+              for(let i=0;i<group.members.length;i++){
+               const m=group.members[i];
+               ok(eco.fieldDeath(def,ec,{boardId:def.boardId,zoneId:group.zoneId,groupId:id,generation:1,memberIndex:i},m.entityId,100),'death');
+              }
+              ready=Math.max(ready,group.dueMs);
+             }
+             const pressure=enc.encounterPressure(score);
+             eco.serviceFields(def,ec,ready,adapter,eligible,{pressure,force:score,near,bossBudget:0,nearbyBosses:0});
+             const mix=enc.encounterLevelMix(score);
+             let count=0,upper=0,mean=0,maxError=0;
+             for(const id of ids){
+              const group=ec.groups[id];ok(group.generation===2&&group.growthForce===score,'new generation '+id);
+              const levels=group.members.map(m=>m.level);ok(levels.every(l=>l===mix.lower||l===mix.upper),'adjacent levels only');
+              const high=mix.upper!==mix.lower?levels.filter(l=>l===mix.upper).length:0;
+              maxError=Math.max(maxError,Math.abs(high-levels.length*mix.fraction));
+              count+=levels.length;upper+=high;mean+=levels.reduce((a,l)=>a+ug.unitLevelPower(l),0);
+             }
+             ok(maxError<1.000001,'quota error');
+             rows.push({score,lower:mix.lower,upper:mix.upper,target:mix.fraction,count,upperCount:upper,actual:upper/count,mean:mean/count,maxError});
+             if(score===200){
+              const group=ec.groups[candidates[0].id],slot=group.members.findIndex(m=>m.level===2);
+              ok(slot>=0,'mixed slot');
+              const m=group.members[slot],level=m.level,id=m.entityId;
+              eco.fieldDeath(def,ec,{boardId:def.boardId,zoneId:group.zoneId,groupId:group.id,generation:2,memberIndex:slot},id,ready);
+              const prior=m.dueMs;
+              eco.serviceFields(def,ec,prior,adapter,x=>x.id===group.id,{pressure:3,force:3600,near,bossBudget:0,nearbyBosses:0});
+              ok(group.generation===2&&group.members[slot].level===level&&group.members[slot].entityId!==id,'partial replacement fixed level');
+             }
+            }
+            ok(enc.encounterLevelMix(1).lower===1&&enc.encounterLevelMix(1).fraction===0,'first boundary');
+            ok(enc.encounterLevelMix(400).lower===2&&enc.encounterLevelMix(400).fraction===0,'400 boundary');
+            ok(enc.encounterLevelMix(3600).lower===3,'3600 boundary');
+            ok(enc.encounterLevelMix(100,2).lower===2&&enc.encounterLevelMix(100,2).fraction===0,'regional minimum');
+            const duel=sim.createGame({mode:'duel',seed}),restored=sim.restoreDuel(sim.serializeDuel(duel));
+            for(let i=0;i<30;i++){sim.stepGame(duel);sim.stepGame(restored)}
+            ok(sim.serializeDuel(duel)===sim.serializeDuel(restored),'duel deterministic roundtrip');
+            return {rows,partial:'PASS',duel:'PASS',groups:candidates.length};
+           },seed);
+           console.log('CURVE_BENCH '+JSON.stringify(curve));
+           const oldStart=await old.evaluate(async seed=>{const sim=await import('@game/sim');return sim.snapshotGame(sim.createGame({mode:'campaign',seed}))},seed);
+           const migration=await next.evaluate(async snapshot=>{
+            const s=await import('@game/sim'),g=s.restoreGame(snapshot),r=g.openWorld.boards[g.openWorld.currentBoardId];
+            const old=snapshot.openWorld.boards[snapshot.openWorld.currentBoardId];
+            if(g.schema!==9)throw Error('schema9');
+            let n=0;
+            for(const group of r.ecology.groups){
+             const previous=old.ecology.groups[group.id];
+             if(group.level!==undefined||group.growthLevel!==undefined||!group.members.every(m=>m.level===previous.level))throw Error('migration group '+group.id);
+             n+=group.members.length;
+            }
+            const roundtrip=s.restoreGame(s.snapshotGame(g));
+            return {members:n,schema:g.schema,score:s.getCampaignGrowthScore(roundtrip)};
+           },oldStart);
+           console.log('MIGRATION '+JSON.stringify(migration));
+           const cases=[{name:'early',target:85,expands:2,factory:2,repeat:0},{name:'mid',target:220,expands:4,factory:4,repeat:0},{name:'pre400',target:360,expands:4,factory:4,repeat:3},{name:'post400',target:500,expands:4,factory:4,repeat:8}];
+           for(const test of cases){
+            const prep=await old.evaluate(async ({seed,test})=>{
+             const sim=await import('@game/sim');
+             const g=sim.createGame({mode:'campaign',seed}),start={x:g.base.x,y:g.base.y};
+             const dist=u=>Math.hypot(u.x-g.base.x,u.y-g.base.y),groups=()=>g.openWorld.boards[g.openWorld.currentBoardId].ecology.groups;
+             const combat=()=>g.units.filter(u=>u.villageId===0&&u.hp>0&&u.type!=='worker'&&u.type!=='repair').length;
+             const score=()=>sim.getCampaignGrowthScore(g);
+             const summary=()=>({tick:g.tick,score:Math.round(score()*100)/100,combat:combat(),hp:g.base.hp,maxHp:g.base.maxHp,kills:g.stats.kills,losses:g.stats.losses,status:g.status});
+             const cmd=c=>sim.applyCommand(g,c);
+             const step=(n,until=()=>false)=>{for(let i=0;i<n&&g.status==='playing'&&!until();i++)sim.stepGame(g)};
+             const build=type=>{for(let row=0;row<g.base.rows;row++)for(let col=0;col<g.base.cols;col++)if(sim.getBuildPreview(g,type,col,row).ok){cmd({type:'build',buildingType:type,col,row});return true}return false};
+             const research=id=>{if(sim.canResearch(g,id).ok)cmd({type:'research',id})};
+             const upgrade=(type,to)=>{for(const b of g.buildings.filter(b=>b.type===type))for(let i=b.level??1;i<to;i++){const p=sim.getFacilityUpgradePlan(g,{buildingId:b.id});if(!p.count)break;cmd({type:'upgrade-facilities',buildingId:b.id,targets:p.targets})}};
+             g.resources.parts=200000;cmd({type:'production',paused:true});
+             for(const t of ['rapidTurret','lab','generator'])build(t);step(50);
+             for(const t of ['ranged','expansion','overclock','durability','reinforcedArmor','focusedFire'])research(t);
+             for(let i=0;i<test.expands;i++)cmd({type:'expand-village',level:sim.getVillageLevel(g.base)});
+             for(let i=1;i<test.factory;i++){build('factory');build('generator');build('housing')}
+             if(test.name!=='early'){build('rapidTurret');build('rapidTurret');build('repair');build('repair')}
+             step(50);upgrade('factory',test.name==='early'?3:6);upgrade('generator',test.name==='early'?3:5);upgrade('housing',test.name==='early'?2:3);upgrade('rapidTurret',test.name==='early'?2:5);upgrade('repair',3);
+             for(let i=0;i<test.repeat;i++){research('attackTuning');research('hullTuning')}
+             cmd({type:'ratios',values:{worker:20,melee:60,ranged:20}});
+             cmd({type:'production',paused:false});step(650,()=>score()>=test.target);
+             cmd({type:'production',paused:true});step(20);
+             const prepared=summary();
+             const selected=groups().filter(x=>x.classId===3&&x.home).sort((a,b)=>dist(a.home)-dist(b.home))[0],id=selected.id;
+             const alive=()=>groups()[id].members.filter(m=>m.entityId!==null).length;
+             const t=g.units.filter(u=>u.spawnOrigin?.groupId===id&&u.hp>0).sort((a,b)=>dist(a)-dist(b))[0]??selected.home;
+             const d=dist(t);if(d>400)cmd({type:'move',x:Math.round(t.x-(t.x-g.base.x)/d*350),y:Math.round(t.y-(t.y-g.base.y)/d*350)});
+             step(450,()=>alive()===0);
+             if(alive()!==0||g.status!=='playing')throw Error('preparation initial fight '+JSON.stringify({test,prepared,final:summary(),alive:alive()}));
+             cmd({type:'move',...start});
+             return {snapshot:sim.snapshotGame(g),prepared,beforeRegen:summary(),id,start};
+            },{seed,test});
+            const bench=[];
+            for(const [page,kind] of [[old,'old'],[next,'new']]){
+             const r=await page.evaluate(async ({snapshot,id})=>{
+              const sim=await import('@game/sim'),ug=await import('@game/unit-growth');
+              const g=sim.restoreGame(snapshot),group=()=>g.openWorld.boards[g.openWorld.currentBoardId].ecology.groups[id];
+              const alive=()=>group().members.filter(m=>m.entityId!==null).length,dist=u=>Math.hypot(u.x-g.base.x,u.y-g.base.y);
+              const score=()=>Math.round(sim.getCampaignGrowthScore(g)*100)/100;
+              const summary=()=>({tick:g.tick,score:score(),combat:g.units.filter(u=>u.villageId===0&&u.hp>0&&u.type!=='worker'&&u.type!=='repair').length,hp:g.base.hp,maxHp:g.base.maxHp,kills:g.stats.kills,losses:g.stats.losses,status:g.status});
+              const initial=summary(),generation=group().generation;
+              for(let i=0;i<750&&g.status==='playing'&&group().generation===generation;i++)sim.stepGame(g);
+              if(group().generation===generation)return {version:sim.CONFIG.version,error:'respawn did not occur',initial,final:summary()};
+              const gr=group(),distribution={};let weighted=0,bosses=0;
+              for(const m of gr.members){const level=m.level??gr.level;distribution[level]=(distribution[level]??0)+1;weighted+=ug.unitLevelPower(level);bosses+=Number(m.boss===true)}
+              const before=summary(),liveBefore=alive(),snapshot2=sim.snapshotGame(g),restored=sim.restoreGame(snapshot2);
+              if(Math.abs(sim.getCampaignGrowthScore(restored)-sim.getCampaignGrowthScore(g))>1e-7)throw Error('restored score mismatch');
+              if(JSON.stringify(restored.openWorld.boards[restored.openWorld.currentBoardId].ecology.groups[id].members)!==JSON.stringify(gr.members))throw Error('restored slots mismatch');
+              const t=g.units.filter(u=>u.spawnOrigin?.groupId===id&&u.hp>0).sort((a,b)=>dist(a)-dist(b))[0]??gr.home;
+              sim.applyCommand(g,{type:'attack',x:t.x,y:t.y,targetId:t.id??null});
+              let minHp=g.base.hp;
+              for(let i=0;i<600&&g.status==='playing'&&alive()>0;i++){sim.stepGame(g);minHp=Math.min(minHp,g.base.hp)}
+              return {version:sim.CONFIG.version,initial,before,distribution,bosses,count:gr.members.length,pressure:gr.pressure??0,force:gr.growthForce??before.score,mean:weighted/gr.members.length,after:summary(),alive:alive(),killed:liveBefore-alive(),lossDelta:g.stats.losses-before.losses,elapsed:g.tick-before.tick,minHp,save:'PASS'};
+             },{snapshot:prep.snapshot,id:prep.id});
+             bench.push(r);console.log('BATTLE_BENCH '+JSON.stringify({test:test.name,kind,prepared:prep.prepared,...r}));
+            }
+            assert(!bench[0].error&&!bench[1].error,'both real encounters regenerate');
+            assert(bench[1].after.status==='playing','candidate survival '+test.name);
+            assert.equal(bench[1].alive,0,'candidate clear '+test.name);
+           }
+          }finally{await browser.close();await new Promise(r=>server.close(r))}
+          
+          JS
