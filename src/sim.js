@@ -1179,6 +1179,7 @@ function mergePlan(state, type) {
     }
     const growth = batch.count - recipeSize(batch);
     const population = populationOf(counts);
+    let populationBlocked = false;
     // A reduction is always allowed by population, even above the hard cap after a load.
     // Only population-increasing recipes are subject to the existing quota rules.
     if (growth > 0) {
@@ -1186,7 +1187,10 @@ function mergePlan(state, type) {
         const hardLimitBatches = Math.max(0, Math.floor((MAX_VILLAGE_UNITS - population) / growth));
         const batches = room < 0 ? 0 : Math.min(Math.floor(room / growth) + 1, hardLimitBatches);
         possible = Math.min(possible, batches);
-        if (!batches) reason = '정원 초과 · 인구가 늘어나는 합성은 대기합니다.';
+        if (!batches) {
+            populationBlocked = true;
+            reason = '정원 초과 · 인구가 늘어나는 합성은 대기합니다.';
+        }
     }
     if (!unlocked) {
         possible = 0;
@@ -1199,6 +1203,7 @@ function mergePlan(state, type) {
         count: batch.count,
         ready,
         possible,
+        populationBlocked,
         owned: counts[type],
         unlocked,
         ok: possible > 0,
