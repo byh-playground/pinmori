@@ -1,0 +1,124 @@
+name: QA facility growth economy (temporary)
+on:
+  push:
+    branches: [qa/facility-growth-economy-75]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 29cc89f5d3e3f7d7110f371169f124cbb0b66377
+          path: baseline
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run smoke:startup
+      - name: Native browser facility economy
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFile} from 'node:fs/promises';
+          import {createServer} from 'node:http';
+          import {resolve,sep} from 'node:path';
+          import {chromium} from 'playwright';
+          const root=process.cwd(),server=createServer(async(req,res)=>{
+           try {
+            const file=resolve(root,'.'+decodeURIComponent(new URL(req.url,'http://localhost').pathname));
+            if(!file.startsWith(root+sep))return res.writeHead(403).end();
+            if(file.endsWith('/qa.html')){
+             const html=await readFile(file.replace(/qa\.html$/,'index.html'),'utf8');
+             return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html>'+html.match(/<script type="importmap">[\s\S]*?<\/script>/)[0]);
+            }
+            res.writeHead(200,{'Content-Type':'text/javascript'}).end(await readFile(file));
+           }catch(e){res.writeHead(404).end(String(e))}
+          });
+          await new Promise(r=>server.listen(0,'127.0.0.1',r));
+          const browser=await chromium.launch();
+          const url='http://127.0.0.1:'+server.address().port;
+          try{
+           const old=await browser.newPage(),next=await browser.newPage();
+           await old.goto(url+'/baseline/qa.html');await next.goto(url+'/qa.html');
+           const legacy=await old.evaluate(async()=>{
+            const s=await import('@game/sim');const g=s.createGame({mode:'campaign',seed:271828});
+            g.resources.parts=2000;s.applyCommand(g,{type:'production',paused:true});
+            for(let r=0;r<g.base.rows;r++)for(let c=0;c<g.base.cols;c++)if(!g.buildings.some(b=>b.type==='rapidTurret')&&s.getBuildPreview(g,'rapidTurret',c,r).ok)s.applyCommand(g,{type:'build',buildingType:'rapidTurret',col:c,row:r});
+            for(let i=0;i<50;i++)s.stepGame(g);
+            const b=g.buildings.find(b=>b.type==='rapidTurret'),p=s.getFacilityUpgradePlan(g,{buildingId:b.id});
+            s.applyCommand(g,{type:'upgrade-facilities',buildingId:b.id,targets:p.targets});
+            return {snapshot:s.snapshotGame(g),id:b.id,invested:b.invested.parts,damage:s.getFacilityLevelValue(g,b.type,b.level),refund:s.getDemolitionPreview(g,b.id).refund.parts};
+           });
+           const checks=await next.evaluate(async legacy=>{
+            const s=await import('@game/sim');
+            const ok=(x,m)=>{if(!x)throw Error(m)};
+            const near=(a,b)=>Math.abs(a-b)<1e-8;
+            const g=s.createGame({mode:'campaign',seed:271828});
+            const score0=s.getCampaignGrowthScore(g);
+            s.applyCommand(g,{type:'production',paused:true});
+            const originalParts=g.resources.parts;
+            let expand=s.getVillageExpansion(g);
+            ok(expand.cost.parts===400&&!expand.ok,'initial expansion quote');
+            s.applyCommand(g,{type:'expand-village',level:1});
+            ok(g.base.cols===6&&g.resources.parts===originalParts,'unaffordable expansion must not mutate');
+            g.resources.parts=100000;
+            for(let n=1;n<=5;n++){
+             expand=s.getVillageExpansion(g);
+             const expected=[400,625,900,1225,1600][n-1];
+             ok(expand.ok&&expand.cost.parts===expected,'expansion plan '+n+': '+JSON.stringify(expand));
+             const parts=g.resources.parts;s.applyCommand(g,{type:'expand-village',level:n});
+             ok(g.base.cols===expand.nextCols&&g.base.rows===expand.nextRows&&g.resources.parts===parts-expected,'expansion charge '+n);
+             const after=g.resources.parts;s.applyCommand(g,{type:'expand-village',level:n});ok(g.resources.parts===after,'stale expansion '+n);
+            }
+            const build=type=>{for(let r=0;r<g.base.rows;r++)for(let c=0;c<g.base.cols;c++)if(s.getBuildPreview(g,type,c,r).ok){const before=g.buildings.length;s.applyCommand(g,{type:'build',buildingType:type,col:c,row:r});ok(g.buildings.length===before+1,'build '+type);return g.buildings.at(-1)}throw Error('no build position '+type)};
+            const advance=n=>{for(let i=0;i<n;i++)s.stepGame(g)};
+            const turret1=build('rapidTurret'),turret2=build('rapidTurret'),gen=build('generator'),fac=build('factory'),house=build('housing'),repair=build('repair');
+            const lab=build('lab');advance(60);
+            for(const t of ['ranged','supportWeapons'])if(s.canResearch(g,t).ok)s.applyCommand(g,{type:'research',id:t});
+            ok(g.research.supportWeapons,'supportWeapons unlock');
+            const cap=build('capacitorTurret'),coil=build('coilTurret');advance(60);
+            const expected={rapidTurret:[25,37.5,65],capacitorTurret:[50,75,95],coilTurret:[25,37.5,80],generator:[5,10,65],factory:[1,2,90],housing:[25,50,65],repair:[25,50,75]};
+            const results=[];
+            for(const b of [turret1,cap,coil,gen,fac,house,repair]){
+             const [from,to,cost]=expected[b.type];
+             ok(near(s.getFacilityLevelValue(g,b.type,1),from),'base '+b.type);
+             ok(near(s.getFacilityLevelValue(g,b.type,2),to),'next '+b.type);
+             const q=s.getFacilityUpgradePlan(g,{buildingId:b.id});ok(q.count===1&&q.cost.parts===cost,'cost '+b.type+' '+JSON.stringify(q));
+             if(b.type!=='rapidTurret'){
+              const before=g.resources.parts,inv=b.invested.parts;s.applyCommand(g,{type:'upgrade-facilities',buildingId:b.id,targets:q.targets});
+              ok(b.level===2&&g.resources.parts===before-cost&&b.invested.parts===inv+cost,'purchase '+b.type);
+             }
+             results.push({type:b.type,cost,from,to});
+            }
+            const group=s.getFacilityUpgradePlan(g,{buildingType:'rapidTurret',level:1});
+            ok(group.count===2&&group.cost.parts===130,'batch quote');
+            const cash=g.resources.parts;g.resources.parts=129;
+            const no=s.getFacilityUpgradePlan(g,{buildingType:'rapidTurret',level:1});
+            ok(!no.count&&no.requiredCost.parts===130,'batch short quote');
+            s.applyCommand(g,{type:'upgrade-facilities',buildingType:'rapidTurret',level:1,targets:group.targets});
+            ok(turret1.level===1&&turret2.level===1&&g.resources.parts===129,'atomic shortage');
+            g.resources.parts=cash;const scoreBefore=s.getCampaignGrowthScore(g);
+            s.applyCommand(g,{type:'upgrade-facilities',buildingType:'rapidTurret',level:1,targets:group.targets});
+            ok(turret1.level===2&&turret2.level===2&&g.resources.parts===cash-130,'batch commit');
+            const after=g.resources.parts;s.applyCommand(g,{type:'upgrade-facilities',buildingType:'rapidTurret',level:1,targets:group.targets});ok(g.resources.parts===after,'stale batch');
+            ok(near(s.getCampaignGrowthScore(g)-scoreBefore,3),'actual damage based growth score');
+            const roundtrip=s.restoreGame(s.snapshotGame(g));
+            ok(near(s.getCampaignGrowthScore(roundtrip),s.getCampaignGrowthScore(g)),'new save');
+            const prior=s.restoreGame(legacy.snapshot),oldBuilding=prior.buildings.find(b=>b.id===legacy.id);
+            ok(oldBuilding.level===2&&oldBuilding.invested.parts===legacy.invested&&s.getDemolitionPreview(prior,oldBuilding.id).refund.parts===legacy.refund,'historical invested/refund');
+            ok(s.getFacilityLevelValue(prior,'rapidTurret',2)===37.5,'existing turret receives new damage');
+            const priceBefore=s.getFacilityUpgradePlan(g,{buildingId:turret1.id}).requiredCost.parts;
+            g.upgrades.attackTuning=5;const priceAfter=s.getFacilityUpgradePlan(g,{buildingId:turret1.id}).requiredCost.parts;
+            ok(priceBefore===priceAfter,'research must not change price');
+            return {score0,results,expansionCosts:[400,625,900,1225,1600],batch:130,scoreDelta:3,oldInvestment:legacy.invested,refund:legacy.refund,oldDamage:legacy.damage,newDamage:37.5,save:'PASS'};
+           },legacy);
+           console.log('ECONOMY_CHECK '+JSON.stringify(checks));
+           assert.equal(checks.save,'PASS');
+          }finally{await browser.close();await new Promise(r=>server.close(r))}
+          
+          JS
