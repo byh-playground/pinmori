@@ -38,12 +38,14 @@ export const GROWTH_WEIGHTS = Object.freeze({
     villageLevel: 2,
     pointsPerEnemyLevel: 5,
 });
-export const MAX_ENCOUNTER_LEVEL = 1000000;
+export const MAX_ENCOUNTER_LEVEL = 100000;
 
-export function campaignGrowthScore({armyPower,supportCount,buildings,research,upgrades,unitLevels,villageLevel}) {
+export function campaignGrowthScore({
+    armyPower, supportCount, buildings, research, upgrades, unitLevels, villageLevel,
+}) {
     const w = GROWTH_WEIGHTS;
     const facilities = buildings.reduce((sum, b) =>
-        sum + (b.progress >= 1 ? (w.facility[b.type] ?? 0) * (b.level ?? 1) : 0), 0);
+        sum + (b.progress >= 1 ? (Object.hasOwn(w.facility, b.type) ? w.facility[b.type] : 0) * (b.level ?? 1) : 0), 0);
     const completedResearch = Object.values(research).filter(Boolean).length;
     const repeatRanks = Object.values(upgrades).reduce((sum, rank) => sum + rank, 0);
     const levels = unitLevels.reduce((sum, level) => sum + Math.max(0, level - 1), 0);
