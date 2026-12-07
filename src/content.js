@@ -71,7 +71,7 @@ export const WORLD_ROSTERS = [
 export const RECIPES = {
     shield: { materials: { melee: 15 }, count: 5 },
     artillery: { materials: { melee: 10, ranged: 10 }, count: 5 },
-    piercer: { materials: { melee: 5, ranged: 15 }, count: 5 },
+    piercer: { materials: { ranged: 20 }, count: 5 },
     charger: { materials: { melee: 6 }, count: 4 },
     electric: { materials: { melee: 5, ranged: 10 }, count: 5 },
     repair: { materials: { worker: 5, ranged: 5 }, count: 5 },
