@@ -2198,6 +2198,8 @@ export function createMultiplayerWorld({ seed = CONFIG.seed, playerId } = {}) {
     world.schema = MULTIPLAYER_FORMAT;
     world.multiplayer = { players: [{ id: playerId, villageId: first.id }] };
     attachPlayerFields(world);
+    // The first board was prepared with the smaller single-player faction grid.
+    for (const board of world.openWorld.boards) if (board) RUNTIMES.delete(board);
     return world;
 }
 export function joinMultiplayer(world, playerId) {
