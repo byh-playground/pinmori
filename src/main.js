@@ -550,7 +550,8 @@ let paused = false,
 const facilityUpgrade = { level: null, group: null, individual: null };
 let armyMode = 'production', selectedMerge = 'shield';
 const fusionUI = { rank: null, plan: null, locked: false };
-const rankLabel = (rank) => ['','Ⅰ','Ⅱ','Ⅲ','Ⅳ','Ⅴ','Ⅵ','Ⅶ','Ⅷ','Ⅸ','Ⅹ'][rank] ?? 'Ⅹ' + (rank - 10);
+const RANK_LABELS = ['', 'Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ', 'Ⅵ', 'Ⅶ', 'Ⅷ', 'Ⅸ', 'Ⅹ'];
+const rankLabel = (rank) => rank <= 10 ? RANK_LABELS[rank] : 'Ⅹ' + RANK_LABELS[rank - 10];
 let resourceFocus = null,
     facilityMode = null,
     guidedBuildComplete = null,
