@@ -28,7 +28,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
     }
     let localId,world,replica,input,staged,transition,sequence=0,boundary=null,boundarySent=false,prepareId=null;
     let closed=false,failure=null,lastReport=-Infinity,observer=null,capture=null;
-    const activations=new Map();
+    const activations=new Map(),departures=new Map();
     const listeners=new Set(),checkpoints=new Map();
     const send=data=>{if(closed||socket?.readyState!==1)return false;socket.send(data);return true;};
     const control=m=>send(JSON.stringify(m));
@@ -106,6 +106,12 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
                     joinMultiplayer(world,join.playerId,join.faction,{live:true});
                     lastReport=-Infinity;
                 }
+                const leaving=departures.get(tick);
+                if(leaving){
+                    departures.delete(tick);
+                    for(const id of leaving)leaveMultiplayer(world,id);
+                    lastReport=-Infinity;
+                }
                 const inputCommands=[], localSequences=[];
                 let move=null;
                 const before=multiplayerPlayer(world,localId)?.base;
@@ -153,7 +159,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
     function clearObserver() {
         if(!observer)return;
         input?.close();input=null;listeners.clear();
-        replica=null;world=null;observer=null;activations.clear();
+        replica=null;world=null;observer=null;activations.clear();departures.clear();
     }
     function retryObserver() {
         if(!observer||observer.retry)return;
@@ -233,6 +239,10 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
             if(replica?.group.epoch===message.epoch&&message.tick>=replica.tick)
                 activations.set(message.tick,message);
             break;
+        case 'depart-at':
+            if(replica?.group.epoch===message.epoch&&message.tick>=replica.tick)
+                departures.set(message.tick,message.players);
+            break;
         case 'member-ready':
             if(replica?.group.epoch!==message.epoch)break;
             replica.authorizePlayerAt(message.playerId,message.tick);
@@ -260,7 +270,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         case 'commit':
             if(!staged||transition?.transitionId!==message.transitionId||transition.group.epoch!==message.epoch)throw new Error('Commit without staged world');
             input?.close();world=staged;staged=null;boundary=null;boundarySent=false;prepareId=null;sequence=0;
-            activations.clear();
+            activations.clear();departures.clear();
             installReplica(transition.group);
             transition=null;checkpoints.clear();lastReport=-Infinity;
             recovery.finish();recovering=false;onWorld(api);status('playing');report(true);break;
