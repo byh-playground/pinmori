@@ -117,7 +117,8 @@
                         <span data-t="continue">이어서 원정</span></button
                     ><button id="start-button" class="primary">
                         <span data-t="newGame">새 원정 시작</span></button
-                    ><button id="multiplayer-button" class="primary" data-t="multiplayer">멀티플레이</button>
+                    ><button id="multiplayer-button" class="primary" data-t="multiplayer" aria-describedby="multiplayer-entry-status" disabled>멀티플레이</button>
+                    <p id="multiplayer-entry-status" role="status">멀티 서버 확인 중…</p>
                 </div>
                 <div id="save-notice" class="notice" hidden></div>
                 <div class="home-footer">
@@ -634,15 +635,10 @@
         <div id="multiplayer-lobby" class="full-overlay" hidden data-gamekit-ui>
             <section class="dialog duel-dialog" role="dialog" aria-modal="true" aria-labelledby="multiplayer-title">
                 <h2 id="multiplayer-title">멀티 원정</h2>
-                <p id="multiplayer-description">다른 플레이어와 같은 기판에서 마을을 성장시키세요.</p>
                 <div class="duel-online">
-                    <label for="multiplayer-url">서버 주소</label>
-                    <input id="multiplayer-url" type="url" autocomplete="off" placeholder="wss://…/multiplayer">
                     <p id="multiplayer-status" role="status"></p>
-                    <p id="multiplayer-error" role="status" hidden></p>
-                    <button id="multiplayer-join" class="primary" disabled>참가</button>
-                    <button id="multiplayer-retry" class="secondary" hidden>다시 확인</button>
-                    <button id="multiplayer-close" class="secondary">닫기</button>
+                    <button id="multiplayer-retry" class="primary" hidden>다시 시도</button>
+                    <button id="multiplayer-close" class="secondary">취소</button>
                 </div>
             </section>
         </div>
