@@ -3,6 +3,9 @@ import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, boardZones, validZones, planRe
 
 // One pure input/membership coordinator, used by Node and Cloudflare Durable Objects.
 const REPORT_LEAD = 12;
+// Leave time to announce a shared cut before taking a region checkpoint.
+// Normal inputs no longer wait extra ticks after reaching the relay.
+const REGION_TRANSITION_LEAD_TICKS = 3;
 const CONTROL_LIMIT = 64 * 1024;
 const TRANSITION_TIMEOUT = 30000;
 const INPUT_PACKET_LIMIT = 1024 * 1024;
@@ -76,7 +79,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         const survivors=sources.flatMap(livePlayers).sort();
         const participants=new Set([...survivors,...joins]);
         if(!participants.size)throw new Error('Empty transition');
-        const tick=sources.length?Math.max(...sources.map(g=>g.host.nextTick))+MULTIPLAYER_LIMITS.inputDelayTicks+1:0;
+        const tick=sources.length?Math.max(...sources.map(g=>g.host.nextTick))+REGION_TRANSITION_LEAD_TICKS:0;
         const reporters=new Map(sources.map(g=>[g.group.id,livePlayers(g)[0]]));
         if(sources.some(g=>!reporters.get(g.group.id)))throw new Error('Source has no state holder');
         const resetEpoch=resetZones.length?nextEpoch():null;
