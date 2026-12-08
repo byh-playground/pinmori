@@ -468,6 +468,7 @@ function performanceReport() {
             latest: renderer?.stats ?? null,
         },
         graphicsRecovery: renderer?.graphicsRecovery() ?? null,
+        multiplayerNetwork: multiplayer?.diagnostics() ?? lastMultiplayerNetwork,
         storage: { policy: 'manual-only', manualSaveRequests, manualSaveCommits },
         timing,
         meaning:
@@ -1460,13 +1461,12 @@ function acceptFieldTap(x, y) {
     return true;
 }
 function pointCommand(x, y, selectDeck = false) {
-    if (
-        !fieldRoutes.includes(activeScreen) ||
-        activeScreen === 'build' ||
-        !acceptFieldTap(x, y) ||
-        scenePaused()
-    )
+    if (!fieldRoutes.includes(activeScreen) || activeScreen === 'build') return;
+    if (!acceptFieldTap(x,y) || scenePaused()) {
+        if (multiplayerMode() && selectedCommand === 'move')
+            multiplayer?.noteMoveBlocked(scenePaused() ? 'scene-paused' : 'tap-not-on-field');
         return;
+    }
     if (selectDeck && selectedCommand === 'attack' && openConstructionCell(x, y)) return;
     const point = renderer.screenToWorld(x, y);
     hoverWorld = point;
@@ -4119,7 +4119,9 @@ function syncMissionToggle() {
     );
 }
 function closeMultiplayer() {
-    const closing=multiplayer;multiplayer=null;closing?.close();
+    const closing=multiplayer;multiplayer=null;
+    if(closing)lastMultiplayerNetwork=closing.diagnostics();
+    closing?.close();
     $('multiplayer-lobby').hidden=true; $('multiplayer-hud').hidden=true; $('home').inert=false;$('world').inert=false;
     modalOpen=false;
     if(multiplayerMode())state=null;
@@ -4136,12 +4138,14 @@ function showMultiplayerMenu(autoJoin = false) {
     $('multiplayer-join').disabled=false;
     if (autoJoin && $('multiplayer-url').value) joinMultiplayerUI();
 }
+let lastMultiplayerNetwork=null;
 function beginMultiplayer(active) {
     const first=!multiplayerMode();
     preview?.scenario.dispose();preview=null;
     state=active.player;
     renderer.invalidatePresentation();renderer.setWorld(state);
     if(first) {
+        lastMultiplayerNetwork=null;
         buildReturnView=null;inspectedBuildingId=null;resultShown=false;
         paused=false;speed=1;session.pace=1;follow=true;selectedCommand=DEFAULT_COMMAND;
         $('multiplayer-lobby').hidden=true;$('home').inert=false;$('world').inert=false;modalOpen=false;
@@ -4151,6 +4155,7 @@ function beginMultiplayer(active) {
     loop?.resetTiming();updateCommandBar();updateHUD();
 }
 function joinMultiplayerUI() {
+    if(multiplayer)lastMultiplayerNetwork=multiplayer.diagnostics();
     multiplayer?.close();
     const status=$('multiplayer-status');
     $('multiplayer-join').disabled=true;
@@ -4696,6 +4701,7 @@ async function boot() {
             multiplayerRegionZones: state?.multiplayer?.region?.zones.length ?? 0,
             multiplayerLocalId: multiplayer?.id ?? null,
             multiplayerTransitioning: multiplayer?.transitioning ?? false,
+            multiplayerNetwork: multiplayer?.diagnostics() ?? lastMultiplayerNetwork,
             productionPaused: state?.productionPaused ?? null,
             tick: state.tick,
             saveBlocked: Boolean(saveIssue),
