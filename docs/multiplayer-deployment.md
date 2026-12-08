@@ -7,6 +7,7 @@
 - GitHub Pages 게임 원본은 현재처럼 정적 배포한다. 별도의 게임 서버 렌더/물리/AI 계산 및 DB는 없다.
 - `server/region-relay-core.mjs`는 Node 검수와 Cloudflare의 동일 입력/영역 조정기를 소유한다. `server/cloudflare/worker.mjs`는 표준 WebSocket API와 단일 Durable Object의 타이머만 연결한다.
 - 100ms 입력 확정, 영역 소유권/참가자/위치 메타데이터, 전환 경계의 압축 스냅샷 전달만 수행한다. 플레이어가 없으면 interval을 제거한다.
+- 평상시 입력은 수신 후 아직 확정하지 않은 첫 틱에 배치한다(추가 대기 0틱). 영역 전환은 체크포인트 경계를 합의할 수 있도록 기존처럼 다음 확정 틱 기준 3틱 앞에 예약한다. 틱 간격과 네트워크·화면 반영 시간은 별도다.
 - 활성 연결 동안 타이머를 사용하므로 Hibernation을 기대하지 않는다. Worker/DO 재시작 또는 모든 상태 보유자의 이탈 시 그 비어 있는 영역의 진행이 보존되지 않는다. 영속 상태 보존을 위한 별도 저장소는 이번 범위가 아니다.
 - 32MiB WebSocket 상한 안에서 gzip 체크포인트를 중계한다. 평상시 월드 스냅샷은 전송하지 않는다.
 - Cloudflare 공식 문서: https://developers.cloudflare.com/durable-objects/best-practices/websockets/ , https://developers.cloudflare.com/workers/runtime-apis/websockets/
