@@ -32,6 +32,16 @@ const TAU = Math.PI * 2;
 // sim이 공격 순간에 주는 attackMs. 이 동안 타격 전후 장면을 보인다.
 const ATTACK_SHOWN_MS = 180;
 const HIT_SPARK_MS = CONFIG.timing.simulationStepMs;
+const MULTIPLAYER_MAX_PRESENTATION_DELAY_MS = 250;
+function createWorldPresentation(multiplayer = false) {
+    const stepMs = CONFIG.timing.simulationStepMs;
+    return new PresentationRuntime({
+        stepMs,
+        delayMs: stepMs,
+        clock: 'bounded',
+        ...(multiplayer && { adaptiveMaxDelayMs: MULTIPLAYER_MAX_PRESENTATION_DELAY_MS }),
+    });
+}
 const KILL_SPARK_MS = HIT_SPARK_MS * 2;
 const FUSE_WAVE_MS = 360;
 const FUSE_WAVE_CELL = CONFIG.units.bomber.special.blastRadius * 0.7;
@@ -425,12 +435,8 @@ export class GameRenderer {
         this.lineEndPoint = {};
         this.captureEntities = [];
         this.poseRecords = new WeakMap();
-        const stepMs = CONFIG.timing.simulationStepMs;
-        this.presentation = new PresentationRuntime({
-            stepMs,
-            delayMs: stepMs,
-            clock: 'bounded',
-        });
+        this.presentation = createWorldPresentation();
+        this.multiplayerMode = false;
         this.presentationState = null;
         this.presentationEpoch = 0;
         this.presentationTick = -1;
@@ -487,7 +493,13 @@ export class GameRenderer {
     setWorld(state) {
         this.map = getWorldMap(state);
         this.duelMode = state.mode === 'duel';
-        this.multiplayerMode = state.mode === 'multiplayer';
+        const multiplayer = state.mode === 'multiplayer';
+        if (this.multiplayerMode !== multiplayer) {
+            this.multiplayerMode = multiplayer;
+            this.presentation = createWorldPresentation(multiplayer);
+            this.presentationRate = 1;
+            this.invalidatePresentation();
+        }
         this.openCampaign = !!state.openWorld;
         this.openBoard = hasBoardEcology(state) ? this.map.boards[0] : null;
         if (this.duelMode && this.visibilityMap !== this.map) {
@@ -528,7 +540,7 @@ export class GameRenderer {
             (!this.openCampaign || campaignVisible(state, point));
     }
 
-    capture(state, tickTimeMs, reset = false) {
+    capture(state, tickTimeMs, reset = false, receiptAt = null) {
         if (!state || !Number.isFinite(tickTimeMs)) return;
         this.setWorld(state);
         const discontinuity =
@@ -598,6 +610,7 @@ export class GameRenderer {
                 entities,
             },
             tickTimeMs,
+            receiptAt,
         );
         this.presentationState = state;
         this.presentationBoard = this.campaignBoard;

@@ -30,7 +30,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
     let closed=false,failure=null,lastReport=-Infinity,observer=null,capture=null;
     let tabVisibility=false,returning=null,stale=false;
     const activations=new Map(),departures=new Map();
-    let streamInbox=null,streamEnabled=false,wireReceiveAt=null;
+    let streamInbox=null,streamEnabled=false,wireReceiveAt=null,latestSealReceivedAt=null;
     function enableStream(){if(streamEnabled)control({type:'command-stream-ready',epoch:replica.group.epoch});}
     const listeners=new Set(),checkpoints=new Map();
     const send=data=>{if(closed||socket?.readyState!==1)return false;socket.send(data);return true;};
@@ -109,7 +109,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         control({type:'staged',transitionId:p.transitionId,epoch:p.group.epoch});
     }
     function installReplica(group, admissions=[], observing=false, allowPartialFirstBatch=observing) {
-        streamInbox=null;
+        streamInbox=null;latestSealReceivedAt=null;
         diagnostics.epoch(group.epoch,world.tick);
         replica=createRegionInputReplica({group,tick:world.tick,options:MULTIPLAYER_LIMITS,
             admissions,allowPartialFirstBatch,step({tick,commands}){
@@ -151,6 +151,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
                 const accepted=receiveBatch(sender,packet);
                 if(accepted){
                     streamInbox?.discardThrough(packet.toTick);
+                    latestSealReceivedAt=observer||returning||page?.hidden?null:wireReceiveAt;
                     diagnostics.receive(packet,localId,!page?.hidden,wireReceiveAt??undefined);
                     for(const c of packet.commands)onQaCommand('confirmed',c);
                 }
@@ -443,6 +444,9 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         get returnProgress(){return tabReturnProgress();},
         get confirmedBacklog(){return closed||!replica?0:Math.max(0,replica.sealedThrough-replica.tick);},
         get canAdvance(){return api.confirmedBacklog>0;},
+        // Only observe the newest confirmed pose. Intermediate catch-up poses
+        // have no independent delivery time for sizing the display buffer.
+        get presentationReceiptAt(){return api.confirmedBacklog===0?latestSealReceivedAt:null;},
         get transitioning(){return !!observer||!!returning||recovering||boundary!==null||!!transition||world?.multiplayer.held===true;},
         get error(){return failure;},
         diagnostics(){return { peerId:localId??null,...diagnostics.snapshot() };},
