@@ -197,7 +197,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.32.3',
+    version: '0.32.4',
     units: {
         worker: {
             name: '일꾼',
@@ -3619,7 +3619,7 @@ export function applyCommand(state, command) {
     if (command.type === 'move' || command.type === 'attack') {
         const { x, y, warning } = commandDestination(state, command);
         if (warning) {
-            event(state, 'warning', warning);
+            event(state, 'warning', warning, command.type === 'move' ? {code:'move-target-blocked',diagnosticTick:worldOf(state).tick} : {});
             return;
         }
         if (rulesOf(state).expedition && (!state.world || (rulesOf(state).multiplayer && playerOwned(state)))) PORTAL_TRAVEL.delete(portalKey(state));
@@ -4965,7 +4965,7 @@ function baseGoal(state, rt, dtMs) {
             }
             if (!base.route) {
                 setBaseDestination(base);
-                if (!attacking && !portal) event(state, 'warning', '마을이 지나갈 만큼 넓은 길이 없습니다.');
+                if (!attacking && !portal) event(state, 'warning', '마을이 지나갈 만큼 넓은 길이 없습니다.', {code:'move-route-blocked',diagnosticTick:worldOf(state).tick});
                 return { x: base.x, y: base.y };
             }
         }
@@ -5377,7 +5377,7 @@ function moveBodies(state, rt, dtMs) {
                     const nav=villageNavigation(rt,base,'wide');
                     const route=villageRoute(nav,base,base.target);
                     if(route && base.route?.axis!=='wide')base.route=route;
-                    else {setBaseDestination(base);if(ownerId(v)===0)event(v,'warning','마을이 회전하며 지나갈 공간이 없습니다.');}
+                    else {setBaseDestination(base);if(ownerId(v)===0||rulesOf(v).multiplayer)event(v,'warning','마을이 회전하며 지나갈 공간이 없습니다.',{code:'move-route-blocked',diagnosticTick:worldOf(v).tick});}
                 }
                 base.turnBlockedMs=0;
             }

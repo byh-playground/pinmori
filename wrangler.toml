@@ -10,3 +10,10 @@ class_name = "PinmoriRoom"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["PinmoriRoom"]
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+invocation_logs = false

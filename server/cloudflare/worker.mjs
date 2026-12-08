@@ -6,14 +6,14 @@ import { MULTIPLAYER_TICK_MS, MULTIPLAYER_PROTOCOL } from '../../src/multiplayer
 export class PinmoriRoom extends DurableObject {
     constructor(ctx,env) {
         super(ctx,env);
-        this.core=createMultiplayerRelayCore({sdk});
+        this.core=createMultiplayerRelayCore({sdk,onDiagnostics: record=>console.log(record)});
         this.timer=null;
     }
     start() {
         if(this.timer!==null)return;
         this.timer=setInterval(()=>{
             try{this.core.pulse();}
-            catch(error){console.error('Pinmori relay',error);this.core.close();this.core=createMultiplayerRelayCore({sdk});}
+            catch(error){console.error('Pinmori relay',error);this.core.close();this.core=createMultiplayerRelayCore({sdk,onDiagnostics: record=>console.log(record)});}
             if(!this.core.size){clearInterval(this.timer);this.timer=null;}
         },MULTIPLAYER_TICK_MS);
     }
