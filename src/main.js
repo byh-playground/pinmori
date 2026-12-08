@@ -55,8 +55,8 @@ import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
 
 // Pinmori entry module. Game-specific rules and art are loaded from source modules.
-// External SDK is pinned to BLOOM GameKit 0.67.12 / dist 835e51b077b0f6fc44adfb98006296e44a725a98.
-const SDK_VERSION = '0.67.12';
+// External SDK is pinned to BLOOM GameKit 0.67.13 / dist faebb6b3c541436cfa91ae5e956eb5169a2c2d08.
+const SDK_VERSION = '0.67.13';
 for (const element of document.querySelectorAll('[data-product-version]')) {
     element.textContent = 'v' + CONFIG.version;
 }
@@ -418,6 +418,11 @@ function performanceReport() {
     const renderedFrames = total('renderedFrames');
     const rate = (count) => timing.windowMs > 0 ? count * 1000 / timing.windowMs : null;
     const simulationMs = completed.reduce((sum, frame) => sum + frame.stagesMs.simulation, 0);
+    const percentile99 = (values) => {
+        if (!values.length) return null;
+        values.sort((a, b) => a - b);
+        return Math.round(values[Math.ceil(values.length * 0.99) - 1] * 10) / 10;
+    };
     const boards = state?.openWorld?.boards?.flatMap((record, boardId) => record ? [{
         boardId,
         activeUnits: record.units.length,
@@ -459,6 +464,8 @@ function performanceReport() {
             ticks,
             renderedFrames,
             simulationMsPerTick: ticks > 0 ? simulationMs / ticks : null,
+            frameIntervalP99Ms: percentile99(completed.map((frame) => frame.intervalMs)),
+            drawCpuP99Ms: percentile99(renderingFrames.map((frame) => frame.stagesMs.draw)),
         },
         viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
         drawCountersAvailable: Number.isFinite(renderer?.stats?.drawCalls),
@@ -4508,14 +4515,7 @@ const session = {
     advance() {
         const started = performance.now();
         const previousTick = state?.tick;
-        if (multiplayerMode()) {
-            if (!multiplayer?.advance()) return {status:'stalled'};
-            state=multiplayer.player;
-            handleEvents(state);
-            if(resultShown && state.status==='playing') {
-                $('result-overlay').hidden=true;modalOpen=false;resultShown=false;focusVillage();
-            }
-        } else if (state?.mode === 'showcase' && preview) preview.scenario.step();
+        if (state?.mode === 'showcase' && preview) preview.scenario.step();
         else if (state) {
             stepGame(state, pending.splice(0), CONFIG.timing.simulationStepMs,
                 state.openWorld ? simulationProfile : null);
@@ -4613,27 +4613,59 @@ function updateDiagnostics(view) {
         ),
     );
 }
+// Multiplayer time comes from the relay's sealed ticks, not the local fixed-step
+// accumulator. One expensive tick can overrun the budget; do not start another.
+const MULTIPLAYER_FRAME_BUDGET_MS = 8;
+const MULTIPLAYER_FRAME_STEP_LIMIT = 4;
+function advanceMultiplayerFrame(frameTimeMs) {
+    const net = multiplayer;
+    const initialBacklog = net?.confirmedBacklog ?? 0;
+    if (!initialBacklog || document.hidden) return;
+    const started = performance.now();
+    const limit = Math.min(initialBacklog, MULTIPLAYER_FRAME_STEP_LIMIT);
+    for (let i = 0; i < limit && (i === 0 || performance.now() - started < MULTIPLAYER_FRAME_BUDGET_MS); i++) {
+        if (multiplayer !== net || !multiplayerMode()) break;
+        const stepStarted = performance.now();
+        if (!net.advance()) break;
+        frameMetrics.count('ticks');
+        state = net.player;
+        handleEvents(state);
+        if (resultShown && state.status === 'playing') {
+            $('result-overlay').hidden = true;
+            modalOpen = false;
+            resultShown = false;
+            focusVillage();
+        }
+        const captureStarted = performance.now();
+        frameMetrics.stage('simulation', captureStarted - stepStarted);
+        renderer.capture(state, frameTimeMs);
+        frameMetrics.stage('capture', performance.now() - captureStarted);
+    }
+}
 function createGameLoop() {
     return createLoop({
         session,
         frame: { minHz: 1000 / CONFIG.timing.renderFrameMs },
         requestFrame: requestGameFrame,
         cancelFrame: id => cancelAnimationFrame(id),
-        beforeFrame: () => {
+        beforeFrame: (timestamp) => {
             const started = performance.now();
             if(!multiplayerMode()&&multiplayer?.observing)multiplayer.advance(4);
             collectInput();
             frameMetrics.stage('input', performance.now() - started);
+            if (multiplayerMode()) advanceMultiplayerFrame(timestamp);
         },
         getInput: () => ({}),
-        canAdvance: () => multiplayerMode() ? !!multiplayer?.canAdvance : Boolean(state) && !multiplayer?.observing && !scenePaused(),
+        canAdvance: () => !multiplayerMode() && Boolean(state) && !multiplayer?.observing && !scenePaused(),
         onAdvance: (result, submission, tickTimeMs) => {
             if (result.status !== 'advanced' || !state) return;
             const started = performance.now();
             renderer.capture(state, tickTimeMs);
             frameMetrics.stage('capture', performance.now() - started);
         },
-        onBacklogDrop: ({ droppedMs }) => frameMetrics.count('droppedMs', droppedMs),
+        onBacklogDrop: ({ droppedMs }) => {
+            if (!multiplayerMode()) frameMetrics.count('droppedMs', droppedMs);
+        },
         onError: fail,
         render: ({ frameTimeMs }) => render(frameTimeMs ?? 0),
     });
