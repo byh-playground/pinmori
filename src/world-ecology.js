@@ -1,6 +1,7 @@
 // Campaign ecology is deterministic data, independent of the camera, render rate and combat engine.
 // GameKit provides the PRNG, spatial index and actual collision geometry.
 import { SeededPRNG, statelessRandom } from '@gamekit/deterministic';
+import { BOARD_SIZE, ECOLOGY_ZONE_SIZE } from './multiplayer-grid.js';
 import { ObstacleField } from '@gamekit/geometry';
 import { UniformGrid } from '@gamekit/spatial';
 import { unitLevelPower } from '@game/unit-growth';
@@ -13,8 +14,8 @@ export const OPEN_WORLD = Object.freeze({
     generationVersion: 2,
     terrainGenerationVersion: 1,
     schema: 10,
-    boardSize: 40000,
-    zoneSize: 5000,
+    boardSize: BOARD_SIZE,
+    zoneSize: ECOLOGY_ZONE_SIZE,
     densityArea: 1500 ** 2,
     simulationChunk: 1000,
     pathCell: 40,
@@ -586,6 +587,7 @@ function pending(ecology) {
     if (!index) {
         index = new Map();
         for (const group of ecology.groups) {
+            if (group.regionAbsent) continue;
             const due = nextGroupDue(group);
             if (Number.isFinite(due)) index.set(group.id, due);
         }
@@ -701,10 +703,10 @@ export function villageDeath(def, ecology, slotId, entityId, nowMs) {
     return true;
 }
 export const hasDueVillages = (ecology, nowMs, eligible = () => true) =>
-    ecology.villageSlots.some(s => s.entityId === null && s.dueMs <= nowMs && eligible(s));
+    ecology.villageSlots.some(s => !s.regionAbsent && s.entityId === null && s.dueMs <= nowMs && eligible(s));
 export function serviceVillages(def, ecology, nowMs, adapter, eligible = () => true) {
     for (const slot of ecology.villageSlots) {
-        if (slot.entityId !== null || slot.dueMs > nowMs || !eligible(slot)) continue;
+        if (slot.regionAbsent || slot.entityId !== null || slot.dueMs > nowMs || !eligible(slot)) continue;
         const site = def.villages[slot.id], z = def.zones[site.zoneId];
         const rng = rand(def.seed, def.boardId, 502, slot.id, slot.sequence, slot.dueMs);
         let p;

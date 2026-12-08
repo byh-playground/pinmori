@@ -487,6 +487,7 @@ export class GameRenderer {
     setWorld(state) {
         this.map = getWorldMap(state);
         this.duelMode = state.mode === 'duel';
+        this.multiplayerMode = state.mode === 'multiplayer';
         this.openCampaign = !!state.openWorld;
         this.openBoard = hasBoardEcology(state) ? this.map.boards[0] : null;
         if (this.duelMode && this.visibilityMap !== this.map) {
@@ -507,7 +508,7 @@ export class GameRenderer {
             ];
             this.surfaceDetails = new SurfaceDetails(state.seed, this.openBoard.id, this.map, reserved);
         }
-        this.campaignBoard = state.mode === 'campaign' ? getCampaignBoard(state) : null;
+        this.campaignBoard = this.openCampaign || state.mode === 'campaign' ? getCampaignBoard(state) : null;
     }
 
     localIndex(state) {
@@ -643,8 +644,9 @@ export class GameRenderer {
             ? state.villages.find((v) => v.id === opponentId)?.factionId
             : null;
         const displayFaction = (id) => {
-            if (!this.duelMode || id == null) return id;
+            if ((!this.duelMode && !this.multiplayerMode) || id == null) return id;
             if (id === localFaction) return 0;
+            if (this.multiplayerMode) return id === 0 || id >= 5 ? 1 : id;
             if (id === opponentFaction) return 1;
             return id === 1 ? 2 : id;
         };
@@ -669,7 +671,7 @@ export class GameRenderer {
             this.frameVisibility.begin(localId, this.villagePoses.get(localId), this.displayUnits);
         for (const items of [this.displayUnits, this.displayNodes, this.displayShots, this.displayEffects])
             retainVisible(items, visible);
-        if (this.duelMode) for (const items of [this.displayUnits, this.displayShots, this.displayEffects]) {
+        if (this.duelMode || this.multiplayerMode) for (const items of [this.displayUnits, this.displayShots, this.displayEffects]) {
             for (let i = 0; i < items.length; i++) {
                 const model = items[i];
                 if (model.factionId == null) continue;
@@ -708,7 +710,7 @@ export class GameRenderer {
             // Copy the local village, not the first village on both peers.
             ...(state.world ? state : state.villages?.[0]),
             localVillageId: localId,
-            ...(this.duelMode && { factionId: 0 }),
+            ...((this.duelMode || this.multiplayerMode) && { factionId: 0 }),
             base,
             buildings: local?.buildings ?? [],
             units: this.displayUnits,

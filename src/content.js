@@ -191,6 +191,8 @@ export const SETTLEMENTS = [
     },
 ];
 export const DUEL_GUEST_FACTION = 5;
+export const MULTIPLAYER_MAX_PLAYERS = 8;
+export const MULTIPLAYER_PLAYER_FACTIONS = Object.freeze([0, ...Array.from({ length: MULTIPLAYER_MAX_PLAYERS - 1 }, (_, i) => 5 + i)]);
 export const FACTIONS = [
     { id: 0, name: '핀모리' },
     { id: 1, name: '오류 경비대' },
@@ -198,6 +200,7 @@ export const FACTIONS = [
     { id: 3, name: '축전 연맹' },
     { id: 4, name: '코일 공단' },
     { id: DUEL_GUEST_FACTION, name: '대전 상대' },
+    ...MULTIPLAYER_PLAYER_FACTIONS.slice(2).map(id => ({ id, name: '플레이어 ' + (id - 3) })),
 ].map((f, _, factions) => ({ ...f, hostiles: factions.flatMap(({ id }) => id === f.id ? [] : [id]) }));
 
 export function extendContent(config) {

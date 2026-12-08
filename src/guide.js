@@ -2,7 +2,7 @@
 import { OPEN_WORLD } from '@game/world-ecology';
 
 export const hasRangedUnit = (state) =>
-    state.units.some((u) => u.villageId === 0 && u.type === 'ranged' && u.hp > 0);
+    state.units.some((u) => u.villageId === (state.id ?? 0) && u.type === 'ranged' && u.hp > 0);
 const built = (state, type) => state.buildings.some((b) => b.type === type && b.progress >= 1);
 const expanded = (state) => Boolean(state.research.expansion);
 export const GUIDE_STEPS = [

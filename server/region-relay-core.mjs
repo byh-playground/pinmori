@@ -1,0 +1,267 @@
+import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_TICK_MS, MULTIPLAYER_CAPACITY, MULTIPLAYER_LIMITS, SNAPSHOT_MARKER, SNAPSHOT_LIMIT } from '../src/multiplayer-protocol.js';
+import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, boardZones, validZones, planRegionPartitions } from '../src/multiplayer-grid.js';
+
+// One pure input/membership coordinator, used by Node and Cloudflare Durable Objects.
+const REPORT_LEAD = 12;
+const CONTROL_LIMIT = 64 * 1024;
+const TRANSITION_TIMEOUT = 30000;
+const INPUT_PACKET_LIMIT = 1024 * 1024;
+const factionSlots = [0,5,6,7,8,9,10,11];
+const sorted = values => [...values].sort((a,b)=>a-b);
+const same = (a,b) => a.length===b.length && a.every((x,i)=>x===b[i]);
+export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.randomUUID(), randomSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0]}) {
+    const { createRegionInputHost,createRegionInputRelay,createRegionTransition }=sdk;
+    const peers=new Map(), groups=new Map(), orphanZones=new Set(ALL_ZONES), initializedBoards=new Set();
+    let seed=randomSeed(), epoch=0, serial=0, clock=0, transition=null, closed=false, entryZones=null;
+    const metrics={sealedTicks:0,inputBytes:0,checkpointBytes:0,checkpointTransfers:0,transitions:0,splits:0,merges:0,abandonedZones:0};
+    const live=id=>peers.get(id)?.hello===true;
+    const livePlayers=g=>g.group.players.filter(live);
+    const active=()=>[...peers.values()].filter(p=>p.hello);
+    const send=(p,data)=>{
+        if(!p||p.socket.readyState!==1)return false;
+        try {p.socket.send(data);return true;}catch{p.hello=false;try{p.socket.close();}catch{}return false;}
+    };
+    const control=(p,m)=>send(p,JSON.stringify(m));
+    const kick=(p,message)=>{
+        if(!p)return;
+        control(p,{type:'error',message});p.hello=false;
+        try{p.socket.close(1008,'multiplayer');}catch{}
+    };
+    function deleteGroup(g, abandon=false) {
+        g.relay.close();groups.delete(g.group.id);
+        if(abandon){for(const z of g.zones)orphanZones.add(z);metrics.abandonedZones+=g.zones.length;}
+    }
+    function resetWorld() {
+        for(const g of groups.values())deleteGroup(g);
+        orphanZones.clear();for(const z of ALL_ZONES)orphanZones.add(z);
+        initializedBoards.clear();seed=randomSeed();clock=0;entryZones=null;transition=null;
+    }
+    function nextEpoch() {
+        if(epoch>=2**20-1)throw new Error('Region namespace exhausted');
+        return ++epoch;
+    }
+    function makeTarget(players,zones) {
+        const e=nextEpoch();
+        return {group:{id:'region-'+e,epoch:e,hostId:'relay',hostKind:'server',players:[...players].sort()},zones:sorted(zones)};
+    }
+    function sourceOwner(z) { for(const g of groups.values())if(g.zoneSet.has(z))return g;return null; }
+    function sourceForPlayer(id){return groups.get(peers.get(id)?.groupId);}
+    function desiredZones(g){return [...new Set([...(g.report?.required??[]),...(g.report?.players.flatMap(p=>p.zones)??[])])];}
+    function gatherSources(initial,requested=[]) {
+        const sources=new Set(initial), needed=new Set(requested);
+        let changed=true;
+        while(changed){
+            changed=false;
+            for(const g of sources)for(const z of desiredZones(g))if(!needed.has(z)){needed.add(z);changed=true;}
+            for(const z of needed){const owner=sourceOwner(z);if(owner&&!sources.has(owner)){sources.add(owner);changed=true;}}
+        }
+        const reset=new Set();
+        // Abandoned unoccupied ecology is regenerated only on demand. A previously
+        // uninitialized board remains an indivisible authority allocation.
+        for(const z of needed)if(orphanZones.has(z)) {
+            const board=Math.floor(z/ZONES_PER_BOARD);
+            for(const cell of boardZones(board))if(orphanZones.has(cell))reset.add(cell);
+        }
+        return {sources:[...sources].sort((a,b)=>a.group.epoch-b.group.epoch),resetZones:sorted(reset)};
+    }
+    function abort() {
+        const t=transition;if(!t)return;
+        t.sdkTransition?.abort();
+        for(const id of t.participants)control(peers.get(id),{type:'abort',transitionId:t.id});
+        for(const source of t.sources)source.host.resume();
+        transition=null;
+    }
+    function startTransition({sources,partitions,joins=[],leaves=[],resetZones=[],kind}) {
+        if(transition)throw new Error('Transition already active');
+        const survivors=sources.flatMap(livePlayers).sort();
+        const participants=new Set([...survivors,...joins]);
+        if(!participants.size)throw new Error('Empty transition');
+        const tick=sources.length?Math.max(...sources.map(g=>g.host.nextTick))+MULTIPLAYER_LIMITS.inputDelayTicks+1:0;
+        const reporters=new Map(sources.map(g=>[g.group.id,livePlayers(g)[0]]));
+        if(sources.some(g=>!reporters.get(g.group.id)))throw new Error('Source has no state holder');
+        const resetEpoch=resetZones.length?nextEpoch():null;
+        const targets=partitions.map(p=>makeTarget(p.players,p.zones));
+        const sdkTransition=sources.length?createRegionTransition({id:'change-'+(serial+1),tick,
+            sources:sources.map(g=>({group:g.group,reporterId:reporters.get(g.group.id)})),
+            targets:targets.map(t=>({group:t.group,sourceIds:sources.map(g=>g.group.id)}))}):null;
+        const id=++serial;
+        transition={id,kind,sources,targets,tick,joins,leaves,resetZones,resetEpoch,participants,reporters,sdkTransition,
+            ready:new Set(),staged:new Set(),sent:new Set(),phase:sources.length?'boundary':'stage',deadline:now()+TRANSITION_TIMEOUT};
+        for(const source of sources)source.host.stopAt(tick);
+        if(sources.length)for(const player of survivors)control(peers.get(player),{type:'prepare',transitionId:id,tick});
+        else stage();
+    }
+    function plan() {
+        const pending=active().filter(p=>!p.groupId).map(p=>p.id).sort();
+        if(!groups.size){
+            if(!pending.length)return;
+            resetWorld();
+            const used=new Set();for(const id of pending){const p=peers.get(id);p.factionId=factionSlots.find(f=>!used.has(f));used.add(p.factionId);}
+            startTransition({sources:[],partitions:[{players:pending,zones:ALL_ZONES}],joins:pending,kind:'initial'});
+            return;
+        }
+        for(const g of groups.values()){
+            const leaves=g.group.players.filter(id=>!live(id));
+            if(leaves.length){startTransition({sources:[g],partitions:[{players:livePlayers(g),zones:g.zones}],leaves,kind:'leave'});return;}
+        }
+        for(const g of groups.values()){
+            if(!g.report)continue;
+            const wanted=desiredZones(g);
+            if(wanted.every(z=>g.zoneSet.has(z)))continue;
+            const {sources,resetZones}=gatherSources([g],wanted);
+            const zones=sorted(new Set([...sources.flatMap(s=>s.zones),...resetZones]));
+            startTransition({sources,partitions:[{players:sources.flatMap(livePlayers),zones}],resetZones,kind:sources.length>1?'merge':'claim'});
+            return;
+        }
+        if(pending.length&&entryZones){
+            let initial=[...new Set(entryZones.map(sourceOwner).filter(Boolean))];
+            if(!initial.length)initial=[[...groups.values()][0]];
+            const {sources,resetZones}=gatherSources(initial,entryZones);
+            const used=new Set(active().filter(p=>p.groupId).map(p=>p.factionId));
+            for(const id of pending){const p=peers.get(id);p.factionId=factionSlots.find(f=>!used.has(f));if(p.factionId===undefined)throw new Error('No player faction available');used.add(p.factionId);}
+            startTransition({sources,partitions:[{players:[...sources.flatMap(livePlayers),...pending],zones:sorted(new Set([...sources.flatMap(s=>s.zones),...resetZones]))}],joins:pending,resetZones,kind:'join'});
+            return;
+        }
+        for(const g of groups.values()){
+            if(!g.report||g.group.players.length<2)continue;
+            let partitions;
+            try{partitions=planRegionPartitions(g.report.players,g.zones,g.report.links,[...initializedBoards]);}catch{continue;}
+            if(partitions.length>1){startTransition({sources:[g],partitions,kind:'split'});return;}
+        }
+    }
+    function stage() {
+        const t=transition;
+        // The actual boundary may differ from the earlier report. Never split
+        // a now-coupled NPC shard, moving cargo, shot, or player footprint.
+        if(t.kind==='split'){
+            const source=t.sources[0];
+            let latest;
+            try{latest=planRegionPartitions(source.report.players,source.zones,source.report.links,[...initializedBoards]);}catch{abort();return;}
+            const planned=t.targets.map(x=>({players:x.group.players,zones:x.zones}));
+            if(JSON.stringify(latest)!==JSON.stringify(planned)){abort();return;}
+        }
+        t.phase='stage';
+        for(const source of t.sources)t.sdkTransition.confirmSource(source.group.id,t.reporters.get(source.group.id),t.tick);
+        const sources=t.sources.map(g=>({id:g.group.id,epoch:g.group.epoch,players:g.group.players}));
+        const factions=Object.fromEntries(t.joins.map(id=>[id,peers.get(id).factionId]));
+        for(const target of t.targets)for(const id of target.group.players)control(peers.get(id),{
+            type:'stage',transitionId:t.id,group:target.group,zones:target.zones,tick:t.tick,seed,
+            sources,joinIds:t.joins,leaveIds:t.leaves,factions,resetZones:t.resetZones,resetEpoch:t.resetEpoch,initializedBoards:[...initializedBoards].sort((a,b)=>a-b)
+        });
+        for(const source of t.sources){
+            const receivers=[...t.participants].filter(id=>!source.group.players.includes(id));
+            if(receivers.length)control(peers.get(t.reporters.get(source.group.id)),{type:'snapshot-request',transitionId:t.id,sourceEpoch:source.group.epoch,tick:t.tick});
+        }
+    }
+    function commit() {
+        const t=transition;
+        t.sdkTransition?.commit();
+        for(const g of t.sources)deleteGroup(g);
+        for(const target of t.targets){
+            const {group,zones}=target;
+            const host=createRegionInputHost({group,tick:t.tick,options:MULTIPLAYER_LIMITS});
+            const relay=createRegionInputRelay({host,onPeerError:(_error,id)=>kick(peers.get(id),'Input transport unavailable')});
+            const g={group,host,relay,zones,zoneSet:new Set(zones),report:null,reportTick:t.tick};
+            groups.set(group.id,g);
+            for(const z of zones)orphanZones.delete(z);
+            for(const id of group.players){
+                const p=peers.get(id);p.groupId=group.id;
+                relay.attach(id,{
+                    send(data){if(p.socket.readyState!==1||(p.socket.bufferedAmount??0)>INPUT_PACKET_LIMIT)return false;return send(p,data);},
+                    subscribe(fn){p.listeners.add(fn);return()=>p.listeners.delete(fn);}
+                });
+                control(p,{type:'commit',transitionId:t.id,epoch:group.epoch});
+            }
+        }
+        clock=Math.max(clock,t.tick);
+        metrics.transitions++;if(t.kind==='split')metrics.splits++;if(t.sources.length>1)metrics.merges++;
+        transition=null;
+    }
+    function pulse() {
+        if(closed)return;
+        for(const p of peers.values())if(!p.hello&&now()-p.connectedAt>10000)kick(p,'Handshake timeout');
+        if(transition&&[...transition.participants].some(id=>!live(id)))abort();
+        for(const g of [...groups.values()])if(!livePlayers(g).length)deleteGroup(g,true);
+        if(!groups.size&&!active().length&&!transition){if(entryZones)resetWorld();return;}
+        if(groups.size)clock++;
+        if(!transition)plan();
+        const t=transition;
+        for(const g of groups.values()){
+            const boundary=t?.sources.includes(g)?t.tick:Infinity;
+            const target=Math.min(clock,boundary,g.reportTick+REPORT_LEAD,g.host.nextTick+4);
+            if(target>g.host.nextTick){const count=target-g.host.nextTick;g.relay.publish(target);metrics.sealedTicks+=count;}
+        }
+        if(!t||t!==transition)return;
+        if(now()>t.deadline){
+            const missing=[...t.participants].filter(id=>t.phase==='stage'?!t.staged.has(id):!t.joins.includes(id)&&!t.ready.has(id));
+            abort();for(const id of missing)kick(peers.get(id),'Region transition timeout');return;
+        }
+        if(t.phase==='boundary'&&t.sources.every(g=>g.host.nextTick===t.tick)&&
+            [...t.participants].every(id=>t.joins.includes(id)||t.ready.has(id)))stage();
+        if(t===transition&&t.phase==='stage'&&[...t.participants].every(id=>t.staged.has(id)))commit();
+    }
+    function report(p,m) {
+        const g=sourceForPlayer(p.id);if(!g||m.epoch!==g.group.epoch||!Number.isSafeInteger(m.tick)||m.tick<g.reportTick||m.tick>g.host.nextTick)return;
+        const r=m.report;
+        if(!r||!Array.isArray(r.players)||r.players.length!==g.group.players.length||
+            !same(r.players.map(x=>x.id).sort(),g.group.players)||
+            r.players.some(x=>!validZones(x.zones)||!validZones(x.hard))||
+            !validZones(r.required)||!validZones(r.entryZones)||
+            !Array.isArray(r.links)||r.links.length>ALL_ZONES.length||r.links.some(x=>!validZones(x))||
+            !Array.isArray(r.initializedBoards)||r.initializedBoards.some(i=>!Number.isInteger(i)||i<0||i>=BOARD_COUNT))throw new Error('Invalid region report');
+        // Accept the newest deterministic boundary from any actual replica;
+        // the relay never waits for all peers to submit positions or inputs.
+        if(m.tick===g.reportTick&&g.report&&JSON.stringify(g.report)!==JSON.stringify(r))throw new Error('Region metadata mismatch at equal tick');
+        g.report=r;g.reportTick=m.tick;entryZones=r.entryZones;
+        for(const board of r.initializedBoards)initializedBoards.add(board);
+    }
+    function receive(p,data) {
+        try{
+            if(typeof data!=='string'){
+                if(!p.hello)return;
+                const bytes=data instanceof Uint8Array?data:new Uint8Array(data);
+                if(bytes[0]===SNAPSHOT_MARKER){
+                    if(bytes.length<9||bytes.length>SNAPSHOT_LIMIT)throw new Error('Invalid checkpoint size');
+                    const header=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+                    const id=header.getUint32(1),sourceEpoch=header.getUint32(5),t=transition;
+                    if(!t||t.id!==id)return;
+                    const source=t.sources.find(g=>g.group.epoch===sourceEpoch);
+                    if(t.phase!=='stage'||!source||t.reporters.get(source.group.id)!==p.id||t.sent.has(sourceEpoch))throw new Error('Unexpected checkpoint');
+                    t.sent.add(sourceEpoch);
+                    for(const player of t.participants)if(!source.group.players.includes(player)&&send(peers.get(player),bytes)){
+                        metrics.checkpointTransfers++;metrics.checkpointBytes+=bytes.length;
+                    }
+                    return;
+                }
+                if(bytes.length>INPUT_PACKET_LIMIT)throw new Error('Input packet too large');
+                metrics.inputBytes+=bytes.length;for(const fn of p.listeners)fn(bytes);return;
+            }
+            if(data.length>CONTROL_LIMIT)throw new Error('Control packet too large');
+            const m=JSON.parse(data);
+            if(m.type==='hello'&&!p.hello){
+                if(m.version!==MULTIPLAYER_PROTOCOL){kick(p,'Version mismatch');return;}
+                p.hello=true;control(p,{type:'welcome',id:p.id});return;
+            }
+            if(!p.hello)return;
+            if(m.type==='region-report'){report(p,m);return;}
+            const t=transition;if(!t||m.transitionId!==t.id||!t.participants.has(p.id))return;
+            if(m.type==='boundary'&&t.phase==='boundary'&&m.tick===t.tick&&!t.joins.includes(p.id))t.ready.add(p.id);
+            if(m.type==='staged'&&t.phase==='stage'){
+                const target=t.targets.find(g=>g.group.players.includes(p.id));
+                if(!target||m.epoch!==target.group.epoch)throw new Error('Wrong target epoch');
+                t.sdkTransition?.ready(target.group.id,p.id,t.tick);t.staged.add(p.id);
+            }
+        }catch(error){kick(p,error.message||'Invalid multiplayer packet');}
+    }
+    function connect(socket) {
+        if(closed||peers.size>=MULTIPLAYER_CAPACITY){socket.close(1013,'Region full');return false;}
+        const p={id:uuid(),socket,hello:false,listeners:new Set(),connectedAt:now(),groupId:null,factionId:null};
+        peers.set(p.id,p);socket.binaryType='arraybuffer';
+        socket.addEventListener('message',event=>receive(p,event.data));
+        socket.addEventListener('error',()=>{p.hello=false;try{socket.close();}catch{}});
+        socket.addEventListener('close',()=>{peers.delete(p.id);});
+        return true;
+    }
+    return {connect,pulse,get size(){return peers.size;},get metrics(){return {...metrics,players:[...groups.values()].reduce((n,g)=>n+g.group.players.length,0),groups:groups.size,tick:clock};},
+        close(){closed=true;if(transition)abort();for(const g of [...groups.values()])deleteGroup(g);for(const p of peers.values())try{p.socket.close();}catch{}peers.clear();}};
+}

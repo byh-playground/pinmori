@@ -40,3 +40,18 @@ python -m http.server 8000
 - [개발 지침](AGENTS.md)
 - [이전 README 기록](docs/readme-archive.md)
 - [공통 개발 규칙](https://github.com/byh-playground/bloom-reference)
+
+
+### 멀티 원정 (개발 브랜치 / 로컬 검증)
+
+GameKit dist `b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f` 체크아웃을 `.qa-gamekit`에 준비한 뒤:
+
+```sh
+npm ci
+PINMORI_GAMEKIT_DIR=.qa-gamekit npm run server:multiplayer
+```
+
+http://127.0.0.1:8787/ 을 여러 브라우저 창에서 열어 멀티플레이를 선택한다. 서버 주소 기본값은 로컬에서 동일 출처의 `/multiplayer`다. 공개 GitHub Pages에는 아직 운영 WSS endpoint가 없으며 `?relay=wss://...` 또는 서버 주소 입력으로 연결한다. 1개 공유 그룹 최대 8인 검증판이다. 공간 기준 영역 병합/분할은 아직 미구현이다. `npm run smoke:multiplayer`, `npm run smoke:multiplayer:network`로 검증한다.
+
+
+멀티 영역 소유권/배포 인계: [개발 및 Cloudflare 배포 계약](docs/multiplayer-deployment.md).

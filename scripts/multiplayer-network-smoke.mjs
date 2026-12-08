@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const root=resolve(import.meta.dirname,'..'),sdk=process.env.PINMORI_GAMEKIT_DIR||resolve(root,'.qa-gamekit');
+registerHooks({resolve(spec,context,next){
+    if(spec.startsWith('@game/'))return{url:pathToFileURL(resolve(root,'src',spec.slice(6)+'.js')).href,shortCircuit:true};
+    if(spec.startsWith('@gamekit/'))return{url:pathToFileURL(resolve(sdk,spec.slice(9)+'.js')).href,shortCircuit:true};
+    return next(spec,context);
+}});
+const {startMultiplayerRelay}=await import('../server/multiplayer-relay.mjs');
+const {connectMultiplayer}=await import('../src/multiplayer-net.js');
+const {snapshotMultiplayer}=await import('../src/sim.js');
+const external=process.env.PINMORI_RELAY_URL;
+const relay=external?null:await startMultiplayerRelay({port:0,sdkDir:sdk,tickMs:100,seed:271828});
+const url=external||'ws://127.0.0.1:'+relay.server.address().port+'/multiplayer';
+async function metrics(){
+    if(relay)return relay.metrics;
+    const health=new URL(url);health.protocol=health.protocol==='wss:'?'https:':'http:';health.pathname='/health';
+    const response=await fetch(health);
+    if(!response.ok)throw new Error('Relay health '+response.status);
+    return response.json();
+}
+const clients=[],errors=[];
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function connect(){const c=connectMultiplayer({url,onError:e=>errors.push(e.message)});clients.push(c);return c;}
+async function until(test,message,timeout=30000){
+    const end=Date.now()+timeout;
+    while(Date.now()<end){
+        for(const c of clients)c.advance(8);
+        if(errors.length)throw new Error(errors.join('; '));
+        if(test())return;
+        await sleep(10);
+    }
+    throw new Error(message);
+}
+try {
+    const a=connect();await until(()=>a.connected&&a.world.tick>=4,'First admission');
+    const b=connect();await until(()=>b.connected&&a.world.multiplayer.players.length===2&&a.world.tick===b.world.tick,'Late admission');
+    assert.deepEqual(snapshotMultiplayer(a.world),snapshotMultiplayer(b.world));
+    const c=connect();await until(()=>c.connected&&a.world.multiplayer.players.length===3&&clients.every(x=>x.world.tick===a.world.tick),'Third admission');
+    assert.equal((await metrics()).checkpointTransfers,2);
+    assert.ok(b.command({type:'production',paused:true}));
+    await until(()=>clients.every(x=>x.world.tick===a.world.tick&&x.world.multiplayer.players.length===3)&&b.player.productionPaused,'Command');
+    for(const x of [b,c])assert.deepEqual(snapshotMultiplayer(a.world),snapshotMultiplayer(x.world));
+    const checkpoints=(await metrics()).checkpointTransfers,target=a.world.tick+8;
+    await until(()=>a.world.tick>=target,'Continued input-only play');
+    assert.equal((await metrics()).checkpointTransfers,checkpoints,'No routine state synchronization');
+    c.close();await until(()=>a.world.multiplayer.players.length===2&&a.world.tick===b.world.tick,'Departure');
+    assert.equal((await metrics()).checkpointTransfers,checkpoints,'Departure needs no network snapshot');
+    assert.deepEqual(snapshotMultiplayer(a.world),snapshotMultiplayer(b.world));
+    console.log('Real WebSocket input-only play, late join, no-snapshot departure: PASS',await metrics());
+}finally{for(const c of clients)c.close();await relay?.close();}

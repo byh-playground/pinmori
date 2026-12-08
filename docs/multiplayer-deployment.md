@@ -1,0 +1,48 @@
+# 핀모리 멀티 입력 중계 배포 인계
+
+**로컬 개발 및 검수 통과, 운영 배포 인계 가능.** PR #82는 공개 서버가 연결되기 전 기존 플레이를 깨뜨리지 않도록 draft로 유지한다. 운영 계정 배포는 실행하지 않았다.
+
+## 런타임
+
+- GitHub Pages 게임 원본은 현재처럼 정적 배포한다. 별도의 게임 서버 렌더/물리/AI 계산 및 DB는 없다.
+- `server/region-relay-core.mjs`는 Node 검수와 Cloudflare의 동일 입력/영역 조정기를 소유한다. `server/cloudflare/worker.mjs`는 표준 WebSocket API와 단일 Durable Object의 타이머만 연결한다.
+- 100ms 입력 확정, 영역 소유권/참가자/위치 메타데이터, 전환 경계의 압축 스냅샷 전달만 수행한다. 플레이어가 없으면 interval을 제거한다.
+- 활성 연결 동안 타이머를 사용하므로 Hibernation을 기대하지 않는다. Worker/DO 재시작 또는 모든 상태 보유자의 이탈 시 그 비어 있는 영역의 진행이 보존되지 않는다. 영속 상태 보존을 위한 별도 저장소는 이번 범위가 아니다.
+- 32MiB WebSocket 상한 안에서 gzip 체크포인트를 중계한다. 평상시 월드 스냅샷은 전송하지 않는다.
+- Cloudflare 공식 문서: https://developers.cloudflare.com/durable-objects/best-practices/websockets/ , https://developers.cloudflare.com/workers/runtime-apis/websockets/
+
+## 배포 명령 (dot이 실행, 현재는 미실행)
+
+```sh
+git clone --no-checkout https://github.com/byh-playground/bloom-gamekit.git .qa-gamekit
+git -C .qa-gamekit fetch --depth=1 origin b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f
+git -C .qa-gamekit checkout --detach b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f
+test "$(git -C .qa-gamekit rev-parse HEAD)" = b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f
+npx --yes wrangler@4.171.0 deploy --dry-run
+# 최종 검수 통과 뒤, 사용자의 Cloudflare 계정에서만:
+npx --yes wrangler@4.171.0 deploy
+```
+
+SDK는 고정 배포 커밋에서 읽고 임의 최신 버전을 설치하지 않는다. 실제로 받은 HTTPS Worker URL의 `/health` 및 WSS `/multiplayer`를 검증한다. 배포 결과 URL을 `index.html`의 `<meta name="pinmori-multiplayer-endpoint" content="wss://실제-주소/multiplayer">`로 설정한다. 확인 전 주소를 추측해서 등록하지 않는다. 공개 페이지에서 멀티 버튼 한 번으로 입장·다인 연결·지역 분리/병합·퇴장·싱글 복귀를 확인한다.
+
+## 인계 완료 조건
+
+- 고정 시드 단일/다중 지역 테스트, 실제 WebSocket 분리/병합, 실제 브라우저 시나리오, Worker dry-run/로컬 runtime 검증이 통과해야 한다.
+- 서버 전체 배포는 사용자 요청대로 dot이 담당한다. 검수 실패가 있는 상태에서 배포를 지시하지 않는다.
+
+## 확인한 로컬 검증 결과
+
+- 검증 커밋 `cfd3454b5b53e9858051eb6684f1c6e91b3b0693`, [Actions 실행](https://github.com/byh-playground/pinmori/actions/runs/47862967108): review 및 worker-runtime 모두 성공.
+- 3인 결정론적 복제 및 체크포인트 복원, 개별 패배/재건, 실제 WebSocket 입장·퇴장, 평상시 상태 미전송, 독립 영역 분할/병합과 자원·ID 보존, 버려진 빈 영역 복원, 실제 포털 명령 왕복 통과.
+- 공간 전환은 제어된 위치 fixture를 이용한 실제 WebSocket 검증이며, Chromium 검증은 실제 UI 원클릭 입장, 독립 생산, 이탈 및 싱글 복귀를 검증했다. 브라우저로 긴 거리 직접 이동·전투·공간 전환을 연결한 시나리오와 실제 기기 장시간 부하는 아직 미검증이다.
+- Wrangler 4.171.0 dry-run 성공: 총 63.49 KiB, gzip 15.89 KiB. 로컬 workerd Durable Object에서 실제 3인 WebSocket 동기화 성공.
+- 로컬 네트워크 테스트에서 신규 입장 체크포인트 2회 합계 684,596 B. 공간 분리 때 추가 체크포인트 0회, 재병합 때 2회. 제어/입력 송신 및 WS 오버헤드는 포함하지 않는다.
+
+## 운영 배포 후 공개 반영 게이트
+
+1. 이 PR 브랜치에서 Worker를 배포하고 실제 `/health`, `wss://…/multiplayer`를 점검한다. Cloudflare 요금제/활성 DO 시간 요금과 단일 공개 월드 8인 초기 상한을 확인한다.
+2. 배포로 얻은 URL만 `index.html` endpoint 메타 설정에 커밋한다. `PINMORI_RELAY_URL`로 실제 서버에 네트워크 검증을 실행한다.
+3. 배포 주소를 연결한 후보 페이지에서 실제 브라우저 원클릭 입장 및 공간 이동·전투·포털·재접근, 이탈/싱글 복귀를 확인한다. 테스트 누락/실패 시 PR은 draft 상태 유지.
+4. 공개 게이트 통과 및 최신 main과의 통합을 확인한 후 PR을 머지하고 Pages 배포를 검증한다.
+
+서버 운영 계정, WSS 주소, 공개 테스트는 아직 확인하지 않았다. 현재 Worker의 일반 틱 처리에는 시뮬레이션이나 게임 상태 저장 DB가 없다. 마지막 상태 보유자가 모두 이탈한 영역은 필요 시 재생성되는 비영속 계약이다.

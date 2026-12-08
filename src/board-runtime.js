@@ -39,14 +39,17 @@ export function hasBoardEcology(state) {
     const root = worldOf(state);
     return Boolean(root?.openWorld || (root?.mode === 'duel' && root.ecology));
 }
-export const boardPlayerIds = (state) => worldOf(state)?.duel?.playerIds ?? CAMPAIGN_PLAYER_IDS;
+export const boardPlayerIds = (state) => worldOf(state)?.multiplayer?.players.map(p => p.villageId) ?? worldOf(state)?.duel?.playerIds ?? CAMPAIGN_PLAYER_IDS;
 export function playerBoardId(state) {
     const root = worldOf(state);
-    return root.openWorld?.currentBoardId ?? root.duel?.boardId;
+    return (root.multiplayer && state !== root ? state.boardId : undefined) ?? root.openWorld?.currentBoardId ?? root.duel?.boardId;
 }
 export const processingBoardId = (state) => processing.get(worldOf(state)) ?? playerBoardId(state);
-export const onPlayerBoard = (state) =>
-    !isOpenCampaign(state) || processingBoardId(state) === playerBoardId(state);
+export const onPlayerBoard = (state) => {
+    const root = worldOf(state);
+    if (root.multiplayer) return !!boardRecord(state)?.villages.some(v => boardPlayerIds(root).includes(v.id));
+    return !isOpenCampaign(state) || processingBoardId(state) === playerBoardId(state);
+};
 export function boardRecord(state, id = processingBoardId(state)) {
     const root = worldOf(state);
     return root.mode === 'duel' ? root : root.openWorld.boards[id];
@@ -120,8 +123,8 @@ export function attachCampaignRuntime(state, config) {
         delete state[key];
         Object.defineProperty(state, key, {
             enumerable: false, configurable: true,
-            get: () => boardRecord(state)[key],
-            set: value => { boardRecord(state)[key] = value; },
+            get() { return boardRecord(this)[key]; },
+            set(value) { boardRecord(this)[key] = value; },
         });
     }
     return state;
@@ -161,7 +164,8 @@ export function campaignVisible(state, point) {
     const key = chunkAt(point.x, point.y);
     if (chunkWithinRadius(key, state.base)) return true;
     return state.units.some((unit) =>
-        unit.villageId === 0 && unit.hp > 0 && chunkWithinRadius(key, unit));
+        unit.villageId === (state.id ?? (worldOf(state).multiplayer ? state.villages.find(v => v.base === state.base)?.id : 0)) &&
+        unit.hp > 0 && chunkWithinRadius(key, unit));
 }
 export function campaignDiscovered(state, x, y) {
     const record = boardRecord(state, playerBoardId(state));
