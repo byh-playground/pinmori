@@ -1,4 +1,4 @@
-import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_TICK_MS, MULTIPLAYER_CAPACITY, MULTIPLAYER_LIMITS, SNAPSHOT_MARKER, SNAPSHOT_LIMIT } from '../src/multiplayer-protocol.js';
+import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_TICK_MS, MULTIPLAYER_CAPACITY, MULTIPLAYER_LIMITS, SNAPSHOT_MARKER, SNAPSHOT_LIMIT, MULTIPLAYER_RECOVERY_GRACE_MS } from '../src/multiplayer-protocol.js';
 import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, boardZones, validZones, planRegionPartitions } from '../src/multiplayer-grid.js';
 
 // One pure input/membership coordinator, used by Node and Cloudflare Durable Objects.
@@ -18,21 +18,32 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
     let seed=randomSeed(), epoch=0, serial=0, clock=0, transition=null, closed=false, entryZones=null;
     const metrics={sealedTicks:0,inputBytes:0,checkpointBytes:0,checkpointTransfers:0,transitions:0,splits:0,merges:0,abandonedZones:0};
     const live=id=>peers.get(id)?.hello===true;
-    const livePlayers=g=>g.group.players.filter(live);
+    const livePlayers=g=>g.group.players.filter(id=>live(id)&&!peers.get(id).resumePending);
+    const retained=g=>g.group.players.filter(id=>live(id)||(peers.get(id)?.holdUntil??0)>now());
+    const needsCheckpoint=(source,t,id)=>!source.group.players.includes(id)||t.joins.includes(id);
     const active=()=>[...peers.values()].filter(p=>p.hello);
     const send=(p,data)=>{
-        if(!p||p.socket.readyState!==1)return false;
+        if(!p||p.socket?.readyState!==1)return false;
         try {p.socket.send(data);return true;}catch{p.hello=false;try{p.socket.close();}catch{}return false;}
     };
     const control=(p,m)=>send(p,JSON.stringify(m));
     const kick=(p,message)=>{
         if(!p)return;
-        control(p,{type:'error',message});p.hello=false;
+        control(p,{type:'error',message});p.hello=false;p.resumeKey=null;p.holdUntil=0;
         try{p.socket.close(1008,'multiplayer');}catch{}
     };
     function deleteGroup(g, abandon=false) {
         g.relay.close();groups.delete(g.group.id);
-        if(abandon){for(const z of g.zones)orphanZones.add(z);metrics.abandonedZones+=g.zones.length;}
+        if(abandon){
+            for(const id of g.group.players){
+                const p=peers.get(id);
+                if(p?.groupId!==g.group.id)continue;
+                if(p.socket)kick(p,'No live checkpoint for this village');
+                else peers.delete(id);
+            }
+            for(const z of g.zones)orphanZones.add(z);
+            metrics.abandonedZones+=g.zones.length;
+        }
     }
     function resetWorld() {
         for(const g of groups.values())deleteGroup(g);
@@ -86,7 +97,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         const targets=partitions.map(p=>makeTarget(p.players,p.zones));
         const sdkTransition=sources.length?createRegionTransition({id:'change-'+(serial+1),tick,
             sources:sources.map(g=>({group:g.group,reporterId:reporters.get(g.group.id)})),
-            targets:targets.map(t=>({group:t.group,sourceIds:sources.map(g=>g.group.id)}))}):null;
+            targets:targets.map(t=>({group:t.group,sourceIds:sources.map(g=>g.group.id),readyPlayers:t.group.players.filter(id=>participants.has(id))}))}):null;
         const id=++serial;
         transition={id,kind,sources,targets,tick,joins,leaves,resetZones,resetEpoch,participants,reporters,sdkTransition,
             ready:new Set(),staged:new Set(),sent:new Set(),phase:sources.length?'boundary':'stage',deadline:now()+TRANSITION_TIMEOUT};
@@ -104,8 +115,9 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
             return;
         }
         for(const g of groups.values()){
-            const leaves=g.group.players.filter(id=>!live(id));
-            if(leaves.length){startTransition({sources:[g],partitions:[{players:livePlayers(g),zones:g.zones}],leaves,kind:'leave'});return;}
+            const players=retained(g);
+            const leaves=g.group.players.filter(id=>!players.includes(id));
+            if(leaves.length){startTransition({sources:[g],partitions:[{players,zones:g.zones}],leaves,kind:'leave'});return;}
         }
         for(const g of groups.values()){
             if(!g.report)continue;
@@ -113,23 +125,30 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
             if(wanted.every(z=>g.zoneSet.has(z)))continue;
             const {sources,resetZones}=gatherSources([g],wanted);
             const zones=sorted(new Set([...sources.flatMap(s=>s.zones),...resetZones]));
-            startTransition({sources,partitions:[{players:sources.flatMap(livePlayers),zones}],resetZones,kind:sources.length>1?'merge':'claim'});
+            startTransition({sources,partitions:[{players:sources.flatMap(retained),zones}],resetZones,kind:sources.length>1?'merge':'claim'});
             return;
+        }
+        for(const g of groups.values()){
+            const joins=g.group.players.filter(id=>live(id)&&peers.get(id).resumePending);
+            if(joins.length){
+                startTransition({sources:[g],partitions:[{players:retained(g),zones:g.zones}],joins,kind:'resume'});
+                return;
+            }
         }
         if(pending.length&&entryZones){
             let initial=[...new Set(entryZones.map(sourceOwner).filter(Boolean))];
             if(!initial.length)initial=[[...groups.values()][0]];
             const {sources,resetZones}=gatherSources(initial,entryZones);
-            const used=new Set(active().filter(p=>p.groupId).map(p=>p.factionId));
+            const used=new Set([...groups.values()].flatMap(retained).map(id=>peers.get(id).factionId));
             for(const id of pending){const p=peers.get(id);p.factionId=factionSlots.find(f=>!used.has(f));if(p.factionId===undefined)throw new Error('No player faction available');used.add(p.factionId);}
-            startTransition({sources,partitions:[{players:[...sources.flatMap(livePlayers),...pending],zones:sorted(new Set([...sources.flatMap(s=>s.zones),...resetZones]))}],joins:pending,resetZones,kind:'join'});
+            startTransition({sources,partitions:[{players:[...sources.flatMap(retained),...pending],zones:sorted(new Set([...sources.flatMap(s=>s.zones),...resetZones]))}],joins:pending,resetZones,kind:'join'});
             return;
         }
         for(const g of groups.values()){
             if(!g.report||g.group.players.length<2)continue;
             let partitions;
             try{partitions=planRegionPartitions(g.report.players,g.zones,g.report.links,[...initializedBoards]);}catch{continue;}
-            if(partitions.length>1){startTransition({sources:[g],partitions,kind:'split'});return;}
+            if(partitions.length>1&&partitions.every(part=>part.players.some(id=>live(id)&&!peers.get(id).resumePending))){startTransition({sources:[g],partitions,kind:'split'});return;}
         }
     }
     function stage() {
@@ -147,12 +166,12 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         for(const source of t.sources)t.sdkTransition.confirmSource(source.group.id,t.reporters.get(source.group.id),t.tick);
         const sources=t.sources.map(g=>({id:g.group.id,epoch:g.group.epoch,players:g.group.players}));
         const factions=Object.fromEntries(t.joins.map(id=>[id,peers.get(id).factionId]));
-        for(const target of t.targets)for(const id of target.group.players)control(peers.get(id),{
+        for(const target of t.targets)for(const id of target.group.players)if(t.participants.has(id))control(peers.get(id),{
             type:'stage',transitionId:t.id,group:target.group,zones:target.zones,tick:t.tick,seed,
             sources,joinIds:t.joins,leaveIds:t.leaves,factions,resetZones:t.resetZones,resetEpoch:t.resetEpoch,initializedBoards:[...initializedBoards].sort((a,b)=>a-b)
         });
         for(const source of t.sources){
-            const receivers=[...t.participants].filter(id=>!source.group.players.includes(id));
+            const receivers=[...t.participants].filter(id=>needsCheckpoint(source,t,id));
             if(receivers.length)control(peers.get(t.reporters.get(source.group.id)),{type:'snapshot-request',transitionId:t.id,sourceEpoch:source.group.epoch,tick:t.tick});
         }
     }
@@ -163,14 +182,24 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         for(const target of t.targets){
             const {group,zones}=target;
             const host=createRegionInputHost({group,tick:t.tick,options:MULTIPLAYER_LIMITS});
-            const relay=createRegionInputRelay({host,onPeerError:(_error,id)=>kick(peers.get(id),'Input transport unavailable')});
+            const relay=createRegionInputRelay({host,onPeerError:(_error,id)=>{
+                // A transport failure can still qualify for the existing resume lease.
+                try{peers.get(id)?.socket?.close(1012,'Input transport unavailable');}catch{}
+            }});
             const g={group,host,relay,zones,zoneSet:new Set(zones),report:null,reportTick:t.tick};
             groups.set(group.id,g);
             for(const z of zones)orphanZones.delete(z);
             for(const id of group.players){
-                const p=peers.get(id);p.groupId=group.id;
+                const p=peers.get(id);if(!p)continue;
+                p.groupId=group.id;
+                if(!p.hello||!p.socket||!t.participants.has(id))continue;
+                p.resumePending=false;p.holdUntil=0;
                 relay.attach(id,{
-                    send(data){if(p.socket.readyState!==1||(p.socket.bufferedAmount??0)>INPUT_PACKET_LIMIT)return false;return send(p,data);},
+                    send(data){
+                        if(!p.hello||p.resumePending||!p.socket)return true;
+                        if(p.socket.readyState!==1||(p.socket.bufferedAmount??0)>INPUT_PACKET_LIMIT)return false;
+                        return send(p,data);
+                    },
                     subscribe(fn){p.listeners.add(fn);return()=>p.listeners.delete(fn);}
                 });
                 control(p,{type:'commit',transitionId:t.id,epoch:group.epoch});
@@ -182,12 +211,15 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
     }
     function pulse() {
         if(closed)return;
-        for(const p of peers.values())if(!p.hello&&now()-p.connectedAt>10000)kick(p,'Handshake timeout');
+        for(const p of peers.values())if(p.socket&&!p.hello&&now()-p.connectedAt>10000)kick(p,'Handshake timeout');
         if(transition&&[...transition.participants].some(id=>!live(id)))abort();
         for(const g of [...groups.values()])if(!livePlayers(g).length)deleteGroup(g,true);
         if(!groups.size&&!active().length&&!transition){if(entryZones)resetWorld();return;}
         if(groups.size)clock++;
         if(!transition)plan();
+        for(const p of peers.values()){
+            if(!p.socket&&p.holdUntil<=now()&&!sourceForPlayer(p.id)?.group.players.includes(p.id))peers.delete(p.id);
+        }
         const t=transition;
         for(const g of groups.values()){
             const boundary=t?.sources.includes(g)?t.tick:Infinity;
@@ -231,7 +263,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
                     const source=t.sources.find(g=>g.group.epoch===sourceEpoch);
                     if(t.phase!=='stage'||!source||t.reporters.get(source.group.id)!==p.id||t.sent.has(sourceEpoch))throw new Error('Unexpected checkpoint');
                     t.sent.add(sourceEpoch);
-                    for(const player of t.participants)if(!source.group.players.includes(player)&&send(peers.get(player),bytes)){
+                    for(const player of t.participants)if(needsCheckpoint(source,t,player)&&send(peers.get(player),bytes)){
                         metrics.checkpointTransfers++;metrics.checkpointBytes+=bytes.length;
                     }
                     return;
@@ -241,11 +273,8 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
             }
             if(data.length>CONTROL_LIMIT)throw new Error('Control packet too large');
             const m=JSON.parse(data);
-            if(m.type==='hello'&&!p.hello){
-                if(m.version!==MULTIPLAYER_PROTOCOL){kick(p,'Version mismatch');return;}
-                p.hello=true;control(p,{type:'welcome',id:p.id});return;
-            }
             if(!p.hello)return;
+            if(m.type==='leave'){p.resumeKey=null;p.holdUntil=0;return;}
             if(m.type==='region-report'){report(p,m);return;}
             const t=transition;if(!t||m.transitionId!==t.id||!t.participants.has(p.id))return;
             if(m.type==='boundary'&&t.phase==='boundary'&&m.tick===t.tick&&!t.joins.includes(p.id))t.ready.add(p.id);
@@ -257,14 +286,60 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         }catch(error){kick(p,error.message||'Invalid multiplayer packet');}
     }
     function connect(socket) {
-        if(closed||peers.size>=MULTIPLAYER_CAPACITY){socket.close(1013,'Region full');return false;}
-        const p={id:uuid(),socket,hello:false,listeners:new Set(),connectedAt:now(),groupId:null,factionId:null};
+        if(closed||peers.size>=2*MULTIPLAYER_CAPACITY){socket.close(1013,'Region full');return false;}
+        let p={id:uuid(),socket,hello:false,connectedAt:now(),groupId:null,factionId:null,
+            listeners:new Set(),resumeKey:null,resumePending:false,holdUntil:0};
         peers.set(p.id,p);socket.binaryType='arraybuffer';
-        socket.addEventListener('message',event=>receive(p,event.data));
-        socket.addEventListener('error',()=>{p.hello=false;try{socket.close();}catch{}});
-        socket.addEventListener('close',()=>{peers.delete(p.id);});
+        function offline(){
+            if(p.socket!==socket)return;
+            const g=sourceForPlayer(p.id);
+            p.socket=null;p.hello=false;p.listeners.clear();
+            if(p.resumeKey&&g?.group.players.includes(p.id)&&!p.resumePending&&livePlayers(g).length){
+                p.holdUntil=now()+MULTIPLAYER_RECOVERY_GRACE_MS;
+            }else{
+                peers.delete(p.id);
+            }
+        }
+        socket.addEventListener('message',event=>{
+            if(p.socket!==socket)return;
+            if(!p.hello&&typeof event.data==='string'&&event.data.length<=CONTROL_LIMIT){
+                let m;
+                try{m=JSON.parse(event.data);}catch{return kick(p,'Invalid multiplayer hello');}
+                if(m?.type==='hello'){
+                    if(m.version!==MULTIPLAYER_PROTOCOL)return kick(p,'Version mismatch');
+                    if(m.resume!==undefined){
+                        const old=typeof m.resume==='string'&&m.resume.length>0
+                            ? [...peers.values()].find(q=>q!==p&&q.resumeKey===m.resume)
+                            : null;
+                        const g=old&&sourceForPlayer(old.id);
+                        if(!old||!g||(!old.hello&&old.holdUntil<=now())||
+                            !livePlayers(g).some(id=>id!==old.id)){
+                            return kick(p,'No live checkpoint for this village');
+                        }
+                        const previous=old.socket;
+                        if(transition?.participants.has(old.id))abort();
+                        peers.delete(p.id);
+                        p=old;p.socket=socket;p.hello=true;p.resumeKey=null;p.resumePending=true;
+                        p.listeners.clear();
+                        try{previous?.close();}catch{}
+                        control(p,{type:'welcome',id:p.id,resumed:true});
+                        return;
+                    }
+                    if([...peers.values()].filter(q=>q.hello||q.holdUntil>now()).length>=MULTIPLAYER_CAPACITY){
+                        return kick(p,'Region full');
+                    }
+                    p.hello=true;
+                    if(m.recovery===1)p.resumeKey=crypto.randomUUID()+crypto.randomUUID();
+                    control(p,{type:'welcome',id:p.id,...(p.resumeKey&&{resumeKey:p.resumeKey})});
+                    return;
+                }
+            }
+            receive(p,event.data);
+        });
+        socket.addEventListener('error',()=>{offline();try{socket.close();}catch{}});
+        socket.addEventListener('close',offline);
         return true;
     }
     return {connect,pulse,get size(){return peers.size;},get metrics(){return {...metrics,players:[...groups.values()].reduce((n,g)=>n+g.group.players.length,0),groups:groups.size,tick:clock};},
-        close(){closed=true;if(transition)abort();for(const g of [...groups.values()])deleteGroup(g);for(const p of peers.values())try{p.socket.close();}catch{}peers.clear();}};
+        close(){closed=true;if(transition)abort();for(const g of [...groups.values()])deleteGroup(g);for(const p of peers.values())try{p.socket?.close();}catch{}peers.clear();}};
 }

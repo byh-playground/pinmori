@@ -55,7 +55,7 @@ import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
 
 // Pinmori entry module. Game-specific rules and art are loaded from source modules.
-// External SDK is pinned to BLOOM GameKit 0.67.10 / dist b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f.
+// External SDK is pinned to BLOOM GameKit 0.67.11 / dist 6c84824977cd0f355e9d906ed6b00f3472d4a7b5.
 const SDK_VERSION = '0.67.10';
 for (const element of document.querySelectorAll('[data-product-version]')) {
     element.textContent = 'v' + CONFIG.version;
@@ -1837,8 +1837,8 @@ function updateHUD() {
     if (activeScreen === 'main') return;
     $('multiplayer-hud').hidden = !multiplayerMode();
     if (multiplayerMode()) {
-        setText($('multiplayer-count'), tr('온라인 '+state.multiplayer.players.length+'명',state.multiplayer.players.length+' online'));
-        setText($('multiplayer-sync'), multiplayer?.transitioning ? tr('영역 동기화 중','Synchronizing region') : tr('연결됨','Connected'));
+        setText($('multiplayer-count'), tr('원정 '+state.multiplayer.players.length+'명',state.multiplayer.players.length+' in expedition'));
+        setText($('multiplayer-sync'), multiplayer?.recovering ? tr('같은 마을로 다시 연결 중','Reconnecting to your village') : multiplayer?.transitioning ? tr('영역 동기화 중','Synchronizing region') : tr('연결됨','Connected'));
     }
     document.body.classList.toggle('board-map', usesBoardMinimap() && activeScreen === 'play');
     updateMapPortalControls();
@@ -4156,12 +4156,17 @@ function joinMultiplayerUI() {
     $('multiplayer-join').disabled=true;
     try {
         multiplayer=connectMultiplayer({url:$('multiplayer-url').value,onWorld:beginMultiplayer,
-            onStatus:value=>{status.textContent=({connecting:'서버 연결 중',waiting:'월드 입장 대기',synchronizing:'월드 동기화 중',playing:'멀티 원정 중'})[value]||value;},
+            onStatus:value=>{status.textContent=({connecting:'서버 연결 중',waiting:'월드 입장 대기',synchronizing:'월드 동기화 중',recovering:'같은 마을로 다시 연결 중',playing:'멀티 원정 중'})[value]||value;},
             onError:error=>{
                 const wasPlaying=multiplayerMode();
                 closeMultiplayer();
                 if(wasPlaying)navigate('main');
-                showMultiplayerMenu();status.textContent=error.message;
+                showMultiplayerMenu();
+                status.textContent=error.message==='No live checkpoint for this village'
+                    ? tr('저장된 멀티 마을 상태가 없어 다시 연결할 수 없어요.','The multiplayer village can no longer be recovered.')
+                    : error.message==='Multiplayer recovery timed out'
+                        ? tr('멀티 마을 재연결 시간을 넘겼어요.','Reconnecting to your village timed out.')
+                        : error.message;
             }});
     } catch(error){status.textContent=error.message;$('multiplayer-join').disabled=false;}
 }

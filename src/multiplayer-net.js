@@ -1,25 +1,51 @@
-import { createRegionInputReplica, createRegionInputClient } from '@gamekit/region-sync';
+import { createRegionInputReplica, createRegionInputClient, RegionInputContinuityError, createSingleRegionRecovery } from '@gamekit/region-sync';
 import {
     createMultiplayerWorld, multiplayerPlayer, joinMultiplayer, leaveMultiplayer, snapshotMultiplayer, stepGame,
     configureMultiplayerRegion, composeMultiplayerRegions, recoverAbandonedMultiplayerRegions, multiplayerRegionReport,
 } from '@game/sim';
-import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_LIMITS, SNAPSHOT_MARKER, COMMAND_LIMIT, REGION_REPORT_INTERVAL } from './multiplayer-protocol.js';
+import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_LIMITS, SNAPSHOT_MARKER, COMMAND_LIMIT, REGION_REPORT_INTERVAL, MULTIPLAYER_RECOVERY_ATTEMPT_MS } from './multiplayer-protocol.js';
 import { encodeRegionCheckpoint, decodeRegionCheckpoint } from './multiplayer-checkpoint.js';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder();
 export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onStatus=()=>{},onWorld=()=>{},onError=()=>{}}) {
     const endpoint=new URL(url);
     if(!['ws:','wss:'].includes(endpoint.protocol))throw new Error('WebSocket server required');
-    const socket=new WebSocketClass(endpoint.href);socket.binaryType='arraybuffer';
+    let socket=null,resumeKey=null,recovering=false;
+    const page=globalThis.document;
     let localId,world,replica,input,staged,transition,sequence=0,boundary=null,boundarySent=false,prepareId=null;
     let closed=false,failure=null,lastReport=-Infinity;
     const listeners=new Set(),checkpoints=new Map();
-    const send=data=>{if(closed||socket.readyState!==1)return false;socket.send(data);return true;};
+    const send=data=>{if(closed||socket?.readyState!==1)return false;socket.send(data);return true;};
     const control=m=>send(JSON.stringify(m));
     const transport={send,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn);}};
     function fail(error){
         if(closed||failure)return;
         failure=error instanceof Error?error:new Error(String(error));onError(failure);api.close();
+    }
+    const recovery=createSingleRegionRecovery({
+        timeoutMs:MULTIPLAYER_RECOVERY_ATTEMPT_MS,
+        onTimeout:()=>fail(new Error('Multiplayer recovery timed out')),
+    });
+    function discardLink() {
+        const current=socket;socket=null;
+        try{current?.close();}catch{}
+    }
+    function startRecovery() {
+        if(closed||!recovering||!resumeKey||page?.hidden)return;
+        const key=resumeKey;resumeKey=null;
+        if(!recovery.begin())return fail(new Error('Multiplayer recovery already used'));
+        try{openLink(key);}catch(error){fail(error);}
+    }
+    function recoverOrFail(error,recoverable) {
+        if(closed||failure)return;
+        if(recoverable&&world&&resumeKey&&!recovering){
+            recovering=true;
+            input?.close();input=null;listeners.clear();
+            replica=null;staged=null;transition=null;boundary=null;prepareId=null;checkpoints.clear();
+            discardLink();onStatus('recovering');startRecovery();
+            return;
+        }
+        fail(error);
     }
     function report(force=false) {
         if(!world||!replica||closed)return;
@@ -52,14 +78,17 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
     async function receiveControl(message){
         switch(message.type){
         case 'welcome':
-            localId=message.id;onStatus('waiting');break;
+            if(recovering&&(message.resumed!==true||message.id!==localId))throw new Error('Recovery returned a different village');
+            localId=message.id;
+            if(!recovering){resumeKey=message.resumeKey??null;onStatus('waiting');}
+            break;
         case 'prepare':
             if(!replica)throw new Error('Prepare before admission');
             prepareId=message.transitionId;boundary=message.tick;boundarySent=false;replica.stopAt(boundary);
             onStatus('synchronizing');checkBoundary();break;
         case 'stage':
             transition=message;staged=null;checkpoints.clear();onStatus('synchronizing');
-            if(world&&message.sources.some(source=>source.epoch===replica.group.epoch)){
+            if(replica&&world&&message.sources.some(source=>source.epoch===replica.group.epoch)){
                 if(world.tick!==message.tick)throw new Error('Local checkpoint boundary mismatch');
                 checkpoints.set(replica.group.epoch,snapshotMultiplayer(world));
             }
@@ -83,9 +112,9 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
                 }
                 stepGame(world,inputCommands);
             }});
-            input=createRegionInputClient({replica,localPlayerId:localId,transport,onError:fail});
+            input=createRegionInputClient({replica,localPlayerId:localId,transport,onError:error=>recoverOrFail(error,error instanceof RegionInputContinuityError)});
             transition=null;checkpoints.clear();lastReport=-Infinity;
-            onWorld(api);onStatus('playing');report(true);break;
+            recovery.finish();recovering=false;onWorld(api);onStatus('playing');report(true);break;
         case 'abort':
             if(transition?.transitionId!==message.transitionId&&prepareId!==message.transitionId&&!(!world))break;
             staged=null;transition=null;checkpoints.clear();boundary=null;boundarySent=false;prepareId=null;replica?.resume();
@@ -110,18 +139,31 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
             checkpoints.set(result.sourceEpoch,result.snapshot);stage();
         }else for(const fn of listeners)fn(bytes);
     }
-    socket.addEventListener('open',()=>control({type:'hello',version:MULTIPLAYER_PROTOCOL}));
-    socket.addEventListener('message',event=>{void receive(event.data).catch(fail);});
-    socket.addEventListener('error',()=>fail(new Error('Multiplayer connection failed')));
-    socket.addEventListener('close',()=>{if(!closed)fail(new Error('Multiplayer connection closed'));});
+    function openLink(key=null) {
+        const link=new WebSocketClass(endpoint.href);
+        socket=link;link.binaryType='arraybuffer';
+        link.addEventListener('open',()=>{
+            if(socket===link)control({type:'hello',version:MULTIPLAYER_PROTOCOL,recovery:1,...(key&&{resume:key})});
+        });
+        link.addEventListener('message',event=>{
+            if(socket===link)void receive(event.data).catch(error=>{if(socket===link)fail(error);});
+        });
+        link.addEventListener('error',()=>{
+            if(socket===link)recoverOrFail(new Error('Multiplayer connection failed'),true);
+        });
+        link.addEventListener('close',()=>{
+            if(socket===link)recoverOrFail(new Error('Multiplayer connection closed'),true);
+        });
+    }
     const api={
         get player(){return world&&multiplayerPlayer(world,localId);},
         get world(){return world;},
         get id(){return localId;},
         get group(){return replica?.group??null;},
-        get connected(){return !closed&&!!replica;},
+        get connected(){return !closed&&!recovering&&!!replica;},
+        get recovering(){return recovering;},
         get canAdvance(){return !closed&&!!replica&&replica.tick<replica.sealedThrough;},
-        get transitioning(){return boundary!==null||!!transition||world?.multiplayer.held===true;},
+        get transitioning(){return recovering||boundary!==null||!!transition||world?.multiplayer.held===true;},
         get error(){return failure;},
         advance(maxSteps=1){
             if(!replica||closed)return 0;
@@ -138,7 +180,13 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
             if(bytes.length>COMMAND_LIMIT)return false;
             return input.submit(++sequence,bytes);
         },
-        close(){if(closed)return;closed=true;input?.close();listeners.clear();socket.close();}
+        close(){
+            if(closed)return;
+            control({type:'leave'});
+            closed=true;recovery.finish();page?.removeEventListener('visibilitychange',startRecovery);
+            input?.close();listeners.clear();discardLink();
+        }
     };
+    openLink();page?.addEventListener('visibilitychange',startRecovery);
     onStatus('connecting');return api;
 }

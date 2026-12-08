@@ -12,13 +12,19 @@
 - 32MiB WebSocket 상한 안에서 gzip 체크포인트를 중계한다. 평상시 월드 스냅샷은 전송하지 않는다.
 - Cloudflare 공식 문서: https://developers.cloudflare.com/durable-objects/best-practices/websockets/ , https://developers.cloudflare.com/workers/runtime-apis/websockets/
 
-## 배포 명령 (dot이 실행, 현재는 미실행)
+## 같은 마을 재연결 (0.32.3)
+
+- 같은 브라우저 탭에서 일시 단절이나 입력 버퍼 초과가 발생하면 1회 자동 복구한다. 백그라운드 탭은 화면으로 돌아왔을 때만 재시도한다. 두 번째 실패는 로비로 돌아가고 자동 재시도를 반복하지 않는다.
+- 다른 접속자가 같은 영역을 계속 시뮬레이션하는 동안, 끊어진 플레이어의 마을은 최대 30초 동안 기존 월드에 남는다. 복구 전환에서 기존 마을 ID와 상태를 유지한 체크포인트를 받는다. 새 연결 시도는 최대 12초이며, 실제 참가자는 공통 체크포인트 경계에 잠깐 멈춘다. 오프라인 마을은 일반 전환 준비 신호를 막지 않는다.
+- 의도적으로 나가거나, 탭을 닫거나 새로고침했거나, 모든 상태 보유자가 나가거나, Worker가 재시작하면 복구할 영속 상태는 없다. 멀티 마을에 새 저장 구조를 추가하지 않았다.
+
+## 배포 명령
 
 ```sh
 git clone --no-checkout https://github.com/byh-playground/bloom-gamekit.git .qa-gamekit
-git -C .qa-gamekit fetch --depth=1 origin b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f
-git -C .qa-gamekit checkout --detach b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f
-test "$(git -C .qa-gamekit rev-parse HEAD)" = b198fcc5fa0af5f0f6ca89a89b90fedd3b301f0f
+git -C .qa-gamekit fetch --depth=1 origin 6c84824977cd0f355e9d906ed6b00f3472d4a7b5
+git -C .qa-gamekit checkout --detach 6c84824977cd0f355e9d906ed6b00f3472d4a7b5
+test "$(git -C .qa-gamekit rev-parse HEAD)" = 6c84824977cd0f355e9d906ed6b00f3472d4a7b5
 npx --yes wrangler@4.171.0 deploy --dry-run
 # 최종 검수 통과 뒤, 사용자의 Cloudflare 계정에서만:
 npx --yes wrangler@4.171.0 deploy
