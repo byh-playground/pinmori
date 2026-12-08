@@ -102,3 +102,5 @@ Worker의 일반 틱 처리에는 시뮬레이션이나 게임 상태 저장 DB�
 - Worker 설정 `PINMORI_COMMAND_MODE=immediate`는 강제 즉시, `off`는 기존 완전 배치 모드다. 배치는 개별 플레이어 RTT가 아니라 그룹 팬아웃과 처리 시간에 반응한다.
 - `multiplayerNetwork.inputTiming.sendToAuthoritativeResponse`는 내 명령 송신부터 해당 명령을 포함한 첫 권위 프레임 수신까지 잰다. 협상한 스트림 명령과 기존 확정 배치 모두 같은 의미로 비교하며, 마감 프레임을 받았다고 중복 집계하지 않는다. 최근 입력은 `authoritativeResponseMs`, `authoritativeResponseTick`, `authoritativeResponseSource`를 표시한다. 접수 알림과 WebSocket RTT는 이 지표가 아니다.
 - 8인 로컬 3조건에서 실제 입력 적용 p99와 송신 프레임을 따로 비교한다. 실제 운영 CPU·실기 입력부터 표시까지의 지연은 별도 검증이다.
+
+일반 입력 예약에는 추가 여유 틱을 두지 않는다. 아직 서버가 닫지 않은 틱에는 명령을 받아 순서대로 보내고, 같은 연결로 마감 신호를 그 뒤에 보낸다. 배치 큐의 최대 대기 목표와 마감 전에 큐를 미리 비우는 여유(각 8ms)는 유지하지만, 이 전송 여유 자체로 명령을 다음 논리 틱에 밀지는 않는다. 스냅샷 합류 및 영역 전환의 미래 틱 예약은 별도다.
