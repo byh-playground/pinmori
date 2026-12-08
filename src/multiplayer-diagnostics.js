@@ -9,6 +9,8 @@ export function createMultiplayerDiagnostics(now = () => performance.now()) {
     const stepTiming = createTickTimingWindow(), arrivalTiming = createTickTimingWindow();
     const confirmTiming = createTickTimingWindow(), applyTiming = createTickTimingWindow();
     const applyAfterReceiveTiming = createTickTimingWindow();
+    const responseTiming = createTickTimingWindow();
+    let streamResponses = 0, sealedResponses = 0;
     let playing = false, previousArrival = null;
     let epoch = null, sealedThrough = null, appliedThrough = null, batchAt = null;
     let received = 0, applied = 0, pendingProbe = null, nonce = 0, probeTimeouts = 0;
@@ -25,12 +27,26 @@ export function createMultiplayerDiagnostics(now = () => performance.now()) {
         batchArrival: arrivalTiming.snapshot(),
     });
     const inputTiming = () => ({
+        sendToAuthoritativeResponse: responseTiming.snapshot(),
+        authoritativeResponseSources: {stream:streamResponses,sealedBatch:sealedResponses},
         sendToConfirmedBatch: confirmTiming.snapshot(),
         sendToSimulation: applyTiming.snapshot(INPUT_APPLY_P99_BUDGET_MS),
         confirmedBatchToSimulation: applyAfterReceiveTiming.snapshot(),
     });
     function find(sequence) {
         return inputs.findLast(input => input.epoch === epoch && input.sequence === sequence);
+    }
+    function recordResponse(command,source,visible,at) {
+        const input=find(command.sequence);
+        if(!input?.sent||input.authoritativeResponseMs!==undefined)return;
+        input.authoritativeResponseMs=Math.max(0,Math.round(at-input.sentAt));
+        input.authoritativeResponseTick=command.tick;
+        input.authoritativeResponseSource=source;
+        if(visible&&playing){
+            responseTiming.record(Math.max(0,at-input.sentAt));
+            if(source==='stream')streamResponses++;
+            else sealedResponses++;
+        }
     }
     function finishMove(outcome) {
         if (!currentMove) return;
@@ -61,9 +77,12 @@ export function createMultiplayerDiagnostics(now = () => performance.now()) {
             push(inputs, { epoch, sequence, type, sentTick: tick, sentAt: now(), sent });
         },
         blocked(reason, tick) { push(inputs, { epoch, type: 'move', sent: false, reason, sentTick: tick }); },
-        receive(packet, localId, visible = true) {
+        commandResponse(command,localId,visible=true,at=now()){
+            if(command.playerId===localId)recordResponse(command,'stream',visible,at);
+        },
+        receive(packet, localId, visible = true, at=now()) {
             sealedThrough = packet.toTick;
-            batchAt = now();
+            batchAt = at;
             if (visible && playing) {
                 if (previousArrival !== null) arrivalTiming.record(batchAt - previousArrival);
                 previousArrival = batchAt;
@@ -71,6 +90,7 @@ export function createMultiplayerDiagnostics(now = () => performance.now()) {
             for (const c of packet.commands) {
                 if (c.playerId !== localId) continue;
                 received++;
+                recordResponse(c,'sealed-batch',visible,batchAt);
                 const input = find(c.sequence);
                 if (input) {
                     input.confirmedTick = c.tick;

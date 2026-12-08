@@ -54,6 +54,11 @@ export function createRelayDiagnostics(now, write) {
                 received:integer(stats.received),applied:integer(stats.applied),rttMs:integer(stats.rttMs,60000),
                 probeTimeouts:integer(stats.probeTimeouts),lastBatchAgeMs:integer(stats.lastBatchAgeMs,600000),
                 inputTiming:{
+                    sendToAuthoritativeResponse:timing(stats.inputTiming?.sendToAuthoritativeResponse),
+                    authoritativeResponseSources:{
+                        stream:integer(stats.inputTiming?.authoritativeResponseSources?.stream),
+                        sealedBatch:integer(stats.inputTiming?.authoritativeResponseSources?.sealedBatch),
+                    },
                     sendToConfirmedBatch:timing(stats.inputTiming?.sendToConfirmedBatch),
                     sendToSimulation:timing(stats.inputTiming?.sendToSimulation),
                     confirmedBatchToSimulation:timing(stats.inputTiming?.confirmedBatchToSimulation),

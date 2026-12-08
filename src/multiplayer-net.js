@@ -29,7 +29,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
     let localId,world,replica,input,staged,transition,sequence=0,boundary=null,boundarySent=false,prepareId=null;
     let closed=false,failure=null,lastReport=-Infinity,observer=null,capture=null;
     const activations=new Map(),departures=new Map();
-    let streamInbox=null,streamEnabled=false;
+    let streamInbox=null,streamEnabled=false,wireReceiveAt=null;
     function enableStream(){if(streamEnabled)control({type:'command-stream-ready',epoch:replica.group.epoch});}
     const listeners=new Set(),checkpoints=new Map();
     const send=data=>{if(closed||socket?.readyState!==1)return false;socket.send(data);return true;};
@@ -144,12 +144,15 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
                 const accepted=receiveBatch(sender,packet);
                 if(accepted){
                     streamInbox?.discardThrough(packet.toTick);
-                    diagnostics.receive(packet,localId,!page?.hidden);
+                    diagnostics.receive(packet,localId,!page?.hidden,wireReceiveAt??undefined);
                     for(const c of packet.commands)onQaCommand('confirmed',c);
                 }
                 return accepted;
             };
-            if(streamEnabled)streamInbox=createRegionCommandInbox({replica,onCommand:c=>onQaCommand('early',c)});
+            if(streamEnabled)streamInbox=createRegionCommandInbox({replica,onCommand:c=>{
+                diagnostics.commandResponse(c,localId,!page?.hidden,wireReceiveAt??undefined);
+                onQaCommand('early',c);
+            }});
             input=createRegionInputClient({replica,localPlayerId:localId,transport,observer:observing,onError:error=>{
                 if(observer){
                     if(!observer.scheduled)retryObserver();else fail(error);
@@ -304,7 +307,9 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         const bytes=new Uint8Array(data);
         if(bytes[0]===REGION_COMMAND_FRAME||bytes[0]===REGION_SEAL_FRAME){
             if(!streamInbox||observer)throw new Error('Command stream before playable');
-            streamInbox.receive(bytes);return;
+            wireReceiveAt=performance.now();
+            try{streamInbox.receive(bytes);}finally{wireReceiveAt=null;}
+            return;
         }
         if(bytes[0]===SNAPSHOT_MARKER){
             const header=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
@@ -324,7 +329,10 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
             observer.bytes+=bytes.length;
             if(observer.bytes>LIVE_JOIN_TAIL_BYTES||observer.queue.length>=LIVE_JOIN_TAIL_PACKETS){retryObserver();return;}
             observer.queue.push(bytes);
-        }else if(!observer?.retry)for(const fn of listeners)fn(bytes);
+        }else if(!observer?.retry){
+            wireReceiveAt=performance.now();
+            try{for(const fn of listeners)fn(bytes);}finally{wireReceiveAt=null;}
+        }
     }
     function openLink(key=null) {
         const link=new WebSocketClass(endpoint.href);

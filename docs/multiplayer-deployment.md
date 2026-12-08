@@ -100,4 +100,5 @@ Worker의 일반 틱 처리에는 시뮬레이션이나 게임 상태 저장 DB�
 
 - 기본 `adaptive`: 저부하는 즉시 전송한다. 여러 부하 창이 연속 높을 때만 최대 8ms 또는 안전 마감 중 먼저 오는 지점에서 송신한다. 명령은 큐 삽입 시 확정하지 않는다. 타이머 지연은 진단의 실제 최대 대기에 드러나며, 지나간 마감으로 소급하지 않는다.
 - Worker 설정 `PINMORI_COMMAND_MODE=immediate`는 강제 즉시, `off`는 기존 완전 배치 모드다. 배치는 개별 플레이어 RTT가 아니라 그룹 팬아웃과 처리 시간에 반응한다.
+- `multiplayerNetwork.inputTiming.sendToAuthoritativeResponse`는 내 명령 송신부터 해당 명령을 포함한 첫 권위 프레임 수신까지 잰다. 협상한 스트림 명령과 기존 확정 배치 모두 같은 의미로 비교하며, 마감 프레임을 받았다고 중복 집계하지 않는다. 최근 입력은 `authoritativeResponseMs`, `authoritativeResponseTick`, `authoritativeResponseSource`를 표시한다. 접수 알림과 WebSocket RTT는 이 지표가 아니다.
 - 8인 로컬 3조건에서 실제 입력 적용 p99와 송신 프레임을 따로 비교한다. 실제 운영 CPU·실기 입력부터 표시까지의 지연은 별도 검증이다.
