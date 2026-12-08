@@ -1,4 +1,4 @@
-import { createRegionInputReplica, createRegionInputClient, RegionInputContinuityError, createSingleRegionRecovery } from '@gamekit/region-sync';
+import { REGION_COMMAND_FRAME, REGION_SEAL_FRAME, createRegionCommandInbox, createRegionInputReplica, createRegionInputClient, RegionInputContinuityError, createSingleRegionRecovery } from '@gamekit/region-sync';
 import {
     createMultiplayerWorld, createColdMultiplayerRegion, multiplayerPlayer, joinMultiplayer, leaveMultiplayer, snapshotMultiplayer, serializeMultiplayerCheckpoint, restoreMultiplayer, stepGame,
     configureMultiplayerRegion, composeMultiplayerRegions, recoverAbandonedMultiplayerRegions, multiplayerRegionReport,
@@ -9,7 +9,7 @@ import { encodeRegionCheckpoint, decodeRegionCheckpoint } from './multiplayer-ch
 import { createMultiplayerDiagnostics, NET_DIAGNOSTICS_INTERVAL_MS } from './multiplayer-diagnostics.js';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder();
-export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onStatus=()=>{},onWorld=()=>{},onError=()=>{}}) {
+export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onStatus=()=>{},onWorld=()=>{},onError=()=>{},onQaCommand=()=>{}}) {
     const endpoint=new URL(url);
     if(!['ws:','wss:'].includes(endpoint.protocol))throw new Error('WebSocket server required');
     let socket=null,resumeKey=null,recovering=false;
@@ -29,6 +29,8 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
     let localId,world,replica,input,staged,transition,sequence=0,boundary=null,boundarySent=false,prepareId=null;
     let closed=false,failure=null,lastReport=-Infinity,observer=null,capture=null;
     const activations=new Map(),departures=new Map();
+    let streamInbox=null,streamEnabled=false,wireReceiveAt=null;
+    function enableStream(){if(streamEnabled)control({type:'command-stream-ready',epoch:replica.group.epoch});}
     const listeners=new Set(),checkpoints=new Map();
     const send=data=>{if(closed||socket?.readyState!==1)return false;socket.send(data);return true;};
     const control=m=>send(JSON.stringify(m));
@@ -51,6 +53,10 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         const key=resumeKey;resumeKey=null;
         if(!recovery.begin())return fail(new Error('Multiplayer recovery already used'));
         try{openLink(key);}catch(error){fail(error);}
+    }
+    function onVisibilityChange() {
+        diagnostics.visibilityChanged();
+        startRecovery();
     }
     function recoverOrFail(error,recoverable) {
         if(closed||failure)return;
@@ -96,10 +102,13 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         control({type:'staged',transitionId:p.transitionId,epoch:p.group.epoch});
     }
     function installReplica(group, admissions=[], observing=false) {
+        streamInbox=null;
         diagnostics.epoch(group.epoch,world.tick);
         replica=createRegionInputReplica({group,tick:world.tick,options:MULTIPLAYER_LIMITS,
             admissions,allowPartialFirstBatch:observing,step({tick,commands}){
                 if(world.tick!==tick)throw new Error('Simulation tick mismatch');
+                const measured=!page?.hidden&&!observer&&!world.multiplayer.held;
+                const started=measured?performance.now():null;
                 const join=activations.get(tick);
                 if(join){
                     activations.delete(tick);
@@ -126,15 +135,24 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
                 const previous=move&&before?{x:before.x,y:before.y}:null;
                 stepGame(world,inputCommands);
                 const held=world.multiplayer.held===true;
+                if(started!==null&&!held)diagnostics.simulation(performance.now()-started);
                 for(const id of localSequences)diagnostics.applied(id,tick,held);
                 diagnostics.apply(tick,move,multiplayerPlayer(world,localId),previous,held);
             }});
             const receiveBatch=replica.receive.bind(replica);
             replica.receive=(sender,packet)=>{
                 const accepted=receiveBatch(sender,packet);
-                if(accepted)diagnostics.receive(packet,localId);
+                if(accepted){
+                    streamInbox?.discardThrough(packet.toTick);
+                    diagnostics.receive(packet,localId,!page?.hidden,wireReceiveAt??undefined);
+                    for(const c of packet.commands)onQaCommand('confirmed',c);
+                }
                 return accepted;
             };
+            if(streamEnabled)streamInbox=createRegionCommandInbox({replica,onCommand:c=>{
+                diagnostics.commandResponse(c,localId,!page?.hidden,wireReceiveAt??undefined);
+                onQaCommand('early',c);
+            }});
             input=createRegionInputClient({replica,localPlayerId:localId,transport,observer:observing,onError:error=>{
                 if(observer){
                     if(!observer.scheduled)retryObserver();else fail(error);
@@ -146,7 +164,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         if(replica.tick<observer.granted.tick)return;
         observer=null;
         lastReport=-Infinity;
-        onWorld(api);status('playing');diagnostics.join('playable',{tick:world.tick});report(true);
+        onWorld(api);status('playing');diagnostics.join('playable',{tick:world.tick});report(true);enableStream();
     }
     function reportObserver() {
         const p=observer;
@@ -213,6 +231,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
     async function receiveControl(message){
         switch(message.type){
         case 'welcome':
+            streamEnabled=message.commandStream===1;
             if(recovering&&(message.resumed!==true||message.id!==localId))throw new Error('Recovery returned a different village');
             localId=message.id;
             if(message.netDiagnostics===1)startProbes();
@@ -273,7 +292,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
             activations.clear();departures.clear();
             installReplica(transition.group);
             transition=null;checkpoints.clear();lastReport=-Infinity;
-            recovery.finish();recovering=false;onWorld(api);status('playing');report(true);break;
+            recovery.finish();recovering=false;onWorld(api);status('playing');report(true);enableStream();break;
         case 'abort':
             if(transition?.transitionId!==message.transitionId&&prepareId!==message.transitionId&&!(!world))break;
             staged=null;transition=null;checkpoints.clear();boundary=null;boundarySent=false;prepareId=null;replica?.resume();
@@ -286,6 +305,12 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         if(closed)return;
         if(typeof data==='string'){await receiveControl(JSON.parse(data));return;}
         const bytes=new Uint8Array(data);
+        if(bytes[0]===REGION_COMMAND_FRAME||bytes[0]===REGION_SEAL_FRAME){
+            if(!streamInbox||observer)throw new Error('Command stream before playable');
+            wireReceiveAt=performance.now();
+            try{streamInbox.receive(bytes);}finally{wireReceiveAt=null;}
+            return;
+        }
         if(bytes[0]===SNAPSHOT_MARKER){
             const header=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
             if(observer?.meta&&header.getUint32(1)===observer.id){
@@ -304,13 +329,16 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
             observer.bytes+=bytes.length;
             if(observer.bytes>LIVE_JOIN_TAIL_BYTES||observer.queue.length>=LIVE_JOIN_TAIL_PACKETS){retryObserver();return;}
             observer.queue.push(bytes);
-        }else if(!observer?.retry)for(const fn of listeners)fn(bytes);
+        }else if(!observer?.retry){
+            wireReceiveAt=performance.now();
+            try{for(const fn of listeners)fn(bytes);}finally{wireReceiveAt=null;}
+        }
     }
     function openLink(key=null) {
         const link=new WebSocketClass(endpoint.href);
         socket=link;link.binaryType='arraybuffer';
         link.addEventListener('open',()=>{
-            if(socket===link)control({type:'hello',version:MULTIPLAYER_PROTOCOL,recovery:1,netDiagnostics:1,...(key&&{resume:key})});
+            if(socket===link)control({type:'hello',version:MULTIPLAYER_PROTOCOL,recovery:1,netDiagnostics:1,commandStream:1,...(key&&{resume:key})});
         });
         link.addEventListener('message',event=>{
             if(socket===link)void receive(event.data).catch(error=>{if(socket===link)fail(error);});
@@ -333,7 +361,8 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         get connected(){return !closed&&!recovering&&!observer&&!!replica;},
         get observing(){return !!observer;},
         get recovering(){return recovering;},
-        get canAdvance(){return !closed&&!!replica&&replica.tick<replica.sealedThrough;},
+        get confirmedBacklog(){return closed||!replica?0:Math.max(0,replica.sealedThrough-replica.tick);},
+        get canAdvance(){return api.confirmedBacklog>0;},
         get transitioning(){return !!observer||recovering||boundary!==null||!!transition||world?.multiplayer.held===true;},
         get error(){return failure;},
         diagnostics(){return { peerId:localId??null,...diagnostics.snapshot() };},
@@ -341,8 +370,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         advance(maxSteps=1){
             if(!replica||closed)return 0;
             try{
-                const budget=maxSteps===1&&replica.sealedThrough-replica.tick>3?4:maxSteps;
-                const n=replica.advance(replica.sealedThrough,budget);
+                const n=replica.advance(replica.sealedThrough,maxSteps);
                 if(observer){releaseObserver();reportObserver();}
                 else if(n)report(world.multiplayer.held===true);
                 checkBoundary();
@@ -365,10 +393,10 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         close(){
             if(closed)return;
             control({type:'leave'});
-            closed=true;recovery.finish();page?.removeEventListener('visibilitychange',startRecovery);
+            closed=true;recovery.finish();page?.removeEventListener('visibilitychange',onVisibilityChange);
             input?.close();listeners.clear();discardLink();
         }
     };
-    openLink();page?.addEventListener('visibilitychange',startRecovery);
+    openLink();page?.addEventListener('visibilitychange',onVisibilityChange);
     status('connecting');return api;
 }
