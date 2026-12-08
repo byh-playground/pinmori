@@ -21,9 +21,13 @@ async function metrics(){
     if(!response.ok)throw new Error('Relay health '+response.status);
     return response.json();
 }
-const clients=[],errors=[];
+const clients=[],errors=[],statuses=new Map();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-function connect(){const c=connectMultiplayer({url,onError:e=>errors.push(e.message)});clients.push(c);return c;}
+function connect(){
+    const history=[];
+    const c=connectMultiplayer({url,onError:e=>errors.push(e.message),onStatus:value=>history.push(value)});
+    clients.push(c);statuses.set(c,history);return c;
+}
 async function until(test,message,timeout=30000){
     const end=Date.now()+timeout;
     while(Date.now()<end){
@@ -46,8 +50,26 @@ try {
     const checkpoints=(await metrics()).checkpointTransfers,target=a.world.tick+8;
     await until(()=>a.world.tick>=target,'Continued input-only play');
     assert.equal((await metrics()).checkpointTransfers,checkpoints,'No routine state synchronization');
-    c.close();await until(()=>a.world.multiplayer.players.length===2&&a.world.tick===b.world.tick,'Departure');
-    assert.equal((await metrics()).checkpointTransfers,checkpoints,'Departure needs no network snapshot');
+    const before=await metrics(),worlds=[a.world,b.world],marks=[a,b].map(x=>statuses.get(x).length);
+    c.close();
+    let commandTick=-1;
+    await until(()=>{
+        if(a.world.multiplayer.players.length===2&&a.world.tick===b.world.tick&&a.player.productionPaused)return true;
+        assert.equal(a.transitioning,false,'Survivor stays playable during departure');
+        if(commandTick!==a.world.tick){
+            commandTick=a.world.tick;
+            assert.ok(a.command({type:'production',paused:true}),'Survivor can submit input during departure');
+        }
+        return false;
+    },'Departure with ongoing input');
+    const after=await metrics();
+    assert.equal(after.checkpointTransfers,checkpoints,'Departure needs no network snapshot');
+    assert.equal(after.transitions,before.transitions,'Ordinary departure needs no region transition');
+    assert.equal(after.liveLeaves,before.liveLeaves+1,'Exactly one confirmed departure');
+    for(const [i,x] of [a,b].entries()){
+        assert.equal(x.world,worlds[i],'Survivors keep the same running world');
+        assert.ok(!statuses.get(x).slice(marks[i]).includes('synchronizing'));
+    }
     assert.deepEqual(snapshotMultiplayer(a.world),snapshotMultiplayer(b.world));
     console.log('Real WebSocket input-only play, late join, no-snapshot departure: PASS',await metrics());
 }finally{for(const c of clients)c.close();await relay?.close();}

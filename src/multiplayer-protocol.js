@@ -1,8 +1,8 @@
 // Game control and state-transfer envelope; command sequencing is GameKit's responsibility.
-export const MULTIPLAYER_PROTOCOL = 'pinmori-expedition-4';
+export const MULTIPLAYER_PROTOCOL = 'pinmori-expedition-5';
 export const MULTIPLAYER_TICK_MS = 100;
 export const MULTIPLAYER_CAPACITY = 8;
-export const MULTIPLAYER_LIMITS = Object.freeze({ inputDelayTicks: 0, maxBufferedTicks: 120, maxPendingCommands: 128, maxPayloadBytes: 2048 });
+export const MULTIPLAYER_LIMITS = Object.freeze({ inputDelayTicks: 0, maxPlayers: 256, maxBufferedTicks: 120, maxPendingCommands: 128, maxPayloadBytes: 2048 });
 export const SNAPSHOT_MARKER = 255;
 export const SNAPSHOT_LIMIT = 32 * 1024 * 1024;
 export const COMMAND_LIMIT = 2048;

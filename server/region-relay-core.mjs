@@ -18,7 +18,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
     const diagnostics=createRelayDiagnostics(now,onDiagnostics);
     const peers=new Map(), groups=new Map(), orphanZones=new Set(ALL_ZONES), initializedBoards=new Set(),clearedBoards=new Set();
     let seed=randomSeed(), epoch=0, serial=0, clock=0, transition=null, closed=false, entryZones=null;
-    const metrics={sealedTicks:0,inputBytes:0,checkpointBytes:0,checkpointTransfers:0,transitions:0,splits:0,merges:0,abandonedZones:0,liveJoins:0,observerRestarts:0};
+    const metrics={sealedTicks:0,inputBytes:0,checkpointBytes:0,checkpointTransfers:0,transitions:0,splits:0,merges:0,abandonedZones:0,liveJoins:0,liveLeaves:0,observerRestarts:0};
     const live=id=>peers.get(id)?.hello===true;
     const livePlayers=g=>g.group.players.filter(id=>live(id)&&!peers.get(id).resumePending);
     const retained=g=>g.group.players.filter(id=>live(id)||(peers.get(id)?.holdUntil??0)>now());
@@ -120,12 +120,22 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
             startTransition({sources:[],partitions:[{players:pending,zones:ALL_ZONES}],joins:pending,kind:'initial'});
             return;
         }
-        if ([...groups.values()].some(g=>g.activation)) return;
+        if ([...groups.values()].some(g=>g.activation||g.departure)) return;
         for(const g of groups.values()){
             const players=retained(g);
             const leaves=g.group.players.filter(id=>!players.includes(id));
-            if(leaves.length){startTransition({sources:[g],partitions:[{players,zones:g.zones}],leaves,kind:'leave'});return;}
+            if(leaves.length){
+                resetObserver(g,true);
+                for(const id of leaves){
+                    g.inputLinks.get(id)?.();
+                    g.inputLinks.delete(id);
+                }
+                // Preserve already accepted inputs for the open tick. Removal runs
+                // before commands on the following tick, with no transition barrier.
+                g.departure={tick:g.host.nextTick+1,players,leaves};
+            }
         }
+        if([...groups.values()].some(g=>g.departure))return;
         for(const g of groups.values()){
             if(!g.report)continue;
             const wanted=desiredZones(g);
@@ -150,7 +160,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         }
     }
     function attachInput(g,p) {
-        g.relay.attach(p.id,{
+        const detach=g.relay.attach(p.id,{
             send(data){
                 if(!p.hello||p.resumePending||!p.socket)return true;
                 const ok=p.socket.readyState===1&&(p.socket.bufferedAmount??0)<=INPUT_PACKET_LIMIT&&send(p,data);
@@ -159,6 +169,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
             },
             subscribe(fn){p.listeners.add(fn);return()=>p.listeners.delete(fn);}
         });
+        g.inputLinks.set(p.id,detach);
     }
     function usedFactions() {
         return new Set([
@@ -207,13 +218,19 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
                 joins:[p.id],kind:'cold-entry',initialTick:clock});
             return;
         }
-        const g=sources.find(({g})=>!g.observer&&!g.activation&&g.reportTick>=g.lastJoinTick&&
+        const g=sources.find(({g})=>!g.observer&&!g.activation&&!g.departure&&g.reportTick>=g.lastMembershipTick&&
             (p.retryAfter.get(g.group.epoch)??0)<=now())?.g;
         if(!g)return;
-        const donor=livePlayers(g).find(id=>(peers.get(id)?.appliedTick??-1)>=g.lastJoinTick&&
+        if(g.wireGroup.players.length+g.admissions.length>=MULTIPLAYER_LIMITS.maxPlayers){
+            // The wire indices never change within an epoch. Reclaim them using
+            // the existing checkpoint path only when another admission needs space.
+            startTransition({sources:[g],partitions:[{players:retained(g),zones:g.zones}],kind:'wire-renew'});
+            return;
+        }
+        const donor=livePlayers(g).find(id=>(peers.get(id)?.appliedTick??-1)>=g.lastMembershipTick&&
             (g.donorCooldown.get(id)??0)<=now());
         if(!donor)return;
-        const o={id:++serial,peer:p,donor,minTick:g.lastJoinTick,forward:false,captureDeadline:now()+LIVE_JOIN_CAPTURE_MS};
+        const o={id:++serial,peer:p,donor,minTick:g.lastMembershipTick,forward:false,captureDeadline:now()+LIVE_JOIN_CAPTURE_MS};
         g.observer=o;p.observer=g;
         control(p,{type:'observe-start',id:o.id,epoch:g.group.epoch});
         control(peers.get(donor),{type:'observe-capture',id:o.id,epoch:g.group.epoch,minTick:o.minTick});
@@ -240,7 +257,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
     function scheduleObserver(p,m) {
         const g=p.observer,o=g?.observer;
         if(!o||o.id!==m.id||o.peer!==p||!o.forward||m.epoch!==g.group.epoch||
-            g.activation||transition||!Number.isSafeInteger(m.tick)||
+            g.activation||g.departure||transition||!Number.isSafeInteger(m.tick)||
             m.tick<o.snapshotTick||m.tick>g.host.nextTick||g.host.nextTick-m.tick>3)return;
         const used=usedFactions();
         const faction=factionSlots.find(id=>!used.has(id));
@@ -275,7 +292,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         const tick=g.host.nextTick;
         g.host.authorizePlayerAt(p.id,tick);
         g.admissions.push({playerId:p.id,tick});
-        g.lastJoinTick=tick;
+        g.lastMembershipTick=tick;
         g.group={...g.group,players:expected};
         p.groupId=g.group.id;p.factionId=a.faction;p.appliedTick=a.tick+1;
         const notice={type:'member-ready',epoch:g.group.epoch,tick,playerId:p.id};
@@ -283,6 +300,19 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         if(p.hello)attachInput(g,p);
         g.observer=null;p.observer=null;
         metrics.liveJoins++;
+    }
+
+    function publishDeparture(g,target) {
+        const d=g.departure;
+        if(!d||target<=d.tick)return;
+        const notice={type:'depart-at',epoch:g.group.epoch,tick:d.tick,players:d.leaves};
+        for(const id of d.players)control(peers.get(id),notice);
+        g.group={...g.group,players:d.players};
+        g.lastMembershipTick=d.tick+1;
+        g.report=null;
+        g.departure=null;
+        for(const id of d.leaves)g.donorCooldown.delete(id);
+        metrics.liveLeaves+=d.leaves.length;
     }
 
     function stage() {
@@ -329,7 +359,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
             }});
             const g={group,wireGroup:group,host,relay,zones,zoneSet:new Set(zones),report:null,reportTick:t.tick,
                 journal:createRegionBatchJournal({group,maxTicks:LIVE_JOIN_TAIL_TICKS,maxPackets:LIVE_JOIN_TAIL_PACKETS,maxBytes:LIVE_JOIN_TAIL_BYTES}),
-                observer:null,activation:null,admissions:[],lastJoinTick:t.tick,donorCooldown:new Map()};
+                observer:null,activation:null,departure:null,admissions:[],lastMembershipTick:t.tick,donorCooldown:new Map(),inputLinks:new Map()};
             groups.set(group.id,g);
             for(const z of zones)orphanZones.delete(z);
             for(const id of group.players){
@@ -366,6 +396,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
             if(target>g.host.nextTick){
                 const count=target-g.host.nextTick;
                 publishActivation(g,target);
+                publishDeparture(g,target);
                 const {packet,bytes}=g.relay.publish(target);
                 g.journal.append(packet,bytes);
                 const o=g.observer;
@@ -399,6 +430,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
             !Array.isArray(r.clearedBoards)||r.clearedBoards.some(i=>!Number.isInteger(i)||i<0||i>=BOARD_COUNT))throw new Error('Invalid region report');
         // Older reports can still arrive while other replicas apply the scheduled activation.
         if(g.activation?.phase==='published'&&m.tick>g.activation.tick)confirmActivation(g,m);
+        if(m.tick<g.lastMembershipTick)return;
         if(!same(r.players.map(x=>x.id).sort(),g.group.players))throw new Error('Invalid region roster report');
         // Accept the newest deterministic boundary from any actual replica;
         // the relay never waits for all peers to submit positions or inputs.
