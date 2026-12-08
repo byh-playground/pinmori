@@ -28,6 +28,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
     }
     let localId,world,replica,input,staged,transition,sequence=0,boundary=null,boundarySent=false,prepareId=null;
     let closed=false,failure=null,lastReport=-Infinity,observer=null,capture=null;
+    let tabVisibility=false,returning=null,stale=false;
     const activations=new Map(),departures=new Map();
     let streamInbox=null,streamEnabled=false,wireReceiveAt=null;
     function enableStream(){if(streamEnabled)control({type:'command-stream-ready',epoch:replica.group.epoch});}
@@ -56,12 +57,18 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
     }
     function onVisibilityChange() {
         diagnostics.visibilityChanged();
+        if(page?.hidden){
+            if(tabVisibility)control({type:'tab-visibility',hidden:true});
+        }else if(world&&replica&&!observer&&!recovering){
+            if(!returning)returning={waiting:tabVisibility};
+            if(tabVisibility)control({type:'tab-visibility',hidden:false,tick:world.tick,stale});
+        }
         startRecovery();
     }
     function recoverOrFail(error,recoverable) {
         if(closed||failure)return;
         if(recoverable&&world&&resumeKey&&!recovering){
-            recovering=true;
+            recovering=true;returning=null;stale=false;
             input?.close();input=null;listeners.clear();
             replica=null;staged=null;transition=null;boundary=null;prepareId=null;checkpoints.clear();
             discardLink();status('recovering');startRecovery();
@@ -101,11 +108,11 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         if(actual!==[...p.group.players].sort().join(','))throw new Error('Region roster mismatch');
         control({type:'staged',transitionId:p.transitionId,epoch:p.group.epoch});
     }
-    function installReplica(group, admissions=[], observing=false) {
+    function installReplica(group, admissions=[], observing=false, allowPartialFirstBatch=observing) {
         streamInbox=null;
         diagnostics.epoch(group.epoch,world.tick);
         replica=createRegionInputReplica({group,tick:world.tick,options:MULTIPLAYER_LIMITS,
-            admissions,allowPartialFirstBatch:observing,step({tick,commands}){
+            admissions,allowPartialFirstBatch,step({tick,commands}){
                 if(world.tick!==tick)throw new Error('Simulation tick mismatch');
                 const measured=!page?.hidden&&!observer&&!world.multiplayer.held;
                 const started=measured?performance.now():null;
@@ -156,7 +163,8 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
             input=createRegionInputClient({replica,localPlayerId:localId,transport,observer:observing,onError:error=>{
                 if(observer){
                     if(!observer.scheduled)retryObserver();else fail(error);
-                }else recoverOrFail(error,error instanceof RegionInputContinuityError);
+                }else if(error instanceof RegionInputContinuityError&&tabVisibility&&(page?.hidden||returning))stale=true;
+                else recoverOrFail(error,error instanceof RegionInputContinuityError);
             }});
     }
     function releaseObserver() {
@@ -228,10 +236,36 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
             reportObserver();
         }catch{ retryObserver(); }
     }
+    function finishTabReturn(){
+        if(!returning||returning.waiting||page?.hidden||!replica||replica.sealedThrough-replica.tick>1)return;
+        if(returning.id!==undefined)control({type:'tab-resume-applied',id:returning.id});
+        returning=null;stale=false;lastReport=-Infinity;
+        onWorld(api);status('playing');report(true);enableStream();
+    }
+    async function restoreTabSnapshot(bytes,p){
+        const result=await decodeRegionCheckpoint(bytes);
+        if(closed||returning!==p)return;
+        if(result.sourceEpoch!==p.epoch||result.snapshot.state.tick!==p.meta.tick||
+            result.snapshot.state.multiplayer.region?.epoch!==p.epoch)throw new Error('Invalid tab checkpoint');
+        const next=restoreMultiplayer(result.snapshot);
+        const roster=next.multiplayer.players.map(x=>x.id).sort();
+        if(JSON.stringify(roster)!==JSON.stringify([...p.meta.members].sort())||
+            !roster.includes(localId))throw new Error('Invalid tab checkpoint roster');
+        world=next;activations.clear();departures.clear();
+        input?.close();listeners.clear();stale=false;
+        installReplica(p.meta.group,p.meta.admissions,false,true);
+        diagnostics.join('tab-snapshot-restored',{tick:world.tick});
+        for(const batch of p.queue)for(const fn of listeners)fn(batch);
+        p.queue.length=0;p.bytes=0;p.restored=true;
+        p.waiting=!p.ready;
+        if(stale)throw new Error('Invalid tab checkpoint tail');
+    }
     async function receiveControl(message){
         switch(message.type){
         case 'welcome':
             streamEnabled=message.commandStream===1;
+            tabVisibility=message.tabVisibility===1;
+            if(tabVisibility&&page?.hidden)control({type:'tab-visibility',hidden:true});
             if(recovering&&(message.resumed!==true||message.id!==localId))throw new Error('Recovery returned a different village');
             localId=message.id;
             if(message.netDiagnostics===1)startProbes();
@@ -245,7 +279,18 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         case 'observe-capture':
             capture={...message,started:false};
             void sendCaptureIfReady();break;
+        case 'tab-resume-start':
+            returning={...message,waiting:true,queue:[],bytes:0};status('synchronizing');break;
+        case 'tab-resume-keep':
+            if(!returning||(message.id!==undefined&&message.id!==returning.id))break;
+            if(returning.meta){returning.ready=true;returning.waiting=!returning.restored;break;}
+            if(stale){recoverOrFail(new RegionInputContinuityError('Tab replica has no current checkpoint'),true);break;}
+            returning={waiting:false};break;
+        case 'tab-resume-ready':
+            if(returning?.id===message.id){returning.ready=true;returning.waiting=!returning.restored;}
+            break;
         case 'observe-snapshot':
+            if(returning?.id===message.id&&returning.epoch===message.epoch){returning.meta=message;break;}
             if(observer?.id===message.id&&observer.epoch===message.epoch)observer.meta=message;
             break;
         case 'observe-reset':
@@ -288,7 +333,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         }
         case 'commit':
             if(!staged||transition?.transitionId!==message.transitionId||transition.group.epoch!==message.epoch)throw new Error('Commit without staged world');
-            input?.close();world=staged;staged=null;boundary=null;boundarySent=false;prepareId=null;sequence=0;
+            input?.close();returning=null;stale=false;world=staged;staged=null;boundary=null;boundarySent=false;prepareId=null;sequence=0;
             activations.clear();departures.clear();
             installReplica(transition.group);
             transition=null;checkpoints.clear();lastReport=-Infinity;
@@ -305,10 +350,25 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         if(closed)return;
         if(typeof data==='string'){await receiveControl(JSON.parse(data));return;}
         const bytes=new Uint8Array(data);
+        if(returning?.meta&&!returning.restored){
+            const p=returning;
+            if(bytes[0]===SNAPSHOT_MARKER&&new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(1)===p.id){
+                await restoreTabSnapshot(bytes,p);return;
+            }
+            p.bytes+=bytes.length;
+            if(p.bytes>LIVE_JOIN_TAIL_BYTES||p.queue.length>=LIVE_JOIN_TAIL_PACKETS)
+                throw new Error('Tab checkpoint tail exceeded');
+            p.queue.push(bytes);return;
+        }
+        if(stale&&bytes[0]!==SNAPSHOT_MARKER)return;
         if(bytes[0]===REGION_COMMAND_FRAME||bytes[0]===REGION_SEAL_FRAME){
             if(!streamInbox||observer)throw new Error('Command stream before playable');
             wireReceiveAt=performance.now();
-            try{streamInbox.receive(bytes);}finally{wireReceiveAt=null;}
+            try{streamInbox.receive(bytes);}
+            catch(error){
+                if(error instanceof RegionInputContinuityError&&tabVisibility&&(page?.hidden||returning))stale=true;
+                else throw error;
+            }finally{wireReceiveAt=null;}
             return;
         }
         if(bytes[0]===SNAPSHOT_MARKER){
@@ -338,7 +398,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         const link=new WebSocketClass(endpoint.href);
         socket=link;link.binaryType='arraybuffer';
         link.addEventListener('open',()=>{
-            if(socket===link)control({type:'hello',version:MULTIPLAYER_PROTOCOL,recovery:1,netDiagnostics:1,commandStream:1,...(key&&{resume:key})});
+            if(socket===link)control({type:'hello',version:MULTIPLAYER_PROTOCOL,recovery:1,netDiagnostics:1,commandStream:1,tabVisibility:1,...(key&&{resume:key})});
         });
         link.addEventListener('message',event=>{
             if(socket===link)void receive(event.data).catch(error=>{if(socket===link)fail(error);});
@@ -361,21 +421,22 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         get connected(){return !closed&&!recovering&&!observer&&!!replica;},
         get observing(){return !!observer;},
         get recovering(){return recovering;},
+        get returning(){return !!returning;},
         get confirmedBacklog(){return closed||!replica?0:Math.max(0,replica.sealedThrough-replica.tick);},
         get canAdvance(){return api.confirmedBacklog>0;},
-        get transitioning(){return !!observer||recovering||boundary!==null||!!transition||world?.multiplayer.held===true;},
+        get transitioning(){return !!observer||!!returning||recovering||boundary!==null||!!transition||world?.multiplayer.held===true;},
         get error(){return failure;},
         diagnostics(){return { peerId:localId??null,...diagnostics.snapshot() };},
         noteMoveBlocked(reason){diagnostics.blocked(reason,world?.tick??null);},
         advance(maxSteps=1){
-            if(!replica||closed)return 0;
+            if(!replica||closed||(returning?.waiting&&boundary===null)||stale)return 0;
             try{
                 const n=replica.advance(replica.sealedThrough,maxSteps);
                 if(observer){releaseObserver();reportObserver();}
                 else if(n)report(world.multiplayer.held===true);
                 checkBoundary();
                 if(capture&&!capture.started)void sendCaptureIfReady();
-                return n;
+                finishTabReturn();return n;
             }catch(error){if(observer&&!observer.scheduled)retryObserver();else fail(error);return 0;}
         },
         command(command){

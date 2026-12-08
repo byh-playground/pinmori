@@ -1,6 +1,6 @@
 import { createTickTimingWindow } from '../src/multiplayer-tick-metrics.js';
 import { createRelayDiagnostics } from './multiplayer-diagnostics.mjs';
-import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_TICK_MS, MULTIPLAYER_CAPACITY, MULTIPLAYER_LIMITS, SNAPSHOT_MARKER, SNAPSHOT_LIMIT, COMMAND_LIMIT, MULTIPLAYER_RECOVERY_GRACE_MS, LIVE_JOIN_TAIL_TICKS, LIVE_JOIN_TAIL_PACKETS, LIVE_JOIN_TAIL_BYTES, LIVE_JOIN_WINDOW_MS, LIVE_JOIN_CAPTURE_MS } from '../src/multiplayer-protocol.js';
+import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_TICK_MS, MULTIPLAYER_CAPACITY, MULTIPLAYER_LIMITS, SNAPSHOT_MARKER, SNAPSHOT_LIMIT, COMMAND_LIMIT, REGION_REPORT_INTERVAL, MULTIPLAYER_RECOVERY_GRACE_MS, LIVE_JOIN_TAIL_TICKS, LIVE_JOIN_TAIL_PACKETS, LIVE_JOIN_TAIL_BYTES, LIVE_JOIN_WINDOW_MS, LIVE_JOIN_CAPTURE_MS } from '../src/multiplayer-protocol.js';
 import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, boardZones, validZones, planRegionPartitions } from '../src/multiplayer-grid.js';
 
 // One pure input/membership coordinator, used by Node and Cloudflare Durable Objects.
@@ -128,6 +128,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         }
         if ([...groups.values()].some(g=>g.activation||g.departure)) return;
         for(const g of groups.values()){
+            if(g.observer?.returning)continue;
             const players=retained(g);
             const leaves=g.group.players.filter(id=>!players.includes(id));
             if(leaves.length){
@@ -143,15 +144,17 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         }
         if([...groups.values()].some(g=>g.departure))return;
         for(const g of groups.values()){
-            if(!g.report)continue;
+            if(!g.report||g.observer?.returning)continue;
             const wanted=desiredZones(g);
             if(wanted.every(z=>g.zoneSet.has(z)))continue;
             const {sources,resetZones}=gatherSources([g],wanted);
+            if(sources.some(source=>source.observer?.returning))continue;
             const zones=sorted(new Set([...sources.flatMap(s=>s.zones),...resetZones]));
             startTransition({sources,partitions:[{players:sources.flatMap(retained),zones}],resetZones,kind:sources.length>1?'merge':'claim'});
             return;
         }
         for(const g of groups.values()){
+            if(g.observer?.returning)continue;
             const joins=g.group.players.filter(id=>live(id)&&peers.get(id).resumePending);
             if(joins.length){
                 startTransition({sources:[g],partitions:[{players:retained(g),zones:g.zones}],joins,kind:'resume'});
@@ -159,7 +162,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
             }
         }
         for(const g of groups.values()){
-            if(!g.report||g.group.players.length<2)continue;
+            if(!g.report||g.observer?.returning||g.group.players.length<2)continue;
             let partitions;
             try{partitions=planRegionPartitions(g.report.players,g.zones,g.report.links,[...initializedBoards]);}catch{continue;}
             if(partitions.length>1&&partitions.every(part=>part.players.some(id=>live(id)&&!peers.get(id).resumePending))){startTransition({sources:[g],partitions,kind:'split'});return;}
@@ -196,7 +199,10 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         g.observer=null;
         if(o.peer.observer===g)o.peer.observer=null;
         if(o.peer.hello){
-            control(o.peer,{type:'observe-reset',id:o.id});
+            if(o.returning){
+                o.peer.tabReturn=null;
+                control(o.peer,{type:'tab-resume-keep',id:o.id});
+            }else control(o.peer,{type:'observe-reset',id:o.id});
             if(restart)metrics.observerRestarts++;
         }
     }
@@ -213,6 +219,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
             const o=g.observer;
             if(!o||g.activation)continue;
             if(!o.peer.hello||!live(o.donor))resetObserver(g,true);
+            else if(o.returning&&now()>o.captureDeadline)resetObserver(g);
             else if(!o.forward&&now()>o.captureDeadline)rejectDonor(g,o);
         }
         if(!entryZones||transition)return;
@@ -240,7 +247,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
             startTransition({sources:[g],partitions:[{players:retained(g),zones:g.zones}],kind:'wire-renew'});
             return;
         }
-        const donor=livePlayers(g).find(id=>(peers.get(id)?.appliedTick??-1)>=g.lastMembershipTick&&
+        const donor=livePlayers(g).find(id=>!peers.get(id).hidden&&(peers.get(id)?.appliedTick??-1)>=g.lastMembershipTick&&
             (g.donorCooldown.get(id)??0)<=now());
         if(!donor)return;
         const o={id:++serial,peer:p,donor,minTick:g.lastMembershipTick,forward:false,captureDeadline:now()+LIVE_JOIN_CAPTURE_MS};
@@ -258,6 +265,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         if(o.snapshotTick===undefined)return true;
         const tail=g.journal.readFrom(o.snapshotTick);
         if(!tail){rejectDonor(g,o);return true;}
+        if(o.returning)o.peer.streamFrom=null;
         const meta={type:'observe-snapshot',id,epoch,tick:o.snapshotTick,group:g.wireGroup,
             admissions:g.admissions.filter(a=>a.tick<=o.snapshotTick),
             members:g.group.players};
@@ -265,6 +273,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         metrics.checkpointTransfers++;metrics.checkpointBytes+=bytes.length;
         for(const batch of tail)if(!send(o.peer,batch)){resetObserver(g);return true;}
         o.forward=true;
+        if(o.returning)control(o.peer,{type:'tab-resume-ready',id:o.id});
         return true;
     }
     function scheduleObserver(p,m) {
@@ -434,6 +443,11 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         if(transition&&[...transition.participants].some(id=>!live(id)))abort();
         for(const g of [...groups.values()])if(!livePlayers(g).length)deleteGroup(g,true);
         if(!groups.size&&!active().length&&!transition){if(entryZones)resetWorld();return;}
+        // A lone connected player is the entire simulation. Do not accrue clock
+        // debt while their browser is hidden. Let admissions/transitions settle first.
+        const occupants=active();
+        if(groups.size&&!transition&&occupants.length===1&&occupants[0].hidden&&
+            ![...groups.values()].some(g=>g.activation||g.departure||g.observer))return;
         if(groups.size)clock++;
         if(!transition)plan();
         observe();
@@ -464,7 +478,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
                 }
                 g.journal.append(packet,bytes);
                 const o=g.observer;
-                if(o?.forward&&(!o.peer.socket||(o.peer.socket.bufferedAmount??0)>LIVE_JOIN_TAIL_BYTES||!send(o.peer,bytes))){
+                if(!o?.returning&&o?.forward&&(!o.peer.socket||(o.peer.socket.bufferedAmount??0)>LIVE_JOIN_TAIL_BYTES||!send(o.peer,bytes))){
                     // Once the event was published, incumbents must all apply it.
                     // A disconnected entrant then follows ordinary deterministic leave.
                     if(g.activation?.phase==='published')kick(o.peer,'Multiplayer catch-up connection interrupted');
@@ -538,6 +552,32 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
                 return;
             }
             if(m.type==='leave'){p.resumeKey=null;p.holdUntil=0;return;}
+            if(m.type==='tab-visibility'&&p.tabVisibility&&typeof m.hidden==='boolean'){
+                p.hidden=m.hidden;
+                if(p.hidden)return;
+                const g=sourceForPlayer(p.id);
+                if(!g||!Number.isSafeInteger(m.tick)||m.tick<0)return;
+                // A short gap keeps the existing replica. For longer gaps, capture
+                // the shared state from a foreground peer without sealing a boundary.
+                const donor=livePlayers(g).find(id=>id!==p.id&&!peers.get(id).hidden&&
+                    (peers.get(id).appliedTick??-1)>=g.lastMembershipTick);
+                if(!g.observer&&!g.activation&&!g.departure&&!transition&&donor&&
+                    (m.stale===true||g.host.nextTick-m.tick>REGION_REPORT_INTERVAL)){
+                    const o={id:++serial,peer:p,donor,minTick:g.host.nextTick,forward:false,
+                        returning:true,captureDeadline:now()+LIVE_JOIN_CAPTURE_MS};
+                    g.observer=o;p.observer=g;p.tabReturn=o.id;
+                    control(p,{type:'tab-resume-start',id:o.id,epoch:g.group.epoch});
+                    control(peers.get(donor),{type:'observe-capture',id:o.id,epoch:g.group.epoch,minTick:o.minTick});
+                }else if(!p.tabReturn)control(p,{type:'tab-resume-keep'});
+                return;
+            }
+            if(m.type==='tab-resume-applied'){
+                const g=sourceForPlayer(p.id), o=g?.observer;
+                if(o?.returning&&o.peer===p&&o.forward&&o.id===m.id){
+                    g.observer=null;p.observer=null;p.tabReturn=null;
+                }
+                return;
+            }
             if(m.type==='command-stream-ready'){
                 const g=sourceForPlayer(p.id);
                 if(qaCommandStream&&p.commandStream&&g?.group.epoch===m.epoch&&g.inputLinks.has(p.id)&&p.streamFrom===null){
@@ -576,7 +616,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         if(closed||peers.size>=2*MULTIPLAYER_CAPACITY){socket.close(1013,'Region full');return false;}
         let p={id:uuid(),socket,hello:false,connectedAt:now(),groupId:null,factionId:null,
             listeners:new Set(),netDiagnostics:false,commandStream:false,lastPingAt:null,resumeKey:null,resumePending:false,holdUntil:0,
-            observer:null,joinStartedAt:now(),appliedTick:0,retryAfter:new Map()};
+            observer:null,joinStartedAt:now(),appliedTick:0,retryAfter:new Map(),tabVisibility:false,hidden:false,tabReturn:null};
         peers.set(p.id,p);socket.binaryType='arraybuffer';
         function offline(){
             if(p.socket!==socket)return;
@@ -614,7 +654,8 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
                         p.listeners.clear();
                         try{previous?.close();}catch{}
                         p.netDiagnostics=m.netDiagnostics===1;p.commandStream=qaCommandStream&&m.commandStream===1;p.lastPingAt=null;
-                        control(p,{type:'welcome',id:p.id,resumed:true,...(p.netDiagnostics&&{netDiagnostics:1}),...(p.commandStream&&{commandStream:1})});
+                        p.tabVisibility=m.tabVisibility===1;p.hidden=false;p.tabReturn=null;
+                        control(p,{type:'welcome',id:p.id,resumed:true,...(p.tabVisibility&&{tabVisibility:1}),...(p.netDiagnostics&&{netDiagnostics:1}),...(p.commandStream&&{commandStream:1})});
                         return;
                     }
                     if([...peers.values()].filter(q=>q.hello||q.holdUntil>now()).length>=MULTIPLAYER_CAPACITY){
@@ -622,7 +663,8 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
                     }
                     p.hello=true;p.joinStartedAt=now();p.netDiagnostics=m.netDiagnostics===1;p.commandStream=qaCommandStream&&m.commandStream===1;
                     if(m.recovery===1)p.resumeKey=crypto.randomUUID()+crypto.randomUUID();
-                    control(p,{type:'welcome',id:p.id,...(p.netDiagnostics&&{netDiagnostics:1}),...(p.commandStream&&{commandStream:1}),...(p.resumeKey&&{resumeKey:p.resumeKey})});
+                    p.tabVisibility=m.tabVisibility===1;
+                    control(p,{type:'welcome',id:p.id,...(p.tabVisibility&&{tabVisibility:1}),...(p.netDiagnostics&&{netDiagnostics:1}),...(p.commandStream&&{commandStream:1}),...(p.resumeKey&&{resumeKey:p.resumeKey})});
                     return;
                 }
             }

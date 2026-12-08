@@ -1849,7 +1849,7 @@ function updateHUD() {
     $('multiplayer-hud').hidden = !multiplayerMode();
     if (multiplayerMode()) {
         setText($('multiplayer-count'), tr('원정 '+state.multiplayer.players.length+'명',state.multiplayer.players.length+' in expedition'));
-        setText($('multiplayer-sync'), multiplayer?.recovering ? tr('같은 마을로 다시 연결 중','Reconnecting to your village') : multiplayer?.transitioning ? tr('영역 동기화 중','Synchronizing region') : tr('연결됨','Connected'));
+        setText($('multiplayer-sync'), multiplayer?.returning ? tr('현재 시점으로 복귀 중','Returning to the live world') : multiplayer?.recovering ? tr('같은 마을로 다시 연결 중','Reconnecting to your village') : multiplayer?.transitioning ? tr('영역 동기화 중','Synchronizing region') : tr('연결됨','Connected'));
     }
     document.body.classList.toggle('board-map', usesBoardMinimap() && activeScreen === 'play');
     updateMapPortalControls();
@@ -4527,7 +4527,7 @@ const session = {
     },
 };
 function render(frameTimeMs) {
-    if (!state || !renderer) return;
+    if (!state || !renderer || multiplayer?.returning) return;
     syncMusic();
     const frameDeltaMs = lastFrame
         ? Math.min(CONFIG.timing.maxRenderDeltaMs, Math.max(0, frameTimeMs - lastFrame))
@@ -4619,6 +4619,18 @@ const MULTIPLAYER_FRAME_BUDGET_MS = 8;
 const MULTIPLAYER_FRAME_STEP_LIMIT = 4;
 function advanceMultiplayerFrame(frameTimeMs) {
     const net = multiplayer;
+    if (net?.returning) {
+        // Keep the previous presentation during catch-up. Do not replay old
+        // moves, particles, sounds, or UI events when a tab comes back.
+        if (!document.hidden) {
+            const started = performance.now();
+            for (let i = 0; i < MULTIPLAYER_FRAME_STEP_LIMIT; i++) {
+                if (!net.returning || (i && performance.now() - started >= MULTIPLAYER_FRAME_BUDGET_MS) || !net.advance()) break;
+            }
+            if (net.returning) setText($('multiplayer-sync'), tr('현재 시점으로 복귀 중', 'Returning to the live world'));
+        }
+        return;
+    }
     const initialBacklog = net?.confirmedBacklog ?? 0;
     if (!initialBacklog || document.hidden) return;
     const started = performance.now();
