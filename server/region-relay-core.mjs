@@ -16,7 +16,9 @@ const sorted = values => [...values].sort((a,b)=>a-b);
 const same = (a,b) => a.length===b.length && a.every((x,i)=>x===b[i]);
 export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.randomUUID(), randomSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0],onDiagnostics,commandMode='adaptive',commandOptions={},qaCommandStream=true}) {
     const { createRegionInputHost,createRegionInputRelay,createRegionTransition,createRegionBatchJournal,createRegionCommandDispatcher,encodeRegionCommands,encodeRegionCommandSeal }=sdk;
-    const SEND_LEAD_MS=8;
+    // Wake the batch early, but don't turn the wake allowance into an input
+    // delay. The open tick can still accept ordered commands until it seals.
+    const BATCH_FLUSH_HEADROOM_MS=8;
     let nextPulseAt=now()+MULTIPLAYER_TICK_MS;
     const diagnostics=createRelayDiagnostics(now,onDiagnostics);
     const peers=new Map(), groups=new Map(), orphanZones=new Set(ALL_ZONES), initializedBoards=new Set(),clearedBoards=new Set();
@@ -362,14 +364,13 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
             let g;
             const dispatcher=qaCommandStream?createRegionCommandDispatcher({
                 ...commandOptions, now, mode:commandMode,
-                deadline:at=>Math.max(at,nextPulseAt-SEND_LEAD_MS),
-                dispatch(entries,at){
-                    const earliest=host.nextTick+(nextPulseAt-at<=SEND_LEAD_MS?1:0);
+                deadline:at=>Math.max(at,nextPulseAt-BATCH_FLUSH_HEADROOM_MS),
+                dispatch(entries){
                     const rows=[];
                     for(const {id,packet,socket} of entries){
                         const peer=peers.get(id);
                         if(!peer?.hello||peer.socket!==socket||peer.resumePending||!g.inputLinks.has(id))continue;
-                        const tick=receiveInput(id,packet,earliest);
+                        const tick=receiveInput(id,packet);
                         diagnostics.input(id,group.epoch,packet.sequence,tick);
                         if(!Number.isSafeInteger(tick))continue;
                         const order=g.streamCounts.get(tick)??0;
@@ -424,8 +425,8 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
     }
     function pulse() {
         if(closed)return;
-        // Drain any overdue batch against the old pulse deadline. A delayed
-        // callback cannot reserve a tick that we are about to seal.
+        // Commands and the seal share an ordered link. Flush before sealing so
+        // the still-open tick can include the queued commands.
         for(const g of groups.values()){g.dispatcher?.flush();g.dispatcher?.sample();}
         nextPulseAt=now()+MULTIPLAYER_TICK_MS;
         diagnostics.flush(clock,groups.values(),transition,!active().length);
