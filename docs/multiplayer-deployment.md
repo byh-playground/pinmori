@@ -130,3 +130,5 @@ npm run ai:multiplayer -- --count 7 --seconds 300
 - Worker는 GameKit의 별도 Cloudflare 어댑터로 라우팅·WebSocket 업그레이드를 처리합니다. `PINMORI_ROOM`, `PinmoriRoom` 클래스와 Wrangler 마이그레이션은 유지하세요. Node 실행 환경에는 Cloudflare SDK나 어댑터가 필요 없습니다.
 - 기본 방 ID는 `public-world-apac-ne-v1`, 새 방 배치 힌트는 `apac-ne`입니다. `PINMORI_ROOM_NAME`과 `PINMORI_ROOM_LOCATION_HINT`로 교체할 수 있습니다. 힌트는 새 객체의 첫 배치에만 영향을 주고 서울 등 특정 도시를 보장하지 않습니다. 방 ID를 바꾸면 해당 방에 새 월드가 생기며 이전 방 세션을 옮기지는 않습니다.
 - `PINMORI_MULTIPLAYER_ENABLED=0`은 신규 참가 차단용 운영 스위치입니다. 호환성을 위해 Worker를 먼저 배포해 상태 응답을 확인하고 클라를 반영합니다. 이전 버전으로 되돌릴 때 새 클라의 상태 계약을 함께 고려하세요.
+
+핀모리 메인 화면은 서버 상태를 확인해 멀티 버튼을 켜거나 끕니다. 정상일 때 버튼을 누르면 재확인 후 별도 로비 조작 없이 접속합니다. 공개 화면에 서버 주소 입력칸은 없으며, 기본 주소는 공개 배포 설정으로만 읽습니다. 브라우저가 연결하는 주소 자체는 개발자 도구에서 확인할 수 있으므로 여기에 비밀을 넣지 마세요. `?relay=`는 루프백 개발 환경에서만 허용합니다.

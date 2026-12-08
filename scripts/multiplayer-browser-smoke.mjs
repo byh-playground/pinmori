@@ -33,10 +33,10 @@ async function wait(page,predicate,arg){
 }
 try {
     const a=await open({width:1280,height:800},false);
-    await a.locator('#multiplayer-join').click();
+    await a.locator('#multiplayer-button').click();
     await wait(a,()=>{const d=window.__pinVillage?.diagnostics();return d?.mode==='multiplayer'&&d.tick>=3&&d.multiplayerPlayers===1;});
     const b=await open({width:390,height:844},true);
-    await b.locator('#multiplayer-join').click();
+    await b.locator('#multiplayer-button').click();
     for(const p of [a,b])await wait(p,()=>{const d=window.__pinVillage?.diagnostics();return d?.mode==='multiplayer'&&d.multiplayerPlayers===2&&!d.multiplayerTransitioning;});
     assert.equal(await a.locator('#multiplayer-hud').isVisible(),true);
     assert.equal(await b.locator('#pause-button').isVisible(),false);
