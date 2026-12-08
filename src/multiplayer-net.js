@@ -12,7 +12,7 @@ const encoder=new TextEncoder(),decoder=new TextDecoder();
 export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onStatus=()=>{},onWorld=()=>{},onError=()=>{},onQaCommand=()=>{}}) {
     const endpoint=new URL(url);
     if(!['ws:','wss:'].includes(endpoint.protocol))throw new Error('WebSocket server required');
-    let socket=null,resumeKey=null,recovering=false;
+    let socket=null,resumeKey=null,relayChannel=null,recovering=false;
     const page=globalThis.document;
     const diagnostics=createMultiplayerDiagnostics();
     let probeTimer=null;
@@ -285,10 +285,10 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
             streamEnabled=message.commandStream===1;
             tabVisibility=message.tabVisibility===1;
             if(tabVisibility&&page?.hidden)control({type:'tab-visibility',hidden:true});
-            if(recovering&&(message.resumed!==true||message.id!==localId))throw new Error('Recovery returned a different village');
+            if(recovering&&(message.resumed!==true||message.id!==localId||(relayChannel&&message.channel!==relayChannel)))throw new Error('Recovery returned a different village');
             localId=message.id;
             if(message.netDiagnostics===1)startProbes();
-            if(!recovering){resumeKey=message.resumeKey??null;status('waiting');}
+            if(!recovering){resumeKey=message.resumeKey??null;relayChannel=message.channel??null;status('waiting');}
             break;
         case 'net-pong':diagnostics.pong(message.nonce);break;
         case 'observe-start':
@@ -414,7 +414,10 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         }
     }
     function openLink(key=null) {
-        const link=new WebSocketClass(endpoint.href);
+        const destination=new URL(endpoint);
+        if(key&&relayChannel)destination.searchParams.set('channel',relayChannel);
+        else if(!key)destination.searchParams.set('channels','1');
+        const link=new WebSocketClass(destination.href);
         socket=link;link.binaryType='arraybuffer';
         link.addEventListener('open',()=>{
             if(socket===link)control({type:'hello',version:MULTIPLAYER_PROTOCOL,recovery:1,netDiagnostics:1,commandStream:1,tabVisibility:1,...(key&&{resume:key})});
@@ -433,6 +436,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         get player(){return world&&multiplayerPlayer(world,localId);},
         get world(){return world;},
         get id(){return localId;},
+        get channel(){return relayChannel;},
         get group(){
             if(!replica)return null;
             return {...replica.group,players:world.multiplayer.players.map(p=>p.id).sort()};
@@ -449,7 +453,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         get presentationReceiptAt(){return api.confirmedBacklog===0?latestSealReceivedAt:null;},
         get transitioning(){return !!observer||!!returning||recovering||boundary!==null||!!transition||world?.multiplayer.held===true;},
         get error(){return failure;},
-        diagnostics(){return { peerId:localId??null,...diagnostics.snapshot() };},
+        diagnostics(){return { peerId:localId??null,channel:relayChannel,...diagnostics.snapshot() };},
         noteMoveBlocked(reason){diagnostics.blocked(reason,world?.tick??null);},
         advance(maxSteps=1){
             if(!replica||closed||(returning?.waiting&&boundary===null)||stale)return 0;
