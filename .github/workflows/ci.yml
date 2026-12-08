@@ -21,6 +21,8 @@ jobs:
       - name: Entry point and PWA generator syntax
         run: |
           node --check scripts/pwa.mjs
+          node --check scripts/multiplayer-ai.mjs
+          node --check scripts/lib/multiplayer-ai-peer.mjs
           python3 - <<'PY'
           import json, re
           from pathlib import Path

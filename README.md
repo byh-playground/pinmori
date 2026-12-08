@@ -55,3 +55,5 @@ http://127.0.0.1:8787/ 을 여러 브라우저 창에서 열어 멀티플레이�
 
 
 멀티 영역 소유권/배포 인계: [개발 및 Cloudflare 배포 계약](docs/multiplayer-deployment.md).
+
+멀티 원정 테스트에 실제 클라이언트 AI를 투입하는 방법은 [로컬 AI 운영 도구](docs/multiplayer-deployment.md#이동-ai를-필요할-때-동원하기)를 참고하세요.
