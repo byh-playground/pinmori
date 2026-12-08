@@ -36,6 +36,8 @@ import { OPEN_WORLD, chunkAt } from '@game/world-ecology';
 import { hasBoardEcology, simulationChunks } from '@game/board-runtime';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { connectMultiplayer } from './multiplayer-net.js';
+import { MULTIPLAYER_PROTOCOL } from './multiplayer-protocol.js';
+import { createMultiplayerAvailability, createHttpMultiplayerProbe } from '@gamekit/transport';
 import { villageHeading } from '@game/village-footprint';
 import { BASIC_TYPES, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS, WORLD_LINKS, TUNING_STEP } from '@game/content';
 import { unitTrainingId, trainingDescription, chipChanceLabel, UNIT_LEVEL } from '@game/unit-growth';
@@ -55,8 +57,8 @@ import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
 
 // Pinmori entry module. Game-specific rules and art are loaded from source modules.
-// External SDK is pinned to BLOOM GameKit 0.67.15 / dist e0cd67f713c6d481c250cd62bf6f77fbac7b04fb.
-const SDK_VERSION = '0.67.15';
+// External SDK is pinned to BLOOM GameKit 0.67.17 / dist 617b83942cfe61dbeac05650e9c2f2f7089cb571.
+const SDK_VERSION = '0.67.17';
 for (const element of document.querySelectorAll('[data-product-version]')) {
     element.textContent = 'v' + CONFIG.version;
 }
@@ -4130,7 +4132,14 @@ function syncMissionToggle() {
         collapsed ? tr('목표 펼치기', 'Expand objective') : tr('목표 접기', 'Collapse objective'),
     );
 }
+let lobbyAvailability=null;
+let lobbyEndpoint='';
+function closeLobbyAvailability() {
+    lobbyAvailability?.close();
+    lobbyAvailability=null;lobbyEndpoint='';
+}
 function closeMultiplayer() {
+    closeLobbyAvailability();
     const closing=multiplayer;multiplayer=null;
     if(closing)lastMultiplayerNetwork=closing.diagnostics();
     closing?.close();
@@ -4147,9 +4156,50 @@ function showMultiplayerMenu(autoJoin = false) {
     const configured = new URL(location.href).searchParams.get('relay') || document.querySelector('meta[name="pinmori-multiplayer-endpoint"]')?.content;
     const local = ['localhost','127.0.0.1'].includes(location.hostname);
     $('multiplayer-url').value = configured || (local ? (location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/multiplayer' : '');
-    $('multiplayer-status').textContent = $('multiplayer-url').value ? tr('서버에 참가할 수 있어요.','Ready to join.') : tr('운영 서버가 아직 연결되지 않았어요.','No public relay configured.');
-    $('multiplayer-join').disabled=false;
-    if (autoJoin && $('multiplayer-url').value) joinMultiplayerUI();
+    setText($('multiplayer-retry'),tr('다시 확인','Check again'));
+    $('multiplayer-error').hidden=true;
+    monitorMultiplayerLobby(autoJoin);
+}
+function renderMultiplayerAvailability({status,canJoin}) {
+    $('multiplayer-join').disabled=!canJoin;
+    $('multiplayer-retry').hidden=!['unavailable','incompatible','missing'].includes(status);
+    const captions={
+        checking:tr('서버 상태를 확인하고 있어요.','Checking server status.'),
+        ready:tr('서버에 참가할 수 있어요.','Ready to join.'),
+        unavailable:tr('지금 멀티 서버에 연결할 수 없어요. 싱글 원정은 계속할 수 있어요.','Multiplayer is unavailable. You can still play solo.'),
+        incompatible:tr('서버와 게임 버전이 맞지 않아요. 새로고침한 뒤 다시 확인해 주세요.','Server and game versions differ. Refresh and try again.'),
+        missing:tr('멀티 서버 주소를 확인해 주세요.','Check the multiplayer server address.'),
+    };
+    if(captions[status])setText($('multiplayer-status'),captions[status]);
+}
+function monitorMultiplayerLobby(autoJoin=false) {
+    if($('multiplayer-lobby').hidden||multiplayer)return;
+    closeLobbyAvailability();
+    const endpoint=$('multiplayer-url').value.trim();
+    let url;
+    try{
+        url=new URL(endpoint);
+        if(!['wss:','ws:'].includes(url.protocol)||url.username||url.password)throw new Error('Invalid server address');
+        url.protocol=url.protocol==='wss:'?'https:':'http:';
+        url.pathname='/health';url.search='';url.hash='';
+        lobbyAvailability=createMultiplayerAvailability({
+            protocol:MULTIPLAYER_PROTOCOL,probe:createHttpMultiplayerProbe({url}),
+        });
+    }catch{
+        renderMultiplayerAvailability({status:'missing',canJoin:false});return;
+    }
+    lobbyEndpoint=endpoint;
+    const gate=lobbyAvailability;
+    gate.subscribe(next=>{
+        if(lobbyAvailability===gate&&!multiplayer&&!$('multiplayer-lobby').hidden)renderMultiplayerAvailability(next);
+    });
+    renderMultiplayerAvailability({status:'checking',canJoin:false});
+    if(!document.hidden){
+        gate.start();
+        if(autoJoin)void gate.check().then(result=>{
+            if(result.canJoin&&lobbyAvailability===gate)joinMultiplayerUI();
+        });
+    }
 }
 function syncMultiplayerReturnOverlay() {
     const dialog = $('multiplayer-return');
@@ -4188,6 +4238,7 @@ function beginMultiplayer(active) {
     renderer.invalidatePresentation();renderer.setWorld(state);
     if(first) {
         lastMultiplayerNetwork=null;
+        closeLobbyAvailability();
         buildReturnView=null;inspectedBuildingId=null;resultShown=false;
         paused=false;speed=1;session.pace=1;follow=true;selectedCommand=DEFAULT_COMMAND;
         $('multiplayer-lobby').hidden=true;$('home').inert=false;$('world').inert=false;modalOpen=false;
@@ -4197,19 +4248,25 @@ function beginMultiplayer(active) {
     loop?.resetTiming();updateCommandBar();updateHUD();
 }
 function joinMultiplayerUI() {
-    if(multiplayer)lastMultiplayerNetwork=multiplayer.diagnostics();
-    multiplayer?.close();
+    if(multiplayer||$('multiplayer-lobby').hidden||document.hidden)return;
+    if(!lobbyAvailability?.state.canJoin||lobbyEndpoint!==$('multiplayer-url').value.trim()){
+        monitorMultiplayerLobby(true);return;
+    }
+    const endpoint=lobbyEndpoint;
+    closeLobbyAvailability();
     const status=$('multiplayer-status');
-    $('multiplayer-join').disabled=true;
+    $('multiplayer-join').disabled=true;$('multiplayer-retry').hidden=true;$('multiplayer-error').hidden=true;
     try {
-        multiplayer=connectMultiplayer({url:$('multiplayer-url').value,onWorld:beginMultiplayer,
+        multiplayer=connectMultiplayer({url:endpoint,onWorld:beginMultiplayer,
             onStatus:value=>{status.textContent=({connecting:'서버 연결 중',waiting:'월드 입장 대기',observing:tr('관전 연결 · 월드 따라잡는 중','Connected to observe · catching up'),joining:tr('마을 합류 준비 완료','Ready to enter the world'),synchronizing:'월드 동기화 중',recovering:'같은 마을로 다시 연결 중',playing:'멀티 원정 중'})[value]||value;},
             onError:error=>{
                 const wasPlaying=multiplayerMode();
                 closeMultiplayer();
                 if(wasPlaying)navigate('main');
                 showMultiplayerMenu();
-                status.textContent=error.message==='No live checkpoint for this village'
+                const feedback=$('multiplayer-error');
+                feedback.hidden=false;
+                feedback.textContent=error.message==='No live checkpoint for this village'
                     ? tr('저장된 멀티 마을 상태가 없어 다시 연결할 수 없어요.','The multiplayer village can no longer be recovered.')
                     : error.message==='Multiplayer recovery timed out'
                         ? tr('멀티 마을 재연결 시간을 넘겼어요.','Reconnecting to your village timed out.')
@@ -4219,12 +4276,17 @@ function joinMultiplayerUI() {
                                 ? tr('월드를 따라잡지 못했어요. 다시 참가해 주세요.','Could not catch up. Please rejoin.')
                                 : error.message;
             }});
-    } catch(error){status.textContent=error.message;$('multiplayer-join').disabled=false;}
+    } catch(error){
+        const feedback=$('multiplayer-error');feedback.hidden=false;feedback.textContent=error.message;
+        monitorMultiplayerLobby();
+    }
 }
 function bindButtons() {
     $('multiplayer-button').onclick = () => showMultiplayerMenu(true);
     $('multiplayer-join').onclick = joinMultiplayerUI;
     $('multiplayer-close').onclick = closeMultiplayer;
+    $('multiplayer-retry').onclick = () => monitorMultiplayerLobby();
+    $('multiplayer-url').addEventListener('change',()=>monitorMultiplayerLobby());
     $('start-button').onclick = startNew;
     $('continue-button').onclick = continueGame;
     const returnToPriorRoute = () => navigation.navigate(priorRoute);
@@ -4749,6 +4811,8 @@ async function boot() {
     });
     $('multiplayer-return').addEventListener('cancel', (event) => event.preventDefault());
     document.addEventListener('visibilitychange', () => {
+        if(document.hidden)lobbyAvailability?.stop();
+        else if(lobbyAvailability)lobbyAvailability.start();
         if (!document.hidden && multiplayerMode()) renderer?.invalidatePresentation();
         frameMetrics.skipInterval();
         releaseWorldInput();

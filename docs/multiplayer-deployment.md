@@ -56,9 +56,9 @@
 
 ```sh
 git clone --no-checkout https://github.com/byh-playground/bloom-gamekit.git .qa-gamekit
-git -C .qa-gamekit fetch --depth=1 origin e0cd67f713c6d481c250cd62bf6f77fbac7b04fb
-git -C .qa-gamekit checkout --detach e0cd67f713c6d481c250cd62bf6f77fbac7b04fb
-test "$(git -C .qa-gamekit rev-parse HEAD)" = e0cd67f713c6d481c250cd62bf6f77fbac7b04fb
+git -C .qa-gamekit fetch --depth=1 origin 617b83942cfe61dbeac05650e9c2f2f7089cb571
+git -C .qa-gamekit checkout --detach 617b83942cfe61dbeac05650e9c2f2f7089cb571
+test "$(git -C .qa-gamekit rev-parse HEAD)" = 617b83942cfe61dbeac05650e9c2f2f7089cb571
 npx --yes wrangler@4.171.0 deploy --dry-run
 # 최종 검수 통과 뒤, 사용자의 Cloudflare 계정에서만:
 npx --yes wrangler@4.171.0 deploy
@@ -122,3 +122,11 @@ npm run ai:multiplayer -- --count 7 --seconds 300
 - `stop`, Ctrl+C 또는 실행 시간 만료: 이 도구가 연 방과 AI만 정리.
 
 `--rooms 2 --count 2`로 서로 다른 주소의 **독립 로컬 방 두 개**를 열 수 있다. 이는 한 월드 안에서의 영역 분리·병합과 다르다. 이 도구는 운영방이나 외부 주소에 봇을 투입하지 않는다.
+
+
+## 공통 상태 확인과 동북아 방 배치
+
+- `GET /health`는 Node와 Worker에서 같은 `{ protocol, available }` 값을 반환합니다(기존 집계 지표 포함). 브라우저는 GameKit 가용성 API의 `ready`에서만 신규 참가를 열며, 헬스 조회 실패·타임아웃·프로토콜 불일치 시 싱글 원정은 그대로 둡니다. 진행 중인 멀티 연결은 기존 재연결 정책을 따릅니다.
+- Worker는 GameKit의 별도 Cloudflare 어댑터로 라우팅·WebSocket 업그레이드를 처리합니다. `PINMORI_ROOM`, `PinmoriRoom` 클래스와 Wrangler 마이그레이션은 유지하세요. Node 실행 환경에는 Cloudflare SDK나 어댑터가 필요 없습니다.
+- 기본 방 ID는 `public-world-apac-ne-v1`, 새 방 배치 힌트는 `apac-ne`입니다. `PINMORI_ROOM_NAME`과 `PINMORI_ROOM_LOCATION_HINT`로 교체할 수 있습니다. 힌트는 새 객체의 첫 배치에만 영향을 주고 서울 등 특정 도시를 보장하지 않습니다. 방 ID를 바꾸면 해당 방에 새 월드가 생기며 이전 방 세션을 옮기지는 않습니다.
+- `PINMORI_MULTIPLAYER_ENABLED=0`은 신규 참가 차단용 운영 스위치입니다. 호환성을 위해 Worker를 먼저 배포해 상태 응답을 확인하고 클라를 반영합니다. 이전 버전으로 되돌릴 때 새 클라의 상태 계약을 함께 고려하세요.
