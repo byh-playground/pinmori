@@ -1,4 +1,4 @@
-import { REGION_COMMAND_FRAME, REGION_SEAL_FRAME, createRegionCommandInbox, createRegionInputReplica, createRegionInputClient, RegionInputContinuityError, createSingleRegionRecovery } from '@gamekit/region-sync';
+import { REGION_COMMAND_FRAME, REGION_SEAL_FRAME, createRegionCommandInbox, createRegionInputReplica, createRegionInputClient, RegionInputContinuityError, createSingleRegionRecovery, getRegionCatchUpProgress } from '@gamekit/region-sync';
 import {
     createMultiplayerWorld, createColdMultiplayerRegion, multiplayerPlayer, joinMultiplayer, leaveMultiplayer, snapshotMultiplayer, serializeMultiplayerCheckpoint, restoreMultiplayer, stepGame,
     configureMultiplayerRegion, composeMultiplayerRegions, recoverAbandonedMultiplayerRegions, multiplayerRegionReport,
@@ -236,6 +236,24 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
             reportObserver();
         }catch{ retryObserver(); }
     }
+    function lockReturnRange(){
+        if(!returning||returning.waiting||!replica||returning.range)return;
+        // Use the first known sealed range; incoming live batches must not
+        // enlarge the denominator and move the displayed progress backwards.
+        if(replica.sealedThrough>replica.tick+1){
+            returning.range={startTick:replica.tick,targetTick:replica.sealedThrough};
+        }
+    }
+    function tabReturnProgress(){
+        if(recovering)return {phase:'reconnecting',percent:null};
+        if(!returning)return null;
+        if(returning.waiting)return {phase:returning.id===undefined?'checking':'checkpoint',percent:null};
+        const progress=replica&&returning.range&&getRegionCatchUpProgress({
+            ...returning.range,appliedTick:replica.tick,
+        });
+        if(!progress||progress.fraction>=1)return {phase:'finalizing',percent:null};
+        return {phase:'applying',percent:Math.floor(progress.fraction*100)};
+    }
     function finishTabReturn(){
         if(!returning||returning.waiting||page?.hidden||!replica||replica.sealedThrough-replica.tick>1)return;
         if(returning.id!==undefined)control({type:'tab-resume-applied',id:returning.id});
@@ -422,6 +440,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         get observing(){return !!observer;},
         get recovering(){return recovering;},
         get returning(){return !!returning;},
+        get returnProgress(){return tabReturnProgress();},
         get confirmedBacklog(){return closed||!replica?0:Math.max(0,replica.sealedThrough-replica.tick);},
         get canAdvance(){return api.confirmedBacklog>0;},
         get transitioning(){return !!observer||!!returning||recovering||boundary!==null||!!transition||world?.multiplayer.held===true;},
@@ -431,6 +450,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         advance(maxSteps=1){
             if(!replica||closed||(returning?.waiting&&boundary===null)||stale)return 0;
             try{
+                lockReturnRange();
                 const n=replica.advance(replica.sealedThrough,maxSteps);
                 if(observer){releaseObserver();reportObserver();}
                 else if(n)report(world.multiplayer.held===true);

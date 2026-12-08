@@ -14,7 +14,7 @@ const contexts=[],errors=[];
 async function open(viewport,mobile){
     const context=await browser.newContext({viewport,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
     contexts.push(context);
-    await context.route('https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@faebb6b3c541436cfa91ae5e956eb5169a2c2d08/**',async route=>{
+    await context.route('https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@aacb3ffb31e176c6b75efe4811e84be8bac147b2/**',async route=>{
         const name=new URL(route.request().url()).pathname.split('/').pop();
         try{await route.fulfill({body:await readFile(resolve(sdk,name)),contentType:'text/javascript',headers:{'access-control-allow-origin':'*'}});}
         catch{await route.abort();}
