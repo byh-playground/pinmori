@@ -44,7 +44,7 @@ python -m http.server 8000
 
 ### 멀티 원정 (개발 브랜치 / 로컬 검증)
 
-GameKit dist `e0cd67f713c6d481c250cd62bf6f77fbac7b04fb` 체크아웃을 `.qa-gamekit`에 준비한 뒤:
+GameKit dist `617b83942cfe61dbeac05650e9c2f2f7089cb571` 체크아웃을 `.qa-gamekit`에 준비한 뒤:
 
 ```sh
 npm ci
