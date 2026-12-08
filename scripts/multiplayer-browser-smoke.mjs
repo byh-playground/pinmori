@@ -8,13 +8,14 @@ const root=resolve(import.meta.dirname,'..');
 const sdk=process.env.PINMORI_GAMEKIT_DIR||resolve(root,'.qa-gamekit');
 const relay=await startMultiplayerRelay({port:0,sdkDir:sdk,seed:271828});
 const address='127.0.0.1:'+relay.server.address().port;
-const url='http://'+address+'/?save=memory&relay='+encodeURIComponent('ws://'+address+'/multiplayer');
+const endpoint=process.env.PINMORI_RELAY_URL||'ws://'+address+'/multiplayer';
+const url='http://'+address+'/?save=memory&relay='+encodeURIComponent(endpoint);
 const browser=await chromium.launch({executablePath:process.env.PINMORI_CHROMIUM_PATH,args:['--enable-unsafe-swiftshader']});
 const contexts=[],errors=[];
 async function open(viewport,mobile){
     const context=await browser.newContext({viewport,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
     contexts.push(context);
-    await context.route('https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@617b83942cfe61dbeac05650e9c2f2f7089cb571/**',async route=>{
+    await context.route('https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@3fe1e8524168629bb1bea444cd3205c18b3f6cc9/**',async route=>{
         const name=new URL(route.request().url()).pathname.split('/').pop();
         try{await route.fulfill({body:await readFile(resolve(sdk,name)),contentType:'text/javascript',headers:{'access-control-allow-origin':'*'}});}
         catch{await route.abort();}

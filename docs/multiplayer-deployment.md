@@ -5,7 +5,7 @@
 ## 런타임
 
 - GitHub Pages 게임 원본은 현재처럼 정적 배포한다. 별도의 게임 서버 렌더/물리/AI 계산 및 DB는 없다.
-- `server/region-relay-core.mjs`는 Node 검수와 Cloudflare의 동일 입력/영역 조정기를 소유한다. `server/cloudflare/worker.mjs`는 표준 WebSocket API와 단일 Durable Object의 타이머만 연결한다.
+- `server/region-relay-core.mjs`는 Node 검수와 Cloudflare의 동일 입력/영역 조정기를 소유한다. `server/cloudflare/worker.mjs`는 표준 WebSocket API와 채널별 Durable Object 타이머를 연결한다.
 - 100ms 입력 확정, 영역 소유권/참가자/위치 메타데이터, 전환 경계의 압축 스냅샷 전달만 수행한다. 플레이어가 없으면 interval을 제거한다.
 - 평상시 입력은 수신 후 아직 확정하지 않은 첫 틱에 배치한다(추가 대기 0틱). 영역 전환은 체크포인트 경계를 합의할 수 있도록 기존처럼 다음 확정 틱 기준 3틱 앞에 예약한다. 틱 간격과 네트워크·화면 반영 시간은 별도다.
 - 활성 연결 동안 타이머를 사용하므로 Hibernation을 기대하지 않는다. Worker/DO 재시작 또는 모든 상태 보유자의 이탈 시 그 비어 있는 영역의 진행이 보존되지 않는다. 영속 상태 보존을 위한 별도 저장소는 이번 범위가 아니다.
@@ -56,9 +56,9 @@
 
 ```sh
 git clone --no-checkout https://github.com/byh-playground/bloom-gamekit.git .qa-gamekit
-git -C .qa-gamekit fetch --depth=1 origin 617b83942cfe61dbeac05650e9c2f2f7089cb571
-git -C .qa-gamekit checkout --detach 617b83942cfe61dbeac05650e9c2f2f7089cb571
-test "$(git -C .qa-gamekit rev-parse HEAD)" = 617b83942cfe61dbeac05650e9c2f2f7089cb571
+git -C .qa-gamekit fetch --depth=1 origin 3fe1e8524168629bb1bea444cd3205c18b3f6cc9
+git -C .qa-gamekit checkout --detach 3fe1e8524168629bb1bea444cd3205c18b3f6cc9
+test "$(git -C .qa-gamekit rev-parse HEAD)" = 3fe1e8524168629bb1bea444cd3205c18b3f6cc9
 npx --yes wrangler@4.171.0 deploy --dry-run
 # 최종 검수 통과 뒤, 사용자의 Cloudflare 계정에서만:
 npx --yes wrangler@4.171.0 deploy
@@ -132,3 +132,12 @@ npm run ai:multiplayer -- --count 7 --seconds 300
 - `PINMORI_MULTIPLAYER_ENABLED=0`은 신규 참가 차단용 운영 스위치입니다. 호환성을 위해 Worker를 먼저 배포해 상태 응답을 확인하고 클라를 반영합니다. 이전 버전으로 되돌릴 때 새 클라의 상태 계약을 함께 고려하세요.
 
 핀모리 메인 화면은 서버 상태를 확인해 멀티 버튼을 켜거나 끕니다. 정상일 때 버튼을 누르면 재확인 후 별도 로비 조작 없이 접속합니다. 공개 화면에 서버 주소 입력칸은 없으며, 기본 주소는 공개 배포 설정으로만 읽습니다. 브라우저가 연결하는 주소 자체는 개발자 도구에서 확인할 수 있으므로 여기에 비밀을 넣지 마세요. `?relay=`는 루프백 개발 환경에서만 허용합니다.
+
+
+## 다중 채널 (0.35.7)
+
+- 원클릭 입장 클라이언트는 `channels=1`을 보내며 첫 채널부터 8자리씩 채운다. 입력·월드·스냅샷은 채널 간 공유하지 않는다. 첫 채널 이름은 변경하지 않는다. 이전 클라이언트와 Node 테스트 실행은 단일 채널 동작을 유지한다.
+- GameKit 채널 디렉터리를 별도 고정 DO ID에서 실행한다. 채널별 DO가 실제 사용 중/복구 유예/짧은 입장 예약을 한 정원으로 판정한다. 별도의 클래스 및 DB 마이그레이션은 없다. 평소 연결에는 추가 왕복이 없고 신규 입장에만 배정이 있다.
+- 고정 채널 수는 `PINMORI_MAX_CHANNELS`(기본 2, 1~16)로 바꾼다. 빈 채널은 게임 틱을 실행하지 않는다. 여러 DO가 동시에 오래 활성화하면 Cloudflare 실행량을 합산하므로 무료 한도의 24시간 동접 보장은 아니다. 상한 변경으로 제거되는 채널은 먼저 비워야 한다.
+- `/health`는 기존 프로토콜/가용성 및 첫 채널 진단을 유지한다. 첫 채널 상태 조회가 실패하면 다른 채널을 확인한다. 재접속은 첫 입장 응답의 채널 ID로 돌아가며, 그 채널이 기존 복구 키를 검증한다. 복구/채널 예약 키를 공개 진단에 넣지 않는다.
+- 공용 1:1 자동 매칭은 기존 초대방을 쓰는 별도 게임 기능이며, 핀모리 멀티 원정에 연결하지 않는다.

@@ -10,11 +10,12 @@ const REPORT_LEAD = 12;
 const REGION_TRANSITION_LEAD_TICKS = 3;
 const CONTROL_LIMIT = 64 * 1024;
 const TRANSITION_TIMEOUT = 30000;
+const HELLO_TIMEOUT = 10000;
 const INPUT_PACKET_LIMIT = 1024 * 1024;
 const factionSlots = [0,5,6,7,8,9,10,11];
 const sorted = values => [...values].sort((a,b)=>a-b);
 const same = (a,b) => a.length===b.length && a.every((x,i)=>x===b[i]);
-export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.randomUUID(), randomSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0],onDiagnostics,commandMode='adaptive',commandOptions={},qaCommandStream=true}) {
+export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.randomUUID(), randomSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0],onDiagnostics,commandMode='adaptive',commandOptions={},qaCommandStream=true,socketAdmission=()=>null}) {
     const { createRegionInputHost,createRegionInputRelay,createRegionTransition,createRegionBatchJournal,createRegionCommandDispatcher,encodeRegionCommands,encodeRegionCommandSeal }=sdk;
     // Wake the batch early, but don't turn the wake allowance into an input
     // delay. The open tick can still accept ordered commands until it seals.
@@ -24,6 +25,22 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
     const peers=new Map(), groups=new Map(), orphanZones=new Set(ALL_ZONES), initializedBoards=new Set(),clearedBoards=new Set();
     let seed=randomSeed(), epoch=0, serial=0, clock=0, transition=null, closed=false, entryZones=null;
     const metrics={sealedTicks:0,inputBytes:0,checkpointBytes:0,checkpointTransfers:0,transitions:0,splits:0,merges:0,abandonedZones:0,liveJoins:0,liveLeaves:0,observerRestarts:0,inputFanoutFrames:0,inputFanoutBytes:0,earlyCommandFrames:0};
+    const admissionTickets=new Map();
+    function pruneAdmissions() {
+        const at=now();
+        for(const [ticket,expiresAt] of admissionTickets)if(expiresAt<=at)admissionTickets.delete(ticket);
+    }
+    function admissionCount(except=null) {
+        pruneAdmissions();
+        return admissionTickets.size+[...peers.values()].filter(p=>p!==except&&
+            (p.hello||p.holdUntil>now()||(p.socket&&p.reservedAdmission))).length;
+    }
+    function reserveAdmission() {
+        if(closed||admissionCount()>=MULTIPLAYER_CAPACITY)return null;
+        const ticket=crypto.randomUUID(),expiresAt=now()+HELLO_TIMEOUT;
+        admissionTickets.set(ticket,expiresAt);
+        return {ticket,expiresAt};
+    }
     const live=id=>peers.get(id)?.hello===true;
     const livePlayers=g=>g.group.players.filter(id=>live(id)&&!peers.get(id).resumePending);
     const retained=g=>g.group.players.filter(id=>live(id)||(peers.get(id)?.holdUntil??0)>now());
@@ -439,7 +456,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         for(const g of groups.values()){g.dispatcher?.flush();g.dispatcher?.sample();}
         nextPulseAt=now()+MULTIPLAYER_TICK_MS;
         diagnostics.flush(clock,groups.values(),transition,!active().length);
-        for(const p of peers.values())if(p.socket&&!p.hello&&now()-p.connectedAt>10000)kick(p,'Handshake timeout');
+        for(const p of peers.values())if(p.socket&&!p.hello&&now()-p.connectedAt>HELLO_TIMEOUT)kick(p,'Handshake timeout');
         if(transition&&[...transition.participants].some(id=>!live(id)))abort();
         for(const g of [...groups.values()])if(!livePlayers(g).length)deleteGroup(g,true);
         if(!groups.size&&!active().length&&!transition){if(entryZones)resetWorld();return;}
@@ -613,8 +630,13 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         }catch(error){kick(p,error.message||'Invalid multiplayer packet');}
     }
     function connect(socket) {
+        const admission=socketAdmission(socket);
+        pruneAdmissions();
+        if(admission?.ticket&&!admissionTickets.delete(admission.ticket)){
+            socket.close(1013,'Admission expired');return false;
+        }
         if(closed||peers.size>=2*MULTIPLAYER_CAPACITY){socket.close(1013,'Region full');return false;}
-        let p={id:uuid(),socket,hello:false,connectedAt:now(),groupId:null,factionId:null,
+        let p={id:uuid(),socket,hello:false,reservedAdmission:!!admission?.ticket,connectedAt:now(),groupId:null,factionId:null,
             listeners:new Set(),netDiagnostics:false,commandStream:false,lastPingAt:null,resumeKey:null,resumePending:false,holdUntil:0,
             observer:null,joinStartedAt:now(),appliedTick:0,retryAfter:new Map(),tabVisibility:false,hidden:false,tabReturn:null};
         peers.set(p.id,p);socket.binaryType='arraybuffer';
@@ -638,6 +660,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
                 try{m=JSON.parse(event.data);}catch{return kick(p,'Invalid multiplayer hello');}
                 if(m?.type==='hello'){
                     if(m.version!==MULTIPLAYER_PROTOCOL)return kick(p,'Version mismatch');
+                    if(admission?.resumeOnly&&m.resume===undefined)return kick(p,'Recovery credential required');
                     if(m.resume!==undefined){
                         const old=typeof m.resume==='string'&&m.resume.length>0
                             ? [...peers.values()].find(q=>q!==p&&q.resumeKey===m.resume)
@@ -655,16 +678,16 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
                         try{previous?.close();}catch{}
                         p.netDiagnostics=m.netDiagnostics===1;p.commandStream=qaCommandStream&&m.commandStream===1;p.lastPingAt=null;
                         p.tabVisibility=m.tabVisibility===1;p.hidden=false;p.tabReturn=null;
-                        control(p,{type:'welcome',id:p.id,resumed:true,...(p.tabVisibility&&{tabVisibility:1}),...(p.netDiagnostics&&{netDiagnostics:1}),...(p.commandStream&&{commandStream:1})});
+                        control(p,{type:'welcome',id:p.id,resumed:true,...(admission?.channel&&{channel:admission.channel}),...(p.tabVisibility&&{tabVisibility:1}),...(p.netDiagnostics&&{netDiagnostics:1}),...(p.commandStream&&{commandStream:1})});
                         return;
                     }
-                    if([...peers.values()].filter(q=>q.hello||q.holdUntil>now()).length>=MULTIPLAYER_CAPACITY){
+                    if(admissionCount(p)>=MULTIPLAYER_CAPACITY){
                         return kick(p,'Region full');
                     }
                     p.hello=true;p.joinStartedAt=now();p.netDiagnostics=m.netDiagnostics===1;p.commandStream=qaCommandStream&&m.commandStream===1;
                     if(m.recovery===1)p.resumeKey=crypto.randomUUID()+crypto.randomUUID();
                     p.tabVisibility=m.tabVisibility===1;
-                    control(p,{type:'welcome',id:p.id,...(p.tabVisibility&&{tabVisibility:1}),...(p.netDiagnostics&&{netDiagnostics:1}),...(p.commandStream&&{commandStream:1}),...(p.resumeKey&&{resumeKey:p.resumeKey})});
+                    control(p,{type:'welcome',id:p.id,...(admission?.channel&&{channel:admission.channel}),...(p.tabVisibility&&{tabVisibility:1}),...(p.netDiagnostics&&{netDiagnostics:1}),...(p.commandStream&&{commandStream:1}),...(p.resumeKey&&{resumeKey:p.resumeKey})});
                     return;
                 }
             }
@@ -674,6 +697,6 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         socket.addEventListener('close',offline);
         return true;
     }
-    return {connect,pulse,get size(){return peers.size;},get metrics(){return {...metrics,players:[...groups.values()].reduce((n,g)=>n+g.group.players.length,0),groups:groups.size,tick:clock,dispatch:[...groups.values()].map(g=>g.dispatcher?.snapshot()).filter(Boolean)};},
-        close(){diagnostics.flush(clock,groups.values(),transition,true);closed=true;if(transition)abort();for(const g of [...groups.values()])deleteGroup(g);for(const p of peers.values())try{p.socket?.close();}catch{}peers.clear();}};
+    return {connect,pulse,reserveAdmission,get size(){return peers.size;},get metrics(){return {...metrics,players:[...groups.values()].reduce((n,g)=>n+g.group.players.length,0),groups:groups.size,tick:clock,dispatch:[...groups.values()].map(g=>g.dispatcher?.snapshot()).filter(Boolean)};},
+        close(){diagnostics.flush(clock,groups.values(),transition,true);closed=true;admissionTickets.clear();if(transition)abort();for(const g of [...groups.values()])deleteGroup(g);for(const p of peers.values())try{p.socket?.close();}catch{}peers.clear();}};
 }
