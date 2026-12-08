@@ -3007,6 +3007,42 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
     white-space: nowrap; pointer-events: none; }
 #multiplayer-hud[hidden] { display: none; }
 #multiplayer-hud.danger { color: #923e4d; background: #fff0ed; }
+#multiplayer-return {
+    position: fixed;
+    inset: 0;
+    width: min(360px, calc(100% - 36px));
+    margin: auto;
+    padding: 22px;
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: 0 16px 52px #18263366;
+}
+#multiplayer-return::backdrop { background: #15294088; }
+#multiplayer-return .eyebrow { margin: 0 0 5px; color: var(--muted); }
+#multiplayer-return h2 { margin: 0 0 16px; font-size: 20px; line-height: 1.25; outline: none; }
+.multiplayer-return-caption {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+    font-size: 13px;
+    color: var(--muted);
+}
+.multiplayer-return-caption p { margin: 0; }
+#multiplayer-return-percent { color: var(--ink); font-variant-numeric: tabular-nums; }
+#multiplayer-return-progress {
+    display: block;
+    width: 100%;
+    height: 12px;
+    accent-color: var(--accent-edge);
+    color-scheme: light;
+}
+@media (prefers-reduced-motion: reduce) {
+    #multiplayer-return-progress:indeterminate { visibility: hidden; }
+}
+
 .duel-dialog, .duel-online { display: grid; gap: 12px; }
 .duel-dialog { padding: 22px; }
 .duel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }

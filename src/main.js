@@ -55,8 +55,8 @@ import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
 
 // Pinmori entry module. Game-specific rules and art are loaded from source modules.
-// External SDK is pinned to BLOOM GameKit 0.67.13 / dist faebb6b3c541436cfa91ae5e956eb5169a2c2d08.
-const SDK_VERSION = '0.67.13';
+// External SDK is pinned to BLOOM GameKit 0.67.14 / dist aacb3ffb31e176c6b75efe4811e84be8bac147b2.
+const SDK_VERSION = '0.67.14';
 for (const element of document.querySelectorAll('[data-product-version]')) {
     element.textContent = 'v' + CONFIG.version;
 }
@@ -4136,6 +4136,7 @@ function closeMultiplayer() {
     $('multiplayer-lobby').hidden=true; $('multiplayer-hud').hidden=true; $('home').inert=false;$('world').inert=false;
     modalOpen=false;
     if(multiplayerMode())state=null;
+    syncMultiplayerReturnOverlay();
 }
 function showMultiplayerMenu(autoJoin = false) {
     modalOpen=true; $('home').inert=true;$('world').inert=true;
@@ -4148,6 +4149,35 @@ function showMultiplayerMenu(autoJoin = false) {
     $('multiplayer-status').textContent = $('multiplayer-url').value ? tr('서버에 참가할 수 있어요.','Ready to join.') : tr('운영 서버가 아직 연결되지 않았어요.','No public relay configured.');
     $('multiplayer-join').disabled=false;
     if (autoJoin && $('multiplayer-url').value) joinMultiplayerUI();
+}
+function syncMultiplayerReturnOverlay() {
+    const dialog = $('multiplayer-return');
+    const progress = multiplayerMode() ? multiplayer?.returnProgress : null;
+    if (!progress || document.hidden) {
+        if (dialog.open) dialog.close();
+        return;
+    }
+    if (!dialog.open) {
+        setText($('multiplayer-return-mode'), tr('멀티 원정', 'Multiplayer expedition'));
+        setText($('multiplayer-return-title'), tr('현재 시점으로 복귀 중', 'Returning to the live world'));
+        dialog.showModal();
+    }
+    const captions = {
+        reconnecting: tr('같은 마을로 다시 연결 중이에요.', 'Reconnecting to your village.'),
+        checking: tr('최신 상태를 확인하고 있어요.', 'Checking the live world.'),
+        checkpoint: tr('최신 월드 상태를 불러오고 있어요.', 'Loading the latest world state.'),
+        applying: tr('최근 변경사항을 적용하고 있어요.', 'Applying recent changes.'),
+        finalizing: tr('복귀를 마무리하고 있어요.', 'Finishing synchronization.'),
+    };
+    setText($('multiplayer-return-phase'), captions[progress.phase]);
+    const meter = $('multiplayer-return-progress');
+    const label = $('multiplayer-return-percent');
+    label.hidden = progress.percent === null;
+    if (progress.percent === null) meter.removeAttribute('value');
+    else {
+        if (meter.getAttribute('value') !== String(progress.percent)) meter.value = progress.percent;
+        setText(label, progress.percent + '%');
+    }
 }
 let lastMultiplayerNetwork=null;
 function beginMultiplayer(active) {
@@ -4666,6 +4696,7 @@ function createGameLoop() {
             collectInput();
             frameMetrics.stage('input', performance.now() - started);
             if (multiplayerMode()) advanceMultiplayerFrame(timestamp);
+            syncMultiplayerReturnOverlay();
         },
         getInput: () => ({}),
         canAdvance: () => !multiplayerMode() && Boolean(state) && !multiplayer?.observing && !scenePaused(),
@@ -4715,6 +4746,7 @@ async function boot() {
     window.addEventListener('pagehide', ({ persisted }) => {
         if (!persisted) { multiplayer?.close(); void audio.dispose(); }
     });
+    $('multiplayer-return').addEventListener('cancel', (event) => event.preventDefault());
     document.addEventListener('visibilitychange', () => {
         frameMetrics.skipInterval();
         releaseWorldInput();
