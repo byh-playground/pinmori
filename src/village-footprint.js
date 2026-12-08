@@ -645,6 +645,65 @@ export function hullMotionClear(base, next, other, otherNext = other) {
     }
     return true;
 }
+// A bounded three-point turn: keep the deck facing the same way while making
+// room, turn in place, then leave along a clear local leg. The caller owns the
+// destination and continues normal routing after that leg.
+export function planVillageTurnRecovery(base, goal, terrain, otherBases, fixedPoint) {
+    const heading = villageHeading(base);
+    const radius = cornerRadius(base);
+    const reach = Math.max(VILLAGE_CELL.width, radius);
+    const round = (value) => Math.round(value * fixedPoint) / fixedPoint;
+    const point = (from, angle, distance, facing = angle) => ({
+        x: round(from.x + Math.cos(angle) * distance),
+        y: round(from.y + Math.sin(angle) * distance),
+        heading: facing,
+    });
+    const nearby = otherBases.filter(
+        (other) => Math.hypot(other.x - base.x, other.y - base.y) <= 9 * reach + radius + cornerRadius(other),
+    );
+    const sweep = (from, to) => {
+        const pose = { ...base, ...from };
+        return terrain.sweepClear(pose, to) && nearby.every((other) => hullMotionClear(pose, to, other));
+    };
+    const reconnect = (exit) => {
+        const angle = normalizeHeading(Math.atan2(goal.y - exit.y, goal.x - exit.x));
+        const faced = { ...exit, heading: angle };
+        const distance = Math.min(4 * reach, Math.hypot(goal.x - exit.x, goal.y - exit.y));
+        if (distance < 1 / fixedPoint) return [];
+        const next = point(exit, angle, distance);
+        return sweep(exit, faced) && sweep(faced, next) ? [faced, next] : null;
+    };
+    let fallback = null;
+    const candidates = [0, -0.25, 0.25, -0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2];
+    // Try the original direction from a clearance point before a lateral detour.
+    for (const directions of [[0], [-0.25, 0.25, -0.5, 0.5, -0.75, 0.75]]) {
+        for (const scale of candidates) {
+            const slide = { ...base, ...point(base, heading, reach * scale, heading) };
+            if (scale !== 0 && !sweep(base, slide)) continue;
+            const direct = Math.atan2(goal.y - slide.y, goal.x - slide.x);
+            const remaining = Math.hypot(goal.x - slide.x, goal.y - slide.y);
+            for (const offset of directions) {
+                const turn = { x: slide.x, y: slide.y, heading: normalizeHeading(direct + offset * Math.PI) };
+                if (offset === 0 && (scale === 0 || Math.abs(headingDelta(heading, turn.heading)) < 0.15))
+                    continue;
+                if (!sweep(slide, turn)) continue;
+                // A nominal shortcut that stops at the same obstruction is not a recovery.
+                const distances = offset === 0 ? [Math.min(remaining, reach)] : [reach, 2 * reach, 3 * reach];
+                for (const distance of distances) {
+                    if (distance < 1 / fixedPoint) continue;
+                    const exit = point(turn, turn.heading, distance);
+                    if (!sweep(turn, exit)) continue;
+                    const steps = [...(scale ? [point(base, heading, reach * scale, heading)] : []), turn, exit];
+                    const continuation = reconnect(exit);
+                    if (continuation) return [...steps, ...continuation];
+                    fallback ??= steps;
+                }
+            }
+        }
+    }
+    return fallback;
+}
+
 export function hullsCanPass(base, from, to, otherBase) {
     return hullMotionClear({ ...base, ...from }, { ...base, ...to }, otherBase);
 }
