@@ -55,8 +55,8 @@ import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
 
 // Pinmori entry module. Game-specific rules and art are loaded from source modules.
-// External SDK is pinned to BLOOM GameKit 0.67.14 / dist aacb3ffb31e176c6b75efe4811e84be8bac147b2.
-const SDK_VERSION = '0.67.14';
+// External SDK is pinned to BLOOM GameKit 0.67.15 / dist e0cd67f713c6d481c250cd62bf6f77fbac7b04fb.
+const SDK_VERSION = '0.67.15';
 for (const element of document.querySelectorAll('[data-product-version]')) {
     element.textContent = 'v' + CONFIG.version;
 }
@@ -476,6 +476,7 @@ function performanceReport() {
         },
         graphicsRecovery: renderer?.graphicsRecovery() ?? null,
         multiplayerNetwork: multiplayer?.diagnostics() ?? lastMultiplayerNetwork,
+        presentationBuffer: renderer?.presentation.pacing ?? null,
         storage: { policy: 'manual-only', manualSaveRequests, manualSaveCommits },
         timing,
         meaning:
@@ -4680,7 +4681,7 @@ function advanceMultiplayerFrame(frameTimeMs) {
         }
         const captureStarted = performance.now();
         frameMetrics.stage('simulation', captureStarted - stepStarted);
-        renderer.capture(state, frameTimeMs);
+        renderer.capture(state, frameTimeMs, false, net.presentationReceiptAt);
         frameMetrics.stage('capture', performance.now() - captureStarted);
     }
 }
@@ -4748,6 +4749,7 @@ async function boot() {
     });
     $('multiplayer-return').addEventListener('cancel', (event) => event.preventDefault());
     document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && multiplayerMode()) renderer?.invalidatePresentation();
         frameMetrics.skipInterval();
         releaseWorldInput();
         loop?.resetTiming();
@@ -4787,6 +4789,7 @@ async function boot() {
             multiplayerLocalId: multiplayer?.id ?? null,
             multiplayerTransitioning: multiplayer?.transitioning ?? false,
             multiplayerNetwork: multiplayer?.diagnostics() ?? lastMultiplayerNetwork,
+            presentationBuffer: renderer?.presentation.pacing ?? null,
             productionPaused: state?.productionPaused ?? null,
             tick: state.tick,
             saveBlocked: Boolean(saveIssue),

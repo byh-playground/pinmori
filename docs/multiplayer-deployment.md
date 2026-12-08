@@ -56,9 +56,9 @@
 
 ```sh
 git clone --no-checkout https://github.com/byh-playground/bloom-gamekit.git .qa-gamekit
-git -C .qa-gamekit fetch --depth=1 origin aacb3ffb31e176c6b75efe4811e84be8bac147b2
-git -C .qa-gamekit checkout --detach aacb3ffb31e176c6b75efe4811e84be8bac147b2
-test "$(git -C .qa-gamekit rev-parse HEAD)" = aacb3ffb31e176c6b75efe4811e84be8bac147b2
+git -C .qa-gamekit fetch --depth=1 origin e0cd67f713c6d481c250cd62bf6f77fbac7b04fb
+git -C .qa-gamekit checkout --detach e0cd67f713c6d481c250cd62bf6f77fbac7b04fb
+test "$(git -C .qa-gamekit rev-parse HEAD)" = e0cd67f713c6d481c250cd62bf6f77fbac7b04fb
 npx --yes wrangler@4.171.0 deploy --dry-run
 # 최종 검수 통과 뒤, 사용자의 Cloudflare 계정에서만:
 npx --yes wrangler@4.171.0 deploy
