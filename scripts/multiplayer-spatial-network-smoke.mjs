@@ -42,8 +42,10 @@ async function until(test,message,timeout=40000){
     throw new Error(message+' '+JSON.stringify(relay.metrics));
 }
 try{
-    const a=connect();await until(()=>a.connected&&a.world.tick>=4,'First admission');
-    const b=connect();await until(()=>b.connected&&relay.metrics.groups===2&&a.group.id!==b.group.id&&!a.transitioning&&!b.transitioning,'Spatial split');
+    // Start together so the identical relocation fixture is installed in both
+    // initial replicas. Warm admission has its own independent verification.
+    const a=connect(),b=connect();
+    await until(()=>a.connected&&b.connected&&relay.metrics.groups===2&&a.group.id!==b.group.id&&!a.transitioning&&!b.transitioning,'Spatial split');
     const count=relay.metrics.checkpointTransfers;
     assert.equal(a.world.multiplayer.players.length,1);assert.equal(b.world.multiplayer.players.length,1);
     assert.ok(a.command({type:'production',paused:true}));

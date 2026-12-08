@@ -11,7 +11,7 @@ async function collect(stream,limit) {
     return result;
 }
 export async function encodeRegionCheckpoint(snapshot,transitionId,sourceEpoch) {
-    const raw=encoder.encode(JSON.stringify(snapshot));
+    const raw=encoder.encode(typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot));
     if(raw.length>SNAPSHOT_RAW_LIMIT)throw new Error('Region checkpoint too large');
     const packed=await collect(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip')),SNAPSHOT_LIMIT-9);
     const frame=new Uint8Array(packed.length+9);frame[0]=SNAPSHOT_MARKER;

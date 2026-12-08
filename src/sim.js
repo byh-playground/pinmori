@@ -198,7 +198,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.33.0',
+    version: '0.34.0',
     units: {
         worker: {
             name: '일꾼',
@@ -2212,7 +2212,32 @@ export function createMultiplayerWorld({ seed = CONFIG.seed, playerId, idBase = 
     for (const board of world.openWorld.boards) if (board) RUNTIMES.delete(board);
     return world;
 }
-export function joinMultiplayer(world, playerId, assignedFaction = undefined) {
+// A fully abandoned entry area can start independently, without copying or
+// interrupting an unrelated active region. Every fresh entity gets a disjoint ID range.
+export function createColdMultiplayerRegion({ seed, playerId, faction, epoch, tick, clearedBoards }) {
+    if (!MULTIPLAYER_PLAYER_FACTIONS.includes(faction)) throw new Error('Invalid starting faction');
+    const world = createMultiplayerWorld({ seed, playerId, idBase: epoch * REGION_ID_STRIDE });
+    const player = multiplayerPlayer(world, playerId);
+    const oldId = player.id;
+    player.id = nextId(world);
+    player.factionId = faction;
+    player.name = '플레이어 ' + (faction === 0 ? 1 : faction - 3);
+    attachVillage(world, player);
+    world.multiplayer.players[0].villageId = player.id;
+    for (const unit of world.units) if (unit.villageId === oldId) {
+        unit.villageId = player.id;
+        unit.factionId = faction;
+        unit.side = faction === 0 ? 0 : 1;
+    }
+    world.tick = tick;
+    world.elapsedMs = TIME.tickToMs(tick);
+    world.clearedRegions = [...clearedBoards];
+    for (const board of world.openWorld.boards)
+        if (board && world.clearedRegions.includes(board.boardId)) removeClearedRegionOpponents(board);
+    return world;
+}
+
+export function joinMultiplayer(world, playerId, assignedFaction = undefined, { live = false } = {}) {
     const players = world.multiplayer?.players;
     if (!players || typeof playerId !== 'string' || !playerId || players.some(p => p.id === playerId) ||
         players.length >= MULTIPLAYER_MAX_PLAYERS) throw new Error('Invalid multiplayer admission');
@@ -2234,13 +2259,20 @@ export function joinMultiplayer(world, playerId, assignedFaction = undefined) {
                 y:Math.round(start.y+Math.sin(angle)*ring*OPEN_WORLD.simulationChunk)});
         }
         let plan=null;
+        const entryRadius = live
+            ? OPEN_WORLD.activeRadius + (OPEN_WORLD.retentionChunks + 1) * OPEN_WORLD.simulationChunk
+                + PORTAL.exitSearchRadius + OPEN_WORLD.portalClearance
+            : PORTAL.exitSearchRadius + OPEN_WORLD.portalClearance;
         for(const point of candidates){
             if(actors.some(actor=>DISTANCE(actor,point)<OPEN_WORLD.exclusion+PORTAL.exitSearchRadius))continue;
-            if(world.multiplayer.region&&!zonesAround(0,point,PORTAL.exitSearchRadius+OPEN_WORLD.portalClearance).every(z=>ownsRegion(world,z)))continue;
+            if(world.multiplayer.region&&!zonesAround(0,point,entryRadius).every(z=>ownsRegion(world,z)))continue;
             plan=planLocalArrival(world,point,army,fresh.base,-1);
             if(plan)break;
         }
-        if (!plan) throw new Error('No free starting position');
+        if (!plan) {
+            if (live) return null;
+            throw new Error('No free starting position');
+        }
         const player = { id: nextId(world), name: '플레이어 ' + (factionId === 0 ? 1 : factionId - 3),
             factionId, boardId: 0, status: 'playing', unitExperience: {}, rngState:statelessRandom(world.seed,factionId+1),regionPlayer:playerId };
         for (const key of VILLAGE_FIELDS) player[key] = fresh[key];
@@ -2294,7 +2326,7 @@ export function applyMultiplayerCommand(world, command) {
 
 // State transfer occurs at a membership boundary only. Restore without the single-player
 // save migration, which deliberately drops in-flight portal movement and presentation state.
-export function snapshotMultiplayer(world) {
+function multiplayerSnapshotData(world) {
     if (!world.multiplayer) throw new Error('Not a multiplayer expedition');
     for(const record of world.openWorld.boards)if(record)stampRegionBoard(world,record,boardDefinition(world,record.boardId));
     const { events, ...state } = world;
@@ -2304,7 +2336,13 @@ export function snapshotMultiplayer(world) {
         const { nav, yielding, ...data } = travel;
         return [{ id, data: { ...data, yielding: [...yielding] } }];
     });
-    return JSON.parse(JSON.stringify({ state, travels }));
+    return { state, travels };
+}
+export function snapshotMultiplayer(world) {
+    return JSON.parse(serializeMultiplayerCheckpoint(world));
+}
+export function serializeMultiplayerCheckpoint(world) {
+    return JSON.stringify(multiplayerSnapshotData(world));
 }
 export function restoreMultiplayer(snapshot) {
     const {state:world,travels} = JSON.parse(JSON.stringify(snapshot));
@@ -2355,6 +2393,7 @@ export function multiplayerRegionReport(world) {
     const report=analyzeRegion(world,extra);
     // Entry-zone metadata is available even when board zero has no local shards.
     report.entryZones=zonesAround(0,boardDefinition(world,0).start,margin+OPEN_WORLD.portalClearance);
+    report.clearedBoards=[...world.clearedRegions].sort((a,b)=>a-b);
     return report;
 }
 function hasMultiplayerRegionAuthority(world) {
@@ -2369,6 +2408,16 @@ export function configureMultiplayerRegion(world, group, zones, initializedBoard
 }
 export function composeMultiplayerRegions(snapshots) {
     return restoreMultiplayer(composeRegionSnapshots(snapshots));
+}
+function removeClearedRegionOpponents(board) {
+    const removed = new Set(
+        [...board.villages, ...board.ecology.dormantVillages.map(e => e.village)]
+            .filter(v => v.giant || v.gate !== undefined)
+            .map(v => v.id),
+    );
+    board.villages = board.villages.filter(v => !removed.has(v.id));
+    board.units = board.units.filter(u => !removed.has(u.villageId));
+    board.ecology.dormantVillages = board.ecology.dormantVillages.filter(e => !removed.has(e.village.id));
 }
 export function recoverAbandonedMultiplayerRegions(world,zones,epoch,initializedBoards) {
     if(!zones.length)return world;
