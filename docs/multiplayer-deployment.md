@@ -1,6 +1,6 @@
 # 핀모리 멀티 입력 중계 배포 인계
 
-**로컬 개발 및 검수 통과, 운영 배포 인계 가능.** PR #82는 공개 서버가 연결되기 전 기존 플레이를 깨뜨리지 않도록 draft로 유지한다. 운영 계정 배포는 실행하지 않았다.
+운영 게임은 GitHub Pages 정적 원본과 Cloudflare Worker `pinmori-relay`를 사용한다. 아래 절차는 같은 Worker 및 고정 SDK를 갱신하고 검증하는 방법이다.
 
 ## 런타임
 
@@ -18,7 +18,15 @@
 - 다른 접속자가 같은 영역을 계속 시뮬레이션하는 동안, 끊어진 플레이어의 마을은 최대 30초 동안 기존 월드에 남는다. 복구 전환에서 기존 마을 ID와 상태를 유지한 체크포인트를 받는다. 새 연결 시도는 최대 12초이며, 실제 참가자는 공통 체크포인트 경계에 잠깐 멈춘다. 오프라인 마을은 일반 전환 준비 신호를 막지 않는다.
 - 의도적으로 나가거나, 탭을 닫거나 새로고침했거나, 모든 상태 보유자가 나가거나, Worker가 재시작하면 복구할 영속 상태는 없다. 멀티 마을에 새 저장 구조를 추가하지 않았다.
 
-## 멀티 규칙 호환성 (0.33.0)
+## 관전 연결과 무중단 합류 (0.34.0)
+
+- 클라이언트와 Worker를 함께 `pinmori-expedition-4`로 배포한다. 기존 탭은 새로고침이 필요하다.
+- 입장 단계는 서버 연결 → 입장 대기 → 관전 연결/따라잡기 → 미래 틱에 마을 생성 → 조작 가능. 대기 중에는 슬롯을 예약하되 진행 중인 영역의 준비·입력 확인 조건에는 넣지 않는다.
+- Worker는 핀된 GameKit의 영역별 짧은 확정 배치 저널만 유지한다. 스냅샷은 기존 브라우저가 만들어 중계하며 Worker가 월드를 시뮬레이션하지 않는다. 상태 이력 전체나 입력 원문은 로그에 남기지 않는다.
+- **설정 → 끊김 진단 → 진단 내용 복사 → multiplayerNetwork.join**: 스냅샷 수신·복원, 따라잡기·활성화 틱, 조작 가능 시점. 제공 클라이언트에는 스냅샷 직렬화/인코딩 시간이 별도로 남는다. Worker health의 liveJoins와 observerRestarts도 확인할 수 있다.
+- 별개로 실제 기기에서 기존 유저의 프레임 멈춤 및 입력→화면 지연을 보며, 지역 병합·분리·퇴장·복구 자체로 인한 전환은 입장 대기와 구분한다.
+
+## 이전 릴리즈 호환성 (0.33.0)
 
 마을 이동 시뮬레이션 변경으로 클라이언트와 Worker는 모두 `pinmori-expedition-3`이어야 한다. 배포 전 `/health`에서 접속자가 없는지 확인하고, Pages의 새 소스와 Worker의 새 프로토콜이 모두 반영된 후 입장을 검증한다. 구 탭은 새로고침이 필요하다.
 
@@ -34,9 +42,9 @@
 
 ```sh
 git clone --no-checkout https://github.com/byh-playground/bloom-gamekit.git .qa-gamekit
-git -C .qa-gamekit fetch --depth=1 origin 6c84824977cd0f355e9d906ed6b00f3472d4a7b5
-git -C .qa-gamekit checkout --detach 6c84824977cd0f355e9d906ed6b00f3472d4a7b5
-test "$(git -C .qa-gamekit rev-parse HEAD)" = 6c84824977cd0f355e9d906ed6b00f3472d4a7b5
+git -C .qa-gamekit fetch --depth=1 origin 835e51b077b0f6fc44adfb98006296e44a725a98
+git -C .qa-gamekit checkout --detach 835e51b077b0f6fc44adfb98006296e44a725a98
+test "$(git -C .qa-gamekit rev-parse HEAD)" = 835e51b077b0f6fc44adfb98006296e44a725a98
 npx --yes wrangler@4.171.0 deploy --dry-run
 # 최종 검수 통과 뒤, 사용자의 Cloudflare 계정에서만:
 npx --yes wrangler@4.171.0 deploy
@@ -64,4 +72,4 @@ SDK는 고정 배포 커밋에서 읽고 임의 최신 버전을 설치하지 �
 3. 배포 주소를 연결한 후보 페이지에서 실제 브라우저 원클릭 입장 및 공간 이동·전투·포털·재접근, 이탈/싱글 복귀를 확인한다. 테스트 누락/실패 시 PR은 draft 상태 유지.
 4. 공개 게이트 통과 및 최신 main과의 통합을 확인한 후 PR을 머지하고 Pages 배포를 검증한다.
 
-서버 운영 계정, WSS 주소, 공개 테스트는 아직 확인하지 않았다. 현재 Worker의 일반 틱 처리에는 시뮬레이션이나 게임 상태 저장 DB가 없다. 마지막 상태 보유자가 모두 이탈한 영역은 필요 시 재생성되는 비영속 계약이다.
+Worker의 일반 틱 처리에는 시뮬레이션이나 게임 상태 저장 DB가 없다. 마지막 상태 보유자가 모두 이탈한 영역은 필요 시 재생성되는 비영속 계약이다.

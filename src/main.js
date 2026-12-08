@@ -55,8 +55,8 @@ import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
 
 // Pinmori entry module. Game-specific rules and art are loaded from source modules.
-// External SDK is pinned to BLOOM GameKit 0.67.11 / dist 6c84824977cd0f355e9d906ed6b00f3472d4a7b5.
-const SDK_VERSION = '0.67.11';
+// External SDK is pinned to BLOOM GameKit 0.67.12 / dist 835e51b077b0f6fc44adfb98006296e44a725a98.
+const SDK_VERSION = '0.67.12';
 for (const element of document.querySelectorAll('[data-product-version]')) {
     element.textContent = 'v' + CONFIG.version;
 }
@@ -4165,7 +4165,7 @@ function joinMultiplayerUI() {
     $('multiplayer-join').disabled=true;
     try {
         multiplayer=connectMultiplayer({url:$('multiplayer-url').value,onWorld:beginMultiplayer,
-            onStatus:value=>{status.textContent=({connecting:'서버 연결 중',waiting:'월드 입장 대기',synchronizing:'월드 동기화 중',recovering:'같은 마을로 다시 연결 중',playing:'멀티 원정 중'})[value]||value;},
+            onStatus:value=>{status.textContent=({connecting:'서버 연결 중',waiting:'월드 입장 대기',observing:tr('관전 연결 · 월드 따라잡는 중','Connected to observe · catching up'),joining:tr('마을 합류 준비 완료','Ready to enter the world'),synchronizing:'월드 동기화 중',recovering:'같은 마을로 다시 연결 중',playing:'멀티 원정 중'})[value]||value;},
             onError:error=>{
                 const wasPlaying=multiplayerMode();
                 closeMultiplayer();
@@ -4175,7 +4175,11 @@ function joinMultiplayerUI() {
                     ? tr('저장된 멀티 마을 상태가 없어 다시 연결할 수 없어요.','The multiplayer village can no longer be recovered.')
                     : error.message==='Multiplayer recovery timed out'
                         ? tr('멀티 마을 재연결 시간을 넘겼어요.','Reconnecting to your village timed out.')
-                        : error.message;
+                        : error.message==='No free starting position'
+                            ? tr('빈 시작 자리가 없어요. 잠시 뒤 다시 참가해 주세요.','No free starting position. Try again shortly.')
+                            : error.message==='Multiplayer catch-up timed out'
+                                ? tr('월드를 따라잡지 못했어요. 다시 참가해 주세요.','Could not catch up. Please rejoin.')
+                                : error.message;
             }});
     } catch(error){status.textContent=error.message;$('multiplayer-join').disabled=false;}
 }
@@ -4617,11 +4621,12 @@ function createGameLoop() {
         cancelFrame: id => cancelAnimationFrame(id),
         beforeFrame: () => {
             const started = performance.now();
+            if(!multiplayerMode()&&multiplayer?.observing)multiplayer.advance(4);
             collectInput();
             frameMetrics.stage('input', performance.now() - started);
         },
         getInput: () => ({}),
-        canAdvance: () => multiplayerMode() ? !!multiplayer?.canAdvance : Boolean(state) && !scenePaused(),
+        canAdvance: () => multiplayerMode() ? !!multiplayer?.canAdvance : Boolean(state) && !multiplayer?.observing && !scenePaused(),
         onAdvance: (result, submission, tickTimeMs) => {
             if (result.status !== 'advanced' || !state) return;
             const started = performance.now();

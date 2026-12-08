@@ -7,13 +7,14 @@ import { startMultiplayerRelay } from '../server/multiplayer-relay.mjs';
 const root=resolve(import.meta.dirname,'..');
 const sdk=process.env.PINMORI_GAMEKIT_DIR||resolve(root,'.qa-gamekit');
 const relay=await startMultiplayerRelay({port:0,sdkDir:sdk,seed:271828});
-const url='http://127.0.0.1:'+relay.server.address().port+'/?save=memory';
-const browser=await chromium.launch({args:['--enable-unsafe-swiftshader']});
+const address='127.0.0.1:'+relay.server.address().port;
+const url='http://'+address+'/?save=memory&relay='+encodeURIComponent('ws://'+address+'/multiplayer');
+const browser=await chromium.launch({executablePath:process.env.PINMORI_CHROMIUM_PATH,args:['--enable-unsafe-swiftshader']});
 const contexts=[],errors=[];
 async function open(viewport,mobile){
     const context=await browser.newContext({viewport,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
     contexts.push(context);
-    await context.route('https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@6c84824977cd0f355e9d906ed6b00f3472d4a7b5/**',async route=>{
+    await context.route('https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@835e51b077b0f6fc44adfb98006296e44a725a98/**',async route=>{
         const name=new URL(route.request().url()).pathname.split('/').pop();
         try{await route.fulfill({body:await readFile(resolve(sdk,name)),contentType:'text/javascript',headers:{'access-control-allow-origin':'*'}});}
         catch{await route.abort();}
@@ -21,9 +22,8 @@ async function open(viewport,mobile){
     const page=await context.newPage();
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(url,{waitUntil:'domcontentloaded'});
-    await page.waitForFunction(()=>window.__pinVillageReady||document.querySelector('#fatal')?.hidden===false,null,{timeout:45000});
+    await page.waitForFunction(()=>(window.__pinVillageReady&&window.__pinVillage)||document.querySelector('#fatal')?.hidden===false,null,{timeout:45000});
     assert.equal(await page.locator('#fatal').isVisible(),false,await page.locator('#fatal-message').textContent());
-    await page.waitForFunction(()=>window.__pinVillage?.diagnostics()?.mode==='showcase'&&window.__pinVillage.diagnostics().tick>=35,null,{timeout:45000});
     assert.equal(await page.locator('#duel-lobby').count(),0);
     return page;
 }
@@ -33,10 +33,10 @@ async function wait(page,predicate,arg){
 }
 try {
     const a=await open({width:1280,height:800},false);
-    await a.locator('#multiplayer-button').click();
+    await a.locator('#multiplayer-join').click();
     await wait(a,()=>{const d=window.__pinVillage?.diagnostics();return d?.mode==='multiplayer'&&d.tick>=3&&d.multiplayerPlayers===1;});
     const b=await open({width:390,height:844},true);
-    await b.locator('#multiplayer-button').click();
+    await b.locator('#multiplayer-join').click();
     for(const p of [a,b])await wait(p,()=>{const d=window.__pinVillage?.diagnostics();return d?.mode==='multiplayer'&&d.multiplayerPlayers===2&&!d.multiplayerTransitioning;});
     assert.equal(await a.locator('#multiplayer-hud').isVisible(),true);
     assert.equal(await b.locator('#pause-button').isVisible(),false);

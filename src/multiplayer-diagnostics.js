@@ -7,6 +7,7 @@ export function createMultiplayerDiagnostics(now = () => performance.now()) {
     let received = 0, applied = 0, pendingProbe = null, nonce = 0, probeTimeouts = 0;
     let currentMove = null, latestMove = null;
     const status = [];
+    const join = [];
     const elapsed = time => Math.max(0, Math.round(now() - time));
     const push = (list, item, limit = LIMIT) => {
         list.push(item);
@@ -24,6 +25,7 @@ export function createMultiplayerDiagnostics(now = () => performance.now()) {
     }
     return {
         status(value) { push(status, { value, at: Math.round(now()) }, 16); },
+        join(value, detail = {}) { push(join, { value, at: Math.round(now()), ...detail }, 24); },
         epoch(value, tick) {
             finishMove('region-change');
             epoch = value;
@@ -103,6 +105,7 @@ export function createMultiplayerDiagnostics(now = () => performance.now()) {
                 lastBatchAgeMs: batchAt === null ? null : elapsed(batchAt),
                 recentInputs: inputs.map(({ sentAt, ...input }) => ({ ...input })),
                 statuses: status.map(row => ({ ...row })),
+                join: join.map(row => ({ ...row })),
             };
         },
     };
