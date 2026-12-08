@@ -1338,6 +1338,7 @@ function handleEvents(current, { confirmedResearch = true } = {}) {
         if (
             [
                 'warning',
+                'move-recovery',
                 'build',
                 'demolish',
                 'unlock',
@@ -1408,6 +1409,9 @@ function playWorldCues(current, shown, frame) {
     cueStepPhase = phase;
 }
 function eventEnglish(event) {
+    if (event.type === 'move-recovery') return 'Making room to turn.';
+    if (event.code === 'move-route-blocked' && event.turnRecoveryExhausted)
+        return 'No way out. Choose a different destination.';
     if (event.type === 'research') return 'Research complete.';
     if (event.type === 'build' && event.villageExpanded)
         return `Village Lv.${event.level} · +${event.addedCells} cells`;

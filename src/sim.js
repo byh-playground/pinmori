@@ -97,6 +97,7 @@ import {
     hullTravelDistance,
     interpolateVillageMotion,
     hullMotionClear,
+    planVillageTurnRecovery,
     hullDistance,
     hullExterior,
     hullRayDistance,
@@ -197,7 +198,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.32.4',
+    version: '0.33.0',
     units: {
         worker: {
             name: '일꾼',
@@ -3345,6 +3346,7 @@ function dropWorkerCargo(state, unit) {
 function setBaseDestination(base, target = null, route = null) {
     base.target = target;
     base.route = route;
+    delete base.turnRecovery;
     base.turnBlockedMs = 0;
     if (!target) base.moving = false;
 }
@@ -4932,6 +4934,42 @@ function planAttackAdvance(state, rt) {
     if (route) setBaseDestination(base, target, route);
 }
 
+const VILLAGE_TURN_STALL_MS = 600;
+const canRecoverVillageTurn = (state) =>
+    rulesOf(state).multiplayer && state.order.type === 'follow' && playerOwned(state) && !portalFor(state);
+
+function beginVillageTurnRecovery(state, rt) {
+    if (!canRecoverVillageTurn(state)) return false;
+    const { base } = state;
+    const used = base.turnRecovery?.used ?? 0;
+    if (used >= 2) return false;
+    const others = state.villages.filter((v) => v.base !== base).map((v) => v.base);
+    const steps = planVillageTurnRecovery(base, base.target, villageNavigation(rt, base).terrain, others, FP);
+    if (!steps) return false;
+    base.route = null;
+    base.turnRecovery = { steps, index: 0, used: used + 1 };
+    if (used === 0)
+        event(state, 'move-recovery', '회전할 공간을 찾아 우회 중이에요.');
+    return true;
+}
+
+function turnRecoveryStep(base, dtMs) {
+    const plan = base.turnRecovery;
+    if (!plan?.steps) return null;
+    while (plan.index < plan.steps.length) {
+        const step = plan.steps[plan.index];
+        if (DISTANCE(base, step) >= 1 / FP) {
+            base.moving = true;
+            return { ...directStep(base, step.x, step.y, 60, dtMs, 1 / FP), turnTo: step.heading };
+        }
+        if (Math.abs(headingDelta(villageHeading(base), step.heading)) > 1e-5)
+            return { x: base.x, y: base.y, turnTo: step.heading };
+        plan.index++;
+    }
+    base.turnRecovery = { used: plan.used };
+    return null;
+}
+
 function baseGoal(state, rt, dtMs) {
     const base = state.base;
     const attacking = state.order.type === 'attack';
@@ -4942,6 +4980,8 @@ function baseGoal(state, rt, dtMs) {
         setBaseDestination(base);
         return { x: base.x, y: base.y };
     }
+    const recovery = turnRecoveryStep(base, dtMs);
+    if (recovery) return recovery;
     const remaining = DISTANCE(base, base.target);
     if (remaining < BASE_ARRIVAL_DISTANCE) {
         if (remaining > 1 / FP) base.dir = Math.atan2(base.target.y - base.y, base.target.x - base.x);
@@ -4964,6 +5004,7 @@ function baseGoal(state, rt, dtMs) {
                 base.route = villageRoute(nav,base,goal);
             }
             if (!base.route) {
+                if (beginVillageTurnRecovery(state, rt)) return turnRecoveryStep(base, dtMs);
                 setBaseDestination(base);
                 if (!attacking && !portal) event(state, 'warning', '마을이 지나갈 만큼 넓은 길이 없습니다.', {code:'move-route-blocked',diagnosticTick:worldOf(state).tick});
                 return { x: base.x, y: base.y };
@@ -5369,15 +5410,27 @@ function moveBodies(state, rt, dtMs) {
         const travel=hullTravelDistance(base,next);
         if(base.target && travel < 1/FP){
             base.turnBlockedMs=(base.turnBlockedMs??0)+dtMs;
-            if(base.turnBlockedMs>=600){
+            if(base.turnBlockedMs>=VILLAGE_TURN_STALL_MS){
                 const portal=portalFor(v);
                 if (!portal && DISTANCE(base,base.target) < BASE_ARRIVAL_DISTANCE) {
                     setBaseDestination(base);
                 } else if(!portal){
-                    const nav=villageNavigation(rt,base,'wide');
-                    const route=villageRoute(nav,base,base.target);
-                    if(route && base.route?.axis!=='wide')base.route=route;
-                    else {setBaseDestination(base);if(ownerId(v)===0||rulesOf(v).multiplayer)event(v,'warning','마을이 회전하며 지나갈 공간이 없습니다.',{code:'move-route-blocked',diagnosticTick:worldOf(v).tick});}
+                    const rerouting = !!base.turnRecovery?.steps;
+                    const route = rerouting || base.route?.axis === 'wide'
+                        ? null
+                        : villageRoute(villageNavigation(rt, base, 'wide'), base, base.target);
+                    if (route) base.route = route;
+                    else if (!beginVillageTurnRecovery(v, rt)) {
+                        setBaseDestination(base);
+                        if (ownerId(v) === 0 || rulesOf(v).multiplayer)
+                            event(v, 'warning', rulesOf(v).multiplayer
+                                ? '마을이 빠져나갈 길이 없어요. 다른 곳을 찍어보세요.'
+                                : '마을이 회전하며 지나갈 공간이 없습니다.', {
+                                code: 'move-route-blocked',
+                                turnRecoveryExhausted: rulesOf(v).multiplayer,
+                                diagnosticTick: worldOf(v).tick,
+                            });
+                    }
                 }
                 base.turnBlockedMs=0;
             }
