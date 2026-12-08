@@ -56,7 +56,7 @@ import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-t
 
 // Pinmori entry module. Game-specific rules and art are loaded from source modules.
 // External SDK is pinned to BLOOM GameKit 0.67.11 / dist 6c84824977cd0f355e9d906ed6b00f3472d4a7b5.
-const SDK_VERSION = '0.67.10';
+const SDK_VERSION = '0.67.11';
 for (const element of document.querySelectorAll('[data-product-version]')) {
     element.textContent = 'v' + CONFIG.version;
 }
