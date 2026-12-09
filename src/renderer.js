@@ -637,7 +637,7 @@ export class GameRenderer {
             this.presentation.setRate(rate, frameNowMs);
             this.presentationRate = rate;
         }
-        const frame = this.presentation.frame(frameNowMs);
+        const frame = this.presentation.frame(frameNowMs, { waitingForTick: options.waitingForTick });
         this.presentedFrame = frame;
         this.lastFrameNowMs = frameNowMs;
         this.displayUnits.length =
