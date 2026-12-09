@@ -78,9 +78,9 @@
 
 ```sh
 git clone --no-checkout https://github.com/byh-playground/bloom-gamekit.git .qa-gamekit
-git -C .qa-gamekit fetch --depth=1 origin 9d924edcc2f0c9f6db54619afd717609ec1502ce
-git -C .qa-gamekit checkout --detach 9d924edcc2f0c9f6db54619afd717609ec1502ce
-test "$(git -C .qa-gamekit rev-parse HEAD)" = 9d924edcc2f0c9f6db54619afd717609ec1502ce
+git -C .qa-gamekit fetch --depth=1 origin 43db4603bf66fbd03bb51e5e218227e4d2db86e6
+git -C .qa-gamekit checkout --detach 43db4603bf66fbd03bb51e5e218227e4d2db86e6
+test "$(git -C .qa-gamekit rev-parse HEAD)" = 43db4603bf66fbd03bb51e5e218227e4d2db86e6
 npx --yes wrangler@4.171.0 deploy --dry-run
 # 최종 검수 통과 뒤, 사용자의 Cloudflare 계정에서만:
 npx --yes wrangler@4.171.0 deploy
@@ -166,7 +166,7 @@ npm run ai:multiplayer -- --count 7 --seconds 300
 
 ## 플레이 중 멀티 상태 배지
 
-멀티 플레이 화면에서 **핑 · 적용 TPS / 그리기 제출 FPS · 틱 여유**를 짧게 보여준다(예: `19ms · 10T/56F · 틱 여유 +80ms`). 누르면 같은 영역의 서버 확정 → 클라이언트 수신 → 시뮬레이션 적용 → 표시 틱과 각 지연 지표를 확인할 수 있다. 서버 확정 값은 최근 서버 응답과 실제 수신한 가장 최신 확정 중 큰 값을 사용하며 보이지 않는 틱을 추정하지 않는다. 핑은 브라우저 수신 콜백 대기를 포함할 수 있으며, FPS는 GPU 완료율이 아니다. 틱 차이는 네트워크 RTT로 환산하지 않는다. 틱 여유는 지금 가진 확정 상태로 계속 진행할 수 있는 남은 시간(ms)이다. 시점이 지났는데 수신한 틱이 없을 때만 음수다. 이미 받은 틱이 밀리는 경우는 틱 대기로 보지 않으며, 보간 중단·화면 전환·복귀에서는 추정하지 않는다.
+멀티 플레이 화면에서 접힌 줄에 **핑 · 적용 TPS / 그리기 제출 FPS · TH(틱 여유)**를 5px로 표시한다(예: `19ms · 10T/56F · TH +80ms`). 누르면 같은 영역의 서버 확정 → 클라이언트 수신 → 시뮬레이션 적용 → 표시 틱과 각 지연 지표를 확인할 수 있다. 서버 확정 값은 최근 서버 응답과 실제 수신한 가장 최신 확정 중 큰 값을 사용하며 보이지 않는 틱을 추정하지 않는다. 핑은 브라우저 수신 콜백 대기를 포함할 수 있으며, FPS는 GPU 완료율이 아니다. 틱 차이는 네트워크 RTT로 환산하지 않는다. 틱 여유는 지금 가진 확정 상태로 계속 진행할 수 있는 남은 시간(ms)이다. 시점이 지났는데 수신한 틱이 없을 때만 음수다. 이미 받은 틱이 밀리는 경우는 틱 대기로 보지 않으며, 보간 중단·화면 전환·복귀에서는 추정하지 않는다.
 
 - 서버 확정 틱과 서버 전체 시계는 다른 값이다. 같은 epoch의 기존 5초 ping/pong에 확정 진행과 대기 사유를 추가한다. 별도 트래픽·저장소·시뮬레이션 변경은 없다. 서버 표본이 없거나 오래됐으면 서버 비교는 `—`다. `pinmori-expedition-7`은 유지하며 이전 클라이언트는 추가 필드를 무시한다.
 - 토폴로지 변경이나 복귀 중에는 동기화로 표시한다. 보간이 소진되고 적용할 틱이 없으면 다음 틱 대기, 이미 수신한 틱과 적용 사이 차가 줄면 따라잡는 중이다. 수신 지연과 브라우저 프레임 저하가 함께 보이면 네트워크 문제로 단정하지 않는다.

@@ -3011,6 +3011,7 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
 
 /* GameKit owns the badge style; Pinmori only reserves its space. */
 #multiplayer-hud {
+    --gk-status-font-size: 5px;
     position: absolute; z-index: 5; top: 88px; left: 50%; transform: translateX(-50%);
     width: max-content; max-width: calc(100% - 24px);
 }
