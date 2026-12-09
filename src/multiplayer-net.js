@@ -1,16 +1,17 @@
-import { REGION_COMMAND_FRAME, REGION_SEAL_FRAME, createRegionCommandInbox, createRegionInputReplica, createRegionInputClient, RegionInputContinuityError, createSingleRegionRecovery, getRegionCatchUpProgress } from '@gamekit/region-sync';
+import { REGION_COMMAND_FRAME, REGION_SEAL_FRAME, createRegionCommandInbox, createRegionInputClient, RegionInputContinuityError, createSingleRegionRecovery, getRegionCatchUpProgress } from '@gamekit/multiplayer';
 import {
     createMultiplayerWorld, createColdMultiplayerRegion, multiplayerPlayer, joinMultiplayer, leaveMultiplayer, snapshotMultiplayer, serializeMultiplayerCheckpoint, restoreMultiplayer, stepGame,
     configureMultiplayerRegion, composeMultiplayerRegions, recoverAbandonedMultiplayerRegions, multiplayerRegionReport,
 } from '@game/sim';
-import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_CAPACITY, MULTIPLAYER_LIMITS, SNAPSHOT_MARKER, COMMAND_LIMIT, REGION_REPORT_INTERVAL, MULTIPLAYER_RECOVERY_ATTEMPT_MS, LIVE_JOIN_TAIL_BYTES, LIVE_JOIN_TAIL_PACKETS } from './multiplayer-protocol.js';
+import { MULTIPLAYER_CAPACITY, SNAPSHOT_MARKER, COMMAND_LIMIT, REGION_REPORT_INTERVAL, MULTIPLAYER_RECOVERY_ATTEMPT_MS, LIVE_JOIN_TAIL_BYTES, LIVE_JOIN_TAIL_PACKETS } from './multiplayer-protocol.js';
 import { parseGuestProfile, formatGuestDisplayTag } from '@gamekit/transport';
 import { encodeRegionCheckpoint, decodeRegionCheckpoint } from './multiplayer-checkpoint.js';
 
-import { createMultiplayerDiagnostics, NET_DIAGNOSTICS_INTERVAL_MS } from './multiplayer-diagnostics.js';
+import { createMultiplayerDiagnostics } from './multiplayer-diagnostics.js';
+import { pinmoriMultiplayer } from './multiplayer-controller.js';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder();
-export function connectMultiplayer({url,profile,WebSocketClass=globalThis.WebSocket,onStatus=()=>{},onWorld=()=>{},onError=()=>{},onQaCommand=()=>{}}) {
+export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,WebSocketClass=globalThis.WebSocket,onStatus=()=>{},onWorld=()=>{},onError=()=>{},onQaCommand=()=>{}}) {
     const ownProfile=parseGuestProfile(profile), profileLabels=new Map();
     const formatProfile=value=>{
         const tag=value&&formatGuestDisplayTag(value.displayId);
@@ -30,7 +31,8 @@ export function connectMultiplayer({url,profile,WebSocketClass=globalThis.WebSoc
     if(!['ws:','wss:'].includes(endpoint.protocol))throw new Error('WebSocket server required');
     let socket=null,resumeKey=null,relayChannel=null,recovering=false;
     const page=globalThis.document;
-    const diagnostics=createMultiplayerDiagnostics();
+    const { protocol, tickMs, diagnostics: diagnosticSettings }=controller.settings;
+    const diagnostics=createMultiplayerDiagnostics(undefined,{tickMs,serverFreshMs:diagnosticSettings.serverFreshMs});
     let probeTimer=null;
     const status=value=>{diagnostics.status(value);onStatus(value);};
     function stopProbes(){
@@ -40,7 +42,7 @@ export function connectMultiplayer({url,profile,WebSocketClass=globalThis.WebSoc
         stopProbes();
         const sendProbe=()=>{if(socket?.readyState===1&&!page?.hidden)control(diagnostics.probe());};
         sendProbe();
-        probeTimer=setInterval(sendProbe,NET_DIAGNOSTICS_INTERVAL_MS);
+        probeTimer=setInterval(sendProbe,diagnosticSettings.probeMs);
     }
     let localId,world,replica,input,staged,transition,sequence=0,boundary=null,boundarySent=false,prepareId=null;
     let closed=false,failure=null,lastReport=-Infinity,observer=null,capture=null;
@@ -127,7 +129,7 @@ export function connectMultiplayer({url,profile,WebSocketClass=globalThis.WebSoc
     function installReplica(group, admissions=[], observing=false, allowPartialFirstBatch=observing) {
         streamInbox=null;latestSealReceivedAt=null;
         diagnostics.epoch(group.epoch,world.tick);
-        replica=createRegionInputReplica({group,tick:world.tick,options:MULTIPLAYER_LIMITS,
+        replica=controller.createReplica({group,tick:world.tick,
             admissions,allowPartialFirstBatch,step({tick,commands}){
                 if(world.tick!==tick)throw new Error('Simulation tick mismatch');
                 const measured=!page?.hidden&&!observer&&!world.multiplayer.held;
@@ -438,7 +440,7 @@ export function connectMultiplayer({url,profile,WebSocketClass=globalThis.WebSoc
         const link=new WebSocketClass(destination.href);
         socket=link;link.binaryType='arraybuffer';
         link.addEventListener('open',()=>{
-            if(socket===link)control({type:'hello',version:MULTIPLAYER_PROTOCOL,recovery:1,netDiagnostics:1,commandStream:1,tabVisibility:1,...(ownProfile&&{profile:ownProfile}),...(key&&{resume:key})});
+            if(socket===link)control({type:'hello',version:protocol,recovery:1,netDiagnostics:1,commandStream:1,tabVisibility:1,...(ownProfile&&{profile:ownProfile}),...(key&&{resume:key})});
         });
         link.addEventListener('message',event=>{
             if(socket===link)void receive(event.data).catch(error=>{if(socket===link)fail(error);});
@@ -467,9 +469,8 @@ export function connectMultiplayer({url,profile,WebSocketClass=globalThis.WebSoc
         get returnProgress(){return tabReturnProgress();},
         get confirmedBacklog(){return closed||!replica?0:Math.max(0,replica.sealedThrough-replica.tick);},
         get canAdvance(){return api.confirmedBacklog>0;},
-        // Only observe the newest confirmed pose. Intermediate catch-up poses
-        // have no independent delivery time for sizing the display buffer.
-        get presentationReceiptAt(){return api.confirmedBacklog===0?latestSealReceivedAt:null;},
+        get lastTickReceivedAt(){return latestSealReceivedAt;},
+        get epoch(){return replica?.group.epoch ?? null;},
         get transitioning(){return !!observer||!!returning||recovering||boundary!==null||!!transition||world?.multiplayer.held===true;},
         get error(){return failure;},
         badgeMetrics(){return diagnostics.badge();},

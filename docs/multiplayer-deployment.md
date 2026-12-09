@@ -19,6 +19,7 @@
 - [공통 상태 확인과 동북아 방 배치](#공통-상태-확인과-동북아-방-배치)
 - [다중 채널 (0.35.7)](#다중-채널-0357)
 - [플레이 중 멀티 상태 배지](#플레이-중-멀티-상태-배지)
+- [클라이언트 멀티 설정 진입점](#클라이언트-멀티-설정-진입점)
 
 ## 런타임
 
@@ -78,9 +79,9 @@
 
 ```sh
 git clone --no-checkout https://github.com/byh-playground/bloom-gamekit.git .qa-gamekit
-git -C .qa-gamekit fetch --depth=1 origin 0614642e2d70e89dac4ef6a4d24a9058ebc7b4c3
-git -C .qa-gamekit checkout --detach 0614642e2d70e89dac4ef6a4d24a9058ebc7b4c3
-test "$(git -C .qa-gamekit rev-parse HEAD)" = 0614642e2d70e89dac4ef6a4d24a9058ebc7b4c3
+git -C .qa-gamekit fetch --depth=1 origin d6300e09670d1b30a9f908c8e606c2c109a80e5d
+git -C .qa-gamekit checkout --detach d6300e09670d1b30a9f908c8e606c2c109a80e5d
+test "$(git -C .qa-gamekit rev-parse HEAD)" = d6300e09670d1b30a9f908c8e606c2c109a80e5d
 npx --yes wrangler@4.171.0 deploy --dry-run
 # 최종 검수 통과 뒤, 사용자의 Cloudflare 계정에서만:
 npx --yes wrangler@4.171.0 deploy
@@ -173,3 +174,7 @@ npm run ai:multiplayer -- --count 7 --seconds 300
 - 배지는 보고서 복사 기능을 호출하지 않는다. 설정의 끊김 진단 보고서는 이전과 같이 사용할 수 있다.
 
 - 핀모리는 GameKit 보간기에 확정 큐의 대기 여부를 전달한다. 단발 고갈은 목표 여유 하한을 올리지 않으며, 한 번에 밀린 상태가 도착하면 과한 표시 지연을 부드럽게 줄인다. 반복 고갈만 하한을 높이고 안정되면 다시 낮춘다. 끊김 진단의 `headroomFeedback`은 관찰 고갈 횟수와 여유 하한을 반환한다. 기존 Worker와 권위 10TPS는 그대로다.
+
+## 클라이언트 멀티 설정 진입점
+
+공통 설정의 원본은 `src/multiplayer-protocol.js`의 `PINMORI_NETWORK_SETTINGS`다. 권위 10TPS와 연결 프로토콜은 Node/Worker 릴레이 및 클라에서 이 값으로 파생된다. 클라에서는 `src/multiplayer-controller.js`가 GameKit 컨트롤러 한 개를 만들어 복제본·보간·TH까지 관리한다. 보간 수신 시각은 연결 어댑터가 제공하고 확정 틱을 어느 프레임에 기록할지는 컨트롤러가 판정한다. 이 변경에 맞춰 Worker를 다시 배포할 필요는 없다.

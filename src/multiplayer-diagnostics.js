@@ -2,9 +2,8 @@ import { MULTIPLAYER_TICK_MS } from './multiplayer-protocol.js';
 import { createTickTimingWindow, INPUT_APPLY_P99_BUDGET_MS } from './multiplayer-tick-metrics.js';
 
 // Local monotonic timings; never record command payloads, URLs, or resume keys.
-export const NET_DIAGNOSTICS_INTERVAL_MS = 5000;
 const LIMIT = 48;
-export function createMultiplayerDiagnostics(now = () => performance.now()) {
+export function createMultiplayerDiagnostics(now = () => performance.now(), {tickMs=MULTIPLAYER_TICK_MS,serverFreshMs=6500}={}) {
     const inputs = [], probes = [];
     const stepTiming = createTickTimingWindow(), arrivalTiming = createTickTimingWindow();
     const confirmTiming = createTickTimingWindow(), applyTiming = createTickTimingWindow();
@@ -24,7 +23,7 @@ export function createMultiplayerDiagnostics(now = () => performance.now()) {
         if (list.length > limit) list.shift();
     };
     const tickTiming = () => ({
-        simulation: stepTiming.snapshot(MULTIPLAYER_TICK_MS),
+        simulation: stepTiming.snapshot(tickMs),
         batchArrival: arrivalTiming.snapshot(),
     });
     const inputTiming = () => ({
@@ -159,7 +158,7 @@ export function createMultiplayerDiagnostics(now = () => performance.now()) {
             const at = now();
             return {
                 epoch, receivedTick:sealedThrough, appliedTick:appliedThrough, server,
-                rttMs:lastPongAt !== null && at-lastPongAt <= NET_DIAGNOSTICS_INTERVAL_MS+1500 ? probes.at(-1) : null,
+                rttMs:lastPongAt !== null && at-lastPongAt <= serverFreshMs ? probes.at(-1) : null,
                 arrivalAgeMs:batchAt===null?null:at-batchAt,
                 arrivalP99Ms:arrivalTiming.snapshot().p99Ms,
                 simulationP99Ms:stepTiming.snapshot().p99Ms,
