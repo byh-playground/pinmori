@@ -10,7 +10,7 @@ registerHooks({resolve(spec,context,next) {
     return next(spec,context);
 }});
 const {createGame,createMultiplayerWorld,joinMultiplayer,leaveMultiplayer,multiplayerPlayer,stepGame,
-    snapshotMultiplayer,restoreMultiplayer,snapshotGame,CONFIG,getView}=await import('../src/sim.js');
+    snapshotMultiplayer,restoreMultiplayer,snapshotGame,CONFIG,getView,applyCommand}=await import('../src/sim.js');
 const world=createMultiplayerWorld({seed:271828,playerId:'a'});
 joinMultiplayer(world,'b');joinMultiplayer(world,'c');
 const a=multiplayerPlayer(world,'a'),b=multiplayerPlayer(world,'b'),c=multiplayerPlayer(world,'c');
@@ -30,13 +30,29 @@ for(let i=0;i<12;i++) {
     assert.deepEqual(snapshotMultiplayer(world),snapshotMultiplayer(copy),'replica diverged at '+world.tick);
 }
 console.log('3 players, shared deterministic inputs and checkpoint restore: PASS tick',world.tick);
-const oldTick=world.tick;
-b.base.hp=0;stepGame(world);
-assert.equal(b.status,'defeat');assert.equal(a.status,'playing');assert.equal(world.status,'playing');
-stepGame(world,[{playerId:'b',type:'rebuild'}]);
-assert.equal(b.status,'playing');assert.ok(b.base.hp>0);assert.equal(world.tick,oldTick+2);
+const respawns=[];
+for(let attempt=0;attempt<3;attempt++){
+    const oldTick=world.tick, before={x:b.base.x,y:b.base.y}, boardId=b.boardId;
+    b.base.hp=0;stepGame(world);
+    assert.equal(b.status,'defeat');assert.equal(a.status,'playing');assert.equal(world.status,'playing');
+    const recovering=restoreMultiplayer(snapshotMultiplayer(world));
+    const command={playerId:'b',type:'rebuild'};
+    stepGame(world,[command]);stepGame(recovering,[command]);
+    assert.equal(b.status,'playing');assert.ok(b.base.hp>0);assert.equal(world.tick,oldTick+2);
+    assert.ok(Math.hypot(b.base.x-before.x,b.base.y-before.y)>=650);
+    assert.equal(b.boardId,boardId);
+    assert.equal(b.units.filter(u=>u.villageId===b.id).length,5);
+    assert.deepEqual(multiplayerPlayer(recovering,'b').lastMultiplayerRebuild,b.lastMultiplayerRebuild);
+    assert.deepEqual(snapshotMultiplayer(recovering),snapshotMultiplayer(world));
+    respawns.push([b.base.x,b.base.y]);
+}
+console.log('Three multiplayer rebuilds, preserved starter crew and checkpoint parity: PASS',respawns);
 leaveMultiplayer(world,'a');assert.equal(multiplayerPlayer(world,'a'),null);stepGame(world);
 assert.equal(world.multiplayer.players.length,2);
 assert.equal(multiplayerPlayer(world,'c').status,'playing');
 const single=createGame({mode:'campaign',seed:271828});stepGame(single);assert.equal(snapshotGame(single).mode,'campaign');
+const firstSingle={x:single.base.x,y:single.base.y};
+single.base.hp=0;stepGame(single);
+applyCommand(single,{type:'rebuild'});
+assert.equal(single.status,'playing');assert.deepEqual({x:single.base.x,y:single.base.y},firstSingle);
 console.log('Independent defeat/rebuild, leave and campaign save isolation: PASS');
