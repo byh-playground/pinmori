@@ -198,7 +198,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.35.9',
+    version: '0.36.0',
     units: {
         worker: {
             name: '일꾼',
@@ -3517,7 +3517,7 @@ function portalPositions(origin, maxRadius) {
 
 // 이동 전에 모든 목적 위치를 계산한다. 실패해도 플레이어의 상태는 바뀌지 않는다.
 // Use a bounded local placement search around the entry, not a sort of millions of board cells.
-function planLocalArrival(state, exit, army, movingBase = state.base, movingOwner = 0) {
+function planLocalArrival(state, exit, army, movingBase = state.base, movingOwner = 0, landingClear = () => true) {
     const rt = runtime(state), ec = boardRecord(state).ecology;
     const villages = savedBoardVillages(boardRecord(state)).filter(v => v.id !== movingOwner && v.base.hp > 0);
     const terrain = villageNavigation(rt, movingBase).terrain;
@@ -3530,7 +3530,7 @@ function planLocalArrival(state, exit, army, movingBase = state.base, movingOwne
         return [...nearby,...sleepingNear(ec,point,reach)];
     };
     const base = portalPositions(exit,PORTAL.exitSearchRadius).map(p => ({...movingBase,...p})).find(p =>
-        terrain.poseClear(p) && villages.every(v=>!hullSeparation(v.base,p)) &&
+        landingClear(p) && terrain.poseClear(p) && villages.every(v=>!hullSeparation(v.base,p)) &&
         candidates(p).every(u=>u.hp<=0 || hullDistance(p,u)>=u.radius));
     if (!base) return null;
     if (!army.length) return {base:{x:base.x,y:base.y},positions:[]};
@@ -3561,7 +3561,28 @@ function planLocalArrival(state, exit, army, movingBase = state.base, movingOwne
 }
 
 function portalPlacement(state, portal, army) {
-    if (isOpenCampaign(state)) return withBoard(state,portal.to,()=>planLocalArrival(state,portal.exit,army,state.base,ownerId(state)));
+    if (isOpenCampaign(state)) {
+        const base = state.base, id = ownerId(state);
+        return withBoard(state,portal.to,()=>{
+            if (portal.arrival !== 'distributed') return planLocalArrival(state,portal.exit,army,base,id);
+            const villages = savedBoardVillages(boardRecord(state)).filter(v=>v.id!==id&&v.base.hp>0);
+            const units = state.units.filter(u=>u.villageId!==id&&u.hp>0);
+            const clear = point =>
+                villages.every(v=>DISTANCE(v.base,point)>=PORTAL.landingVillageClearance) &&
+                units.every(u=>DISTANCE(u,point)>=PORTAL.landingUnitClearance);
+            const {x,y}=portal.exit;
+            const r=PORTAL.landingOffset;
+            const offsets = [[r,0],[0,r],[-r,0],[0,-r]];
+            // Vary the first landing choice per village; every replica tries the same bounded order.
+            const pick = statelessRandom(worldOf(state).seed ^ id,portal.to) % offsets.length;
+            for(let i=0;i<offsets.length;i++){
+                const [dx,dy]=offsets[(pick+i)%offsets.length];
+                const plan=planLocalArrival(state,{x:x+dx,y:y+dy},army,base,id,clear);
+                if(plan)return plan;
+            }
+            return null;
+        });
+    }
     const rt = runtime(state);
     const board = CONFIG.boards[portal.to];
     const enemies = state.units.filter((u) => !owned(state, u) && u.hp > 0 && boardAt(state, u.x) === portal.to);

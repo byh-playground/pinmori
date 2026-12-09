@@ -45,7 +45,9 @@ export const TUNING_STEP = 0.1;
 
 // 양방향 포털. 끝점은 각 기판의 왼쪽 위를 기준으로 한 좌표다.
 export const WORLD_LINKS = [
-    [0, 1, [480, 330], [450, 750]],
+    // Travel positions are shared across expedition modes. Seed anchors preserve existing terrain,
+    // initial locations and deposit IDs; they are never usable portal endpoints.
+    [0, 1, [990, 600], [360, 750], { seedAnchors: [[480, 330], [450, 750]], arrival: 'distributed' }],
     [1, 2, [1250, 270], [430, 750]],
     [1, 3, [1390, 1200], [300, 1190]],
     [2, 4, [1350, 1200], [400, 300]],
@@ -56,6 +58,9 @@ export const PORTAL = Object.freeze({
     radius: 86,
     arrivalRadius: 28,
     exitSearchRadius: 240,
+    landingOffset: 720,
+    landingVillageClearance: 480,
+    landingUnitClearance: 200,
     retryMs: 1000,
     respawnMs: 15000,
 });

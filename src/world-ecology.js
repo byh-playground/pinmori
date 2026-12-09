@@ -96,10 +96,18 @@ const portalPoint = ([x, y]) => ({
     y: Math.round(y / 1500 * C.boardSize),
 });
 export function localPortals(boardId, links) {
-    return links.flatMap(([a, b, pa, pb]) => {
+    return links.flatMap(([a, b, pa, pb, options]) => {
         if (boardId !== a && boardId !== b) return [];
         const [to, local, remote] = boardId === a ? [b, pa, pb] : [a, pb, pa];
-        return [{ from: boardId, to, ...portalPoint(local), exit: portalPoint(remote), locked: false }];
+        return [{ from: boardId, to, ...portalPoint(local), exit: portalPoint(remote), locked: false,
+            ...(options?.arrival && { arrival: options.arrival }) }];
+    });
+}
+function ecologyPortalAnchors(boardId, links) {
+    return links.flatMap(([a,b,pa,pb,options]) => {
+        if (boardId !== a && boardId !== b) return [];
+        const pair = options?.seedAnchors ?? [pa,pb];
+        return [portalPoint(pair[boardId === a ? 0 : 1])];
     });
 }
 function zoneBounds(id) {
@@ -193,12 +201,13 @@ function starterHomes(seed, boardId, start, portals, strongholds, field, otherSt
 export function makeBoardTerrain(seed, boardId, boards, links, fixedSites) {
     if (!Number.isInteger(boardId) || !boards[boardId]) throw new RangeError('Invalid board ID');
     const portals = localPortals(boardId, links);
-    const entry = portals[0] ?? { x: 2500, y: 2500 };
+    const ecologyAnchors = ecologyPortalAnchors(boardId, links);
+    const entry = ecologyAnchors[0] ?? { x: 2500, y: 2500 };
     const start = { x: clamp(entry.x + 1200, 1200, C.boardSize - 1200), y: entry.y };
     const strongholds = fixedSites.filter(s => s.board === boardId).map(site => ({
         ...site, ...portalPoint([site.x - boards[boardId].x, site.y]),
     }));
-    const reserved = [...portals, start];
+    const reserved = [...ecologyAnchors, start];
     const noLandmarks = [...reserved, ...strongholds];
     const fixed = [
         { x: 10000, y: 10000 }, { x: 30000, y: 10000 },
@@ -225,7 +234,7 @@ export function makeBoardTerrain(seed, boardId, boards, links, fixedSites) {
         boards: [{ ...boards[boardId], x: 0, y: 0, w: C.boardSize, h: C.boardSize }],
         bridges: [], landmarks,
     };
-    return { map, portals, start, strongholds, reserved, noLandmarks };
+    return { map, portals, ecologyAnchors, start, strongholds, reserved, noLandmarks };
 }
 
 export function makeBoardDefinition(
@@ -237,6 +246,7 @@ export function makeBoardDefinition(
     const starts = openings?.map(({ x, y }) => ({ x, y }));
     const [start, otherStart] = starts ?? [terrain.start];
     const portals = starts ? [] : terrain.portals;
+    const ecologyAnchors = starts ? [] : terrain.ecologyAnchors;
     const strongholds = starts
         ? terrain.strongholds.filter((site) => away(site, starts, C.starter.protectedRadius))
         : terrain.strongholds;
@@ -293,7 +303,7 @@ export function makeBoardDefinition(
     const addStarterGroup = (home, opening = {}) => groups.push({
         id: groups.length, zoneId: zoneAt(home.x, home.y), classId: C.starter.classId, starterHome: home, ...opening,
     });
-    if (starter) for (const home of starterHomes(seed, boardId, start, portals, strongholds, field, otherStart)) {
+    if (starter) for (const home of starterHomes(seed, boardId, start, ecologyAnchors, strongholds, field, otherStart)) {
         if (otherStart) {
             // Match the opening armies' size and level while keeping separate spawn slots.
             const pairId = groups.length;
@@ -366,7 +376,7 @@ export function makeBoardDefinition(
     }
     return {
         boardId, seed: seed >>> 0, generationVersion, starter, start, portals, reserved,
-        zones, groups, villages, deposits, allocation, strongholds,
+        zones, groups, villages, deposits, allocation, strongholds, ecologyAnchors,
         map, ...(starts && { starts }),
     };
 }
@@ -529,7 +539,7 @@ function planNewGroup(def, group, adapter, bossCount, near, growthForce, templat
         } : spawnPoint(area, rng, margin);
         if (!home) break;
         if (continuous && (!near(home) || !fieldGroupHomeAllowed(def, group, home, true))) continue;
-        if (!away(home, starterHome ? def.portals : def.reserved, C.portalClearance + (continuous ? 0 : margin))) continue;
+        if (!away(home, starterHome ? def.ecologyAnchors : def.reserved, C.portalClearance + (continuous ? 0 : margin))) continue;
         const points = formationPoints(home, types.length, slot.mirrorFormation, layout, starterOrigin);
         if (points.every((p, index) => (growthForce == null || near(p)) && fieldSpawnAllowed(def, group, p) &&
             adapter.canPlace(p, types[index], z, group, index < bossCount, levels[index])))

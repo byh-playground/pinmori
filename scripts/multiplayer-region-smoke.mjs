@@ -8,7 +8,7 @@ registerHooks({resolve(spec,context,next){
     if(spec.startsWith('@gamekit/'))return{url:pathToFileURL(resolve(sdk,spec.slice(9)+'.js')).href,shortCircuit:true};
     return next(spec,context);
 }});
-const {createMultiplayerWorld,joinMultiplayer,multiplayerPlayer,stepGame,snapshotMultiplayer,
+const { createGame,createMultiplayerWorld,joinMultiplayer,multiplayerPlayer,stepGame,snapshotMultiplayer,
     configureMultiplayerRegion,composeMultiplayerRegions,multiplayerRegionReport,recoverAbandonedMultiplayerRegions,
     getWorldPortals,restoreMultiplayer}=await import('../src/sim.js');
 const {ALL_ZONES,planRegionPartitions}=await import('../src/multiplayer-grid.js');
@@ -73,6 +73,10 @@ let portalWorld=createMultiplayerWorld({seed:271828,playerId:'portal-player'});
 portalWorld=configureMultiplayerRegion(portalWorld,group(7,['portal-player']),ALL_ZONES,[0]);
 const entrance=getWorldPortals(multiplayerPlayer(portalWorld,'portal-player'))[0];
 assert.ok(entrance);
+const campaign=createGame({seed:271828});
+assert.deepEqual(getWorldPortals(campaign)[0],entrance,'Campaign and multiplayer share the same portal definition');
+assert.deepEqual([entrance.x,entrance.y,entrance.exit.x,entrance.exit.y],[22000,16000,8000,20000]);
+assert.deepEqual([campaign.base.x,campaign.base.y],[11867,8800],'Initial start stays separate from the moved portal');
 relocate(portalWorld,'portal-player',entrance.x,entrance.y);
 stepGame(portalWorld,[{playerId:'portal-player',type:'portal',to:entrance.to}]);
 let portalCopy=restoreMultiplayer(snapshotMultiplayer(portalWorld));
@@ -80,6 +84,8 @@ for(let i=0;i<60&&multiplayerPlayer(portalWorld,'portal-player').boardId!==entra
     stepGame(portalWorld);stepGame(portalCopy);
 }
 assert.equal(multiplayerPlayer(portalWorld,'portal-player').boardId,entrance.to,'Portal arrival');
+const v=multiplayerPlayer(portalWorld,'portal-player');
+assert.ok(Math.hypot(v.base.x-entrance.exit.x,v.base.y-entrance.exit.y)>=480,'Arrival uses a distributed pad');
 assert.deepEqual(snapshotMultiplayer(portalWorld),snapshotMultiplayer(portalCopy),'Portal checkpoint continuity');
 const exit=getWorldPortals(multiplayerPlayer(portalWorld,'portal-player')).find(p=>p.to===entrance.from);
 assert.ok(exit);
