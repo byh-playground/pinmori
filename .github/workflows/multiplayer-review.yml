@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: byh-playground/bloom-gamekit
-          ref: 9d924edcc2f0c9f6db54619afd717609ec1502ce
+          ref: 43db4603bf66fbd03bb51e5e218227e4d2db86e6
           path: .qa-gamekit
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: byh-playground/bloom-gamekit
-          ref: 9d924edcc2f0c9f6db54619afd717609ec1502ce
+          ref: 43db4603bf66fbd03bb51e5e218227e4d2db86e6
           path: .qa-gamekit
           persist-credentials: false
       - uses: actions/setup-node@v4
