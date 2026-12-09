@@ -78,9 +78,9 @@
 
 ```sh
 git clone --no-checkout https://github.com/byh-playground/bloom-gamekit.git .qa-gamekit
-git -C .qa-gamekit fetch --depth=1 origin 43db4603bf66fbd03bb51e5e218227e4d2db86e6
-git -C .qa-gamekit checkout --detach 43db4603bf66fbd03bb51e5e218227e4d2db86e6
-test "$(git -C .qa-gamekit rev-parse HEAD)" = 43db4603bf66fbd03bb51e5e218227e4d2db86e6
+git -C .qa-gamekit fetch --depth=1 origin 0614642e2d70e89dac4ef6a4d24a9058ebc7b4c3
+git -C .qa-gamekit checkout --detach 0614642e2d70e89dac4ef6a4d24a9058ebc7b4c3
+test "$(git -C .qa-gamekit rev-parse HEAD)" = 0614642e2d70e89dac4ef6a4d24a9058ebc7b4c3
 npx --yes wrangler@4.171.0 deploy --dry-run
 # 최종 검수 통과 뒤, 사용자의 Cloudflare 계정에서만:
 npx --yes wrangler@4.171.0 deploy
@@ -171,3 +171,5 @@ npm run ai:multiplayer -- --count 7 --seconds 300
 - 서버 확정 틱과 서버 전체 시계는 다른 값이다. 같은 epoch의 기존 5초 ping/pong에 확정 진행과 대기 사유를 추가한다. 별도 트래픽·저장소·시뮬레이션 변경은 없다. 서버 표본이 없거나 오래됐으면 서버 비교는 `—`다. `pinmori-expedition-7`은 유지하며 이전 클라이언트는 추가 필드를 무시한다.
 - 토폴로지 변경이나 복귀 중에는 동기화로 표시한다. 보간이 소진되고 적용할 틱이 없으면 다음 틱 대기, 이미 수신한 틱과 적용 사이 차가 줄면 따라잡는 중이다. 수신 지연과 브라우저 프레임 저하가 함께 보이면 네트워크 문제로 단정하지 않는다.
 - 배지는 보고서 복사 기능을 호출하지 않는다. 설정의 끊김 진단 보고서는 이전과 같이 사용할 수 있다.
+
+- 핀모리는 GameKit 보간기에 확정 큐의 대기 여부를 전달한다. 단발 고갈은 목표 여유 하한을 올리지 않으며, 한 번에 밀린 상태가 도착하면 과한 표시 지연을 부드럽게 줄인다. 반복 고갈만 하한을 높이고 안정되면 다시 낮춘다. 끊김 진단의 `headroomFeedback`은 관찰 고갈 횟수와 여유 하한을 반환한다. 기존 Worker와 권위 10TPS는 그대로다.
