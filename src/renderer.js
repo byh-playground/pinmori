@@ -1,6 +1,7 @@
 import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
 import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering';
-import { PresentationRuntime, RenderObject } from '@gamekit/interpolation';
+import { PresentationRuntime, RenderObject } from '@gamekit/multiplayer';
+import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { CONFIG, FP, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, getRegionalStronghold, duelVisible, getPresentationEnds, campaignVisible, campaignDiscovered } from '@game/sim';
 import { OPEN_WORLD } from '@game/world-ecology';
 import { boardDefinition, hasBoardEcology } from '@game/board-runtime';
@@ -32,15 +33,10 @@ const TAU = Math.PI * 2;
 // sim이 공격 순간에 주는 attackMs. 이 동안 타격 전후 장면을 보인다.
 const ATTACK_SHOWN_MS = 180;
 const HIT_SPARK_MS = CONFIG.timing.simulationStepMs;
-const MULTIPLAYER_MAX_PRESENTATION_DELAY_MS = 250;
 function createWorldPresentation(multiplayer = false) {
+    if (multiplayer) return pinmoriMultiplayer.createPresentation();
     const stepMs = CONFIG.timing.simulationStepMs;
-    return new PresentationRuntime({
-        stepMs,
-        delayMs: stepMs,
-        clock: 'bounded',
-        ...(multiplayer && { adaptiveMaxDelayMs: MULTIPLAYER_MAX_PRESENTATION_DELAY_MS }),
-    });
+    return new PresentationRuntime({ stepMs, delayMs:stepMs, clock:'bounded' });
 }
 const KILL_SPARK_MS = HIT_SPARK_MS * 2;
 const FUSE_WAVE_MS = 360;
@@ -540,7 +536,7 @@ export class GameRenderer {
             (!this.openCampaign || campaignVisible(state, point));
     }
 
-    capture(state, tickTimeMs, reset = false, receiptAt = null) {
+    capture(state, tickTimeMs, reset = false, connection = null) {
         if (!state || !Number.isFinite(tickTimeMs)) return;
         this.setWorld(state);
         const discontinuity =
@@ -601,17 +597,15 @@ export class GameRenderer {
                 this.queuePose(sample.source, type, sample.kind + ':', undefined, sample);
             }
         }
-        this.presentation.capture(
-            {
-                revision: this.presentationEpoch,
-                sequence: state.tick,
-                timeMs: state.elapsedMs || 0,
-                mode: discontinuity ? 'reset' : 'continuous',
-                entities,
-            },
-            tickTimeMs,
-            receiptAt,
-        );
+        const packet = {
+            revision:this.presentationEpoch, sequence:state.tick, timeMs:state.elapsedMs || 0,
+            mode:discontinuity ? 'reset' : 'continuous', entities,
+        };
+        if (this.multiplayerMode) {
+            pinmoriMultiplayer.capturePresentation(this.presentation,packet,tickTimeMs,connection);
+        } else {
+            this.presentation.capture(packet,tickTimeMs);
+        }
         this.presentationState = state;
         this.presentationBoard = this.campaignBoard;
         this.presentationTick = state.tick;
@@ -637,7 +631,9 @@ export class GameRenderer {
             this.presentation.setRate(rate, frameNowMs);
             this.presentationRate = rate;
         }
-        const frame = this.presentation.frame(frameNowMs, { waitingForTick: options.waitingForTick });
+        const frame = this.multiplayerMode
+            ? pinmoriMultiplayer.readPresentation(this.presentation,frameNowMs,options.multiplayerConnection,{hidden:options.hidden})
+            : this.presentation.frame(frameNowMs);
         this.presentedFrame = frame;
         this.lastFrameNowMs = frameNowMs;
         this.displayUnits.length =

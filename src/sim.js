@@ -20,6 +20,7 @@ import {
     PORTAL,
 } from '@game/content';
 import { SeededPRNG, tickTime, statelessRandom } from '@gamekit/deterministic';
+import { MULTIPLAYER_TICK_MS } from './multiplayer-protocol.js';
 import {
     OPEN_WORLD, createEcology, worldLoot, zoneAt, fieldDeath, villageDeath,
     serviceFields, serviceVillages, hasDueFields, hasDueVillages, withinOrigin, fieldGroupRules, fieldGroupHomeAllowed,
@@ -173,7 +174,7 @@ function themedPatrol(board, x, y, groups, loot) {
 }
 
 const TIMING = Object.freeze({
-    simulationStepMs: 100,
+    simulationStepMs: MULTIPLAYER_TICK_MS,
     renderFrameMs: 1000 / 60,
     maxCatchupMs: 500,
     aiIntervalMs: 200,
@@ -198,7 +199,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.36.4',
+    version: '0.36.5',
     units: {
         worker: {
             name: '일꾼',
