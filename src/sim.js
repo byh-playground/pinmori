@@ -198,7 +198,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.35.8',
+    version: '0.35.9',
     units: {
         worker: {
             name: '일꾼',
@@ -1423,10 +1423,60 @@ function queueBasic(state, type, emergency = false) {
         ...(emergency && { emergency: true }),
     });
 }
+const REBUILD_SPAWN_RADIUS = 3 * OPEN_WORLD.simulationChunk;
+const REBUILD_SPAWN_MIN_SHIFT = 650;
+const REBUILD_SPAWN_PLAYER_CLEARANCE = OPEN_WORLD.exclusion + PORTAL.exitSearchRadius;
+
+function planMultiplayerRebuild(state, definition) {
+    const {start, portals, strongholds} = definition;
+    const world = worldOf(state), id = ownerId(state);
+    const rng = new SeededPRNG(statelessRandom(world.seed ^ id, world.tick));
+    const candidates = [];
+    for (let ring = 1; ring <= REBUILD_SPAWN_RADIUS / OPEN_WORLD.simulationChunk; ring++) {
+        for (let i = 0; i < 8; i++) {
+            const angle = i * Math.PI / 4;
+            candidates.push({
+                x: Math.round(start.x + Math.cos(angle) * ring * OPEN_WORLD.simulationChunk),
+                y: Math.round(start.y + Math.sin(angle) * ring * OPEN_WORLD.simulationChunk),
+            });
+        }
+    }
+    for (let i = candidates.length - 1; i > 0; i--) {
+        const j = rng.nextInt(i + 1);
+        [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+    }
+    const otherVillages = state.villages.filter(v=>v.id!==id&&playerOwned(v)&&v.base.hp>0);
+    const otherIds = new Set(otherVillages.map(v=>v.id));
+    const threats = [
+        ...otherVillages.map(v=>v.base),
+        ...state.units.filter(u=>otherIds.has(u.villageId)&&u.hp>0),
+    ];
+    const previous = state.lastMultiplayerRebuild?.boardId === state.boardId ? state.lastMultiplayerRebuild : null;
+    const safe = point =>
+        point.x >= PORTAL.exitSearchRadius && point.y >= PORTAL.exitSearchRadius &&
+        point.x <= OPEN_WORLD.boardSize - PORTAL.exitSearchRadius &&
+        point.y <= OPEN_WORLD.boardSize - PORTAL.exitSearchRadius &&
+        DISTANCE(point,state.base)>=REBUILD_SPAWN_MIN_SHIFT &&
+        (!previous || DISTANCE(point,previous)>=REBUILD_SPAWN_MIN_SHIFT) &&
+        threats.every(actor=>DISTANCE(point,actor)>=REBUILD_SPAWN_PLAYER_CLEARANCE) &&
+        portals.every(portal=>DISTANCE(point,portal)>=OPEN_WORLD.portalClearance) &&
+        (state.clearedRegions.includes(state.boardId) ||
+            strongholds.every(site=>DISTANCE(point,site)>=OPEN_WORLD.starter.protectedRadius));
+    const army = STARTING_ARMY.map(type=>({radius:CONFIG.units[type].radius}));
+    for (const point of candidates) {
+        if (!safe(point)) continue;
+        const plan = planLocalArrival(state,point,army,{...state.base,heading:0,dir:0},id);
+        if (plan&&safe(plan.base)) return plan;
+    }
+    return null;
+}
+
 function rebuild(state) {
-    if (state.status !== 'defeat' || !rulesOf(state).expedition) return;
-    const preferred = isOpenCampaign(state) ? boardDefinition(state).start : {x:400,y:850};
-    const start = rulesOf(state).multiplayer ? planLocalArrival(state,preferred,[],state.base,ownerId(state))?.base : preferred;
+    const rules = rulesOf(state);
+    if (state.status !== 'defeat' || !rules.expedition) return;
+    const definition = isOpenCampaign(state) ? boardDefinition(state) : null;
+    const plan = rules.multiplayer ? planMultiplayerRebuild(state,definition) : null;
+    const start = rules.multiplayer ? plan?.base : definition?.start ?? {x:400,y:850};
     if (!start) { event(state,'warning','재건할 안전 지점이 없습니다.'); return; }
     for (const q of state.queue)
         if (!q.emergency) {
@@ -1450,10 +1500,11 @@ function rebuild(state) {
     setBaseDestination(state.base);
     state.order = { type: 'follow', x: start.x, y: start.y, targetId: null };
     state.recallRemaining = 0;
-    for (const type of ['worker', 'worker', 'worker', 'melee', 'melee']) {
-        const at = birthPosition(state, type);
+    for (const [i,type] of STARTING_ARMY.entries()) {
+        const at = plan ? plan.positions[i] : birthPosition(state, type);
         if (at) addUnit(state, type, 0, at.x, at.y);
     }
+    if (plan) state.lastMultiplayerRebuild = {...start,boardId:state.boardId};
     state.productionPaused = false;
     state.status = 'playing';
     event(state, 'rebuild', '안전 지점에서 마을을 재건했습니다.');
@@ -2383,7 +2434,8 @@ export function multiplayerRegionReport(world) {
     }
     for(const {id} of world.multiplayer.players) {
         const v=multiplayerPlayer(world,id);
-        if(v.status==='defeat')extra.push({id,boardId:v.boardId,point:boardDefinition(world,v.boardId).start,radius:margin+PORTAL.exitSearchRadius});
+        if(v.status==='defeat')extra.push({id,boardId:v.boardId,point:boardDefinition(world,v.boardId).start,
+            radius:margin+REBUILD_SPAWN_RADIUS+PORTAL.exitSearchRadius+OPEN_WORLD.portalClearance});
         const travel=PORTAL_TRAVEL.get(v);
         for(const portal of portalsFor(v)) {
             if(travel?.to!==portal.to&&DISTANCE(v.base,portal)>PORTAL.radius+2*OPEN_WORLD.simulationChunk)continue;
