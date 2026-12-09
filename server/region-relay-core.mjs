@@ -569,7 +569,23 @@ export function createMultiplayerRelayCore({sdk, parseGuestProfile, now=Date.now
                 if(!p.netDiagnostics||!Number.isSafeInteger(nonce)||nonce<1||
                     (p.lastPingAt!==null&&time-p.lastPingAt<2500))return;
                 p.lastPingAt=time;
-                control(p,{type:'net-pong',nonce});
+                const g=sourceForPlayer(p.id);
+                let region;
+                if(g){
+                    const epoch=g.group.epoch, confirmedTick=g.host.nextTick;
+                    const previous=p.badgeProbe?.epoch===epoch?p.badgeProbe:null;
+                    const seconds=previous?(time-previous.at)/1000:0;
+                    const onBoundary=transition?.sources.includes(g)&&confirmedTick>=transition.tick;
+                    const gate=onBoundary?'transition':clock>confirmedTick&&confirmedTick>=g.reportTick+REPORT_LEAD?'report':null;
+                    region={epoch,confirmedTick,clock,gate,
+                        tps:seconds>0?(confirmedTick-previous.confirmedTick)/seconds:null,
+                        clockTps:seconds>0?(clock-previous.clock)/seconds:null,
+                        publishP99Ms:g.publishTiming.snapshot().p99Ms,
+                        queueMaxMs:g.dispatcher?.snapshot().maxWaitMs??null,
+                    };
+                    p.badgeProbe={epoch,confirmedTick,clock,at:time};
+                }
+                control(p,{type:'net-pong',nonce,...(region&&{region})});
                 diagnostics.client(p.id,m.stats);
                 return;
             }

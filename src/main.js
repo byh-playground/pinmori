@@ -36,7 +36,8 @@ import { OPEN_WORLD, chunkAt } from '@game/world-ecology';
 import { hasBoardEcology, simulationChunks } from '@game/board-runtime';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { connectMultiplayer } from './multiplayer-net.js';
-import { MULTIPLAYER_PROTOCOL } from './multiplayer-protocol.js';
+import { MultiplayerStatus, mountMultiplayerStatusBadge } from '@gamekit/hud';
+import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_TICK_MS } from './multiplayer-protocol.js';
 import { createMultiplayerAvailability, createHttpMultiplayerProbe, createGuestProfile } from '@gamekit/transport';
 import { villageHeading } from '@game/village-footprint';
 import { BASIC_TYPES, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS, WORLD_LINKS, TUNING_STEP } from '@game/content';
@@ -57,8 +58,8 @@ import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
 
 // Pinmori entry module. Game-specific rules and art are loaded from source modules.
-// External SDK is pinned to BLOOM GameKit 0.67.24 / dist b25d3ef4c593ffe7193869dc246cc03576114b06.
-const SDK_VERSION = '0.67.24';
+// External SDK is pinned to BLOOM GameKit 0.67.25 / dist a8a95f77d750a9249e59beadb70cffb723bf00f6.
+const SDK_VERSION = '0.67.25';
 for (const element of document.querySelectorAll('[data-product-version]')) {
     element.textContent = 'v' + CONFIG.version;
 }
@@ -1846,16 +1847,35 @@ function updateResearch() {
     if (dot.hidden === anyAvailable) dot.hidden = !anyAvailable;
     updateGrowthAction(guidedGrowthRoute);
 }
+const multiplayerStatus = new MultiplayerStatus({ tickMs:MULTIPLAYER_TICK_MS });
+const multiplayerBadge = mountMultiplayerStatusBadge($('multiplayer-hud'));
+const badgeGuide = document.querySelector('.guide-pill');
+const badgeGuideObserver = new ResizeObserver(() => {
+    $('multiplayer-hud').style.setProperty('--badge-guide-edge', Math.ceil(badgeGuide.getBoundingClientRect().bottom + 8) + 'px');
+});
+badgeGuideObserver.observe(badgeGuide);
+
+let lastBadgeAt = -Infinity, badgePhase = null, badgeSession = null;
+function updateMultiplayerBadge(now) {
+    const visible = multiplayerMode() && activeScreen !== 'main';
+    $('multiplayer-hud').hidden = !visible;
+    if (!visible) {
+        if (badgeSession) { multiplayerStatus.reset(); multiplayerBadge.close(); badgeSession = null; }
+        return;
+    }
+    const nextPhase = multiplayer?.returning || multiplayer?.transitioning || multiplayer?.recovering ? 'syncing'
+        : multiplayer?.connected ? 'playing' : 'connecting';
+    if (badgeSession !== multiplayer) { multiplayerStatus.reset(); badgeSession = multiplayer; lastBadgeAt = -Infinity; }
+    if (nextPhase === badgePhase && now-lastBadgeAt < multiplayerStatus.sampleMs) return;
+    badgePhase = nextPhase;
+    lastBadgeAt = now;
+    multiplayerBadge.update(multiplayerStatus.sample(now,{...multiplayer?.badgeMetrics(),phase:nextPhase}), settings.language);
+}
 function updateHUD() {
     if (!state || (activeScreen === 'main' && !diagnosticsEnabled)) return;
     const view = getView(state);
     if (diagnosticsEnabled) updateDiagnostics(view);
     if (activeScreen === 'main') return;
-    $('multiplayer-hud').hidden = !multiplayerMode();
-    if (multiplayerMode()) {
-        setText($('multiplayer-count'), tr('원정 '+state.multiplayer.players.length+'명',state.multiplayer.players.length+' in expedition'));
-        setText($('multiplayer-sync'), multiplayer?.returning ? tr('현재 시점으로 복귀 중','Returning to the live world') : multiplayer?.recovering ? tr('같은 마을로 다시 연결 중','Reconnecting to your village') : multiplayer?.transitioning ? tr('영역 동기화 중','Synchronizing region') : tr('연결됨','Connected'));
-    }
     document.body.classList.toggle('board-map', usesBoardMinimap() && activeScreen === 'play');
     updateMapPortalControls();
     updateStrongholdControls();
@@ -4694,6 +4714,10 @@ function render(frameTimeMs) {
     }
     if (renderer.stats !== previousStats) {
         frameMetrics.count('renderedFrames');
+        if (multiplayerMode() && presented && activeScreen !== 'main' && !document.hidden) {
+            const displayedTick = state.tick - (state.elapsedMs-presented.timeMs)/MULTIPLAYER_TICK_MS;
+            multiplayerStatus.frame(frameTimeMs,displayedTick,state.tick);
+        }
         for (const name of renderCounters) {
             const value = renderer.stats?.[name];
             if (Number.isFinite(value)) frameMetrics.count(name, value);
@@ -4760,7 +4784,6 @@ function advanceMultiplayerFrame(frameTimeMs) {
             for (let i = 0; i < MULTIPLAYER_FRAME_STEP_LIMIT; i++) {
                 if (!net.returning || (i && performance.now() - started >= MULTIPLAYER_FRAME_BUDGET_MS) || !net.advance()) break;
             }
-            if (net.returning) setText($('multiplayer-sync'), tr('현재 시점으로 복귀 중', 'Returning to the live world'));
         }
         return;
     }
@@ -4800,6 +4823,7 @@ function createGameLoop() {
             frameMetrics.stage('input', performance.now() - started);
             if (multiplayerMode()) advanceMultiplayerFrame(timestamp);
             syncMultiplayerReturnOverlay();
+            updateMultiplayerBadge(performance.now());
         },
         getInput: () => ({}),
         canAdvance: () => !multiplayerMode() && Boolean(state) && !multiplayer?.observing && !scenePaused(),
@@ -4851,6 +4875,8 @@ async function boot() {
     });
     $('multiplayer-return').addEventListener('cancel', (event) => event.preventDefault());
     document.addEventListener('visibilitychange', () => {
+        multiplayerStatus.reset();
+        lastBadgeAt = -Infinity;
         syncMultiplayerEntry();
         if (!document.hidden && multiplayerMode()) renderer?.invalidatePresentation();
         frameMetrics.skipInterval();

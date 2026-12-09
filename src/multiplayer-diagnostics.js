@@ -14,6 +14,7 @@ export function createMultiplayerDiagnostics(now = () => performance.now()) {
     let playing = false, previousArrival = null;
     let epoch = null, sealedThrough = null, appliedThrough = null, batchAt = null;
     let received = 0, applied = 0, pendingProbe = null, nonce = 0, probeTimeouts = 0;
+    let server = null, lastPongAt = null;
     let currentMove = null, latestMove = null;
     const status = [];
     const join = [];
@@ -70,6 +71,7 @@ export function createMultiplayerDiagnostics(now = () => performance.now()) {
             epoch = value;
             sealedThrough = appliedThrough = tick;
             batchAt = null;
+            server = null;
             received = applied = 0;
             latestMove = null;
         },
@@ -133,7 +135,7 @@ export function createMultiplayerDiagnostics(now = () => performance.now()) {
                 }
             }
         },
-        resetProbe() { pendingProbe = null; },
+        resetProbe() { pendingProbe = null; server = null; lastPongAt = null; },
         probe() {
             if (pendingProbe) probeTimeouts++;
             pendingProbe = { nonce: ++nonce, at: now() };
@@ -144,10 +146,26 @@ export function createMultiplayerDiagnostics(now = () => performance.now()) {
                 tickTiming: tickTiming(), inputTiming: inputTiming(), move: latestMove,
             } };
         },
-        pong(value) {
+        pong(value, region) {
             if (pendingProbe?.nonce !== value) return;
             push(probes, elapsed(pendingProbe.at), 24);
+            lastPongAt = now();
             pendingProbe = null;
+            if (region?.epoch === epoch && Number.isSafeInteger(region.confirmedTick) && region.confirmedTick >= 0) {
+                server = { ...region, at: lastPongAt };
+            }
+        },
+        badge() {
+            const at = now();
+            return {
+                epoch, receivedTick:sealedThrough, appliedTick:appliedThrough, server,
+                rttMs:lastPongAt !== null && at-lastPongAt <= NET_DIAGNOSTICS_INTERVAL_MS+1500 ? probes.at(-1) : null,
+                arrivalAgeMs:batchAt===null?null:at-batchAt,
+                arrivalP99Ms:arrivalTiming.snapshot().p99Ms,
+                simulationP99Ms:stepTiming.snapshot().p99Ms,
+                responseP99Ms:responseTiming.snapshot().p99Ms,
+                inputApplyP99Ms:applyTiming.snapshot().p99Ms,
+            };
         },
         snapshot() {
             const ordered = [...probes].sort((a,b) => a - b);

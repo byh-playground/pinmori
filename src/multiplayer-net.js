@@ -306,7 +306,7 @@ export function connectMultiplayer({url,profile,WebSocketClass=globalThis.WebSoc
             if(message.netDiagnostics===1)startProbes();
             if(!recovering){resumeKey=message.resumeKey??null;relayChannel=message.channel??null;status('waiting');}
             break;
-        case 'net-pong':diagnostics.pong(message.nonce);break;
+        case 'net-pong':diagnostics.pong(message.nonce,message.region);break;
         case 'observe-start':
             clearObserver();
             observer={id:message.id,epoch:message.epoch,queue:[],bytes:0};
@@ -472,6 +472,7 @@ export function connectMultiplayer({url,profile,WebSocketClass=globalThis.WebSoc
         get presentationReceiptAt(){return api.confirmedBacklog===0?latestSealReceivedAt:null;},
         get transitioning(){return !!observer||!!returning||recovering||boundary!==null||!!transition||world?.multiplayer.held===true;},
         get error(){return failure;},
+        badgeMetrics(){return diagnostics.badge();},
         diagnostics(){return { peerId:localId??null,channel:relayChannel,...diagnostics.snapshot() };},
         noteMoveBlocked(reason){diagnostics.blocked(reason,world?.tick??null);},
         advance(maxSteps=1){
