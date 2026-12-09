@@ -52,13 +52,17 @@
 - `inputTiming`은 조작 전송→확정 배치 수신, 전송→시뮬레이션 적용, 확정 배치 수신→시뮬레이션 적용을 나눈다. 정상 연결·포그라운드에서 **전송→시뮬레이션 적용 p99 ≤ 500ms**가 합격선이다. 최소 300개 입력을 평가하고 차단·누락이나 전환 구간을 지연 표본과 따로 보고한다. 완료 입력만 수집한 부분 표본을 전체 검수 통과로 처리하지 않는다. 이 지표에는 렌더링이나 터치 하드웨어 시간은 포함되지 않는다.
 - Worker 비공개 로그는 기존 5초 진단 신호의 제한된 수치 요약만 수집한다. 입력 원문이나 위치는 추가 수집하지 않는다. 실기에서 100ms 기준을 검증하기 전에는 로컬/서버 값으로 통과를 선언하지 않는다.
 
+## 플레이어 표시 태그 (0.35.8)
+
+핀모리 전용 게스트 프로필을 브라우저에 보관한다. 릴레이는 검증한 닉네임과 4자리 태그를 해당 연결의 내부 플레이어 ID에 묶고, 같은 영역의 합류·전환 메시지에만 담는다. 기존 클라이언트와 혼용할 수 있으며 프로필을 제공하지 않은 마을의 태그는 보이지 않는다. 복구 시 기존 닉네임을 보존한다. 태그는 중복될 수 있으며 로그인·권한·시뮬레이션·체크포인트·운영 로그에 사용하지 않는다.
+
 ## 배포 명령
 
 ```sh
 git clone --no-checkout https://github.com/byh-playground/bloom-gamekit.git .qa-gamekit
-git -C .qa-gamekit fetch --depth=1 origin 3fe1e8524168629bb1bea444cd3205c18b3f6cc9
-git -C .qa-gamekit checkout --detach 3fe1e8524168629bb1bea444cd3205c18b3f6cc9
-test "$(git -C .qa-gamekit rev-parse HEAD)" = 3fe1e8524168629bb1bea444cd3205c18b3f6cc9
+git -C .qa-gamekit fetch --depth=1 origin b25d3ef4c593ffe7193869dc246cc03576114b06
+git -C .qa-gamekit checkout --detach b25d3ef4c593ffe7193869dc246cc03576114b06
+test "$(git -C .qa-gamekit rev-parse HEAD)" = b25d3ef4c593ffe7193869dc246cc03576114b06
 npx --yes wrangler@4.171.0 deploy --dry-run
 # 최종 검수 통과 뒤, 사용자의 Cloudflare 계정에서만:
 npx --yes wrangler@4.171.0 deploy

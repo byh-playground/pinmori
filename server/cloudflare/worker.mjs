@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { createCloudflareRelayAdapter } from '../../.qa-gamekit/game-server-cloudflare.js';
 import { createChannelDirectory } from '../../.qa-gamekit/game-server.js';
 import * as sdk from '../../.qa-gamekit/region-sync.js';
+import { parseGuestProfile } from '../../.qa-gamekit/transport.js';
 import { createMultiplayerRelayCore } from '../region-relay-core.mjs';
 import { readMultiplayerHealth } from '../multiplayer-health.mjs';
 import { MULTIPLAYER_TICK_MS } from '../../src/multiplayer-protocol.js';
@@ -28,7 +29,7 @@ const relay=createCloudflareRelayAdapter({
     tickMs:MULTIPLAYER_TICK_MS,
     selectRoom:(_request,env)=>({name:roomName(env),locationHint:locationHint(env)}),
     createCore:env=>createMultiplayerRelayCore({
-        sdk,socketAdmission:socket=>socketAdmissions.get(socket),
+        sdk,parseGuestProfile,socketAdmission:socket=>socketAdmissions.get(socket),
         qaCommandStream:env.PINMORI_COMMAND_MODE!=='off',
         commandMode:env.PINMORI_COMMAND_MODE==='immediate'?'immediate':'adaptive',
         onDiagnostics:record=>console.log(record),

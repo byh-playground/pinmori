@@ -3540,6 +3540,26 @@ body.board-map:not(.map-open) #stronghold-direction:not([hidden]) {
     border-color: var(--success);
 }
 body.board-map.map-open #minimap [data-map-stronghold] { cursor: pointer; }
+.world-label.player-tag {
+    max-width: min(210px, 48vw);
+    padding: 3px 7px;
+    border: 1px solid #bfd5d0;
+    border-radius: 6px;
+    background: #132b2bf2;
+    color: #f1fcf8;
+    font-size: 12px;
+    z-index: 1;
+}
+.world-label.player-tag.is-self {
+    border-color: #83e9d7;
+    background: #123f3bf5;
+}
+.world-label.player-tag b { flex: none; }
+.world-label.player-tag bdi {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 .world-label.stronghold {
     background: #75471c;
     color: #fff2d2;

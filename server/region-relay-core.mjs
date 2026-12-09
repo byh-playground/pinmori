@@ -15,7 +15,7 @@ const INPUT_PACKET_LIMIT = 1024 * 1024;
 const factionSlots = [0,5,6,7,8,9,10,11];
 const sorted = values => [...values].sort((a,b)=>a-b);
 const same = (a,b) => a.length===b.length && a.every((x,i)=>x===b[i]);
-export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.randomUUID(), randomSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0],onDiagnostics,commandMode='adaptive',commandOptions={},qaCommandStream=true,socketAdmission=()=>null}) {
+export function createMultiplayerRelayCore({sdk, parseGuestProfile, now=Date.now, uuid=()=>crypto.randomUUID(), randomSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0],onDiagnostics,commandMode='adaptive',commandOptions={},qaCommandStream=true,socketAdmission=()=>null}) {
     const { createRegionInputHost,createRegionInputRelay,createRegionTransition,createRegionBatchJournal,createRegionCommandDispatcher,encodeRegionCommands,encodeRegionCommandSeal }=sdk;
     // Wake the batch early, but don't turn the wake allowance into an input
     // delay. The open tick can still accept ordered commands until it seals.
@@ -51,6 +51,10 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         try {p.socket.send(data);return true;}catch{p.hello=false;try{p.socket.close();}catch{}return false;}
     };
     const control=(p,m)=>send(p,JSON.stringify(m));
+    const profiles=ids=>ids.flatMap(id=>{
+        const profile=peers.get(id)?.profile;
+        return profile?[{id,profile}]:[];
+    });
     const kick=(p,message)=>{
         if(!p)return;
         control(p,{type:'error',message});p.hello=false;p.resumeKey=null;p.holdUntil=0;
@@ -334,7 +338,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
         g.lastMembershipTick=tick;
         g.group={...g.group,players:expected};
         p.groupId=g.group.id;p.factionId=a.faction;p.appliedTick=a.tick+1;
-        const notice={type:'member-ready',epoch:g.group.epoch,tick,playerId:p.id};
+        const notice={type:'member-ready',epoch:g.group.epoch,tick,playerId:p.id,profiles:profiles(expected)};
         for(const id of expected)control(peers.get(id)??{},notice);
         if(p.hello)attachInput(g,p);
         g.observer=null;p.observer=null;
@@ -435,6 +439,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
                 observer:null,activation:null,departure:null,admissions:[],lastMembershipTick:t.tick,donorCooldown:new Map(),inputLinks:new Map()};
             groups.set(group.id,g);
             for(const z of zones)orphanZones.delete(z);
+            const visibleProfiles=profiles(group.players);
             for(const id of group.players){
                 const p=peers.get(id);if(!p)continue;
                 p.groupId=group.id;
@@ -442,7 +447,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
                 p.resumePending=false;p.holdUntil=0;
                 p.appliedTick=t.tick;
                 attachInput(g,p);
-                control(p,{type:'commit',transitionId:t.id,epoch:group.epoch});
+                control(p,{type:'commit',transitionId:t.id,epoch:group.epoch,profiles:visibleProfiles});
             }
         }
         clock=Math.max(clock,t.tick);
@@ -684,6 +689,7 @@ export function createMultiplayerRelayCore({sdk, now=Date.now, uuid=()=>crypto.r
                     if(admissionCount(p)>=MULTIPLAYER_CAPACITY){
                         return kick(p,'Region full');
                     }
+                    p.profile=parseGuestProfile(m.profile);
                     p.hello=true;p.joinStartedAt=now();p.netDiagnostics=m.netDiagnostics===1;p.commandStream=qaCommandStream&&m.commandStream===1;
                     if(m.recovery===1)p.resumeKey=crypto.randomUUID()+crypto.randomUUID();
                     p.tabVisibility=m.tabVisibility===1;
