@@ -37,7 +37,7 @@ import { hasBoardEcology, simulationChunks } from '@game/board-runtime';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { connectMultiplayer } from './multiplayer-net.js';
 import { MULTIPLAYER_PROTOCOL } from './multiplayer-protocol.js';
-import { createMultiplayerAvailability, createHttpMultiplayerProbe } from '@gamekit/transport';
+import { createMultiplayerAvailability, createHttpMultiplayerProbe, createGuestProfile } from '@gamekit/transport';
 import { villageHeading } from '@game/village-footprint';
 import { BASIC_TYPES, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS, WORLD_LINKS, TUNING_STEP } from '@game/content';
 import { unitTrainingId, trainingDescription, chipChanceLabel, UNIT_LEVEL } from '@game/unit-growth';
@@ -57,8 +57,8 @@ import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
 
 // Pinmori entry module. Game-specific rules and art are loaded from source modules.
-// External SDK is pinned to BLOOM GameKit 0.67.19 / dist 3fe1e8524168629bb1bea444cd3205c18b3f6cc9.
-const SDK_VERSION = '0.67.17';
+// External SDK is pinned to BLOOM GameKit 0.67.24 / dist b25d3ef4c593ffe7193869dc246cc03576114b06.
+const SDK_VERSION = '0.67.24';
 for (const element of document.querySelectorAll('[data-product-version]')) {
     element.textContent = 'v' + CONFIG.version;
 }
@@ -2508,6 +2508,7 @@ function renderGuide() {
     ring.style.height = `${Math.round(box.height + 10)}px`;
 }
 
+let multiplayerGuestProfile;
 function updateWorldLabels() {
     const root = $('world-labels');
     const visible = !modalOpen && fieldRoutes.includes(activeScreen);
@@ -2517,13 +2518,19 @@ function updateWorldLabels() {
     const frame = ++worldLabels.frame;
     const selectedMarker =
         facilityMode === 'manage' && inspectedBuildingId !== null ? `energy:${inspectedBuildingId}` : null;
-    for (const marker of renderer.resourceMarkers(state)) {
+    for (const marker of renderer.resourceMarkers(state, multiplayer?.profileForPlayer)) {
         if (!Number.isFinite(marker.x) || !Number.isFinite(marker.y)) continue;
         let label = worldLabels.elements.get(marker.id);
         if (!label) {
             const element = document.createElement('span');
             element.className = `world-label ${marker.kind}`;
-            element.innerHTML = icon(marker.kind === 'stronghold' ? 'flag' : marker.kind === 'portal' ? 'focus' : marker.kind === 'enemy-level' ? 'sword' : marker.kind === 'energy' ? 'energy' : 'parts') + '<b></b>';
+            if (marker.kind === 'player-tag') {
+                element.classList.toggle('is-self', marker.self);
+                const name = document.createElement('bdi');
+                name.dir = 'auto';
+                element.append(name, document.createElement('b'));
+                name.hidden = !marker.profile.nickname;
+            } else element.innerHTML = icon(marker.kind === 'stronghold' ? 'flag' : marker.kind === 'portal' ? 'focus' : marker.kind === 'enemy-level' ? 'sword' : marker.kind === 'energy' ? 'energy' : 'parts') + '<b></b>';
             label = { element, text: element.lastElementChild };
             worldLabels.elements.set(marker.id, label);
             root.append(element);
@@ -2533,6 +2540,13 @@ function updateWorldLabels() {
             label.x = marker.x;
             label.y = marker.y;
             label.element.style.transform = `translate(${marker.x}px,${marker.y}px) translate(-50%,-100%)`;
+        }
+        if (marker.kind === 'player-tag') {
+            const name = label.element.firstElementChild;
+            name.hidden = !marker.profile.nickname;
+            setText(name, marker.profile.nickname);
+            setText(label.text, marker.profile.tag);
+            continue;
         }
         const text = marker.kind === 'stronghold' ? strongholdLabel(marker) : marker.kind === 'enemy-level' ? unitName(marker.type)+' · Lv.'+marker.level : marker.kind === 'portal'
             ? `${boardName(CONFIG.boards[marker.to])}${marker.locked ? tr(' · 잠김', ' · Locked') : ''}`
@@ -4294,8 +4308,10 @@ async function joinMultiplayerUI() {
         synchronizing: tr('월드 동기화 중…', 'Synchronizing the world…'),
     };
     try {
+        multiplayerGuestProfile ??= createGuestProfile({ gameCode: 'pinmori', locale: settings.language });
         multiplayer = connectMultiplayer({
             url: multiplayerEndpoint,
+            profile: multiplayerGuestProfile.get(),
             onWorld: beginMultiplayer,
             onStatus: value => { if (captions[value]) setText($('multiplayer-status'), captions[value]); },
             onError: multiplayerJoinFailure,

@@ -799,7 +799,7 @@ export class GameRenderer {
         } else this.focus(base.x, base.y, true);
     }
 
-    resourceMarkers(state) {
+    resourceMarkers(state, profileForPlayer) {
         const shown = this.displaySource === state ? this.displayState : null;
         if (!shown?.base || !this.art) return [];
         const markers = [];
@@ -808,6 +808,21 @@ export class GameRenderer {
             p.x < this.viewport.width - 12 &&
             p.y > 30 &&
             p.y < this.viewport.height - 20;
+        if (profileForPlayer) {
+            for (const player of state.world?.multiplayer?.players ?? []) {
+                const village = shown.villages.find((entry) => entry.id === player.villageId);
+                if (!village?.base || village.base.hp <= 0) continue;
+                const profile = profileForPlayer(player.id);
+                if (!profile) continue;
+                const { x, y } = village.base;
+                // Use the already visible, interpolated village; do not reveal a village through fog.
+                const point = this.worldToScreen(x, y, this.getDeckHeight(village) + FACILITY_HEIGHTS.core + 36);
+                if (inside(point)) markers.push({
+                    ...point, id: 'player-tag:' + village.id, kind: 'player-tag', profile,
+                    self: village.id === shown.localVillageId,
+                });
+            }
+        }
         const target = getRegionalStronghold(state);
         if (target && !target.cleared) {
             const actual = shown.villages.find((v) => v.id === target.id)?.base ?? target;

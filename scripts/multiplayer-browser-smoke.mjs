@@ -15,11 +15,17 @@ const contexts=[],errors=[];
 async function open(viewport,mobile){
     const context=await browser.newContext({viewport,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
     contexts.push(context);
-    await context.route('https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@3fe1e8524168629bb1bea444cd3205c18b3f6cc9/**',async route=>{
+    await context.route('https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@b25d3ef4c593ffe7193869dc246cc03576114b06/**',async route=>{
         const name=new URL(route.request().url()).pathname.split('/').pop();
         try{await route.fulfill({body:await readFile(resolve(sdk,name)),contentType:'text/javascript',headers:{'access-control-allow-origin':'*'}});}
         catch{await route.abort();}
     });
+    await context.addInitScript(({mobile})=>{
+        const key='bloom-guest-profile:v1:pinmori';
+        if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(mobile
+            ?{displayId:'B9K2M9',nickname:'날쌘 여우',initialNickname:'포근한 수달'}
+            :{displayId:'A7K2M9',nickname:'말랑한 수달',initialNickname:'조용한 오리'}));
+    },{mobile});
     const page=await context.newPage();
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(url,{waitUntil:'domcontentloaded'});
@@ -39,6 +45,14 @@ try {
     const b=await open({width:390,height:844},true);
     await b.locator('#multiplayer-button').click();
     for(const p of [a,b])await wait(p,()=>{const d=window.__pinVillage?.diagnostics();return d?.mode==='multiplayer'&&d.multiplayerPlayers===2&&!d.multiplayerTransitioning;});
+    for(const [page,nickname] of [[a,'말랑한 수달'],[b,'날쌘 여우']]){
+        await page.locator('.world-label.player-tag.is-self').waitFor({state:'visible'});
+        assert.equal(await page.locator('.world-label.player-tag.is-self bdi').textContent(),nickname);
+        assert.equal(await page.locator('.world-label.player-tag.is-self b').textContent(),'#K2M9');
+        const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('bloom-guest-profile:v1:pinmori')));
+        assert.equal(saved.displayId,'K2M9');assert.equal(saved.nickname,nickname);
+    }
+    if(process.env.PINMORI_TAG_QA_SCREENSHOT)await b.screenshot({path:process.env.PINMORI_TAG_QA_SCREENSHOT});
     assert.equal(await a.locator('#multiplayer-hud').isVisible(),true);
     assert.equal(await b.locator('#pause-button').isVisible(),false);
     await b.locator('#growth-button').click();
@@ -54,6 +68,7 @@ try {
     assert.equal(await b.locator('#home').isVisible(),true);
     await b.locator('#start-button').click();
     await wait(b,()=>{const d=window.__pinVillage.diagnostics();return d.mode==='campaign'&&d.tick>=15;});
+    assert.equal(await b.locator('.world-label.player-tag:visible').count(),0);
     assert.deepEqual(errors,[]);
     console.log('Browser one-click multiplayer, independent production, leave and campaign: PASS',relay.metrics);
 }finally{

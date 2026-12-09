@@ -20,9 +20,9 @@ function relocate(world,id,x,y){
     p.base.x=x;p.base.y=y;p.base.target=null;p.base.route=null;p.base.moving=false;p.order={type:'follow',x,y,targetId:null};
     for(const u of p.units.filter(u=>u.villageId===p.id)){u.x+=dx;u.y+=dy;u.homeX=u.x;u.homeY=u.y;u.targetId=null;u.nodeId=null;}
 }
-function connect(){
+function connect(nickname){
     let placed=false,approached=false;
-    const c=connectMultiplayer({url,onError:e=>errors.push(e.message),onWorld:api=>{
+    const c=connectMultiplayer({url,profile:{nickname,displayId:'K2M9'},onError:e=>errors.push(e.message),onWorld:api=>{
         // Explicit topology fixture, applied identically by every replica at commit.
         // Movement/production commands themselves still use the actual input stream.
         if(api.world.multiplayer.players.length===2&&!placed){
@@ -44,8 +44,10 @@ async function until(test,message,timeout=40000){
 try{
     // Start together so the identical relocation fixture is installed in both
     // initial replicas. Warm admission has its own independent verification.
-    const a=connect(),b=connect();
+    const a=connect('말랑한 수달'),b=connect('날쌘 여우');
     await until(()=>a.connected&&b.connected&&relay.metrics.groups===2&&a.group.id!==b.group.id&&!a.transitioning&&!b.transitioning,'Spatial split');
+    assert.equal(a.profileForPlayer(b.id),undefined);
+    assert.equal(b.profileForPlayer(a.id),undefined);
     const count=relay.metrics.checkpointTransfers;
     assert.equal(a.world.multiplayer.players.length,1);assert.equal(b.world.multiplayer.players.length,1);
     assert.ok(a.command({type:'production',paused:true}));
@@ -58,6 +60,8 @@ try{
     relocate(moving.world,moving.id,other.player.base.x+1800,other.player.base.y);
     await until(()=>relay.metrics.merges>=1&&a.group.id===b.group.id&&!a.transitioning&&!b.transitioning&&a.world.tick===b.world.tick,'Spatial merge');
     assert.deepEqual(snapshotMultiplayer(a.world),snapshotMultiplayer(b.world));
+    assert.deepEqual(a.profileForPlayer(b.id),{nickname:'날쌘 여우',tag:'#K2M9'});
+    assert.deepEqual(b.profileForPlayer(a.id),{nickname:'말랑한 수달',tag:'#K2M9'});
     assert.ok(a.player.productionPaused);assert.equal(b.player.productionPaused,false);
     assert.ok(relay.metrics.checkpointTransfers>count);
     console.log('Network automatic merge with preserved player state: PASS',relay.metrics);

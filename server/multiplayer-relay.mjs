@@ -11,9 +11,10 @@ import { readMultiplayerHealth } from './multiplayer-health.mjs';
 export async function startMultiplayerRelay({port=8787,hostname='127.0.0.1',sdkDir=process.env.PINMORI_GAMEKIT_DIR,tickMs=MULTIPLAYER_TICK_MS,seed,onDiagnostics,qaCommandStream,commandMode,commandOptions}={}) {
     if(!sdkDir)throw new Error('PINMORI_GAMEKIT_DIR must point at pinned GameKit dist');
     const sdk=await import(pathToFileURL(resolve(sdkDir,'region-sync.js')).href);
+    const {parseGuestProfile}=await import(pathToFileURL(resolve(sdkDir,'transport.js')).href);
     const {createRelayRuntime}=await import(pathToFileURL(resolve(sdkDir,'game-server.js')).href);
     const runtime=createRelayRuntime({
-        createCore:()=>createMultiplayerRelayCore({sdk,onDiagnostics,qaCommandStream,commandMode,commandOptions,...(seed!==undefined&&{randomSeed:()=>seed>>>0})}),
+        createCore:()=>createMultiplayerRelayCore({sdk,parseGuestProfile,onDiagnostics,qaCommandStream,commandMode,commandOptions,...(seed!==undefined&&{randomSeed:()=>seed>>>0})}),
         tickMs,onError:error=>console.error('Relay failure',error),
     });
     const root=resolve(import.meta.dirname,'..');

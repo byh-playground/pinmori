@@ -3,13 +3,29 @@ import {
     createMultiplayerWorld, createColdMultiplayerRegion, multiplayerPlayer, joinMultiplayer, leaveMultiplayer, snapshotMultiplayer, serializeMultiplayerCheckpoint, restoreMultiplayer, stepGame,
     configureMultiplayerRegion, composeMultiplayerRegions, recoverAbandonedMultiplayerRegions, multiplayerRegionReport,
 } from '@game/sim';
-import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_LIMITS, SNAPSHOT_MARKER, COMMAND_LIMIT, REGION_REPORT_INTERVAL, MULTIPLAYER_RECOVERY_ATTEMPT_MS, LIVE_JOIN_TAIL_BYTES, LIVE_JOIN_TAIL_PACKETS } from './multiplayer-protocol.js';
+import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_CAPACITY, MULTIPLAYER_LIMITS, SNAPSHOT_MARKER, COMMAND_LIMIT, REGION_REPORT_INTERVAL, MULTIPLAYER_RECOVERY_ATTEMPT_MS, LIVE_JOIN_TAIL_BYTES, LIVE_JOIN_TAIL_PACKETS } from './multiplayer-protocol.js';
+import { parseGuestProfile, formatGuestDisplayTag } from '@gamekit/transport';
 import { encodeRegionCheckpoint, decodeRegionCheckpoint } from './multiplayer-checkpoint.js';
 
 import { createMultiplayerDiagnostics, NET_DIAGNOSTICS_INTERVAL_MS } from './multiplayer-diagnostics.js';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder();
-export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onStatus=()=>{},onWorld=()=>{},onError=()=>{},onQaCommand=()=>{}}) {
+export function connectMultiplayer({url,profile,WebSocketClass=globalThis.WebSocket,onStatus=()=>{},onWorld=()=>{},onError=()=>{},onQaCommand=()=>{}}) {
+    const ownProfile=parseGuestProfile(profile), profileLabels=new Map();
+    const formatProfile=value=>{
+        const tag=value&&formatGuestDisplayTag(value.displayId);
+        return tag?{nickname:value.nickname,tag}:null;
+    };
+    const ownLabel=formatProfile(ownProfile);
+    function readProfileLabels(entries){
+        if(!Array.isArray(entries)||entries.length>MULTIPLAYER_CAPACITY)return;
+        profileLabels.clear();
+        for(const entry of entries){
+            if(!entry||typeof entry.id!=='string')continue;
+            const label=formatProfile(parseGuestProfile(entry.profile));
+            if(label)profileLabels.set(entry.id,label);
+        }
+    }
     const endpoint=new URL(url);
     if(!['ws:','wss:'].includes(endpoint.protocol))throw new Error('WebSocket server required');
     let socket=null,resumeKey=null,relayChannel=null,recovering=false;
@@ -125,7 +141,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
                 const leaving=departures.get(tick);
                 if(leaving){
                     departures.delete(tick);
-                    for(const id of leaving)leaveMultiplayer(world,id);
+                    for(const id of leaving){leaveMultiplayer(world,id);profileLabels.delete(id);}
                     lastReport=-Infinity;
                 }
                 const inputCommands=[], localSequences=[];
@@ -328,6 +344,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
             break;
         case 'member-ready':
             if(replica?.group.epoch!==message.epoch)break;
+            readProfileLabels(message.profiles);
             replica.authorizePlayerAt(message.playerId,message.tick);
             if(observer&&message.playerId===localId){observer.granted=message;releaseObserver();}
             break;
@@ -354,6 +371,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
             if(!staged||transition?.transitionId!==message.transitionId||transition.group.epoch!==message.epoch)throw new Error('Commit without staged world');
             input?.close();returning=null;stale=false;world=staged;staged=null;boundary=null;boundarySent=false;prepareId=null;sequence=0;
             activations.clear();departures.clear();
+            readProfileLabels(message.profiles);
             installReplica(transition.group);
             transition=null;checkpoints.clear();lastReport=-Infinity;
             recovery.finish();recovering=false;onWorld(api);status('playing');report(true);enableStream();break;
@@ -420,7 +438,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         const link=new WebSocketClass(destination.href);
         socket=link;link.binaryType='arraybuffer';
         link.addEventListener('open',()=>{
-            if(socket===link)control({type:'hello',version:MULTIPLAYER_PROTOCOL,recovery:1,netDiagnostics:1,commandStream:1,tabVisibility:1,...(key&&{resume:key})});
+            if(socket===link)control({type:'hello',version:MULTIPLAYER_PROTOCOL,recovery:1,netDiagnostics:1,commandStream:1,tabVisibility:1,...(ownProfile&&{profile:ownProfile}),...(key&&{resume:key})});
         });
         link.addEventListener('message',event=>{
             if(socket===link)void receive(event.data).catch(error=>{if(socket===link)fail(error);});
@@ -433,6 +451,7 @@ export function connectMultiplayer({url,WebSocketClass=globalThis.WebSocket,onSt
         });
     }
     const api={
+        profileForPlayer(id){return id===localId?ownLabel:profileLabels.get(id);},
         get player(){return world&&multiplayerPlayer(world,localId);},
         get world(){return world;},
         get id(){return localId;},
