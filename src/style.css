@@ -3009,10 +3009,10 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
     overflow-wrap: anywhere;
 }
 
-/* An independent, accessible diagnostic pill over the battlefield. */
+/* GameKit owns the badge style; Pinmori only reserves its space. */
 #multiplayer-hud {
     position: absolute; z-index: 5; top: 88px; left: 50%; transform: translateX(-50%);
-    width: max-content; max-width: calc(100% - 24px); color: #e4faee;
+    width: max-content; max-width: calc(100% - 24px);
 }
 #multiplayer-hud[hidden] { display: none; }
 @media (max-width: 760px) {
@@ -3022,33 +3022,6 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
         max-width: calc(100% - max(64px, env(safe-area-inset-right)));
     }
 }
-
-.gk-multiplayer-status { position: relative; }
-.gk-multiplayer-status summary, .gk-multiplayer-status[open] > dl { pointer-events: auto; }
-.gk-multiplayer-status summary {
-    display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px;
-    padding: 0 10px; border: 1px solid #547a70; border-radius: 999px; cursor: pointer;
-    background: #182f2bea; color: inherit; box-shadow: 0 2px 10px #192e3655;
-    font-size: clamp(10px, 3vw, 12px); font-weight: 750; font-variant-numeric: tabular-nums;
-    text-align: center; list-style: none;
-}
-.gk-multiplayer-status summary::-webkit-details-marker { display: none; }
-.gk-multiplayer-status summary::after { content: '▾'; flex: none; }
-.gk-multiplayer-status[open] summary::after { content: '▴'; }
-.gk-multiplayer-status summary:focus-visible { outline: 2px solid #b8f8cf; outline-offset: 2px; }
-.gk-multiplayer-status[data-state]:not([data-state="healthy"]) summary { border-color: #f2ce8c; }
-.gk-multiplayer-status > strong, .gk-multiplayer-status > dl {
-    position: relative; display: block; margin: 0; background: #152b27f7;
-}
-.gk-multiplayer-status > strong {
-    border-radius: 10px 10px 0 0; padding: 8px 10px 2px; margin-top: 4px; font-size: 12px; color: #b2e8ce;
-}
-.gk-multiplayer-status > dl {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px;
-    margin: 0; padding: 6px 10px 10px; max-height: min(52vh, 345px); overflow: auto;
-    border-radius: 0 0 10px 10px; font-size: 11px; font-variant-numeric: tabular-nums;
-}
-.gk-multiplayer-status dd { margin: 0; text-align: right; }
 #multiplayer-return {
     position: fixed;
     inset: 0;

@@ -36,7 +36,7 @@ import { OPEN_WORLD, chunkAt } from '@game/world-ecology';
 import { hasBoardEcology, simulationChunks } from '@game/board-runtime';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { connectMultiplayer } from './multiplayer-net.js';
-import { MultiplayerStatus, mountMultiplayerStatusBadge } from '@gamekit/hud';
+import { MultiplayerStatus, mountMultiplayerStatusBadge, measureTickHeadroom } from '@gamekit/hud';
 import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_TICK_MS } from './multiplayer-protocol.js';
 import { createMultiplayerAvailability, createHttpMultiplayerProbe, createGuestProfile } from '@gamekit/transport';
 import { villageHeading } from '@game/village-footprint';
@@ -58,8 +58,8 @@ import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
 
 // Pinmori entry module. Game-specific rules and art are loaded from source modules.
-// External SDK is pinned to BLOOM GameKit 0.67.25 / dist a8a95f77d750a9249e59beadb70cffb723bf00f6.
-const SDK_VERSION = '0.67.25';
+// External SDK is pinned to BLOOM GameKit 0.67.27 / dist 9d924edcc2f0c9f6db54619afd717609ec1502ce.
+const SDK_VERSION = '0.67.27';
 for (const element of document.querySelectorAll('[data-product-version]')) {
     element.textContent = 'v' + CONFIG.version;
 }
@@ -1855,21 +1855,36 @@ const badgeGuideObserver = new ResizeObserver(() => {
 });
 badgeGuideObserver.observe(badgeGuide);
 
-let lastBadgeAt = -Infinity, badgePhase = null, badgeSession = null;
+const HEADROOM_REFRESH_MS = 125;
+let lastBadgeAt = -Infinity, lastHeadroomAt = -Infinity, badgePhase = null, badgeSession = null;
+let badgeNeedAt = null, badgeNeedEpoch = null;
 function updateMultiplayerBadge(now) {
     const visible = multiplayerMode() && activeScreen !== 'main';
     $('multiplayer-hud').hidden = !visible;
     if (!visible) {
-        if (badgeSession) { multiplayerStatus.reset(); multiplayerBadge.close(); badgeSession = null; }
+        if (badgeSession) {
+            multiplayerStatus.reset();
+            multiplayerBadge.close();
+            badgeSession = null;
+            badgeNeedAt = badgeNeedEpoch = null;
+        }
         return;
     }
     const nextPhase = multiplayer?.returning || multiplayer?.transitioning || multiplayer?.recovering ? 'syncing'
         : multiplayer?.connected ? 'playing' : 'connecting';
-    if (badgeSession !== multiplayer) { multiplayerStatus.reset(); badgeSession = multiplayer; lastBadgeAt = -Infinity; }
+    if (badgeSession !== multiplayer) {
+        multiplayerStatus.reset();
+        badgeSession = multiplayer;
+        lastBadgeAt = lastHeadroomAt = -Infinity;
+        badgeNeedAt = badgeNeedEpoch = null;
+    }
+    if (nextPhase !== 'playing') badgeNeedAt = badgeNeedEpoch = null;
     if (nextPhase === badgePhase && now-lastBadgeAt < multiplayerStatus.sampleMs) return;
     badgePhase = nextPhase;
     lastBadgeAt = now;
-    multiplayerBadge.update(multiplayerStatus.sample(now,{...multiplayer?.badgeMetrics(),phase:nextPhase}), settings.language);
+    const metrics = multiplayer?.badgeMetrics();
+    const needsTickAtMs = badgeNeedEpoch === metrics?.epoch ? badgeNeedAt : null;
+    multiplayerBadge.update(multiplayerStatus.sample(now,{...metrics,phase:nextPhase,needsTickAtMs}), settings.language);
 }
 function updateHUD() {
     if (!state || (activeScreen === 'main' && !diagnosticsEnabled)) return;
@@ -4717,6 +4732,13 @@ function render(frameTimeMs) {
         if (multiplayerMode() && presented && activeScreen !== 'main' && !document.hidden) {
             const displayedTick = state.tick - (state.elapsedMs-presented.timeMs)/MULTIPLAYER_TICK_MS;
             multiplayerStatus.frame(frameTimeMs,displayedTick,state.tick);
+            badgeNeedAt = badgePhase === 'playing' ? presented.nextTickNeededAtMs : null;
+            badgeNeedEpoch = badgeNeedAt === null ? null : multiplayer?.group?.epoch;
+            if (frameTimeMs-lastHeadroomAt >= HEADROOM_REFRESH_MS) {
+                lastHeadroomAt=frameTimeMs;
+                multiplayerBadge.updateHeadroom(
+                    measureTickHeadroom(frameTimeMs,badgeNeedAt,multiplayer?.confirmedBacklog ?? 0));
+            }
         }
         for (const name of renderCounters) {
             const value = renderer.stats?.[name];
@@ -4876,7 +4898,8 @@ async function boot() {
     $('multiplayer-return').addEventListener('cancel', (event) => event.preventDefault());
     document.addEventListener('visibilitychange', () => {
         multiplayerStatus.reset();
-        lastBadgeAt = -Infinity;
+        lastBadgeAt = lastHeadroomAt = -Infinity;
+        badgeNeedAt = badgeNeedEpoch = null;
         syncMultiplayerEntry();
         if (!document.hidden && multiplayerMode()) renderer?.invalidatePresentation();
         frameMetrics.skipInterval();
