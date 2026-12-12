@@ -42,18 +42,20 @@ python -m http.server 8000
 - [공통 개발 규칙](https://github.com/byh-playground/bloom-reference)
 
 
-### 멀티 원정 (개발 브랜치 / 로컬 검증)
+### 멀티 원정
 
-GameKit dist `617b83942cfe61dbeac05650e9c2f2f7089cb571` 체크아웃을 `.qa-gamekit`에 준비한 뒤:
+공개 게임의 멀티 원정은 [핀모리 릴레이](https://pinmori-relay.byh-playground.workers.dev/health)에 연결합니다. [GitHub Actions](.github/workflows/pages.yml)에서 조직 공용 인증으로 Worker를 배포 또는 재사용하고 실제 입장과 퇴장을 검증한 뒤 Pages를 게시합니다.
+
+로컬 검증은 Node.js 26에서 다음 명령을 사용합니다.
 
 ```sh
 npm ci
+npm run prepare:relay
+npm run smoke:multiplayer
+npm run smoke:multiplayer:network
 PINMORI_GAMEKIT_DIR=.qa-gamekit npm run server:multiplayer
 ```
 
-http://127.0.0.1:8787/ 을 여러 브라우저 창에서 열어 멀티플레이를 선택한다. 서버 주소 기본값은 로컬에서 동일 출처의 `/multiplayer`다. 공개 GitHub Pages에는 아직 운영 WSS endpoint가 없으며 `?relay=wss://...` 또는 서버 주소 입력으로 연결한다. 1개 공유 그룹 최대 8인 검증판이다. 공간 기준 영역 병합/분할은 아직 미구현이다. `npm run smoke:multiplayer`, `npm run smoke:multiplayer:network`로 검증한다.
-
-
-멀티 영역 소유권/배포 인계: [개발 및 Cloudflare 배포 계약](docs/multiplayer-deployment.md).
+http://127.0.0.1:8787/ 을 여러 브라우저 창에서 열어 멀티 원정을 선택합니다. 로컬은 같은 출처의 `/multiplayer`로 연결되며 `?relay=`로 검증 서버를 지정할 수 있습니다. [Cloudflare 배포 및 검증 방법](docs/multiplayer-deployment.md)
 
 멀티 원정 테스트에 실제 클라이언트 AI를 투입하는 방법은 [로컬 AI 운영 도구](docs/multiplayer-deployment.md#이동-ai를-필요할-때-동원하기)를 참고하세요.

@@ -111,7 +111,7 @@ export default {
                     if(secondary.ok)return secondary;
                 }catch(error){console.error('Pinmori channel health',error);}
             }
-            return primary??Response.json({available:false},{status:503,headers:{'access-control-allow-origin':'*','cache-control':'no-store'}});
+            return primary??Response.json({available:false,commit:env.BLOOM_RELAY_COMMIT},{status:503,headers:{'access-control-allow-origin':'*','cache-control':'no-store'}});
         }
         if(!enabled(env))return new Response('Relay unavailable',{status:503});
         if(request.method!=='GET'||request.headers.get('Upgrade')?.toLowerCase()!=='websocket'){
@@ -121,7 +121,10 @@ export default {
         const headers=new Headers(request.headers);
         for(const key of [channelHeader,ticketHeader,resumeHeader])headers.delete(key);
         let channel=roomName(env);
-        if(hint!==null){
+        // One fixed, isolated room exercises the real relay without joining a player's world.
+        if(url.searchParams.get('deployment-check')==='1'){
+            channel=roomName(env)+':deployment-check';
+        }else if(hint!==null){
             const valid=Array.from({length:channelCount(env)},(_,i)=>channelName(env,i)).includes(hint);
             if(!valid)return new Response('Unknown channel',{status:404});
             channel=hint;headers.set(resumeHeader,'1');

@@ -57,8 +57,8 @@ import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
 
 // Pinmori entry module. Game-specific rules and art are loaded from source modules.
-// External SDK is pinned to BLOOM GameKit 0.67.30 / dist d6300e09670d1b30a9f908c8e606c2c109a80e5d.
-const SDK_VERSION = '0.67.30';
+// External SDK is pinned to BLOOM GameKit 0.67.57 / dist 25cbd14d03860cb0a84610b9347502e06904c1f6.
+const SDK_VERSION = '0.67.57';
 for (const element of document.querySelectorAll('[data-product-version]')) {
     element.textContent = 'v' + CONFIG.version;
 }

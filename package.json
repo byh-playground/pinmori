@@ -4,6 +4,8 @@
     "scripts": {
         "pwa:build": "node scripts/pwa.mjs",
         "pwa:check": "node scripts/pwa.mjs --check",
+        "prepare:relay": "node scripts/prepare-relay.mjs",
+        "smoke:relay": "node scripts/smoke-relay.mjs",
         "smoke:startup": "node scripts/startup-smoke.mjs",
         "smoke:multiplayer": "node scripts/multiplayer-smoke.mjs",
         "server:multiplayer": "node server/multiplayer-relay.mjs",

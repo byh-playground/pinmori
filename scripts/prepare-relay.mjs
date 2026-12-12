@@ -1,0 +1,41 @@
+// Match the game's immutable SDK revision. Use the same verified transport in the CI health probe.
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+
+const root = new URL('../', import.meta.url);
+const sdk = new URL('.qa-gamekit/', root);
+const html = await readFile(new URL('index.html', root), 'utf8');
+const { imports } = JSON.parse(html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
+const pin = imports['@gamekit/transport'].match(/bloom-gamekit@([a-f0-9]{40})\/transport\.js$/)?.[1];
+if (!pin) throw Error('Missing pinned Pinmori GameKit transport');
+const manifestHash = 'd1d20b00af66115fb34b98351c999644f8de4752d5f5f005f401a6335bea6008';
+
+async function verified(file, sha256) {
+    const response = await fetch(`https://raw.githubusercontent.com/byh-playground/bloom-gamekit/${pin}/${file}`, {
+        signal: AbortSignal.timeout(30000),
+    });
+    if (!response.ok) throw Error(`GameKit ${file}: HTTP ${response.status}`);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
+        throw Error('GameKit SHA-256 mismatch: ' + file);
+    }
+    return bytes;
+}
+
+const { modules } = JSON.parse(await verified('manifest.json', manifestHash));
+const files = new Set(['game-server.js', 'game-server-cloudflare.js']);
+for (const [key, url] of Object.entries(imports)) {
+    if (!key.startsWith('@gamekit/')) continue;
+    const file = key.slice('@gamekit/'.length) + '.js';
+    if (!/^[a-z0-9-]+\.js$/.test(file) || url !== `https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@${pin}/${file}`) {
+        throw Error('Unexpected GameKit pin: ' + key);
+    }
+    files.add(file);
+}
+await mkdir(sdk, { recursive: true });
+await Promise.all([...files].map(async file => {
+    const entry = modules.find(item => item.file === file);
+    if (!entry) throw Error('Missing GameKit module: ' + file);
+    await writeFile(new URL(file, sdk), await verified(file, entry.sha256));
+}));
+console.log('Verified GameKit', pin, files.size, 'modules');

@@ -2,6 +2,8 @@
 /dist/
 /.openai/
 /.cache/
+/.qa-gamekit/
+/.wrangler/
 __pycache__/
 *.py[cod]
 node_modules/
