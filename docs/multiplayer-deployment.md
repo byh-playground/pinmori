@@ -1,6 +1,6 @@
-# 핀모리 멀티 입력 중계 배포 인계
+# 핀모리 멀티 입력 중계 배포
 
-운영 게임은 GitHub Pages 정적 원본과 Cloudflare Worker `pinmori-relay`를 사용한다. 아래 절차는 같은 Worker 및 고정 SDK를 갱신하고 검증하는 방법이다.
+공개 게임은 GitHub Pages 정적 원본과 byh-playground 계정의 [pinmori-relay](https://pinmori-relay.byh-playground.workers.dev/health)를 사용한다. 한 계정에서만 배포한다.
 
 ## 목차
 
@@ -13,7 +13,7 @@
 - [틱 시간 검수](#틱-시간-검수)
 - [플레이어 표시 태그 (0.35.8)](#플레이어-표시-태그-0358)
 - [배포 명령](#배포-명령)
-- [인계 완료 조건](#인계-완료-조건)
+- [검증 계약](#검증-계약)
 - [확인한 로컬 검증 결과](#확인한-로컬-검증-결과)
 - [운영 배포 후 공개 반영 게이트](#운영-배포-후-공개-반영-게이트)
 - [공통 상태 확인과 동북아 방 배치](#공통-상태-확인과-동북아-방-배치)
@@ -77,22 +77,25 @@
 
 ## 배포 명령
 
+[GitHub Actions](../.github/workflows/pages.yml)는 [GameKit 서버 배포 지침](https://github.com/byh-playground/bloom-gamekit/tree/main/modules/game-server/ci)을 따른다. 조직 Actions secrets의 `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`을 사용하며 개별 저장소에 복제하지 않는다.
+
+로컬 검증은 다음과 같이 실행한다.
+
 ```sh
-git clone --no-checkout https://github.com/byh-playground/bloom-gamekit.git .qa-gamekit
-git -C .qa-gamekit fetch --depth=1 origin d6300e09670d1b30a9f908c8e606c2c109a80e5d
-git -C .qa-gamekit checkout --detach d6300e09670d1b30a9f908c8e606c2c109a80e5d
-test "$(git -C .qa-gamekit rev-parse HEAD)" = d6300e09670d1b30a9f908c8e606c2c109a80e5d
+npm ci
+npm run prepare:relay
 npx --yes wrangler@4.171.0 deploy --dry-run
-# 최종 검수 통과 뒤, 사용자의 Cloudflare 계정에서만:
-npx --yes wrangler@4.171.0 deploy
+npx --yes wrangler@4.171.0 dev --local --port 8788
+# 별도 터미널
+RELAY_HEALTH_URL=http://127.0.0.1:8788/health npm run smoke:relay
 ```
 
-SDK는 고정 배포 커밋에서 읽고 임의 최신 버전을 설치하지 않는다. 실제로 받은 HTTPS Worker URL의 `/health` 및 WSS `/multiplayer`를 검증한다. 배포 결과 URL을 `index.html`의 `<meta name="pinmori-multiplayer-endpoint" content="wss://실제-주소/multiplayer">`로 설정한다. 확인 전 주소를 추측해서 등록하지 않는다. 공개 페이지에서 멀티 버튼 한 번으로 입장·다인 연결·지역 분리/병합·퇴장·싱글 복귀를 확인한다.
+## 검증 계약
 
-## 인계 완료 조건
-
-- 고정 시드 단일/다중 지역 테스트, 실제 WebSocket 분리/병합, 실제 브라우저 시나리오, Worker dry-run/로컬 runtime 검증이 통과해야 한다.
-- 서버 전체 배포는 사용자 요청대로 dot이 담당한다. 검수 실패가 있는 상태에서 배포를 지시하지 않는다.
+- `prepare:relay`는 index.html의 불변 GameKit 커밋에서 manifest.json과 SDK 모듈을 받아 SHA-256을 검증한다. SDK를 교체할 때 `scripts/prepare-relay.mjs`의 manifestHash도 같은 커밋의 값으로 갱신한다. 이 임시 파일은 Pages 패키지에 들어가지 않는다.
+- PR은 배포 자격증명 없이 Worker 번들만 확인한다. main 푸시와 수동 main 실행은 /health의 실제 배포 커밋부터 서버 의존 파일을 비교해 변경 시 배포하고 같으면 재사용한다. 의존 파일 추가 시 pages.yml의 server_paths에도 반영한다.
+- 핀모리는 멀티 프로토콜로 호환성을 검사한다. 사용자에게 표시하는 제품 버전은 입장 조건에 넣지 않는다. 공개 /health의 available, protocol, commit과 게임의 WSS 주소를 대조한다.
+- `smoke:relay`는 RELAY_HEALTH_URL로부터 WebSocket 주소를 만들며, 주소가 없으면 실패한다. 배포 확인 전용 고정 방에서 비호환 거부와 실제 게임 클라이언트의 접속·확정 틱 진행·퇴장을 검사한다. 공개 사용자 방에 참여하지 않는다. 전체 멀티플레이 시나리오는 기존 multiplayer-review 작업에서 별도로 실행한다.
 
 ## 확인한 로컬 검증 결과
 
@@ -104,10 +107,7 @@ SDK는 고정 배포 커밋에서 읽고 임의 최신 버전을 설치하지 �
 
 ## 운영 배포 후 공개 반영 게이트
 
-1. 이 PR 브랜치에서 Worker를 배포하고 실제 `/health`, `wss://…/multiplayer`를 점검한다. Cloudflare 요금제/활성 DO 시간 요금과 단일 공개 월드 8인 초기 상한을 확인한다.
-2. 배포로 얻은 URL만 `index.html` endpoint 메타 설정에 커밋한다. `PINMORI_RELAY_URL`로 실제 서버에 네트워크 검증을 실행한다.
-3. 배포 주소를 연결한 후보 페이지에서 실제 브라우저 원클릭 입장 및 공간 이동·전투·포털·재접근, 이탈/싱글 복귀를 확인한다. 테스트 누락/실패 시 PR은 draft 상태 유지.
-4. 공개 게이트 통과 및 최신 main과의 통합을 확인한 후 PR을 머지하고 Pages 배포를 검증한다.
+릴레이 검증에 실패하면 Pages 게시를 중지한다. 게시가 실패해도 이미 갱신한 서버는 자동으로 원복되지 않는다. 호환되는 변경을 main에 다시 적용한 뒤 공개 페이지에서 멀티 원정 입장, 조작 및 싱글 복귀를 확인한다.
 
 Worker의 일반 틱 처리에는 시뮬레이션이나 게임 상태 저장 DB가 없다. 마지막 상태 보유자가 모두 이탈한 영역은 필요 시 재생성되는 비영속 계약이다.
 

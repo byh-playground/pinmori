@@ -2,7 +2,7 @@
 
 ## 원본과 실행
 
-GameKit 0.67.5 / dist `c864b689c0e9ee89470e842fff14b8660694ab21`의 `registerPwa`와 `buildPwa`를 재사용한다. 기존 vendor 생성기와 PWA 모듈의 manifest 해시는 0.67.4와 동일하다. 저장 스키마 5, 대전 호환 버전은 게임 실행 계약을 따르며 수동 저장 정책은 유지한다.
+GameKit 0.67.57 / dist `25cbd14d03860cb0a84610b9347502e06904c1f6`의 `registerPwa`와 `buildPwa`를 재사용한다. 생성기 `pwa-build.mjs`의 SHA-256은 `36422356cf48f7378eea98c52aacc373fd3618ee5a747bd103c7d7ebb0c84188`다. 저장 스키마 5, 대전 호환 버전은 게임 실행 계약을 따르며 수동 저장 정책은 유지한다.
 
 - `assets/pwa/icon.svg`: 승인된 B안 IC 마을, 정사각형 전체 배경. 미리 둥글게 자르지 않는다.
 - `assets/pwa/maskable.svg`: 동일한 마을을 중앙 안전 영역에 넣고 배경을 사방으로 연장한 별도 원본. 생성기는 자체 패딩을 추가하지 않는다.

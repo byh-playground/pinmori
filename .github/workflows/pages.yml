@@ -1,10 +1,9 @@
-name: Publish static Pages
+name: Pinmori relay and Pages
 on:
     push:
         branches: [main]
     pull_request:
         branches: [main]
-        paths: ['.github/workflows/pages.yml']
     workflow_dispatch:
 
 permissions:
@@ -18,10 +17,34 @@ jobs:
     package:
         runs-on: ubuntu-latest
         timeout-minutes: 5
+        outputs:
+            health_url: ${{ steps.contract.outputs.health_url }}
+            protocol: ${{ steps.contract.outputs.protocol }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: '26'
+                  check-latest: true
+                  package-manager-cache: false
+            - id: contract
+              run: |
+                  node --input-type=module <<'NODE'
+                  import { appendFileSync, readFileSync } from 'node:fs';
+                  import { MULTIPLAYER_PROTOCOL } from './src/multiplayer-protocol.js';
+                  const endpoint = readFileSync('index.html', 'utf8').match(
+                      /<meta\s+name="pinmori-multiplayer-endpoint"\s+content="([^"]+)"/u,
+                  )?.[1];
+                  const name = readFileSync('wrangler.toml', 'utf8').match(/^name\s*=\s*"([a-z0-9-]+)"/mu)?.[1];
+                  if (!name || endpoint !== 'wss://' + name + '.byh-playground.workers.dev/multiplayer') {
+                      throw Error('The game and Wrangler must target the same byh-playground Worker');
+                  }
+                  const url = new URL(endpoint);
+                  appendFileSync(process.env.GITHUB_OUTPUT,
+                      ['health_url=https://' + url.host + '/health', 'protocol=' + MULTIPLAYER_PROTOCOL, ''].join('\n'));
+                  NODE
             - name: Check static game entry points
               run: |
                   test -s index.html
@@ -35,9 +58,32 @@ jobs:
               with:
                   path: .
 
-    deploy:
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    relay:
         needs: package
+        uses: byh-playground/bloom-reference/.github/workflows/game-worker.yml@212d73f6567e203e78a9d83fd6e366d74000365d
+        with:
+            publish: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+            health_url: ${{ needs.package.outputs.health_url }}
+            protocol: ${{ needs.package.outputs.protocol }}
+            transport: .qa-gamekit/transport.js
+            prepare_script: prepare:relay
+            smoke_script: smoke:relay
+            server_paths: |
+                server/cloudflare
+                server/region-relay-core.mjs
+                server/multiplayer-health.mjs
+                server/multiplayer-diagnostics.mjs
+                src/multiplayer-protocol.js
+                src/multiplayer-grid.js
+                src/multiplayer-tick-metrics.js
+                scripts/prepare-relay.mjs
+        secrets:
+            CLOUDFLARE_ACCOUNT_ID: ${{ github.event_name != 'pull_request' && secrets.CLOUDFLARE_ACCOUNT_ID || '' }}
+            CLOUDFLARE_API_TOKEN: ${{ github.event_name != 'pull_request' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+
+    deploy:
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.relay.outputs.result == 'deployed' || needs.relay.outputs.result == 'reused')
+        needs: [package, relay]
         runs-on: ubuntu-latest
         timeout-minutes: 10
         permissions:
