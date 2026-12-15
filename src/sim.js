@@ -199,7 +199,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.46.0',
+    version: '0.46.1',
     units: {
         worker: {
             name: '일꾼',
@@ -2815,9 +2815,15 @@ function restoreWorkerAssignments(state) {
     for (const unit of workers.values())
         if (unit.nodeId != null && !matched.has(unit.id)) assignWorkerNode(state, unit);
 }
-function dropWorkerCargo(state, unit) {
-    if (unit.carry > 0) addNode(state, unit.x, unit.y, unit.carry);
+function clearWorkerCargo(unit) {
     unit.carry = 0;
+    if (unit.coreLoot) delete unit.coreLoot;
+}
+
+function dropWorkerCargo(state, unit) {
+    if (unit.carry > 0)
+        addNode(state, unit.x, unit.y, unit.carry, 1, unit.coreLoot ? { coreLoot: true } : null);
+    clearWorkerCargo(unit);
     assignWorkerNode(state, unit);
 }
 function setBaseDestination(base, target = null, route = null) {
@@ -3465,7 +3471,7 @@ function discharge(state) {
     state.pulseReadyMs = state.elapsedMs + pulse.cooldownMs;
     let recovered = 0;
     for (const node of state.nodes) {
-        if (node.deposit !== undefined || node.force !== 1 || node.carriers.length ||
+        if (node.coreLoot || node.deposit !== undefined || node.force !== 1 || node.carriers.length ||
             !hasSalvage(node) || DISTANCE(base, node) > radius) continue;
         const taken = Math.min(node.parts, pulse.salvage - recovered);
         node.parts -= taken;
@@ -3731,8 +3737,9 @@ function think(state, rt) {
     }
     for (const v of state.villages) assignWorkers(v, rt);
 }
-function workerLoad(state) {
-    return 10 * unitLevelPower(state.ecologyLevel ?? 1);
+function workerLoad(state, node) {
+    // Core salvage is one indivisible crate, even if its carrier falls.
+    return node.coreLoot ? node.parts : 10 * unitLevelPower(state.ecologyLevel ?? 1);
 }
 function pickupPosition(state, rt, node, radius) {
     // Both the approach and the contact solver must allow the worker's body at pickup.
@@ -3865,7 +3872,7 @@ function collectMagneticPickup(state) {
     magnet.lastPickupTick = state.tick;
     if (best.carry > 0) {
         transferParts(state, magnet, best, best.carry);
-        best.carry = 0;
+        clearWorkerCargo(best);
         return;
     }
     if (best.carriers.length)
@@ -3908,17 +3915,19 @@ function assignWorkers(state, rt) {
             continue;
         for (const worker of ready) if (worker.nodeId === node.id) assignWorkerNode(state, worker);
     }
-    const load = workerLoad(state);
     for (const worker of ready) {
         if (worker.nodeId != null) continue;
         let best = SALVAGE.searchRadius;
         let choice;
         for (const { node, point } of sites.values()) {
             const distance = DISTANCE(worker, node);
-            if (distance >= best) continue;
+            if (distance >= SALVAGE.searchRadius) continue;
+            if (choice && Boolean(choice.node.coreLoot) !== Boolean(node.coreLoot)) {
+                if (!node.coreLoot) continue;
+            } else if (distance >= best) continue;
             if (
                 node.force === 1
-                    ? node.carriers.length >= Math.ceil(node.parts / load)
+                    ? node.carriers.length >= Math.ceil(node.parts / workerLoad(state, node))
                     : node.carriers.length > 0
             )
                 continue;
@@ -3970,7 +3979,7 @@ function workerGoal(state, rt, unit) {
             return unit;
         if (hullDistance(state.base, unit) <= 35) {
             depositParts(state, unit.carry, false);
-            unit.carry = 0;
+            clearWorkerCargo(unit);
         }
         return state.base;
     }
@@ -3997,7 +4006,8 @@ function workerGoal(state, rt, unit) {
                 if (!ready) return unit;
                 if (!unit.miningAcc) delete unit.miningAcc;
             }
-            const amount = Math.min(node.parts, workerLoad(state));
+            const amount = Math.min(node.parts, workerLoad(state, node));
+            if (node.coreLoot) unit.coreLoot = true;
             node.parts -= amount;
             unit.carry = amount;
             assignWorkerNode(state, unit);
@@ -6132,7 +6142,7 @@ function cleanDeaths(state, rt) {
         const gate = GATES[v.gate];
         if (rules.dropsVillageLoot(v)) {
             const parts = villageLoot(state, v);
-            addNode(state, v.base.x, v.base.y, parts);
+            addNode(state, v.base.x, v.base.y, parts, 1, rules.soloExpedition ? { coreLoot: true } : null);
             if (rules.soloExpedition && v.villageSlot != null && v.base.lastHitFaction === state.base.factionId)
                 event(state, 'fieldVictory', '필드 IC 격파', { parts });
         }
@@ -6891,11 +6901,16 @@ function validateSnapshot(snapshot) {
         }
     }
     for (const unit of snapshot.units) {
+        if (unit.coreLoot !== undefined && (unit.coreLoot !== true || unit.type !== 'worker' || unit.carry <= 0))
+            throw new Error('저장된 코어 운반 정보가 잘못되었습니다.');
         if (!Number.isInteger(unit.fireAcc)) throw new Error('저장된 공격 주기가 잘못되었습니다.');
         for (const key of ['dir', 'homeX', 'homeY', 'hitMs', 'attackMs', 'carry'])
             assertFinite(unit[key], `unit.${key}`, key === 'dir' ? -100 : 0, 1000000);
     }
     for (const node of snapshot.nodes) {
+        if (node.coreLoot !== undefined && (node.coreLoot !== true || node.deposit !== undefined ||
+            node.force !== 1 || node.parts !== node.originalParts || node.carriers?.length > 1))
+            throw new Error('저장된 코어 보상이 잘못되었습니다.');
         assertFinite(node.x, 'node.x', 0, maxX);
         assertFinite(node.y, 'node.y', 0, maxY);
         assertFinite(node.parts, 'node.parts', 0, Number.MAX_SAFE_INTEGER);
