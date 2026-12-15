@@ -49,6 +49,7 @@ export class BoardLighting {
             color: [1, 0.48, 0.09],
             intensity: 4.5,
         };
+        this.reflected = { color: [0, 0, 0, 1], opacity: 0 };
         this.flashes = Array.from({ length: MAX_FLASHES }, () => ({
             type: 'point',
             position: [0, 0, 60],
@@ -148,6 +149,24 @@ export class BoardLighting {
             light.position[1] = p.y;
             this.lights.push(light);
         }
+    }
+
+    reflectionAt(point, height) {
+        const result = this.reflected;
+        result.opacity = 0;
+        for (let i = 4; i < this.lights.length; i++) {
+            const { position, radius, intensity, color } = this.lights[i];
+            const dx = point.x - position[0], dy = point.y - position[1], dz = height - position[2];
+            const falloff = 1 - (dx*dx + dy*dy + dz*dz) / (radius*radius);
+            if (falloff <= 0) continue;
+            const opacity = intensity * falloff * falloff * 0.05;
+            if (opacity <= result.opacity) continue;
+            result.opacity = opacity;
+            result.color[0] = color[0];
+            result.color[1] = color[1];
+            result.color[2] = color[2];
+        }
+        return result.opacity ? result : null;
     }
 
     draw(view, base, effects) {

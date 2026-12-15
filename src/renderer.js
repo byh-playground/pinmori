@@ -443,6 +443,13 @@ export class GameRenderer {
         this.spriteCoordinates = new WeakMap();
         this.spriteQuad = { localRects: new Float32Array(4) };
         this.spriteMatrix = [1, 0, 0, 1, 0, 0];
+        this.reflectionQuad = { forceColor: true };
+        this.silhouette = {
+            forceColor: true,
+            color: [0.035, 0.063, 0.14, 1],
+            localRects: new Float32Array(4),
+            matrix: [1, 0, 0, 1, 0, 0],
+        };
         this.primitiveColors = new Map([
             [BAR_BORDER, [0x23 / 255, 0x32 / 255, 0x3c / 255]],
             [BAR_EMPTY, [0x6a / 255, 0x58 / 255, 0x57 / 255]],
@@ -477,12 +484,13 @@ export class GameRenderer {
         this.stats = { drawCalls: 0, visibleUnits: 0 };
         this.art = null;
         this.lighting = new BoardLighting(this.device);
+        this.showcaseBoards = CONFIG.boards.map(board => this.prepareShowcaseBoard(board));
         canvas.addEventListener('webglcontextrestored', () => {
             if (this.device.state !== 'ready') return;
             this.lighting.resize(canvas.width, canvas.height);
             this.art?.unitLighting.restore();
         });
-        this.ready = createArt(this.device, CONFIG.boards).then((art) => {
+        this.ready = createArt(this.device).then((art) => {
             this.art = art;
             this.paintFacility = createFacePainter(this.ctx, art.facilityFaces, project);
             return this;
@@ -852,7 +860,10 @@ export class GameRenderer {
         }
         for (const node of shown.nodes) {
             if (!hasSalvage(node)) continue;
-            this.viewport.worldToScreenInto(node.x, node.y, 48, point);
+            // The label clears the atlas badge even on the taller stacked crate.
+            const badgeTop = (node.force > 1 ? 36 : 30) + 8;
+            this.viewport.worldToScreenInto(node.x, node.y, badgeTop / PITCH_COS, point);
+            point.y -= 2;
             if (!inside(point)) continue;
             const dx = node.x - shown.base.x;
             const dy = node.y - shown.base.y;
@@ -863,7 +874,8 @@ export class GameRenderer {
             markers.push({ id: `parts:${node.id}`, kind: 'parts', x, y, amount: node.parts });
         const visibleCarriers = [];
         for (const unit of this.displayCarriers) {
-            const p = this.worldToScreen(unit.x, unit.y, (unit.z ?? 0) + 64);
+            const p = this.worldToScreen(unit.x, unit.y, (unit.z ?? 0) + (41 + 7) / PITCH_COS);
+            p.y -= 2;
             if (inside(p))
                 visibleCarriers.push({ id: unit.id, unit, x: p.x, y: p.y,
                     distanceSquared: (unit.x - shown.base.x) ** 2 + (unit.y - shown.base.y) ** 2 });
@@ -891,7 +903,8 @@ export class GameRenderer {
         const deposits = [];
         for (const fx of shown.effects) {
             if (fx.type !== 'deposit' || !(fx.value > 0)) continue;
-            const p = this.worldToScreen(fx.x, fx.y, 110 + (fx.ageMs / fx.durationMs) * 35);
+            const lift = this.reducedMotion ? 0 : (fx.ageMs / fx.durationMs) * 35;
+            const p = this.worldToScreen(fx.x, fx.y, 110 + lift);
             if (!inside(p)) continue;
             const near = deposits.find((d) => Math.hypot(d.x - p.x, d.y - p.y) < 48);
             if (near) near.amount += fx.value;
@@ -1094,6 +1107,45 @@ export class GameRenderer {
             Math.max(from.y, to.y) >= camera.y - halfHeight;
     }
 
+    spriteUV(sprite, region) {
+        const { source } = sprite;
+        let uv = this.spriteCoordinates.get(sprite);
+        if (!uv) {
+            const [sx, sy, sw, sh] = source ?? [0, 0, region.width, region.height];
+            const { width: atlasWidth, height: atlasHeight } = region.atlas;
+            uv = new Float32Array([
+                (region.x + sx) / atlasWidth, (region.y + sy) / atlasHeight,
+                sw / atlasWidth, sh / atlasHeight,
+            ]);
+            this.spriteCoordinates.set(sprite, uv);
+        }
+        return uv;
+    }
+
+    // Project the current animation silhouette onto the board. This quad
+    // shares both the unit texture and the existing vector submission.
+    drawUnitShadow({ pose, p, item }) {
+        const { sprite, magnitude, squash } = pose;
+        const { matrix, localRects } = this.silhouette;
+        const height = Math.max(0, item.z ?? 0);
+        const scale = magnitude * squash;
+        const sy = magnitude / squash;
+        matrix[0] = scale;
+        matrix[1] = 0;
+        matrix[2] = -0.42 * sy;
+        matrix[3] = -0.28 * sy;
+        matrix[4] = p.x + height * 0.24;
+        matrix[5] = p.y + height * 0.16;
+        localRects[0] = sprite.left;
+        localRects[1] = sprite.top;
+        localRects[2] = sprite.w;
+        localRects[3] = sprite.h;
+        this.silhouette.uvRects = this.spriteUV(sprite, sprite.region);
+        this.silhouette.layer = sprite.region.layer;
+        this.silhouette.alpha = 0.32 / (1 + height / 42);
+        this.ctx.drawQuads(this.silhouette);
+    }
+
     sprite(name, x, y, scaleX = 1, scaleY = scaleX, flip = false, tilt = 0) {
         const sprite = typeof name === 'string' ? this.art.sprites[name] : name;
         if (!sprite) return;
@@ -1115,16 +1167,7 @@ export class GameRenderer {
             if (transformed) ctx.restore();
             return;
         }
-        let uv = this.spriteCoordinates.get(sprite);
-        if (!uv) {
-            const [sx, sy, sw, sh] = source ?? [0, 0, region.width, region.height];
-            const { width: atlasWidth, height: atlasHeight } = region.atlas;
-            uv = new Float32Array([
-                (region.x + sx) / atlasWidth, (region.y + sy) / atlasHeight,
-                sw / atlasWidth, sh / atlasHeight,
-            ]);
-            this.spriteCoordinates.set(sprite, uv);
-        }
+        const uv = this.spriteUV(sprite, region);
         const quad = this.spriteQuad;
         const rect = quad.localRects;
         rect[0] = localX;
@@ -1325,33 +1368,54 @@ export class GameRenderer {
         ctx.restore();
     }
 
-    layFloor() {
-        const ctx = this.ctx;
-        const view = this.viewport;
-        const camera = view.camera;
-        const width = view.width / camera.zoom;
-        const height = view.height / camera.zoom;
-        const x = camera.x - width / 2;
-        const y = camera.y - height / 2;
-        // The exposed space under the PCB has a subdued antistatic work mat.
-        const pitch = 72;
-        const startX = Math.floor(x / pitch) * pitch;
-        const startY = Math.floor(y / pitch) * pitch;
-        ctx.fillStyle = '#294b48';
-        for (let i = startX; i < x + width; i += pitch) {
-            for (let j = startY; j < y + height; j += pitch) ctx.fillRect(i, j, 2, 2);
+    drawShowcaseFloor(state) {
+        const { viewport, lighting } = this;
+        for (const board of this.showcaseBoards) {
+            if (this.campaignBoard != null && board.id !== this.campaignBoard) continue;
+            for (const tile of board.tiles) {
+                if (this.visible(tile.center.x, tile.center.y, tile.margin))
+                    lighting.submit(tile.surface, 1, viewport.camera.zoom);
+            }
         }
-        for (const [index, board] of this.art.boards.entries()) {
-            if (this.campaignBoard != null && this.campaignBoard !== index) continue;
-            if (
-                board.x + board.width < x ||
-                board.x > x + width ||
-                board.y + board.height < y ||
-                board.y > y + height
-            )
-                continue;
-            ctx.drawQuads(board.quad);
+        lighting.draw(viewport, state.base, this.reducedMotion ? [] : state.effects);
+        for (const board of this.showcaseBoards) {
+            if (this.campaignBoard != null && board.id !== this.campaignBoard) continue;
+            if (!this.visible(board.center.x, board.center.y, board.margin)) continue;
+            for (const edge of board.sides) this.ctx.fillTriangleFan(edge, '#112d3b');
+            this.drawProjectedLine(board.rim, '#cfac66', 3);
+            this.drawProjectedLine(board.inlay, '#6b9785', 2);
+            for (const p of board.mounts) {
+                this.ring(p.x, p.y, 19, '#173c43', 11);
+                this.ring(p.x, p.y, 21, '#e9ba6a', 5);
+                this.ring(p.x, p.y, 24, '#f9dfa0', 1.4);
+            }
         }
+    }
+
+    prepareShowcaseBoard({ id, x, y, w, h }) {
+        const tiles = [];
+        // Each demonstration board has six columns and five rows.
+        const step = w / 6;
+        for (let v = y; v < y + h; v += step) for (let u = x; u < x + w; u += step) {
+            tiles.push({
+                center: project(u + step / 2, v + step / 2),
+                margin: step,
+                surface: this.lighting.tile(id, u, v, step),
+            });
+        }
+        const corners = inset => [[x+inset,y+inset,0],[x+w-inset,y+inset,0],
+            [x+w-inset,y+h-inset,0],[x+inset,y+h-inset,0],[x+inset,y+inset,0]];
+        const outline = corners(0);
+        return {
+            id, tiles, center: project(x+w/2,y+h/2), margin: Math.hypot(w,h)/2 + 24,
+            sides: [2,3].map(i => {
+                const a=outline[i], b=outline[i+1];
+                return this.projectPolygon([a,b,[b[0],b[1],-20],[a[0],a[1],-20]]);
+            }),
+            rim: this.projectGeometry(corners(4)),
+            inlay: this.projectGeometry(corners(18)),
+            mounts: corners(60).slice(0,4).map(([x,y])=>({x,y})),
+        };
     }
 
     // Light the visible substrate first. Draw clipped terrain and scenery
@@ -1472,15 +1536,20 @@ export class GameRenderer {
         const halfAngle = Math.acos(1 - DUEL_ZONE_EDGE_TOLERANCE / zone.radius);
         const segments = Math.max(64, Math.ceil(Math.PI / halfAngle));
         const at = (r, angle) => [zone.x + Math.cos(angle) * r, zone.y + Math.sin(angle) * r, 0];
-        this.ctx.globalAlpha = 0.28;
+        this.ctx.globalAlpha = 0.32;
         for (let n = 0; n < segments; n++) {
             const a = n * TAU / segments, b = (n + 1) * TAU / segments;
-            this.polyWorld([at(zone.radius, a), at(outsideRadius, a), at(outsideRadius, b), at(zone.radius, b)], '#835aab');
+            this.polyWorld([at(zone.radius, a), at(outsideRadius, a), at(outsideRadius, b), at(zone.radius, b)], '#622c80');
         }
+        // Keep both strokes centered on the authoritative boundary.
+        const stroke = 1 / this.camera.zoom;
+        this.ctx.globalAlpha = 0.78;
+        this.ring(zone.x, zone.y, zone.radius, '#392551', 7 * stroke);
         this.ctx.globalAlpha = 1;
-        this.ring(zone.x, zone.y, zone.radius, '#c8a6f1', 5);
+        this.ring(zone.x, zone.y, zone.radius, '#dba8ff', 4 * stroke);
+        this.ring(zone.x, zone.y, zone.radius, '#fff2ff', 1.3 * stroke);
         if (zone.phase === 'warning' && zone.nextRadius !== null)
-            this.ring(zone.x, zone.y, zone.nextRadius, '#f4d78c', 3, true);
+            this.ring(zone.x, zone.y, zone.nextRadius, '#ffdf8d', 3 * stroke, true);
     }
 
     drawBridge(bridge, unlocked) {
@@ -1946,8 +2015,14 @@ export class GameRenderer {
         this.polyWorld([at(0, -1), at(progress, -1), at(progress, 1), at(0, 1)], accent);
         this.ctx.globalAlpha = 0.92;
         const stroke = 2 / this.camera.zoom;
-        this.lineWorld([...lane, lane[0]], '#813c34', stroke * 1.8);
-        this.lineWorld([...lane, lane[0]], accent, stroke);
+        const rim = [...lane, lane[0]];
+        this.lineWorld(rim, '#612f3a', stroke * 1.8);
+        this.lineWorld(rim, accent, stroke);
+        if (!this.reducedMotion) {
+            const front = project(originX + dx * progress, originY + dy * progress);
+            this.fxGlow('glow', front.x, front.y, radius * 1.5, 0.6, PITCH_SIN);
+        }
+        this.lineWorld([at(progress, -0.8), at(progress, 0.8)], hot, stroke);
         for (const t of [0.27, 0.54, 0.81]) {
             this.lineWorld(
                 [at(t - 0.055, -0.6), at(t + 0.055, 0), at(t - 0.055, 0.6)],
@@ -1999,27 +2074,36 @@ export class GameRenderer {
             const target = order.targetId
                 ? state.units.find((item) => item.id === order.targetId && item.hp > 0)
                 : order;
-            if (target) this.marker(target.x, target.y, sunlight, now, true);
+            if (target) this.marker(target.x, target.y, order.type, now, true);
         } else if (state.base.target && state.base.moving) {
-            this.marker(state.base.target.x, state.base.target.y, cyan, now, true);
+            this.marker(state.base.target.x, state.base.target.y, 'move', now, true);
         }
         if (hoverWorld && Number.isFinite(hoverWorld.x) && Number.isFinite(hoverWorld.y)) {
             const h = hoverWorld;
-            this.marker(h.x, h.y, selectedCommand === 'attack' ? '#ffb08e' : '#bdffe9', now, false);
+            this.marker(h.x, h.y, selectedCommand, now, false);
         }
     }
 
-    marker(x, y, color, now, active) {
+    marker(x, y, command, now, active) {
         const pt = project(x, y);
         if (!this.visible(pt.x, pt.y)) return;
-        const px = active ? 22 + Math.sin(now / 180) * 3 : 13;
-        this.ctx.globalAlpha = active ? 0.89 : 0.57;
-        this.ring(x, y, px, color, active ? 1.6 : 1.3, true);
-        this.line(pt.x - 6, pt.y, pt.x + 6, pt.y, color, 1.3);
-        this.line(pt.x, pt.y - 5, pt.x, pt.y + 5, color, 1.3);
+        const attack = command === 'attack';
+        const color = attack ? sunlight : cyan;
+        const shade = attack ? '#6f3925' : '#123d52';
+        const pulse = active && !this.reducedMotion ? Math.sin(now / 220) : 0;
+        const radius = active ? 22 + pulse * 2 : 13;
+        const stroke = 1 / this.camera.zoom;
+        this.ctx.globalAlpha = active ? 0.94 : 0.68;
+        this.ring(x, y, radius, shade, (active ? 4 : 2.5) * stroke);
+        this.ring(x, y, radius, color, (active ? 2 : 1.3) * stroke, !active);
+        this.line(pt.x - 6, pt.y, pt.x + 6, pt.y, color, 1.5 * stroke);
+        this.line(pt.x, pt.y - 5, pt.x, pt.y + 5, color, 1.5 * stroke);
         if (active) {
-            this.line(pt.x, pt.y - 18, pt.x, pt.y - 6, color, 1.7);
-            this.painter.tri(pt.x, pt.y - 19, pt.x + 9, pt.y - 17, pt.x, pt.y - 13, color);
+            this.fxGlow(attack ? 'glow' : 'mintGlow', pt.x, pt.y, radius, 0.65, PITCH_SIN);
+            this.line(pt.x, pt.y - 23, pt.x, pt.y - 6, shade, 3.2 * stroke);
+            this.line(pt.x, pt.y - 23, pt.x, pt.y - 6, '#fff6dc', 1.5 * stroke);
+            this.painter.tri(pt.x, pt.y - 23, pt.x + 13, pt.y - 19, pt.x, pt.y - 14, shade);
+            this.painter.tri(pt.x, pt.y - 24, pt.x + 12, pt.y - 20, pt.x, pt.y - 16, color);
         }
         this.ctx.globalAlpha = 1;
     }
@@ -2516,8 +2600,8 @@ export class GameRenderer {
         this.ctx.globalAlpha = 1 - clearance * 0.64;
         this.sprite(
             'shadow',
-            point.x + 4 * magnitude,
-            point.y + 3 * magnitude,
+            point.x + magnitude,
+            point.y + magnitude,
             (specialArt?.shadow[0] ?? 0.46) * magnitude * (1 + clearance * 0.26),
             (specialArt?.shadow[1] ?? 0.5) * magnitude * (1 + clearance * 0.18),
         );
@@ -2529,7 +2613,6 @@ export class GameRenderer {
                   : '#87d2f0'
             : factionColor(unit.factionId ?? 1);
         const ctx = this.ctx;
-        this.sprite('shadow', point.x, point.y, 0.39*magnitude, 0.43*magnitude);
         const alpha = (unit.side === 0 ? 0.23 : 0.39) * (1 - clearance * 0.52);
         const radius = unit.boss || unitLevelOf(unit) > 1 ? unit.radius : 9.8;
         if (this.primitivePaint(color, alpha)) {
@@ -2597,12 +2680,32 @@ export class GameRenderer {
         return { sx, sy, magnitude, squash, tilt, flip, sprite, hit, attack, windup, windupFraction, facingLeft: heading.x < 0 };
     }
 
+    // A local fill over the same alpha mask preserves the posture atlas:
+    // units sharing an animation can receive different battlefield lights.
+    reflectFlash(point, height, quad) {
+        const flash = this.lighting.reflectionAt(point, height);
+        if (!flash) return;
+        // drawQuads consumes the sprite state synchronously. Share its rectangles
+        // without allocating a copy for every illuminated unit in a crowd.
+        const fill = this.reflectionQuad;
+        fill.layer = quad.layer;
+        fill.filter = quad.filter;
+        fill.matrix = quad.matrix;
+        fill.localRects = quad.localRects;
+        fill.uvRects = quad.uvRects;
+        fill.alpha = quad.alpha * flash.opacity;
+        fill.color = flash.color;
+        this.ctx.drawQuads(fill);
+    }
+
     drawUnit(unit, point, pose) {
         const { sx, sy, magnitude, squash, tilt, flip, sprite, hit, attack, windup, windupFraction } = pose;
         const specialArt = SPECIAL_ART[unit.type];
         if (!unit.z) this.drawUnitGroundMarks(unit, point, 0, specialArt, magnitude);
         if (unit.hp <= 0) this.ctx.globalAlpha = 0.58;
         this.sprite(sprite, sx, sy, magnitude * squash, magnitude / squash, false, tilt);
+        if (this.ctx.forceColor === null && this.ctx.filter === 'none')
+            this.reflectFlash(point, unit.z ?? 0, this.spriteQuad);
         if (hit && unit.hp > 0 && !this.reducedMotion)
             this.fxGlow('glow', sx, sy - 16 * magnitude, 18 * magnitude, 0.27, 1);
         this.ctx.globalAlpha = 1;
@@ -2669,18 +2772,17 @@ export class GameRenderer {
     drawChargeTracks(unit, dir, length, color) {
         const ux = Math.cos(dir);
         const uy = Math.sin(dir);
-        this.ctx.globalAlpha = 0.62;
+        this.ctx.globalAlpha = 0.74;
         for (const offset of [-1, 1]) {
             const x = unit.x - uy * unit.radius * 0.48 * offset;
             const y = unit.y + ux * unit.radius * 0.48 * offset;
-            this.lineWorld(
-                [
-                    [x - ux * length, y - uy * length, 0],
-                    [x - ux * length * 0.22, y - uy * length * 0.22, 1],
-                ],
-                color,
-                2.2,
-            );
+            const tail = project(x - ux * length, y - uy * length);
+            const head = project(x - ux * length * 0.22, y - uy * length * 0.22, 1);
+            const dx = head.x - tail.x, dy = head.y - tail.y;
+            const spread = 2.3 / (Math.hypot(dx, dy) || 1);
+            this.painter.tri(tail.x, tail.y, head.x + dy * spread, head.y - dx * spread,
+                head.x - dy * spread, head.y + dx * spread, color);
+            this.line(head.x - dx * 0.5, head.y - dy * 0.5, head.x, head.y, '#fff4cb', 1.2);
         }
         this.ctx.globalAlpha = 1;
     }
@@ -2705,21 +2807,34 @@ export class GameRenderer {
         ctx.save();
         ctx.translate(point.x, point.y);
         ctx.scale(1, PITCH_SIN);
-        ctx.fillStyle = '#185854';
+        ctx.fillStyle = '#123944';
         ctx.beginPath();
         ctx.arc(0, 0, 34, 0, TAU);
         ctx.fill();
-        ctx.lineWidth = 6;
-        ctx.strokeStyle = '#17483f';
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = '#102f41';
         ctx.stroke();
         ctx.lineWidth = 3;
-        ctx.strokeStyle = '#4fb8a4';
+        ctx.strokeStyle = '#447b7c';
         ctx.stroke();
+        ctx.fillStyle = '#d29e55';
+        for (let i = 0; i < 4; i++) {
+            ctx.fillRect(-3, -31, 6, 3);
+            ctx.rotate(Math.PI / 2);
+        }
         if (full > 0) {
-            ctx.strokeStyle = '#c9fff1';
+            ctx.strokeStyle = '#86ffde';
             ctx.beginPath();
             ctx.arc(0, 0, 34, -Math.PI / 2, -Math.PI / 2 + TAU * full);
             ctx.stroke();
+            // An ivory contact marks the end of the replenishment arc.
+            const angle = TAU * full - Math.PI / 2;
+            const x = Math.cos(angle) * 34, y = Math.sin(angle) * 34;
+            this.fxGlow('mintGlow', x, y, 12, 0.9);
+            ctx.fillStyle = '#fffbdb';
+            ctx.beginPath();
+            ctx.arc(x, y, 3, 0, TAU);
+            ctx.fill();
         }
         ctx.restore();
     }
@@ -2729,23 +2844,22 @@ export class GameRenderer {
         if (!hasSalvage(node)) return;
         const heavy = node.force > 1;
         const scale = heavy ? clamp(0.78 + node.force * 0.042, 0.9, 1.4) : 0.82;
-        this.ring(node.x, node.y, heavy ? 25 : 18, '#203c37', 4);
-        this.ring(node.x, node.y, heavy ? 25 : 18, '#ffe9a8', 1.7);
-        this.ctx.globalAlpha = this.reducedMotion ? 0.5 : 0.5 + Math.sin(now / 440 + idPhase(node.id)) * 0.16;
-        this.sprite('glow', point.x, point.y, scale * 1.4, scale * 0.75);
-        if (this.resourceFocus === 'parts')
-            this.ring(node.x, node.y, (heavy ? 30 : 23) + Math.sin(now / 250) * 2,
-                '#fff8ce', 1.2, true);
+        const radius = heavy ? 25 : 18;
+        const pulse = this.reducedMotion ? 0 : Math.sin(now / 440 + idPhase(node.id));
+        const focus = this.resourceFocus === 'parts';
+        this.ring(node.x, node.y, radius, '#423729', 4);
+        this.ring(node.x, node.y, radius, '#ffe497', 1.8);
+        this.fxGlow('glow', point.x, point.y, scale * 32, (focus ? 0.8 : 0.5) + pulse * 0.16, 0.6);
+        if (focus)
+            this.ring(node.x, node.y, radius + 7 + pulse * 1.5, '#fff8ce', 1.4 / this.camera.zoom, true);
         // Reservation does not move a box. Its sampled ground position and body
         // scale are independent of reservation, including cooperative hauling.
-        this.ctx.globalAlpha = 1;
         if (heavy) this.sprite('crate', point.x + 9, point.y + 2, scale * 0.67);
         this.sprite(heavy ? 'heavyCrate' : 'crate', point.x, point.y, scale);
         this.sprite('partsMark', point.x, point.y - (heavy ? 36 : 30), 0.65);
-        if (!this.reducedMotion && !node.carriers?.length) {
-            const dot = Math.sin(now / 395 + idPhase(node.id));
-            this.ctx.globalAlpha = Math.max(0, dot) * 0.78;
-            this.painter.circle(point.x + 3, point.y - scale * 20 - dot * 5, 1.75, '#fff3b6');
+        if (pulse > 0 && !node.carriers?.length) {
+            this.ctx.globalAlpha = pulse * 0.85;
+            this.fxFlash('glow', point.x + 6, point.y - scale * 19, 10, '#fffce2');
             this.ctx.globalAlpha = 1;
         }
     }
@@ -2952,51 +3066,47 @@ export class GameRenderer {
             this.ctx.restore();
         } else if (effect.type === 'ring') {
             const max = effect.radius || 38;
-            this.ring(
-                effect.x,
-                effect.y,
-                max * Math.max(0.09, t),
-                cyan,
-                Math.max(1, 5 * fades),
-            );
+            const radius = max * (this.reducedMotion ? 1 : Math.max(0.09, t));
+            const stroke = Math.max(1, 5 * fades);
+            this.ring(effect.x, effect.y, radius, '#226f72', stroke + 2);
+            this.ring(effect.x, effect.y, radius, cyan, stroke);
         } else if (effect.type === 'hit' || effect.type === 'kill') {
             this.drawContactSparks(effect, p, t);
         } else if (effect.type === 'command') {
-            this.ring(
-                effect.x,
-                effect.y,
-                8 + 31 * t,
-                effect.command === 'attack' ? sunlight : cyan,
-                2.2,
-            );
+            const attack = effect.command === 'attack';
+            const radius = this.reducedMotion ? 30 : 8 + 31 * t;
+            this.fxGlow(attack ? 'glow' : 'mintGlow', p.x, p.y, radius, 0.5, PITCH_SIN);
+            this.ring(effect.x, effect.y, radius, attack ? sunlight : cyan, 2.2 / this.camera.zoom);
         } else if (effect.type === 'energy') {
             const state = this.villageFrame(effect.villageId);
             const core = state?.buildings.find((b) => b.type === 'core');
             if (core) {
                 const {x:wx,y:wy} = getBuildingPosition(state.base,core,this.buildingPoint);
+                const lift = this.reducedMotion ? 0 : t * 12;
                 const roof = project(
                     wx,
                     wy,
-                    this.getDeckHeight(state) + (FACILITY_HEIGHTS.core + 20) * facilityScale(state.base) + t * 12,
+                    this.getDeckHeight(state) + FACILITY_HEIGHTS.core * facilityScale(state.base) + 20 + lift,
                 );
-                this.sprite('energyMark', roof.x, roof.y, 0.65 + t * 0.15);
+                this.fxGlow('mintGlow', roof.x, roof.y, 21, 0.76);
+                this.sprite('energyMark', roof.x, roof.y, this.reducedMotion ? 0.72 : 0.65 + t * 0.15);
             }
         } else if (effect.type === 'deposit' || effect.type === 'produce') {
-            this.ring(
-                effect.x,
-                effect.y,
-                10 + 28 * t,
-                effect.type === 'deposit' ? sunlight : cyan,
-                2.1,
-            );
-            for (let i = 0; i < 3; i += 1) {
-                const angle = idPhase(effect.id) + (i * TAU) / 3 + t * 2;
-                this.painter.circle(
-                    p.x + Math.cos(angle) * 14,
-                    p.y - t * 38 + Math.sin(angle) * 7,
-                    2.6 - t,
-                    i % 2 ? sunlight : cyan,
-                );
+            const deposit = effect.type === 'deposit';
+            const color = deposit ? sunlight : cyan;
+            const glow = deposit ? 'glow' : 'mintGlow';
+            this.ring(effect.x, effect.y, this.reducedMotion ? 24 : 10 + 28 * t, color, 2.1);
+            this.fxGlow(glow, p.x, p.y, 32, 0.64, PITCH_SIN);
+            if (!this.reducedMotion) {
+                const phase = idPhase(effect.id) + t * 2;
+                for (let i = 0; i < 3; i += 1) {
+                    const angle = phase + (i * TAU) / 3;
+                    const x = p.x + Math.cos(angle) * 14;
+                    const y = p.y - t * 38 + Math.sin(angle) * 7;
+                    const r = 2.8 - t;
+                    this.painter.quad(x - r, y, x, y - r * 1.5, x + r, y, x, y + r * 1.5,
+                        i === 0 ? '#fff9da' : color);
+                }
             }
         }
         this.ctx.globalAlpha = 1;
@@ -3239,6 +3349,7 @@ export class GameRenderer {
         const { x, y } = getBuildingPosition(state.base, building, this.buildingPoint);
         const { range, minRange } = CONFIG.buildings[building.type].weapon;
         this.ctx.globalAlpha = 0.8;
+        this.ring(x, y, range, '#16374e', 4 / this.camera.zoom);
         this.ring(x, y, range, art.accent, 2.3 / this.camera.zoom);
         if (minRange) this.ring(x, y, minRange, art.accent, 1.9 / this.camera.zoom, true);
         this.ctx.globalAlpha = 1;
@@ -3320,7 +3431,7 @@ export class GameRenderer {
         const visibleUnits = list.length;
         this.art.unitLighting.draw(now, this.reducedMotion);
         if (this.openBoard) this.drawBoardFloor(state);
-        else this.layFloor();
+        else this.drawShowcaseFloor(state);
         if (this.duelMode) this.drawDuelZone(now);
         else if (this.campaignBoard === null) CONFIG.bridges.forEach((bridge, i) => this.drawBridge(bridge, state.unlockedBoard > i));
         else for (const portal of getWorldPortals(state)) {
@@ -3329,6 +3440,7 @@ export class GameRenderer {
             this.ring(portal.x, portal.y, PORTAL.radius, color, 5);
             this.ring(portal.x, portal.y, PORTAL.radius * 0.73, color, 2.5, true);
         }
+        for (const entry of list) this.drawUnitShadow(entry);
         this.overlayEffects.length = 0;
         this.fuseWaves.clear();
         for (const effect of state.effects) {

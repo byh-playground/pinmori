@@ -2990,8 +2990,13 @@ function updateStrongholdMarker(box, expanded) {
     setText(marker.lastElementChild, strongholdLabel(target) + (target.cleared ? tr(' · 격파 완료', ' · Defeated') : ''));
 }
 function updateMinimapPose(shown, updateView = false) {
-    if (!minimap.visible || activeScreen === 'main' || !shown?.base || !minimap.space ||
-        minimap.source !== state || minimap.board !== minimapBoardId()) return;
+    if (!minimap.visible || activeScreen === 'main' || !shown?.base) return;
+    // The first visible presentation can arrive after the resize callback
+    // but before the next throttled HUD refresh, including a portal transfer.
+    if (!minimap.space || minimap.source !== state || minimap.board !== minimapBoardId()) {
+        if (!updateView) updateMinimap();
+        return;
+    }
     const space = minimap.space;
     const p = space.point(shown.base.x, shown.base.y);
     setAttribute(minimap.village, 'transform', `translate(${p.x.toFixed(4)} ${p.y.toFixed(4)})`);
@@ -3023,7 +3028,9 @@ function observeMinimap() {
         const visible = width > 0 && height > 0;
         if (visible === minimap.visible) return;
         minimap.visible = visible;
-        if (visible) requestAnimationFrame(updateMinimap);
+        // The SVG already has its CSS size here. Populate it before the first
+        // paint instead of waiting for a second animation frame.
+        if (visible) updateMinimap();
     });
     observer.observe($('minimap'));
 }
