@@ -1,7 +1,7 @@
 // Campaign ecology is deterministic data, independent of the camera, render rate and combat engine.
 // GameKit provides the PRNG, spatial index and actual collision geometry.
 import { SeededPRNG, statelessRandom } from '@gamekit/deterministic';
-import { STARTER_ROUTE, ENTRY_OFFSET, boardPoint } from '@game/content';
+import { SOLO_ROUTES, STARTER_ROUTE, ENTRY_OFFSET, boardPoint } from '@game/content';
 import { BOARD_SIZE, ECOLOGY_ZONE_SIZE } from './multiplayer-grid.js';
 import { ObstacleField } from '@gamekit/geometry';
 import { CAMPAIGN_TERRAIN_GENERATION, campaignTerrain, distanceToTerrainRect, terrainRectPolygon } from './campaign-terrain.js';
@@ -95,12 +95,14 @@ export function allocateGroups(passableCells) {
 }
 
 export function localPortals(boardId, links, generation) {
+    const endpoint = generation === CAMPAIGN_TERRAIN_GENERATION
+        ? (from, to) => SOLO_ROUTES[from].portals[to]
+        : (from, to, point) => boardPoint(point);
     return links.flatMap(([a, b, pa, pb, options]) => {
         if (boardId !== a && boardId !== b) return [];
-        const entrance = generation === CAMPAIGN_TERRAIN_GENERATION &&
-            a === STARTER_ROUTE.board && b === STARTER_ROUTE.destination
-            ? STARTER_ROUTE.portal : boardPoint(pa);
-        const [to, local, remote] = boardId === a ? [b, entrance, boardPoint(pb)] : [a, boardPoint(pb), entrance];
+        const [to, local, remote] = boardId === a
+            ? [b, endpoint(a, b, pa), endpoint(b, a, pb)]
+            : [a, endpoint(b, a, pb), endpoint(a, b, pa)];
         return [{ from: boardId, to, ...local, exit: { ...remote }, locked: false,
             ...(options?.arrival && { arrival: options.arrival }) }];
     });
@@ -202,19 +204,22 @@ function starterHomes(seed, boardId, start, portals, strongholds, field, otherSt
 
 export function makeBoardTerrain(seed, boardId, boards, links, fixedSites, generation = C.generationVersion) {
     if (!Number.isInteger(boardId) || !boards[boardId]) throw new RangeError('Invalid board ID');
-    const portals = localPortals(boardId, links);
-    const ecologyAnchors = ecologyPortalAnchors(boardId, links);
+    const route = generation === CAMPAIGN_TERRAIN_GENERATION ? SOLO_ROUTES[boardId] : null;
+    const portals = localPortals(boardId, links, generation);
+    const ecologyAnchors = route && boardId !== STARTER_ROUTE.board ? portals : ecologyPortalAnchors(boardId, links);
     const entry = ecologyAnchors[0] ?? { x: 2500, y: 2500 };
     const start = { x: clamp(entry.x + ENTRY_OFFSET, ENTRY_OFFSET, C.boardSize - ENTRY_OFFSET), y: entry.y };
     const strongholds = fixedSites.filter(s => s.board === boardId).map(site => ({
-        ...site, ...boardPoint([site.x - boards[boardId].x, site.y]),
+        ...site, ...(route ? route.gate : boardPoint([site.x - boards[boardId].x, site.y])),
+        ...(route && boardId === STARTER_ROUTE.board && STARTER_ROUTE.guardian),
     }));
     const reserved = [...ecologyAnchors, start];
     const noLandmarks = [...reserved, ...strongholds];
-    // Distributed travel endpoints differ from the seed anchors. Keep their
-    // actual approach and landing lanes free of random solid components too.
-    if (generation === CAMPAIGN_TERRAIN_GENERATION)
-        noLandmarks.push(...portals.filter((p) => p.arrival === 'distributed'));
+    if (route) {
+        noLandmarks.push(...route.mines);
+        if (route.station) noLandmarks.push(route.station);
+        if (boardId === STARTER_ROUTE.board) noLandmarks.push(...portals);
+    }
     const fixed = [
         { x: 10000, y: 10000 }, { x: 30000, y: 10000 },
         { x: 10000, y: 30000 }, { x: 30000, y: 30000 },
@@ -234,7 +239,7 @@ export function makeBoardTerrain(seed, boardId, boards, links, fixedSites, gener
         if (!away(p, noLandmarks, C.portalClearance) || !away(p, fixed, C.simulationChunk)) continue;
         landmarks.push({ ...p, asset: assets[rng.nextInt(assets.length)], r: C.landmarkRadius, scale: 1.5 });
     }
-    const authored = generation === CAMPAIGN_TERRAIN_GENERATION
+    const authored = route
         ? campaignTerrain(boardId, C.boardSize, { start, portals, ecologyAnchors, strongholds }) : null;
     if (authored) {
         // Existing decorative obstacles do not overlap the authored collision surfaces.
@@ -252,7 +257,7 @@ export function makeBoardTerrain(seed, boardId, boards, links, fixedSites, gener
         bridges: [], landmarks,
         ...(authored && { terrainWalls: authored.walls, terrainBridges: authored.bridges }),
     };
-    return { map, portals, ecologyAnchors, start, strongholds, reserved, noLandmarks };
+    return { map, portals, ecologyAnchors, start, strongholds, reserved, noLandmarks, route };
 }
 
 function cellSpan(lo, hi, origin) {
@@ -291,7 +296,7 @@ export function makeBoardDefinition(
     seed, boardId, boards, links, rosters, fixedSites = [], generationVersion = C.generationVersion,
     { terrain = makeBoardTerrain(seed, boardId, boards, links, fixedSites, generationVersion), openings } = {},
 ) {
-    const { map } = terrain;
+    const { map, route } = terrain;
     const { landmarks } = map;
     const starts = openings?.map(({ x, y }) => ({ x, y }));
     const [start, otherStart] = starts ?? [terrain.start];
@@ -421,14 +426,20 @@ export function makeBoardDefinition(
             addDeposit(p, v.tier, v.id);
         }
     }
+    // Route mines replace random neutral slots, sharing their stock and
+    // respawn logic. Keep the same total number of nodes per board.
+    const mines = route?.mines ?? [];
+    for (const point of mines) addDeposit(point, C.villageProfiles.length - 1);
     const neutrals = openings ? [] : reserved;
-    for (let i = 0; i < C.freeDeposits - (openings?.length ?? 0); i++) {
+    for (let i = 0; i < C.freeDeposits - mines.length - (openings?.length ?? 0); i++) {
         const rng = rand(seed, boardId, 307, i);
         let point;
         for (let attempt = 0; attempt < C.attempts; attempt++) {
             const anchor = neutrals[i];
             let p;
-            if (starter && anchor === start) {
+            if (route && starter && anchor === start) {
+                p = STARTER_ROUTE.mine;
+            } else if (starter && anchor === start) {
                 const angle = rng.nextInt(360) * Math.PI / 180;
                 const radius = int(rng, ...C.starter.depositDistance);
                 p = { x: start.x + Math.cos(angle) * radius, y: start.y + Math.sin(angle) * radius };
@@ -436,6 +447,7 @@ export function makeBoardDefinition(
                 x: clamp(anchor.x + int(rng, -600, 600), 100, C.boardSize - 100),
                 y: clamp(anchor.y + int(rng, -600, 600), 100, C.boardSize - 100),
             } : spawnPoint(zoneBounds(rng.nextInt(Z * Z)), rng, 100);
+            if (route && starter && anchor !== start && distance2(p, start) < C.starter.depositDistance[1] ** 2) continue;
             if (field.pointClear(p.x, p.y, 25) && away(p, deposits, 150)) { point = p; break; }
         }
         if (!point && safeHomes) point = [...safeHomes.values()].find(
@@ -444,27 +456,22 @@ export function makeBoardDefinition(
         if (!point) throw new Error('World neutral deposit has no safe placement');
         addDeposit(point, zones[zoneAt(point.x, point.y)].tier);
     }
-    const solo = generationVersion === CAMPAIGN_TERRAIN_GENERATION && !starts;
-    const travel = solo ? localPortals(boardId, links, generationVersion) : portals;
-    const landing = solo && travel.find((p) => p.arrival === 'distributed');
-    // Apply travel safety after seeded allocation. Save validation compares every deposit,
-    // group and village slot with its definition, so the seed inputs above must not move.
+    const landing = route && portals.find((p) => p.arrival === 'distributed');
     const protectedSites = [...reserved];
-    if (landing) protectedSites.push(landing);
     if (landing && starter) {
-        const { gate, guardian, mineParts } = STARTER_ROUTE;
-        if (strongholds.length) Object.assign(strongholds[0], gate, guardian);
-        protectedSites.push(gate);
+        // Reserve the triangle between the opening, survey mine and gate for
+        // small patrols. A random 100-unit pack here would block the guide.
+        const { gate, surveyMine } = STARTER_ROUTE;
+        protectedSites.push(landing, gate, surveyMine);
+        for (const [a, b] of [[start, gate], [start, surveyMine], [surveyMine, gate]]) {
+            protectedSites.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+        }
         const mine = deposits.reduce((a, b) => distance2(a, start) <= distance2(b, start) ? a : b);
-        mine.max = Math.max(mine.max, mineParts);
-        // Only scattered round components may be in the new lane. Keep the original
-        // authored terrain and all component IDs outside it, including in old saves.
-        map.landmarks = landmarks.filter((p) => p.terrainKind ||
-            (distance2(p, landing) >= C.portalClearance ** 2 && distance2(p, gate) >= C.simulationChunk ** 2));
+        mine.max = Math.max(mine.max, STARTER_ROUTE.mineParts);
     }
     return {
-        boardId, seed: seed >>> 0, generationVersion, starter, start, portals: travel, reserved: protectedSites,
-        landing,
+        boardId, seed: seed >>> 0, generationVersion, starter, start, portals, reserved: protectedSites,
+        landing, station: route?.station,
         zones, groups, villages, deposits, allocation, strongholds, ecologyAnchors,
         map, ...(starts && { starts }),
     };

@@ -6,7 +6,8 @@ import { PresentationRuntime, RenderObject } from '@gamekit/multiplayer';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { CONFIG, FP, getBuildPreview, getMovePreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, getRegionalStronghold, duelVisible, getPresentationEnds, campaignVisible, campaignDiscovered } from '@game/sim';
 import { OPEN_WORLD } from '@game/world-ecology';
-import { getCircuitLane, getVillagePath, getCombatAlert } from '@game/sim';
+import { rulesOf } from './mode-rules.js';
+import { getChargingPad, getCircuitLane, getVillagePath, getCombatAlert } from '@game/sim';
 import { hullDistance, hullRayDistance } from '@game/village-footprint';
 import { boardDefinition, hasBoardEcology } from '@game/board-runtime';
 import { BoardLighting } from './board-lighting.js';
@@ -880,7 +881,7 @@ export class GameRenderer {
             }
         }
         const target = getRegionalStronghold(state);
-        if (target && !target.cleared) {
+        if (target && !target.cleared && (!rulesOf(state).soloExpedition || campaignVisible(state, target))) {
             const actual = shown.villages.find((v) => v.id === target.id)?.base ?? target;
             const p = this.worldToScreen(actual.x, actual.y, 120);
             if (inside(p)) markers.push({ ...target, ...p, id: 'stronghold:' + target.boardId, kind: 'stronghold' });
@@ -888,6 +889,7 @@ export class GameRenderer {
         const visibleLoot = [];
         const point = this.projectedPoint;
         for (const portal of getWorldPortals(state)) {
+            if (rulesOf(state).soloExpedition && !campaignVisible(state, portal)) continue;
             const p = this.worldToScreen(portal.x, portal.y, 40);
             if (inside(p)) markers.push({ id: `portal:${portal.to}`, kind: 'portal', ...p, to: portal.to, locked: portal.locked });
         }
@@ -1540,11 +1542,32 @@ export class GameRenderer {
 
     drawCircuitLane(state, now) {
         const lane = getCircuitLane(this.displaySource);
-        if (!lane) return;
-        const { start, end, station, radius } = lane;
+        const station = getChargingPad(this.displaySource);
+        if (!station) return;
+        const glow = this.reducedMotion ? 0.8 : 0.8 + 0.2 * Math.cos(now / 350);
+        if (lane) this.drawLaneArrows(state, lane, glow);
+        const { x, y, radius: r } = station;
+        const center = project(x, y);
+        const light = this.campaignVisibility.sees(station) ? 1 : 0;
+        if (light && this.visible(center.x, center.y, r)) {
+            this.ctx.globalAlpha = light;
+            this.ring(x, y, r, '#124452', 8);
+            this.ring(x, y, r, cyan, 3);
+            this.ring(x, y, r - 10, '#70eadd', 3, true);
+            this.fxGlow('mintGlow', center.x, center.y, r, glow * 0.55, PITCH_SIN);
+            this.sprite('energyMark', center.x, center.y, 2);
+            for (const sign of [-1, 1]) {
+                const light = project(x, y + sign * r);
+                this.sprite('energyMark', light.x, light.y, 1.2);
+            }
+        }
+        this.ctx.globalAlpha = 1;
+    }
+
+    drawLaneArrows(state, lane, glow) {
+        const { start, end, radius, station } = lane;
         const step = 100;
         const angle = Math.atan2(-YAW_SIN * PITCH_SIN, YAW_COS);
-        const glow = this.reducedMotion ? 0.8 : 0.8 + 0.2 * Math.cos(now / 350);
         // Copper dots mark the real edges. Two opposing chevrons show that return trips count.
         for (let x = start.x + step / 2; x < end.x; x += step) {
             const point = project(x, start.y);
@@ -1563,22 +1586,6 @@ export class GameRenderer {
             this.ctx.globalAlpha = light * glow;
             this.sprite('laneBoost', point.x, point.y, 1, 1, false, angle);
         }
-        const { x, y, radius: r } = station;
-        const center = project(x, y);
-        const light = this.boardSurfaceLight(state, station);
-        if (light && this.visible(center.x, center.y, r)) {
-            this.ctx.globalAlpha = light;
-            this.ring(x, y, r, '#124452', 8);
-            this.ring(x, y, r, cyan, 3);
-            this.ring(x, y, r - 10, '#70eadd', 3, true);
-            this.fxGlow('mintGlow', center.x, center.y, r, glow * 0.55, PITCH_SIN);
-            this.sprite('energyMark', center.x, center.y, 2);
-            for (const sign of [-1, 1]) {
-                const light = project(x, y + sign * r);
-                this.sprite('energyMark', light.x, light.y, 1.2);
-            }
-        }
-        this.ctx.globalAlpha = 1;
     }
 
     drawCampaignPortal(portal) {
@@ -3939,7 +3946,11 @@ export class GameRenderer {
         if (this.duelMode) this.drawDuelZone(now);
         else if (this.campaignBoard === null) CONFIG.bridges.forEach((bridge, i) => this.drawBridge(bridge, state.unlockedBoard > i));
         else for (const portal of getWorldPortals(state)) {
-            if(this.openCampaign){this.drawCampaignPortal(portal);continue;}
+            if (this.openCampaign) {
+                if (!rulesOf(this.displaySource).soloExpedition || this.campaignVisibility.sees(portal))
+                    this.drawCampaignPortal(portal);
+                continue;
+            }
             const color = portal.locked ? '#89999c' : '#a9e9ff';
             this.ring(portal.x, portal.y, PORTAL.radius, color, 5);
             this.ring(portal.x, portal.y, PORTAL.radius * 0.73, color, 2.5, true);

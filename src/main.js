@@ -42,7 +42,9 @@ import { PORTAL, WORLD_ROSTERS } from '@game/content';
 import { GameRenderer } from '@game/renderer';
 import { createMinimapSpace, minimapViewBox } from '@game/minimap-projection';
 import { menuPictures } from '@game/art';
-import { GUIDE_STEPS, advanceGuide, createGuide } from '@game/guide';
+import { rulesOf } from './mode-rules.js';
+import { exploration } from './exploration.js';
+import { GUIDE_STEPS, advanceGuide, createGuide, radarPlan } from '@game/guide';
 import { BARRACKS_SHAPES, canExtendBarracks } from './barracks.js';
 import { SOCKET_SHAPES, canExtendSocket } from './sockets.js';
 import { createLoop } from '@gamekit/simloop';
@@ -872,6 +874,10 @@ function setMapOpen(open) {
     document.body.classList.toggle('map-open', open);
     $('map-portal-controls').hidden = !open || !state?.openWorld;
     if (!open) $('map-scout-goal').hidden = true;
+    else if (rulesOf(state).soloExpedition) {
+        // The map replaces the preceding location/clear banner, not new command feedback.
+        $('toasts').querySelectorAll('.milestone').forEach(el => el.remove());
+    }
     if (minimap.source === state) updateMinimap();
     if (open && state?.openWorld) updateMapPortalControls();
     updateStrongholdControls();
@@ -1148,6 +1154,7 @@ function handleEvents(current) {
             lastHUDMs = 0;
         }
         if (event.regionCleared && current.openWorld && !current.multiplayer) {
+            $('toasts').replaceChildren();
             const leader = battleHighlights(current)[0];
             toast(tr('거점 격파!', 'Stronghold cleared!') + ' · ' +
                 current.clearedRegions.length + '/' + CONFIG.boards.length +
@@ -1307,7 +1314,7 @@ function pointCommand(x, y, selectDeck = false) {
     if (selectDeck && selectedCommand === 'attack' && openConstructionCell(x, y)) return;
     const point = renderer.screenToWorld(x, y);
     hoverWorld = point;
-    const portal = getWorldPortals(state).find((p) => Math.hypot(point.x - p.x, point.y - p.y) <= PORTAL.radius);
+    const portal = exploration(state).portals.find((p) => Math.hypot(point.x - p.x, point.y - p.y) <= PORTAL.radius);
     if (portal) {
         issue({ type: 'portal', to: portal.to });
         follow = true;
@@ -1531,7 +1538,7 @@ function updateMission(view) {
     const board = state.openWorld ? CONFIG.boards[getCampaignBoard(state)] :
         CONFIG.boards.find((b) => state.base.x >= b.x && state.base.x <= b.x + b.w) || CONFIG.boards[state.unlockedBoard];
     const stage = expeditionMode() ? getCampaignBoard(state) : state.unlockedBoard;
-    const stronghold = getRegionalStronghold(state);
+    const { stronghold, portals } = exploration(state);
     const heading = state.mode === 'showcase'
         ? tr(`100기와 ${MAX_VILLAGE_UNITS}기의 대규모 전투`, `Large battles with 100 or ${MAX_VILLAGE_UNITS} units`)
         : stronghold && !stronghold.cleared
@@ -1541,7 +1548,7 @@ function updateMission(view) {
     setText($('region'), boardName(board));
     const travel = getPortalTravel(state);
     const lane = getCircuitLane(state);
-    const next = lane && stronghold?.cleared && !state.openedRegions.includes(lane.destination);
+    const next = lane && stronghold?.cleared && portals.some(p => p.to === lane.destination) && !state.openedRegions.includes(lane.destination);
     const destination = travel && getWorldPortals(state).find(p => p.to === travel.to);
     const mission = destination
         ? boardName(CONFIG.boards[destination.to]) + ' · ' + worldDirection(destination).distance.toLocaleString()
@@ -1552,7 +1559,11 @@ function updateMission(view) {
         ? stronghold.cleared
             ? tr('거점 격파 완료 · 자유롭게 탐험하세요.', 'Stronghold defeated · explore freely.')
             : tr('◆ 지도에 표시된 거점의 코어를 파괴하세요.', 'Destroy the core at the ◆ map marker.')
-        : detail;
+        : rulesOf(state).soloExpedition
+            ? hasFacility(state, 'radar')
+                ? tr('회로 지도에서 대형 광맥과 충전소를 따라 탐색하세요.', 'Follow large deposits and charging pads on the map.')
+                : tr('소켓을 2×2로 연결해 주변을 탐지하세요.', 'Connect a 2×2 socket square to scan nearby.')
+            : detail;
     const hint = travel ? travellingHint(travel, lane)
         : next ? laneHint(lane)
         : stronghold && !stronghold.cleared ? objectiveDetail + ' · ' + gateReward(stronghold)
@@ -1802,8 +1813,8 @@ function locateResource() {
         } else
             toast(
                 tr(
-                    '열린 기판에 남은 부품이 없어요. 적을 처치하면 전리품이 생깁니다.',
-                    'No salvage remains on the open circuits. Defeat enemies for more loot.',
+                    '시야 안에 부품이 없어요. 지도를 열어 주변을 탐색하세요.',
+                    'No parts in sight. Open the map to explore nearby.',
                 ),
             );
     } else if (activeScreen === 'build') focusVillage();
@@ -1827,6 +1838,7 @@ function syncGuide(current) {
 
 function openGuidedGrowth() {
     if (guidedGrowthRoute === 'build') return enterPlacement('barracks');
+    if (guidedGrowthRoute === 'radar') return enterPlacement('socket');
     navigate('build', 'barracks');
 }
 
@@ -1973,24 +1985,91 @@ function gatheringGuide(title, cost) {
         point,
     } : controls;
 }
-function guideScoutPortal() {
-    if (!state.openWorld || getCampaignBoard(state) !== 0 ||
-        document.body.classList.contains('map-open') || getPortalTravel(state)) return null;
-    return getWorldPortals(state).find(
-        (portal) => !portal.locked && !state.openedRegions.includes(portal.to),
-    ) ?? null;
-}
 function showGuideScout() {
-    const portal = guideScoutPortal();
-    if (!portal) return;
     setMapOpen(true);
-    minimap.selectedTo = portal.to;
-    updateMapPortalControls();
-    const goal = $('map-scout-goal');
-    setText(goal, tr('이동하면 만날 병종 · ', 'On arrival · ') + WORLD_ROSTERS[portal.to].map(unitName).join(' / '));
-    goal.hidden = false;
+    const portal = exploration(state).portals.find((p) => !p.locked && !state.openedRegions.includes(p.to));
+    if (portal) {
+        $('map-portal-list').querySelector(`[data-portal-go="${portal.to}"]`)?.scrollIntoView({ block: 'nearest' });
+    }
+}
+function radarGuide() {
+    const plan = radarPlan(state, guide);
+    if (!plan) return {
+        title: tr('레이더를 놓을 자리를 만드세요', 'Make room for the radar'),
+        detail: tr('시설을 옮겨 2×2칸을 비우거나 마을을 확장하세요', 'Clear a 2×2 space or expand your village'),
+        target: activeScreen === 'build' ? '#facility-mode-manage' : '#growth-button',
+    };
+    if (plan.radar) return {
+        title: tr('레이더 건설 중', 'Building radar'),
+        detail: tr('완성되면 주변을 탐지해요', 'It scans the area once built'),
+    };
+    if (state.resources.parts < plan.cost)
+        return gatheringGuide(tr('레이더에 쓸 부품을 모으세요', 'Gather parts for the radar'), plan.cost);
+    const placing = facilityMode === 'place' && selectedBuilding === 'socket';
+    const target = placing ? null : activeScreen !== 'build' ? '#growth-button'
+        : facilityMode === 'place' ? '[data-quick-build="socket"]'
+        : facilityMode !== 'build' || selectedBuilding !== 'socket' ? '#facility-mode-utility'
+        : '#facility-place';
+    const { col, row } = plan.cell;
+    let point = null;
+    const shown = placing && !frameLayout && displayedWorld();
+    if (shown?.base) {
+        const spot = getBuildingPosition(shown.base, { col, row, w: 1, h: 1 });
+        point = screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown));
+        if (point && document.elementFromPoint(point.x, point.y) !== $('world')) point = null;
+    }
+    return {
+        title: tr('소켓 2×2로 레이더를 만드세요', 'Build a 2×2 socket radar'),
+        detail: tr(`소켓 ${plan.count}/4 · 남은 비용 ${plan.cost} · 주변 탐지`,
+            `${plan.count}/4 sockets · ${plan.cost} more parts · Area scan`),
+        point, target, growthRoute: 'radar',
+    };
 }
 function guideContent(id) {
+    if (id === 'collect' || id === 'radar') return radarGuide();
+    if (id === 'survey' || id === 'gate' || id === 'portal') {
+        if (activeScreen === 'build') return {
+            title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
+            detail: tr('미니맵에서 주변을 살펴보세요', 'Check the minimap for nearby sites'),
+            target: '#close-growth',
+        };
+        const { reading, stronghold, portals, deposits } = exploration(state);
+        if (id === 'survey' && guide.deposit && state.base.target && state.order.type === 'follow')
+            return {
+                title: tr('광맥으로 이동 중', 'Moving to a deposit'),
+                detail: tr('가까워지면 일꾼이 부품을 캐요', 'Workers will mine when in reach'),
+            };
+        if (id === 'survey' && reading && deposits.length) return {
+            title: tr('레이더 작동! 광맥으로 이동하세요', 'Radar online! Visit a deposit'),
+            detail: tr('미니맵을 열고 광맥 옆 이동을 누르세요', 'Open the minimap and tap Move by a deposit'),
+            target: '#minimap-toggle',
+        };
+        if (id === 'gate' && stronghold && !stronghold.cleared) {
+            const advancing = state.order.type === 'attack' &&
+                state.order.x === stronghold.x && state.order.y === stronghold.y;
+            return {
+                title: tr(`◆ ${strongholdLabel(stronghold)} · ${gateReward(stronghold)}`, '◆ Gate · ' + gateReward(stronghold)),
+                detail: advancing ? tr('호위대가 마을을 지켜요 · 집결로 정지', 'Rally to stop the attack')
+                    : tr('적 코어를 파괴하세요', 'Destroy the enemy core'),
+                target: advancing ? null : '#guide-advance',
+                gate: true, advancing,
+            };
+        }
+        const portal = id === 'portal' && portals.find((p) => !p.locked && !state.openedRegions.includes(p.to));
+        if (portal) return {
+            title: tr('거점 격파! 다음 기판으로 떠나요', 'Gate down! Explore the next board'),
+            detail: tr('전리품을 회수하고 지도에서 이동을 누르세요', 'Collect loot, then tap Travel on the map'),
+            target: '#guide-scout', portal,
+        };
+        if (!radarPlan(state, guide)?.radar) return radarGuide();
+        return {
+            title: reading ? tr('주변을 더 탐험하세요', 'Explore farther')
+                : tr('레이더 탐지 대기', 'Waiting for radar'),
+            detail: reading ? tr('마을을 옮겨 새 신호를 찾으세요', 'Move the village to find new signals')
+                : tr(`탐지에 전류 ${CONFIG.buildings.radar.energyPerScan} 필요`, `Needs ${CONFIG.buildings.radar.energyPerScan} power per scan`),
+            target: '#minimap-toggle',
+        };
+    }
     if (id === 'connect' || id === 'separate') {
         const cost = CONFIG.buildings.barracks.cost.parts;
         if (state.resources.parts < cost)
@@ -2042,7 +2121,8 @@ function renderGuide() {
     const root = $('guide');
     syncGuide(state);
     const active =
-        state.mode === 'campaign' &&
+        rulesOf(state).soloExpedition &&
+        state.openWorld &&
         state.status === 'playing' &&
         fieldRoutes.includes(activeScreen) &&
         !modalOpen &&
@@ -2050,22 +2130,24 @@ function renderGuide() {
         !settings.guideOff;
     const step = active ? advanceGuide(guide, state) : GUIDE_STEPS.length;
     const id = GUIDE_STEPS[step]?.id;
-    const scout = active && step === GUIDE_STEPS.length && guide.stronghold && activeScreen === 'play'
-        ? guideScoutPortal() : null;
-    const shown = step < GUIDE_STEPS.length || Boolean(scout);
+    const open = document.body.classList.contains('map-open');
+    if (open && id === 'survey' && !document.body.classList.contains('guide-survey')) {
+        document.querySelector('[data-contact-go="deposit"]')?.scrollIntoView({ block: 'nearest' });
+    }
+    document.body.classList.toggle('guide-survey', open && id === 'survey');
+    const shown = Boolean(id) && !getPortalTravel(state) && !open;
+    const content = shown ? guideContent(id) : {};
     const huntFocus = $('guide-hunt-focus');
     const scoutButton = $('guide-scout');
     const advance = $('guide-advance');
-    advance.hidden = !scout || guide.stronghold.cleared || !getCircuitLane(state);
-    const advancing = !advance.hidden && state.order.type === 'attack' &&
-        state.order.x === guide.stronghold.x && state.order.y === guide.stronghold.y;
+    advance.hidden = !content.gate;
     if (!advance.hidden) {
-        advance.disabled = advancing;
-        setText(advance, advancing ? tr('진격 중', 'Advancing') : tr('거점으로 진격', 'Attack gate'));
+        advance.disabled = content.advancing;
+        setText(advance, content.advancing ? tr('진격 중', 'Advancing') : tr('거점으로 진격', 'Attack gate'));
     }
-    scoutButton.hidden = !scout || activeScreen !== 'play';
-    if (scout) {
-        const name = boardName(CONFIG.boards[scout.to]);
+    scoutButton.hidden = !content.portal;
+    if (content.portal) {
+        const name = boardName(CONFIG.boards[content.portal.to]);
         setText(scoutButton, tr(name + ' 포털', name + ' portal'));
     }
     if (root.hidden === shown) root.hidden = !shown;
@@ -2076,17 +2158,7 @@ function renderGuide() {
         guidedGrowthRoute = null;
         return;
     }
-    const { title, detail, target, point, enemyPoint, growthRoute, focusHunt, focusParts } = id ? guideContent(id) : {
-        title: guide.stronghold.cleared
-            ? tr('거점 격파! 다음 기판으로 떠나요', 'Gate down! Explore the next board')
-            : tr(`◆ ${strongholdLabel(guide.stronghold)} · ${gateReward(guide.stronghold)}`, '◆ Gate · ' + gateReward(guide.stronghold)),
-        detail: guide.stronghold.cleared
-            ? tr('일꾼이 전리품을 회수하면 출발하세요', 'Let workers collect the loot before leaving')
-            : advancing ? tr('호위대가 마을을 지켜요 · 집결로 정지', 'Guards stay behind · Rally to stop')
-            : tr('적 코어를 파괴하거나 포털로 바로 갈 수 있어요', 'Break the enemy core or go straight to the portal'),
-        target: guide.stronghold.cleared ? '#guide-scout' : advancing ? null :
-            advance.hidden ? '#stronghold-direction' : '#guide-advance',
-    };
+    const { title, detail, target, point, enemyPoint, growthRoute, focusHunt, focusParts } = content;
     guideFocus = focusHunt ? focusGuideHunt : focusParts ? focusGuideParts : null;
     huntFocus.hidden = !guideFocus;
     if (focusHunt) setText(huntFocus, tr('사냥터 보기', 'View hunting spot'));
@@ -2237,15 +2309,12 @@ function strongholdLabel(target) {
     return tr(target.name, boardName(CONFIG.boards[target.boardId]) + ' stronghold');
 }
 function updateStrongholdControls() {
-    const target = state && getRegionalStronghold(state);
-    guide.stronghold = target;
-    const compass = $('stronghold-direction');
+    const target = state && exploration(state).stronghold;
     const button = $('map-stronghold');
     const campaignPlay = activeScreen === 'play' && Boolean(target);
-    compass.hidden = !campaignPlay || target.cleared;
     button.hidden = !campaignPlay;
     const advance = $('map-advance');
-    advance.hidden = !campaignPlay || target.cleared || !getCircuitLane(state);
+    advance.hidden = !campaignPlay || target.cleared || !rulesOf(state).soloExpedition;
     if (!advance.hidden) setText(advance, tr('진격', 'Attack'));
     if (!campaignPlay || !renderer) return;
     const name = strongholdLabel(target);
@@ -2254,38 +2323,32 @@ function updateStrongholdControls() {
     setText($('map-stronghold-name'), '◆ ' + name);
     setText($('map-stronghold-status'), target.cleared ? status : status + ' · ' + gateReward(target));
     setAttribute(button, 'data-cleared', target.cleared);
-    if (!target.cleared) {
-        $('stronghold-direction-arrow').style.transform = `rotate(${direction.degrees}deg)`;
-        setText($('stronghold-direction-label'), tr('거점', 'Goal'));
-        compass.title = name + ' · ' + status;
-        setAttribute(compass, 'aria-label', compass.title);
-    }
 }
 function advanceOnGate() {
-    const target = getRegionalStronghold(state);
-    if (!target || target.cleared || !getCircuitLane(state)) return;
+    const target = exploration(state).stronghold;
+    if (!target || target.cleared || !rulesOf(state).soloExpedition) return;
     if (scenePaused()) return toast(tr('원정을 계속한 뒤 진격하세요.', 'Resume first to advance.'), true);
     if (!state.units.some(u => u.villageId === 0 && u.hp > 0 && u.type !== 'worker'))
         return toast(tr('병영을 짓고 충원을 기다리세요.', 'Build barracks and wait for reinforcements.'), true);
     setMapOpen(false);
     selectCommand('attack');
     follow = true;
-    issue({ type: 'attack', x: target.x, y: target.y, targetId: target.id });
+    issue({ type: 'attack', x: target.x, y: target.y, targetId: sees(target) ? target.id : null });
 }
 function previewStronghold() {
-    const target = getRegionalStronghold(state);
+    const target = exploration(state).stronghold;
     if (!target) return;
     follow = false;
     if (campaignDiscovered(state, target.x, target.y)) renderer.focus(target.x, target.y, true);
     else {
         focusVillage();
-        setText($('map-scout-goal'), tr('◆ 미탐사 지역 · 거점 방향은 지도에 표시돼요.', '◆ Unexplored · Follow the marker on the map.'));
+        setText($('map-scout-goal'), tr('◆ 미탐사 지역 · 진격하면 거점으로 이동해요.', '◆ Unexplored · Attack to advance toward the stronghold.'));
         $('map-scout-goal').hidden = false;
     }
     updateMinimapPose(displayedWorld(), true);
 }
 function previewMapPortal(to) {
-    const portal = getWorldPortals(state).find((p) => p.to === to);
+    const portal = exploration(state).portals.find((p) => p.to === to);
     if (!portal) return;
     minimap.selectedTo = to;
     follow = false;
@@ -2297,7 +2360,7 @@ function previewMapPortal(to) {
     updateMapPortalControls();
 }
 function travelToPortal(to) {
-    if (!state?.openWorld || !getWorldPortals(state).some((p) => p.to === to && !p.locked)) return;
+    if (!state?.openWorld || !exploration(state).portals.some((p) => p.to === to && !p.locked)) return;
     if (scenePaused()) {
         toast(tr('원정을 계속한 뒤 이동하세요.', 'Resume the expedition before travelling.'), true);
         return;
@@ -2308,11 +2371,9 @@ function travelToPortal(to) {
     issue({type:'portal',to});
 }
 function updateMapPortalControls() {
-    const compass = $('map-direction');
-    const campaignPlay = !!state?.openWorld && activeScreen === 'play';
-    compass.hidden = !campaignPlay;
-    if (!campaignPlay || !renderer) return;
-    const portals = getWorldPortals(state);
+    if (!state?.openWorld || activeScreen !== 'play' || !renderer ||
+        !document.body.classList.contains('map-open')) return;
+    const { portals } = exploration(state);
     const travel = getPortalTravel(state);
     if (minimap.portalSource !== state || minimap.portalBoard !== getCampaignBoard(state)) {
         minimap.portalSource = state;
@@ -2321,27 +2382,14 @@ function updateMapPortalControls() {
         minimap.portalKey = null;
     }
     const selected = chooseMapPortal(portals);
-    compass.hidden = !selected;
-    if (!selected) return;
-    const direction = worldDirection(selected);
-    $('map-direction-arrow').style.transform = 'rotate('+direction.degrees+'deg)';
-    setText($('map-direction-number'), String(selected.to+1).padStart(2,'0'));
-    const label = boardName(CONFIG.boards[selected.to])+' · '+direction.label+' · '+direction.distance.toLocaleString();
-    setAttribute(compass,'aria-label',tr('포털 지도: ','Portal map: ')+label);
-    compass.title = label;
-    if (!document.body.classList.contains('map-open')) return;
-    const lane = getCircuitLane(state);
-    $('field-actions').hidden = multiplayerMode();
-    $('field-station').hidden = !lane;
-    setText($('field-mine'), tr('근처 부품 찾기', 'Find nearby parts'));
-    setText($('field-station'), tr('충전 패드로 이동', 'Move to charging pad'));
     const panel = $('map-portal-controls');
     panel.hidden = false;
-    for (const [id,value] of [['map-legend-self',tr('아군','Allies')],['map-legend-portal',tr('포털','Portal')],['map-legend-enemy',tr('적 병력·마을','Enemy forces')],['map-legend-resource',tr('광맥','Deposit')],['map-connected-heading',tr('연결된 기판','Connected boards')],['map-home',tr('내 위치','My location')]]) setText($(id),value);
+    for (const [id,value] of [['map-legend-self',tr('아군','Allies')],['map-legend-portal',tr('포털','Portal')],['map-legend-enemy',tr('적 병력·마을','Enemy forces')],['map-legend-resource',tr('광맥','Deposit')],['map-connected-heading',portals.length ? tr('연결된 기판','Connected boards') : tr('주변에 포털 없음','No portal in range')],['map-home',tr('내 위치','My location')]]) setText($(id),value);
     const key = [minimap.portalBoard,settings.language,portals.map(p=>p.to+':'+p.locked).join(',')].join('/');
     const list = $('map-portal-list');
     if (minimap.portalKey !== key) {
         minimap.portalKey = key;
+        $('map-scout-goal').hidden = true;
         list.replaceChildren(...portals.map((p) => {
             const row = document.createElement('div');
             row.className = 'map-portal-row';
@@ -2375,7 +2423,7 @@ function updateMapPortalControls() {
         setAttribute(go,'aria-label',boardName(CONFIG.boards[portal.to])+' '+go.textContent);
     }
     for (const marker of $('minimap').querySelectorAll('[data-portal-to]')) {
-        const chosen = Number(marker.dataset.portalTo)===selected.to;
+        const chosen = Number(marker.dataset.portalTo)===selected?.to;
         setAttribute(marker,'stroke',chosen?'#fff1aa':'#edfaff');
         setAttribute(marker,'stroke-width',chosen?'1.4':'.7');
     }
@@ -2417,11 +2465,7 @@ function buildMinimap(map) {
                 walls.join('') + rounds.join('') + '</g>';
         }
     }
-    let portalMarks = '';
-    for (const portal of getWorldPortals(state)) {
-        const p = space.point(portal.x, portal.y);
-        portalMarks += `<circle data-portal-to="${portal.to}" cx="${p.x}" cy="${p.y}" r="${(state.openWorld ? 3.5 : 3.4) * markerScale}" fill="${portal.locked ? '#7b8c91' : '#b0ecff'}" stroke="#edfaff" stroke-width=".8"/>`;
-    }
+    minimap.markerKey = null;
     // World geometry transforms together. Point markers remain round and upright.
     map.innerHTML = `<g data-map-ground transform="matrix(${space.matrix.join(' ')})">${terrain}</g>
         <g data-map-labels>${labels}</g>
@@ -2431,15 +2475,17 @@ function buildMinimap(map) {
                 <circle data-scan-wave stroke-width="2" vector-effect="non-scaling-stroke"/>
             </g>
             <path data-scan-deposits fill="#7ff0d6"/>
+            <path data-scan-rich fill="#7ff0d6" stroke="#ffe49a" stroke-width="1.25" vector-effect="non-scaling-stroke"/>
+            <path data-scan-pads fill="#ffe185"/>
             <path data-scan-villages fill="#f0a279"/>
-            <path data-scan-alerts fill="#ff665e" stroke="#ffd6b1" stroke-width=".6"/>
-            <path data-scan-bosses fill="#fc6ea7" stroke="#fff" stroke-width=".9"/>
+            <path data-scan-alerts fill="#ff665e" stroke="#ffd6b1" stroke-width=".6" vector-effect="non-scaling-stroke"/>
+            <path data-scan-bosses fill="#fc6ea7" stroke="#fff" stroke-width=".9" vector-effect="non-scaling-stroke"/>
             <circle data-scan-selected fill="none" stroke="#fff7ad" stroke-width="1.8" vector-effect="non-scaling-stroke"/>
         </g>
         <g data-map-resources></g><g data-map-enemies></g>
-        <g data-map-village><circle r="${(state.openWorld ? 4.5 : 5) * markerScale}" fill="#d8f8b6" opacity=".28"/><circle r="${2.5 * markerScale}" fill="#e7f8c9" stroke="#4a725c" stroke-width=".8"/><path d="M0 -1 L1 0 L0 1Z" fill="#ffd477" data-map-heading/></g>
+        <g data-map-village><circle r="${(state.openWorld ? 4.5 : 5) * markerScale}" fill="#d8f8b6" opacity=".28"/><circle r="${2.5 * markerScale}" fill="#e7f8c9" stroke="#4a725c" stroke-width=".8" vector-effect="non-scaling-stroke"/><path d="M0 -1 L1 0 L0 1Z" fill="#ffd477" data-map-heading/></g>
         <polygon data-map-camera fill="#ebeedb" fill-opacity=".08" stroke="#ebeedb" stroke-opacity=".95" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
-        <g data-map-portals>${portalMarks}</g>
+        <g data-map-portals></g>
         <g data-map-stronghold visibility="hidden"><path d="M0 -1 L1 0 L0 1 L-1 0Z" stroke="#fff1aa" stroke-width=".35" fill="#b86b22"/><path data-stronghold-check d="M-.48 0 L-.13 .4 L.5 -.4" stroke="#fff" stroke-width=".22" fill="none" visibility="hidden"/><title></title></g>`;
     minimap.source = state;
     minimap.board = minimapBoardId();
@@ -2459,12 +2505,11 @@ function buildMinimap(map) {
         range: map.querySelector('[data-scan-range]'),
         wave: map.querySelector('[data-scan-wave]'),
         selected: map.querySelector('[data-scan-selected]'),
-        selectedIndex: null,
+        contacts: [],
     };
     $('map-radar').hidden = true;
 }
-// The map reads the last paid pulse only. Live actors and fog keep their normal
-// visibility rules. Markers are rebuilt on a new pulse or a map scale change.
+// Radar contacts never reveal terrain or affect live visibility.
 function currentRadar() {
     if (!hasBoardEcology(state) || state.base.hp <= 0) return null;
     return state.buildings.find(b => b.type === 'radar' && b.progress >= 1);
@@ -2472,14 +2517,16 @@ function currentRadar() {
 function radarReading(building = currentRadar()) {
     return building?.scan?.boardId === minimapBoardId() ? building?.scan : null;
 }
-function drawRadarSignals(radar, reading, expanded) {
-    const { space, scale, markerScale } = minimap;
-    const size = markerScale * (expanded ? 1 : 0.4);
-    const radii = { vein: 1.7, village: 3, threat: 2.1, boss: 3.4 };
+function drawRadarSignals(radar, snapshot, reading, expanded) {
+    const { space, scale, dotScale } = minimap;
+    const size = dotScale * (expanded ? 1 : 0.4);
+    const radii = { vein: 1.9, rich: 2.6, pad: 3, village: 3, threat: 2.1, boss: 3.4 };
     const symbol = ({ x, y }, marker) => {
         const point = space.point(x, y);
         const r = radii[marker] * size;
-        if (marker === 'vein')
+        if (marker === 'pad')
+            return `M${point.x} ${point.y}m${-r} 0a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
+        if (marker === 'vein' || marker === 'rich')
             return `M${point.x - r} ${point.y - r}h${2 * r}v${2 * r}h${-2 * r}Z`;
         if (marker === 'village')
             return `M${point.x} ${point.y - r}l${r} ${r}v${r}h${-2 * r}v${-r}Z`;
@@ -2489,84 +2536,141 @@ function drawRadarSignals(radar, reading, expanded) {
         radar.layer.querySelector('[data-scan-' + tag + ']'),
         'd', points.map(point => symbol(point, marker)).join(''),
     );
-    path('deposits', reading.deposits, 'vein');
-    path('villages', reading.villages, 'village');
-    path('alerts', reading.threats.filter(t => !t.boss), 'threat');
-    path('bosses', reading.threats.filter(t => t.boss), 'boss');
+    radar.reading = reading;
+    radar.expanded = expanded;
+    if (!snapshot && !reading) return;
+    const { deposits, threats } = snapshot ?? reading;
+    path('deposits', deposits.filter(p => !p.large && p.parts !== 0), 'vein');
+    path('rich', deposits.filter(p => p.large && p.parts !== 0), 'rich');
+    path('pads', snapshot?.pads ?? [], 'pad');
+    path('villages', reading?.villages ?? [], 'village');
+    path('alerts', threats.filter(t => !t.boss), 'threat');
+    path('bosses', threats.filter(t => t.boss), 'boss');
+    if (!reading) return;
     for (const ring of [radar.range, radar.wave]) {
         setAttribute(ring, 'cx', reading.x / scale);
         setAttribute(ring, 'cy', reading.y / scale);
     }
     setAttribute(radar.range, 'r', CONFIG.buildings.radar.scanRadius / scale);
-    radar.reading = reading;
-    radar.expanded = expanded;
 }
-function updateRadar() {
+function contactKey(kind, point) {
+    return kind + '/' + point.x + '/' + point.y;
+}
+function mapContacts(snapshot, reading) {
+    const contacts = [];
+    const add = (kind, points) => {
+        for (const point of points) {
+            if (point.parts === 0) continue;
+            const { label, distance } = worldDirection(point);
+            contacts.push({ kind, point, key: contactKey(kind, point), label, distance });
+        }
+    };
+    add('deposit', snapshot ? snapshot.deposits : reading?.deposits ?? []);
+    // The shared map never offers a command targeting a radar-only multiplayer contact.
+    if (snapshot) {
+        add('pad', snapshot.pads);
+        add('threat', snapshot.threats);
+    }
+    return contacts.sort((a, b) => a.distance - b.distance);
+}
+function contactName({ kind, point }) {
+    if (kind === 'pad') return tr('ϟ 충전소', 'ϟ Charger');
+    if (kind === 'threat') return point.boss ? tr('▲ 보스', '▲ Boss') : tr('▲ 적 무리', '▲ Enemies');
+    const name = point.large ? tr('■ 대형 광맥', '■ Rich deposit') : tr('■ 광맥', '■ Deposit');
+    return (point.recommended ? tr('추천 · ', 'Top · ') : '') + name + (point.parts == null ? '' : ' · ' + Math.floor(point.parts).toLocaleString());
+}
+function contactRow(contact) {
+    const row = document.createElement('div');
+    row.className = 'map-contact';
+    row.dataset.kind = contact.kind;
+    row.dataset.key = contact.key;
+    const preview = document.createElement('button');
+    preview.type = 'button';
+    preview.append(document.createElement('b'), document.createElement('small'));
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.dataset.contactGo = contact.kind;
+    row.append(preview, go);
+    return row;
+}
+function updateContactList(radar) {
+    const list = $('contact-list');
+    const selected = radar.contacts.find(c => c.key === radar.selectedKey);
+    const choices = new Map();
+    const recommended = radar.contacts.find(c => c.point.recommended);
+    if (recommended) choices.set('deposit', recommended);
+    if (selected) choices.set(selected.kind, selected);
+    for (const c of radar.contacts) if (!choices.has(c.kind)) choices.set(c.kind, c);
+    // Keep one immediately actionable destination of each kind above the fold.
+    const featured = ['deposit', 'pad', 'threat'].map(kind => choices.get(kind)).filter(Boolean);
+    const more = $('contact-more');
+    const extra = radar.contacts.length - featured.length;
+    more.hidden = !extra;
+    setText(more, radar.showAll ? tr('접기', 'Show less') : tr('더 보기', 'Show more') + '  +' + extra);
+    setAttribute(more, 'aria-expanded', Boolean(radar.showAll));
+    const visible = radar.showAll ? radar.contacts : featured;
+    // Reuse buttons while distance and stock change. Never retarget a held tap.
+    const rows = new Map(Array.from(list.children, row => [row.dataset.key, row]));
+    visible.forEach((contact, index) => {
+        const row = rows.get(contact.key) ?? contactRow(contact);
+        const preview = row.firstElementChild;
+        const go = row.lastElementChild;
+        const name = contactName(contact);
+        const direction = contact.label + ' · ' + contact.distance.toLocaleString();
+        setText(preview.firstElementChild, name);
+        setText(preview.lastElementChild, direction);
+        setAttribute(preview, 'aria-pressed', contact === selected);
+        setText(go, contact.kind === 'threat' ? tr('진격', 'Attack') : tr('이동', 'Move'));
+        setAttribute(go, 'aria-label', name + ' ' + direction + ' ' + go.textContent);
+        go.disabled = scenePaused();
+        if (list.children[index] !== row) list.insertBefore(row, list.children[index] ?? null);
+    });
+    while (list.children.length > visible.length) list.lastElementChild.remove();
+    if (!selected) radar.selectedKey = null;
+    const highlighted = selected ?? recommended;
+    setAttribute(radar.selected, 'visibility', highlighted ? 'visible' : 'hidden');
+    if (!highlighted) return;
+    const pos = minimap.space.point(highlighted.point.x, highlighted.point.y);
+    setAttribute(radar.selected, 'cx', pos.x);
+    setAttribute(radar.selected, 'cy', pos.y);
+    setAttribute(radar.selected, 'r', 5 * minimap.dotScale);
+}
+function updateRadar(snapshot, expanded) {
     const radar = minimap.radar;
     const facility = currentRadar();
-    const reading = radarReading(facility);
-    const expanded = document.body.classList.contains('map-open');
-    $('map-radar').hidden = !expanded || !facility;
-    if (!reading) {
-        if (facility && expanded) {
-            setText($('radar-radius'), tr('레이더 · 탐지 대기', 'Radar · Waiting'));
-            setText($('radar-threat'), tr('필요 전류 ', 'Power needed ') + CONFIG.buildings.radar.energyPerScan);
-            $('radar-go').parentElement.hidden = true;
-        }
-        if (radar.reading) {
-            radar.reading = null;
-            radar.selectedIndex = null;
-            radar.destination = null;
-            setAttribute(radar.layer, 'visibility', 'hidden');
-        }
-        return;
-    }
-    if (radar.reading !== reading || radar.expanded !== expanded)
-        drawRadarSignals(radar, reading, expanded);
-    const { scanIntervalMs } = CONFIG.buildings.radar;
-    const stale = (state.tick - reading.tick) * CONFIG.timing.simulationStepMs >= scanIntervalMs;
-    setAttribute(radar.layer, 'visibility', 'visible');
+    const reading = snapshot ? snapshot.reading : radarReading(facility);
+    if (expanded && !radar.expanded) $('minimap').closest('.minimap-wrap').scrollTop = 0;
+    $('map-radar').hidden = !expanded || (!snapshot && !facility);
+    const stale = reading && (state.tick - reading.tick) * CONFIG.timing.simulationStepMs >=
+        CONFIG.buildings.radar.scanIntervalMs;
+    setAttribute(radar.layer, 'visibility', snapshot || reading ? 'visible' : 'hidden');
     setAttribute(radar.layer, 'opacity', stale ? 0.55 : 1);
-    setAttribute(radar.selected, 'visibility', expanded ? 'visible' : 'hidden');
-    if (!expanded) return;
-
-    const distance = target => Math.hypot(target.x - state.base.x, target.y - state.base.y);
-    const direction = target => {
-        const d = worldDirection(target);
-        return d.label + ' · ' + d.distance.toLocaleString();
-    };
-    const threat = reading.threats[0];
-    setText($('radar-radius'), stale
-        ? tr('전류 부족 · 지난 탐지', 'Low power · Last scan')
-        : tr('레이더 · 광맥 ', 'Radar · Deposits ') + reading.deposits.length);
-    setText($('radar-threat'), threat
-        ? (threat.boss ? tr('보스 ', 'Boss ') : tr('적 무리 ', 'Enemies ')) + direction(threat)
-        : tr('주변 위험 신호 없음', 'No nearby contacts'));
-
-    // A manually chosen vein remains selected across pulses (stable board ordering).
-    const selected = reading.deposits[radar.selectedIndex];
-    const vein = selected ?? reading.deposits.reduce((best, point) => {
-        if (point.parts === 0) return best;
-        return !best || distance(point) < distance(best) ? point : best;
-    }, null);
-    radar.destination = vein;
-    const go = $('radar-go');
-    go.parentElement.hidden = false;
-    go.disabled = !vein || scenePaused();
-    setText(go, tr('이동', 'Move'));
-    if (!vein) {
+    setAttribute(radar.range, 'visibility', reading ? 'visible' : 'hidden');
+    if (!reading) setAttribute(radar.wave, 'visibility', 'hidden');
+    if (snapshot || reading !== radar.reading || expanded !== radar.expanded) {
+        drawRadarSignals(radar, snapshot, reading, expanded);
+    }
+    if ($('map-radar').hidden) {
+        radar.contacts = [];
+        radar.showAll = false;
+        radar.selectedKey = null;
         setAttribute(radar.selected, 'visibility', 'hidden');
-        setText($('radar-vein'), tr('광맥 충전 중', 'Deposits recharging'));
-        setText($('radar-bearing'), tr('지도에서 광맥을 선택하세요', 'Choose a deposit on the map'));
         return;
     }
-    const point = minimap.space.point(vein.x, vein.y);
-    setAttribute(radar.selected, 'cx', point.x);
-    setAttribute(radar.selected, 'cy', point.y);
-    setAttribute(radar.selected, 'r', 5 * minimap.markerScale);
-    setText($('radar-vein'), (selected ? tr('선택 광맥', 'Selected') : tr('가까운 광맥', 'Nearest')) +
-        (vein.parts == null ? '' : ' · ' + Math.floor(vein.parts).toLocaleString() + tr(' 부품', ' parts')));
-    setText($('radar-bearing'), direction(vein) + tr('  · 지도에서 선택', ' · Tap map'));
+    // Preserve order while the map is open, even as the village and enemies move.
+    const previous = new Map(radar.contacts.map((c, i) => [c.key, i]));
+    const rank = c => previous.get(c.key) ?? previous.size;
+    radar.contacts = mapContacts(snapshot, reading).sort((a, b) => rank(a) - rank(b));
+    const status = !facility ? tr('현재 시야', 'In sight')
+        : !reading ? tr('탐지 대기', 'Waiting')
+        : stale ? tr('지난 탐지', 'Last scan') : tr('레이더', 'Radar');
+    setText($('radar-radius'), status + ' · ' + radar.contacts.length);
+    setText($('radar-threat'), !facility ? tr('레이더로 더 멀리 탐지', 'Build radar to scan')
+        : !reading ? tr('필요 전류 ', 'Power needed ') + CONFIG.buildings.radar.energyPerScan
+        : stale ? tr('전류 부족', 'Low power')
+        : !snapshot && reading.threats.length ? tr('적 신호 ', 'Threats ') + reading.threats.length
+        : tr('지도에서 선택', 'Tap a marker'));
+    updateContactList(radar);
 }
 function drawRadarWave(shown) {
     const radar = minimap.radar;
@@ -2582,37 +2686,78 @@ function drawRadarWave(shown) {
     setAttribute(radar.wave, 'r', progress * CONFIG.buildings.radar.scanRadius / minimap.scale);
     setAttribute(radar.wave, 'opacity', 1 - progress);
 }
-function selectRadarDeposit(event) {
-    const reading = radarReading();
-    if (!reading || !document.body.classList.contains('map-open')) return false;
+function selectMapContact(event) {
+    const radar = minimap.radar;
+    if (!radar || !document.body.classList.contains('map-open')) return false;
     const matrix = $('minimap').getScreenCTM();
     if (!matrix) return false;
     let closest = 12;
     let selected = null;
-    reading.deposits.forEach((vein, index) => {
-        const pos = minimap.space.point(vein.x, vein.y);
+    for (const contact of radar.contacts) {
+        const pos = minimap.space.point(contact.point.x, contact.point.y);
         const p = new DOMPoint(pos.x, pos.y).matrixTransform(matrix);
         const gap = Math.hypot(p.x - event.clientX, p.y - event.clientY);
-        if (gap < closest) { closest = gap; selected = index; }
-    });
-    if (selected == null) return false;
-    minimap.radar.selectedIndex = selected;
-    updateRadar();
+        if (gap < closest) { closest = gap; selected = contact; }
+    }
+    if (!selected) return false;
+    radar.selectedKey = selected.key;
+    radar.showAll = false;
+    updateContactList(radar);
     return true;
 }
-function moveToRadarDeposit() {
+function activateMapContact(event) {
+    const row = event.target.closest('.map-contact');
     const radar = minimap.radar;
-    // The same fixed vein remains actionable when a new pulse arrives mid-tap.
-    if (!radar?.destination || !radarReading() || radar.reading.boardId !== minimapBoardId() || scenePaused()) return;
-    const vein = radar.destination;
-    const approach = getSalvageApproach(state, { ...vein, force: 1, parts: vein.parts ?? 1 });
-    if (approach && !approach.point)
-        return toast(tr('이미 채굴 범위 안이에요. 다른 광맥을 눌러보세요.', 'Already within reach. Tap another deposit.'));
-    const { x, y } = approach?.point ?? vein;
+    if (!row || !radar || minimap.source !== state || minimap.board !== minimapBoardId()) return;
+    // Re-check the live view: a radar can be dismantled and contacts can leave sight mid-tap.
+    const snapshot = state.openWorld && rulesOf(state).soloExpedition ? exploration(state) : null;
+    const contact = mapContacts(snapshot, radarReading()).find(c => c.key === row.dataset.key);
+    if (!contact) return updateMinimap();
+    if (!event.target.closest('[data-contact-go]')) {
+        radar.selectedKey = contact.key;
+        updateContactList(radar);
+        return;
+    }
+    if (scenePaused()) return;
+    const { point, kind } = contact;
+    const type = kind === 'threat' ? 'attack' : 'move';
+    let destination = point;
+    if (kind === 'deposit') {
+        const approach = getSalvageApproach(state, { ...point, force: 1, parts: point.parts ?? 1 });
+        if (approach && !approach.point) {
+            return toast(tr('이미 채굴 범위 안이에요. 다른 광맥을 선택하세요.', 'Already within reach. Choose another deposit.'));
+        }
+        if (snapshot) guide.deposit = { x: point.x, y: point.y };
+        destination = approach?.point ?? point;
+    }
     setMapOpen(false);
-    selectCommand('move');
+    selectCommand(type);
     follow = true;
-    issue({ type: 'move', x, y });
+    issue({ type, x: destination.x, y: destination.y });
+}
+function updateVisibleTerrain(chunks) {
+    const key = Array.from(chunks).join(',');
+    if (key === minimap.discoveryKey) return;
+    const size = OPEN_WORLD.simulationChunk / minimap.scale;
+    const width = OPEN_WORLD.boardSize / OPEN_WORLD.simulationChunk;
+    let path = '';
+    for (const chunk of chunks) {
+        const x = (chunk % width) * size, y = Math.floor(chunk / width) * size;
+        path += 'M' + x + ' ' + y + 'h' + size + 'v' + size + 'h-' + size + 'z';
+    }
+    minimap.discoveryKey = key;
+    setAttribute(minimap.discovered, 'd', path);
+}
+function updatePortalMarkers(portals) {
+    const key = portals.map(p => p.to + ':' + p.locked).join('/');
+    if (minimap.markerKey === key) return;
+    minimap.markerKey = key;
+    let marks = '';
+    for (const portal of portals) {
+        const p = minimap.space.point(portal.x, portal.y);
+        marks += `<circle data-portal-to="${portal.to}" cx="${p.x}" cy="${p.y}" r="${3.4 * minimap.markerScale}" fill="${portal.locked ? '#7b8c91' : '#b0ecff'}" stroke="#edfaff" stroke-width=".8" vector-effect="non-scaling-stroke"/>`;
+    }
+    $('minimap').querySelector('[data-map-portals]').innerHTML = marks;
 }
 const RESOURCE_DISCOVERY_RADIUS = 850;
 function discoverMapResources(shown = displayedWorld()) {
@@ -2630,12 +2775,14 @@ function discoverMapResources(shown = displayedWorld()) {
     }
     minimap.knownResources.set(state, known);
 }
-function drawMinimapResources(shown) {
+function drawMinimapResources(shown, snapshot) {
     const known = minimap.knownResources.get(state);
     const group = minimap.resources;
     const local = usesBoardMinimap() && !document.body.classList.contains('map-open');
     let index = 0;
-    const nodes=state.openWorld?[...shown.nodes.filter(n=>n.deposit===undefined),...state.nodes.filter(n=>n.deposit!==undefined&&campaignDiscovered(state,n.x,n.y))]:shown.nodes;
+    // Expedition deposits already live in the unified contact layer.
+    const nodes = snapshot ? shown.nodes.filter(node => node.deposit === undefined && sees(node))
+        : state.openWorld ?[...shown.nodes.filter(n=>n.deposit===undefined),...state.nodes.filter(n=>n.deposit!==undefined&&campaignDiscovered(state,n.x,n.y))]:shown.nodes;
     for (const node of nodes) {
         const deposit = node.deposit !== undefined;
         if (!presentSalvage(node) || (!state.openWorld && !known?.has(node.id))) continue;
@@ -2644,7 +2791,7 @@ function drawMinimapResources(shown) {
             mark = document.createElementNS(SVG_NS, 'rect');
             group.append(mark);
         }
-        const size = (node.force > 1 || deposit ? 4 : 2.5) * (local ? .4 : 1) * minimap.markerScale;
+        const size = (node.force > 1 || deposit ? 4 : 2.5) * (local ? .4 : 1) * minimap.dotScale;
         const p = minimap.space.point(node.x, node.y);
         setAttribute(mark, 'x', p.x - size / 2);
         setAttribute(mark, 'y', p.y - size / 2);
@@ -2661,7 +2808,22 @@ function updateMinimap() {
     const onlinePlayers = multiplayerMode() ? new Set(state.multiplayer.players.map(p=>p.villageId)) : null;
     if (minimap.source !== state || minimap.board !== minimapBoardId() || minimap.unlock !== state.unlockedBoard || minimap.mode !== state.mode || minimap.language !== settings.language)
         buildMinimap($('minimap'));
-    if(state.openWorld&&minimap.discovered){
+    const snapshot = state.openWorld && rulesOf(state).soloExpedition ? exploration(state) : null;
+    minimap.snapshot = snapshot;
+    const expanded = document.body.classList.contains('map-open');
+    // An isometric square spans a wider horizontal field than a circle of the same diameter.
+    // Fit the pulse at ~82% width. Without radar, show the local chunk footprint instead.
+    const [xx, , xy] = minimap.space.matrix;
+    const projectedDiameter = 2 * CONFIG.buildings.radar.scanRadius * Math.hypot(xx, xy);
+    minimap.span = snapshot?.reading
+        ? projectedDiameter / ((Math.abs(xx) + Math.abs(xy)) * 0.82)
+        : OPEN_WORLD.activeRadius * 3;
+    minimap.dotScale = minimap.markerScale * (snapshot
+        ? minimap.span / (expanded ? OPEN_WORLD.boardSize : OPEN_WORLD.activeRadius * 4)
+        : 1);
+    updatePortalMarkers(snapshot ? snapshot.portals : getWorldPortals(state));
+    if (snapshot) updateVisibleTerrain(snapshot.chunks);
+    else if(state.openWorld&&minimap.discovered){
         const words=state.openWorld.boards[getCampaignBoard(state)].ecology.discovered;
         const key=words.join(',');
         if(key!==minimap.discoveryKey){
@@ -2679,8 +2841,8 @@ function updateMinimap() {
         }
     }
     discoverMapResources(shown);
-    drawMinimapResources(shown);
-    updateRadar();
+    drawMinimapResources(shown, snapshot);
+    updateRadar(snapshot, expanded);
     const group = minimap.enemyGroup;
     const local = usesBoardMinimap() && !document.body.classList.contains('map-open');
     let index = 0;
@@ -2693,12 +2855,12 @@ function updateMinimap() {
         const p = minimap.space.point(x, y);
         setAttribute(dot, 'cx', p.x);
         setAttribute(dot, 'cy', p.y);
-        setAttribute(dot, 'r', radius * minimap.markerScale * (local ? .4 : 1));
+        setAttribute(dot, 'r', radius * minimap.dotScale * (local ? .4 : 1));
         setAttribute(dot, 'fill', fill);
         setAttribute(dot, 'opacity', opacity);
     };
-    const hostileChunks = hasBoardEcology(state) ? new Map() : null;
-    for (const unit of shown.units) {
+    const hostileChunks = !snapshot && hasBoardEcology(state) ? new Map() : null;
+    if (!snapshot) for (const unit of shown.units) {
         if (unit.hp <= 0 || unit.board > state.unlockedBoard) continue;
         if (onlinePlayers?.has(unit.villageId)) {
             const fill = unit.villageId === shown.localVillageId ? '#a7dcf5' : '#dd8f85';
@@ -2718,14 +2880,14 @@ function updateMinimap() {
         markEnemy(entry.x / entry.count, entry.y / entry.count, 1.5, '#dd8f85', 0.8);
     const discovered = state.openWorld ? null
         : new Set(state.villages.filter((v) => v.discovered).map((v) => v.id));
-    const stronghold = getRegionalStronghold(state);
+    const stronghold = snapshot ? snapshot.stronghold : getRegionalStronghold(state);
     for (const village of shown.villages) {
-        if (village.id === stronghold?.id || village.id === shown.localVillageId || village.base.hp <= 0 ||
+        if ((snapshot && !sees(village.base)) || village.id === stronghold?.id || village.id === shown.localVillageId || village.base.hp <= 0 ||
             (discovered && !discovered.has(village.id))) continue;
         const fill = onlinePlayers?.has(village.id) ? '#dd8f85' : '#f0a279';
         markEnemy(village.base.x, village.base.y, 4, fill, 1);
     }
-    if (state.openWorld) for (const {village} of state.openWorld.boards[getCampaignBoard(state)].ecology.dormantVillages) {
+    if (state.openWorld && !snapshot) for (const {village} of state.openWorld.boards[getCampaignBoard(state)].ecology.dormantVillages) {
         if (village.id !== stronghold?.id && village.discovered && village.base.hp > 0)
             markEnemy(village.base.x,village.base.y,4,'#f0a279',.55);
     }
@@ -2735,13 +2897,13 @@ function updateMinimap() {
 function updateStrongholdMarker(box, expanded) {
     const marker = minimap.stronghold;
     if (!marker) return;
-    const target = getRegionalStronghold(state);
+    const target = minimap.snapshot ? minimap.snapshot.stronghold : getRegionalStronghold(state);
     if (!target) {
         setAttribute(marker, 'visibility', 'hidden');
         return;
     }
     const point = minimap.space.point(target.x, target.y);
-    const scale = (expanded ? 4 : 2.5) * minimap.markerScale;
+    const scale = (expanded ? 4 : 2.5) * minimap.dotScale;
     const margin = scale * 1.4;
     const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
     const dx = point.x - cx, dy = point.y - cy;
@@ -2776,20 +2938,22 @@ function updateMinimapPose(shown, updateView = false) {
     const heading=villageHeading(shown.base);
     const q=space.point(shown.base.x+Math.cos(heading)*100,shown.base.y+Math.sin(heading)*100);
     const angle=Math.atan2(q.y-p.y,q.x-p.x)*180/Math.PI;
-    const markerSize=(document.body.classList.contains('map-open')?4.5:2)*minimap.markerScale;
+    const markerSize=(document.body.classList.contains('map-open')?4.5:2)*minimap.dotScale;
     setAttribute(minimap.village.children[2],'transform',`rotate(${angle}) translate(${markerSize} 0) scale(${markerSize*.75})`);
     const expanded = document.body.classList.contains('map-open');
     if (updateView && usesBoardMinimap()) {
-        // Fit the existing 8,000-world-unit neighborhood without distorting its projection.
+        // Focus the local search area so nearby contacts remain legible and tappable.
         const center = follow ? shown.base : renderer.camera;
-        const box = expanded ? space.full : space.compact(center, OPEN_WORLD.activeRadius * 4);
+        const box = minimap.snapshot
+            ? space.compact(shown.base, minimap.span)
+            : expanded ? space.full : space.compact(center, OPEN_WORLD.activeRadius * 4);
         setAttribute($('minimap'), 'viewBox', minimapViewBox(box));
         updateStrongholdMarker(box, expanded);
         for (const portal of $('minimap').querySelectorAll('[data-portal-to]'))
-            setAttribute(portal, 'r', (expanded ? 3.5 : 1.25) * minimap.markerScale);
+            setAttribute(portal, 'r', (expanded ? 3.5 : 1.25) * minimap.dotScale);
         const marker = minimap.village.children;
-        setAttribute(marker[0], 'r', (expanded ? 4.5 : 2) * minimap.markerScale);
-        setAttribute(marker[1], 'r', (expanded ? 2.5 : 1.15) * minimap.markerScale);
+        setAttribute(marker[0], 'r', (expanded ? 4.5 : 2) * minimap.dotScale);
+        setAttribute(marker[1], 'r', (expanded ? 2.5 : 1.15) * minimap.dotScale);
     }
     const points = space.cameraPoints(renderer.viewport);
     setAttribute(minimap.camera, 'points', points.map(({ x, y }) => x.toFixed(4) + ',' + y.toFixed(4)).join(' '));
@@ -2834,10 +2998,15 @@ const blockLabel = type => type === 'socket' ? tr('소켓', 'Socket') : nameFor(
 
 function facilityEffect(type) {
     const def = CONFIG.buildings[type];
-    if (type === 'radar')
+    if (type === 'radar' && !rulesOf(state).soloExpedition)
         return tr(
             `${def.scanIntervalMs / 1000}초마다 전류 ${def.energyPerScan} · 기판의 광맥·마을과 반경 ${def.scanRadius.toLocaleString()}의 적 탐지`,
             `${def.energyPerScan} power every ${def.scanIntervalMs / 1000}s · Deposits and villages on this board, enemies within ${def.scanRadius.toLocaleString()}`,
+        );
+    if (type === 'radar')
+        return tr(
+            `${def.scanIntervalMs / 1000}초마다 전류 ${def.energyPerScan} · 반경 ${def.scanRadius.toLocaleString()}의 광맥·적·거점·충전소·포털 탐지`,
+            `${def.energyPerScan} power every ${def.scanIntervalMs / 1000}s · Deposits, enemies, gates, pads and portals within ${def.scanRadius.toLocaleString()}`,
         );
     if (type === 'engine')
         return tr(
@@ -3403,8 +3572,8 @@ function updateHelp() {
             'flag',
             tr('새 기판을 자유롭게 탐험하세요', 'Explore connected circuits freely'),
             tr(
-                '회로 지도에서 가까운 부품을 찾거나 연결된 기판으로 이동하세요. 모든 포털이 처음부터 열려 있어요.',
-                'Find nearby parts or travel to connected boards on the circuit map. All portals are open from the start.',
+                '원정 지도에는 지금 보이는 곳만 표시돼요. 소켓 2×2로 레이더를 지으면 안개 속 광맥과 거점, 포털도 탐지해요.',
+                'The expedition map shows current sight. Build a 2×2 radar to locate deposits, strongholds and portals in fog.',
             ),
         ],
         [
@@ -3510,7 +3679,7 @@ function updateBattleReport() {
     const report = getBattleReport(state);
     const board = boardName(CONFIG.boards[getCampaignBoard(state)]);
     const last = report?.lastHit;
-    const portal = chooseMapPortal(getWorldPortals(state));
+    const portal = chooseMapPortal(exploration(state).portals);
     const distance = portal && worldDirection(portal).distance.toLocaleString(settings.language);
     const cause = last ? tr('마지막 공격 · ', 'Final hit · ') + battleSource(last) : board;
     const tip = CONFIG.units[last]?.range > CONFIG.units.melee.range
@@ -3868,22 +4037,13 @@ function bindButtons() {
         syncMissionToggle();
     };
     $('minimap-toggle').onclick = () => setMapOpen(!document.body.classList.contains('map-open'));
-    $('map-direction').onclick = () => setMapOpen(true);
-    $('stronghold-direction').onclick = () => { setMapOpen(true); previewStronghold(); };
     $('map-stronghold').onclick = previewStronghold;
     $('map-advance').onclick = $('guide-advance').onclick = advanceOnGate;
-    $('field-mine').onclick = () => { setMapOpen(false); focusGuideParts(true); };
-    $('field-station').onclick = () => {
-        const lane = getCircuitLane(state);
-        if (!lane) return;
-        if (scenePaused()) return toast(tr('원정을 계속한 뒤 이동하세요.', 'Resume first to move.'), true);
-        setMapOpen(false);
-        selectCommand('move');
-        follow = true;
-        issue({ type: 'move', x: lane.station.x, y: lane.station.y });
-        toast(laneHint(lane));
+    $('contact-list').onclick = activateMapContact;
+    $('contact-more').onclick = () => {
+        minimap.radar.showAll = !minimap.radar.showAll;
+        updateContactList(minimap.radar);
     };
-    $('radar-go').onclick = moveToRadarDeposit;
     $('map-home').onclick = () => focusVillage();
     $('map-portal-list').onclick = (event) => {
         const preview = event.target.closest('[data-portal-preview]');
@@ -3928,7 +4088,7 @@ function bindButtons() {
         const portal = event.target.closest('[data-portal-to]');
         if (state.openWorld && event.target.closest('[data-map-stronghold]')) previewStronghold();
         else if (state.openWorld && portal) previewMapPortal(Number(portal.dataset.portalTo));
-        else if (!selectRadarDeposit(event)) panMap(event);
+        else if (!selectMapContact(event)) panMap(event);
     };
     mapElement.onpointerdown = (event) => {
         if (!usesBoardMinimap() || event.button !== 0 || event.target.closest('[data-portal-to], [data-map-stronghold]')) return;

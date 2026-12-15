@@ -237,13 +237,6 @@
                     data-aria-key="focusVillage"
                     data-icon="focus"
                 ></button>
-                <button id="map-direction" class="icon-button" hidden aria-label="연결 포털 지도">
-                    <span id="map-direction-arrow" aria-hidden="true">↑</span><small id="map-direction-number"></small>
-                </button>
-                <button id="stronghold-direction" class="icon-button" type="button" hidden aria-label="지역 거점">
-                    <span id="stronghold-direction-arrow" aria-hidden="true">↑</span>
-                    <small id="stronghold-direction-label">거점</small>
-                </button>
             </div>
             <aside class="minimap-wrap">
                 <div class="map-tools">
@@ -275,10 +268,8 @@
                 <p data-t="mapHint">지도를 눌러 둘러보기</p>
                 <section id="map-radar" hidden>
                     <div class="radar-status"><b id="radar-radius"></b><span id="radar-threat"></span></div>
-                    <div class="radar-deposit">
-                        <div><b id="radar-vein"></b><small id="radar-bearing"></small></div>
-                        <button id="radar-go" type="button"></button>
-                    </div>
+                    <div id="contact-list"></div>
+                    <button id="contact-more" type="button" aria-expanded="false" aria-controls="contact-list" hidden></button>
                 </section>
                 <section id="map-portal-controls" hidden>
                     <div class="map-legend"><span><i class="map-dot self"></i><span id="map-legend-self">아군</span></span><span><i class="map-dot portal"></i><span id="map-legend-portal">포털</span></span><span><i class="map-dot enemy"></i><span id="map-legend-enemy">적 마을</span></span><span><i class="map-dot resource"></i><span id="map-legend-resource">광맥</span></span></div>
@@ -291,10 +282,6 @@
                     <div class="map-route-heading"><b id="map-connected-heading">연결된 기판</b><button id="map-home" class="small-button" type="button">내 위치</button></div>
                     <p id="map-scout-goal" hidden></p>
                     <div id="map-portal-list" class="map-portal-list"></div>
-                    <div id="field-actions" hidden>
-                        <button type="button" id="field-mine"></button>
-                        <button type="button" id="field-station"></button>
-                    </div>
                 </section>
             </aside>
             <div class="commandbar">

@@ -67,7 +67,7 @@ import { PathGrid, RouteFinder, UNREACHED } from '@gamekit/pathfield';
 import { terrainNavigation } from './terrain-navigation.js';
 import { createUnitImpact } from './unit-impact.js';
 import { BARRACKS_SHAPES, canExtendBarracks, barracksType, nextBarracks } from './barracks.js';
-import { RADAR_LIMITS, sampleRadar } from './radar.js';
+import { RADAR_LIMITS, sampleRadar, surveyedDeposits } from './radar.js';
 import { SOCKET_SHAPES, canExtendSocket, nextSocket, socketType } from './sockets.js';
 import { occupiesCell, touchesCell } from './grid-patterns.js';
 import { orbitGeometry, orbitLength } from './orbit.js';
@@ -198,7 +198,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.44.0',
+    version: '0.45.0',
     units: {
         worker: {
             name: '일꾼',
@@ -528,7 +528,7 @@ const NAVIGATION = {
 };
 const SPAWN_PADDING = 30;
 const CARGO_RADIUS = 25;
-const SALVAGE = {
+export const SALVAGE = {
     searchRadius: 800,
     villageRadius: 900,
     dangerRadius: 120,
@@ -2367,12 +2367,19 @@ export function getCircuitLane(state) {
         ? starterLane : null;
 }
 
+export function getChargingPad(state) {
+    const world = worldOf(state);
+    if (!rulesOf(world).soloExpedition || !world.openWorld || !playerOwned(state)) return null;
+    const site = boardDefinition(state).station;
+    return site ? { ...starterLane.station, x: site.x, y: site.y } : getCircuitLane(state)?.station;
+}
+
 export function getCircuitEffect(state) {
+    const station = getChargingPad(state);
+    if (!station) return null;
     const lane = getCircuitLane(state);
-    if (!lane) return null;
     const { x, y } = state.base;
-    const { start, end, station } = lane;
-    const onTrack = x >= start.x && x <= end.x && Math.abs(y - start.y) <= lane.radius;
+    const onTrack = lane && x >= lane.start.x && x <= lane.end.x && Math.abs(y - lane.start.y) <= lane.radius;
     const charging = (x - station.x) ** 2 + (y - station.y) ** 2 <= station.radius ** 2;
     if (!onTrack && !charging) return null;
     return {
@@ -6593,7 +6600,7 @@ function validateRadarScan(building, board, world) {
     if (!scan || scan.boardId !== boardId || !Number.isSafeInteger(scan.tick) ||
         scan.tick < 0 || scan.tick > world.tick || scan.tick >= nextScanTick)
         throw new Error('저장된 레이더 탐지 시점이 잘못되었습니다.');
-    const deposits = boardDefinition(world, boardId).deposits;
+    const deposits = surveyedDeposits(world, boardId, scan);
     if (!Array.isArray(scan.deposits) || scan.deposits.length !== deposits.length ||
         !Array.isArray(scan.villages) || scan.villages.length > RADAR_LIMITS.villages ||
         !Array.isArray(scan.threats) || scan.threats.length > RADAR_LIMITS.threats)

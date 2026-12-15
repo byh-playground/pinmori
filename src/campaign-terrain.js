@@ -1,4 +1,4 @@
-import { PORTAL } from './content.js';
+import { PORTAL, SOLO_ROUTES } from './content.js';
 
 // The approved terrain sketch uses a shared 720 × 390 board frame in its drawings.
 // These authored solids are the source for movement, ecology and rendering.
@@ -38,22 +38,13 @@ const CAPACITORS = [
     [304, 132, 1900], [378, 144, 1450], [304, 360, 2150], [384, 385, 1650],
     [552, 221, 1900], [617, 266, 1630], [629, 379, 1600], [681, 389, 1600],
 ];
-// Each approach splits around a component beyond the portal landing area.
-// Direction is keyed by the return destination, independent of link order.
-const FORKS = [
-    { kind: 'ledge', direction: {} },
-    { kind: 'memory', direction: { 2: -1, 3: -1 } },
-    { kind: 'chip', direction: { 1: 1, 4: -1 } },
-    { kind: 'cut', direction: { 1: 1, 4: -1 } },
-    { kind: 'capacitor', direction: { 2: 1, 3: 1, 5: -1 } },
-    { kind: 'fin', direction: { 4: 1 } },
-];
+const FORKS = ['ledge', 'memory', 'chip', 'cut', 'capacitor', 'fin'];
 const PORTAL_CLEARANCE = 1800;
-// The nearest corner clears the fully rotated compact village (radius 251).
-const FORK_INSET = 220;
+// Keep enough room for both a fully rotated deck and a displaced landing.
+const FORK_INSET = PORTAL.landingOffset;
 const FORK_SIZE = 520;
 const BRIDGES = [[372, 145, 439, 218], [372, 308, 439, 384]];
-export const CAMPAIGN_TERRAIN_GENERATION = 4;
+export const CAMPAIGN_TERRAIN_GENERATION = 5;
 
 export const terrainRectPolygon = ({ x, y, w, h }) => ({
     points: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }],
@@ -94,7 +85,7 @@ export function campaignTerrain(board, size, { start, portals, ecologyAnchors, s
     const rounds = board === 4 ? CAPACITORS.map(([x, y, r]) => ({
         ...onBoard(x, y, size), r, terrainKind: 'capacitor',
     })) : [];
-    const { kind, direction } = FORKS[board];
+    const kind = FORKS[board];
     const solids = walls.filter((wall) => protectedFrom(wall, anchors));
     const cylinders = rounds.filter((round) => protectedFrom(round, anchors));
     // Keep the main board clear of the landing. Only these local islands
@@ -102,17 +93,19 @@ export function campaignTerrain(board, size, { start, portals, ecologyAnchors, s
     for (const portal of portals) {
         const part = { terrainKind: kind, returnTo: portal.to };
         if (portal.arrival === 'distributed') {
-            // Four possible landing points share two diagonally opposite islands.
-            const side = PORTAL.landingOffset - 2 * FORK_INSET;
+            // Keep all four spawn points and the east-west starter lane clear.
+            const side = FORK_SIZE / 2;
             for (const sign of [-1, 1]) {
-                const corner = sign * PORTAL.landingOffset / 2 - side / 2;
+                const corner = sign * (FORK_INSET + side / 2) - side / 2;
                 solids.push({ ...part, x: portal.x + corner, y: portal.y + corner, w: side, h: side });
             }
             continue;
         }
         const half = FORK_SIZE / 2;
-        const offset = direction[portal.to] * (FORK_INSET + half);
-        const x = portal.x + offset, y = portal.y - offset;
+        // Put the island behind the exit, away from the route to the gate.
+        const gate = SOLO_ROUTES[board].gate;
+        const x = portal.x + Math.sign(portal.x - gate.x) * (FORK_INSET + half);
+        const y = portal.y + Math.sign(portal.y - gate.y) * (FORK_INSET + half);
         if (kind === 'capacitor') cylinders.push({ ...part, x, y, r: half });
         else solids.push({ ...part, x: x - half, y: y - half, w: FORK_SIZE, h: FORK_SIZE });
     }
