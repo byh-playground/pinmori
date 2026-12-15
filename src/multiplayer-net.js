@@ -3,7 +3,7 @@ import {
     createMultiplayerWorld, createColdMultiplayerRegion, multiplayerPlayer, joinMultiplayer, leaveMultiplayer, snapshotMultiplayer, serializeMultiplayerCheckpoint, restoreMultiplayer, stepGame,
     configureMultiplayerRegion, composeMultiplayerRegions, recoverAbandonedMultiplayerRegions, multiplayerRegionReport,
 } from '@game/sim';
-import { MULTIPLAYER_CAPACITY, SNAPSHOT_MARKER, COMMAND_LIMIT, REGION_REPORT_INTERVAL, MULTIPLAYER_RECOVERY_ATTEMPT_MS, LIVE_JOIN_TAIL_BYTES, LIVE_JOIN_TAIL_PACKETS } from './multiplayer-protocol.js';
+import { acceptsExpeditionCommand, MULTIPLAYER_CAPACITY, SNAPSHOT_MARKER, COMMAND_LIMIT, REGION_REPORT_INTERVAL, MULTIPLAYER_RECOVERY_ATTEMPT_MS, LIVE_JOIN_TAIL_BYTES, LIVE_JOIN_TAIL_PACKETS } from './multiplayer-protocol.js';
 import { parseGuestProfile, formatGuestDisplayTag } from '@gamekit/transport';
 import { encodeRegionCheckpoint, decodeRegionCheckpoint } from './multiplayer-checkpoint.js';
 
@@ -151,11 +151,12 @@ export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,We
                 const before=multiplayerPlayer(world,localId)?.base;
                 for(const command of commands){
                     let data;try{data=JSON.parse(decoder.decode(command.payload));}catch{continue;}
+                    if(!acceptsExpeditionCommand(data))continue;
                     if(command.playerId===localId){
                         localSequences.push(command.sequence);
                         if(data?.type==='move')move=command;
                     }
-                    if(data&&typeof data.type==='string')inputCommands.push({...data,playerId:command.playerId});
+                    inputCommands.push({...data,playerId:command.playerId});
                 }
                 const previous=move&&before?{x:before.x,y:before.y}:null;
                 stepGame(world,inputCommands);
@@ -489,6 +490,7 @@ export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,We
             }catch(error){if(observer&&!observer.scheduled)retryObserver();else fail(error);return 0;}
         },
         command(command){
+            if(!acceptsExpeditionCommand(command))return false;
             if(!input||closed||api.transitioning){
                 if(command.type==='move')api.noteMoveBlocked('not-ready');
                 return false;

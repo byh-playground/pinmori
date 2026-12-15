@@ -4,7 +4,7 @@
 
 ## 실행
 
-저장소 루트에서 npm ci로 의존성을 설치하고 Chrome과 인터넷 연결을 준비한다. 다른 Chromium 실행 파일을 사용하려면 PINMORI_CHROMIUM_PATH를 지정한다. 기준본 경로는 해당 커밋의 index.html, src, assets, pwa가 있는 별도 체크아웃이다. 두 버전 모두 같은 측정 스크립트를 사용한다.
+저장소 루트에서 npm ci로 의존성을 설치하고 Chrome과 인터넷 연결을 준비한다. 다른 Chromium 실행 파일을 사용하려면 PINMORI_CHROMIUM_PATH를 지정한다. 기준본 경로는 해당 커밋의 index.html, src, assets, pwa가 있는 별도 체크아웃이다. 같은 스크립트로 두 버전에서 공통 시설을 배치하고, 초기 시설과 자동 충원에 따른 구성 차이를 기록한다.
 
 ```sh
 npm run --silent metrics:campaign -- ../pinmori-baseline > before.jsonl
@@ -17,7 +17,7 @@ npm run --silent metrics:campaign > after.jsonl
 | --- | --- |
 | start | 새싹 회로 시작 공터 |
 | portal | 출발 위치를 맞추고 포털 명령으로 메모리 정원에 도착한 후 |
-| max | 검수용 부품으로 17회 확장, 40×21칸·시설 121개, 생산 정지 |
+| max | 검수용 부품으로 17회 확장, 40×21칸·시설 121개, 초기 부대 자동 충원 |
 | maxMove | 같은 최대 마을로 0.44배에서 시작점 기준 (+1100, +500)으로 이동 |
 
 ## 판독

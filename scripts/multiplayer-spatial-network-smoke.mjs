@@ -24,7 +24,7 @@ function connect(nickname){
     let placed=false,approached=false;
     const c=connectMultiplayer({url,profile:{nickname,displayId:'K2M9'},onError:e=>errors.push(e.message),onWorld:api=>{
         // Explicit topology fixture, applied identically by every replica at commit.
-        // Movement/production commands themselves still use the actual input stream.
+        // Movement/build commands themselves still use the actual input stream.
         if(api.world.multiplayer.players.length===2&&!placed){
             placed=true;const ids=api.world.multiplayer.players.map(p=>p.id).sort();
             relocate(api.world,ids[0],3500,3500);relocate(api.world,ids[1],35500,35500);
@@ -50,10 +50,11 @@ try{
     assert.equal(b.profileForPlayer(a.id),undefined);
     const count=relay.metrics.checkpointTransfers;
     assert.equal(a.world.multiplayer.players.length,1);assert.equal(b.world.multiplayer.players.length,1);
-    assert.ok(a.command({type:'production',paused:true}));
+    const hasRange=client=>client.player.buildings.some(x=>x.type==='range');
+    assert.ok(a.command({type:'build',buildingType:'range',col:0,row:1}));
     const target=a.world.tick+6;
-    await until(()=>a.player.productionPaused&&a.world.tick>=target&&b.world.tick>=target,'Independent input');
-    assert.equal(b.player.productionPaused,false);assert.equal(relay.metrics.checkpointTransfers,count,'Split and steady play do not transfer checkpoints');
+    await until(()=>hasRange(a)&&a.world.tick>=target&&b.world.tick>=target,'Independent input');
+    assert.equal(hasRange(b),false);assert.equal(relay.metrics.checkpointTransfers,count,'Split and steady play do not transfer checkpoints');
     console.log('Network automatic split and independent input-only play: PASS',relay.metrics);
     // Reapproach fixture: move the high-coordinate player into the other region.
     const moving=a.player.base.x>b.player.base.x?a:b,other=moving===a?b:a;
@@ -62,7 +63,7 @@ try{
     assert.deepEqual(snapshotMultiplayer(a.world),snapshotMultiplayer(b.world));
     assert.deepEqual(a.profileForPlayer(b.id),{nickname:'날쌘 여우',tag:'#K2M9'});
     assert.deepEqual(b.profileForPlayer(a.id),{nickname:'말랑한 수달',tag:'#K2M9'});
-    assert.ok(a.player.productionPaused);assert.equal(b.player.productionPaused,false);
+    assert.ok(hasRange(a));assert.equal(hasRange(b),false);
     assert.ok(relay.metrics.checkpointTransfers>count);
     console.log('Network automatic merge with preserved player state: PASS',relay.metrics);
 }finally{for(const c of clients)c.close();await relay.close();}

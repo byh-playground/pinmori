@@ -1,6 +1,6 @@
 // Game control and state-transfer envelope; command sequencing is GameKit's responsibility.
 export const PINMORI_NETWORK_SETTINGS = Object.freeze({
-    protocol:'pinmori-expedition-7',
+    protocol:'pinmori-expedition-8',
     tickRate:10,
     topology:'star-command',
     profile:'interpolated',
@@ -25,3 +25,23 @@ export const LIVE_JOIN_TAIL_PACKETS = 96;
 export const LIVE_JOIN_TAIL_BYTES = 2 * 1024 * 1024;
 export const LIVE_JOIN_WINDOW_MS = 18000;
 export const LIVE_JOIN_CAPTURE_MS = 6000;
+
+// Filter submissions and received payloads alike. The simulation still checks
+// ownership, capacity and placement against the state at the command's tick.
+const battleCommands = new Set([
+    'move', 'attack', 'recall', 'build', 'demolish', 'moveFacility',
+    'mergeFacility', 'upgrade-facilities', 'expand-village', 'repair',
+]);
+
+export function acceptsBattleCommand(command) {
+    if (!battleCommands.has(command?.type)) return false;
+    if (command.type === 'mergeFacility') {
+        return Number.isSafeInteger(command.buildingId) &&
+            Number.isSafeInteger(command.otherId) && command.buildingId !== command.otherId;
+    }
+    return true;
+}
+
+export function acceptsExpeditionCommand(command) {
+    return acceptsBattleCommand(command) || command?.type === 'rebuild' || command?.type === 'portal';
+}

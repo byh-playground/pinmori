@@ -29,29 +29,23 @@ export const GROWTH_WEIGHTS = Object.freeze({
     army: 1,
     support: 0.25,
     facility: Object.freeze({
-        factory: 0.25, generator: 0.25, housing: 0.25, lab: 0.25, repair: 1,
+        generator: 0.25, repair: 1,
         rapidTurret: 3, capacitorTurret: 3, coilTurret: 3,
     }),
-    research: 2,
-    repeatRank: 1,
-    unitLevel: 0.5,
     villageLevel: 2,
     firstLevelForce: 400,
 });
 export const MAX_ENCOUNTER_LEVEL = UNIT_LEVEL.maxLevel;
 
 export function campaignGrowthScore({
-    armyPower, supportCount, buildings, research, upgrades, unitLevels, villageLevel,
+    armyPower, supportCount, buildings, villageLevel,
 }) {
     const w = GROWTH_WEIGHTS;
     const facilities = buildings.reduce((sum, b) =>
         sum + (b.progress >= 1 ? (Object.hasOwn(w.facility, b.type) ? w.facility[b.type] : 0) * (b.level ?? 1) : 0), 0);
-    const completedResearch = Object.values(research).filter(Boolean).length;
-    const repeatRanks = Object.values(upgrades).reduce((sum, rank) => sum + rank, 0);
-    const levels = unitLevels.reduce((sum, level) => sum + Math.max(0, level - 1), 0);
+    // Squad facilities contribute through their surviving members, never twice.
     return armyPower * w.army + supportCount * w.support + facilities +
-        completedResearch * w.research + repeatRanks * w.repeatRank +
-        levels * w.unitLevel + Math.max(0, villageLevel - 1) * w.villageLevel;
+        Math.max(0, villageLevel - 1) * w.villageLevel;
 }
 
 // Old pressure bands are retained only for existing save validation and size anchors.

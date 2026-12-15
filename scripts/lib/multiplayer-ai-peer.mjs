@@ -35,7 +35,6 @@ function issue(command) {
 
 function choose(player) {
     if (player.status === 'defeat' || player.base.hp <= 0) return { type: 'rebuild' };
-    if (player.productionPaused) return { type: 'production', paused: false };
     turn++;
     // Vary direction by client while reading its real in-game position.
     const radius = (scenario === 'wide' ? 1050 : 580) * (turn % 2 ? 1 : 0.73);

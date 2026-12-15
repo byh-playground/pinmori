@@ -7,14 +7,14 @@
         <!-- bloom-pwa:start -->
         <link rel="manifest" href="manifest.webmanifest" />
         <meta name="theme-color" content="#243c58" />
-        <meta name="description" content="걸어 다니는 반도체 마을을 키우고, 유닛을 합쳐 싸우는 게임." />
+        <meta name="description" content="걷는 반도체 마을에 부대를 배치하고 같은 시설을 합쳐 거점에 도전하세요." />
         <link rel="icon" type="image/png" sizes="192x192" href="pwa/icon-192.png" />
         <link rel="apple-touch-icon" href="pwa/apple-touch-icon.png" />
         <meta name="apple-mobile-web-app-title" content="핀모리" />
         <meta property="og:type" content="website" />
         <meta property="og:url" content="https://byh-playground.github.io/pinmori/" />
         <meta property="og:title" content="핀모리 · Pinmori" />
-        <meta property="og:description" content="걸어 다니는 반도체 마을을 키우고, 유닛을 합쳐 싸우는 게임." />
+        <meta property="og:description" content="걷는 반도체 마을에 부대를 배치하고 같은 시설을 합쳐 거점에 도전하세요." />
         <meta property="og:image" content="https://byh-playground.github.io/pinmori/pwa/share.png" />
         <meta property="og:image:width" content="1200" />
         <meta property="og:image:height" content="630" />
@@ -114,7 +114,7 @@
             <h1 class="home-title">핀모리<small>PINMORI</small></h1>
             <div class="home-copy">
                 <p class="hero-description" data-t="heroDescription">
-                    걷는 반도체 마을을 키우고 유닛을 합성하세요.
+                    걷는 마을에 병영을 짓고 같은 시설을 합성하세요.
                 </p>
                 <div class="home-actions">
                     <button id="continue-button" class="primary" hidden>
@@ -134,7 +134,7 @@
             <div class="resourcebar">
                 <div
                     class="resource"
-                    title="살아 있는 유닛 / 최대 정원"
+                    title="현재 병력 / 시설별 부대 정원 합계"
                     data-title-key="populationSummary"
                 >
                     <i data-icon="swarm"></i>
@@ -284,6 +284,10 @@
                     <div class="map-route-heading"><b id="map-connected-heading">연결된 기판</b><button id="map-home" class="small-button" type="button">내 위치</button></div>
                     <p id="map-scout-goal" hidden></p>
                     <div id="map-portal-list" class="map-portal-list"></div>
+                    <div id="field-actions" hidden>
+                        <button type="button" id="field-mine"></button>
+                        <button type="button" id="field-station"></button>
+                    </div>
                 </section>
             </aside>
             <div class="commandbar">
@@ -322,9 +326,8 @@
                     </button>
                 </div>
                 <button id="growth-button" class="growth-button">
-                    <i data-icon="sprout"></i><span data-t="growth">성장</span
-                    ><span class="available-dot" aria-hidden="true" hidden>↑</span></button
-                >
+                    <i data-icon="build"></i><span data-t="growth">건설</span>
+                </button>
             </div>
             <div class="time-controls">
                 <button
@@ -361,8 +364,7 @@
             </div>
             <div id="resource-body"></div>
             <div class="resource-detail-actions">
-                <button id="locate-resource" class="small-button">공급원 보기</button
-                ><button id="resource-production" class="bare-link">자동 생산 보기</button>
+                <button id="locate-resource" class="small-button">공급원 보기</button>
             </div>
         </aside>
         <div id="pause-indicator" hidden>
@@ -374,72 +376,27 @@
             class="panel"
             hidden
             data-gamekit-ui
-            aria-label="마을 성장"
+            aria-label="마을 건설"
             data-aria-key="villageGrowth"
         >
             <nav class="panel-tabs">
-                <button data-tab="army" class="active">
-                    <i data-icon="swarm"></i><span data-t="army">유닛</span></button
-                ><button data-tab="build">
-                    <i data-icon="build"></i><span data-t="build">시설</span></button
-                ><button data-tab="tech">
-                    <i data-icon="research"></i><span data-t="research">연구</span></button
-                ><button data-tab="expedition">
-                    <i data-icon="flag"></i><span data-t="exploration">탐험</span>
-                </button>
+                <div class="segmented facility-mode">
+                    <button id="facility-mode-build" type="button" aria-pressed="true">부대</button>
+                    <button id="facility-mode-utility" type="button" aria-pressed="false">지원</button>
+                    <button id="facility-mode-manage" type="button" aria-pressed="false">관리·합성</button>
+                    <button id="facility-mode-upgrade" type="button" aria-pressed="false">강화</button>
+                </div>
                 <button
                     id="close-growth"
                     class="icon-button"
-                    aria-label="성장 닫기"
+                    aria-label="건설 닫기"
                     data-aria-key="closeGrowth"
                     title="전장으로"
                     data-title-key="backToBattlefield"
                     data-icon="close"
                 ></button>
             </nav>
-            <div id="army-tab" class="tab-content">
-                <nav class="segmented facility-mode" aria-label="유닛">
-                    <button id="army-mode-production" type="button" aria-pressed="true">생산</button>
-                    <button id="army-mode-merge" type="button" aria-pressed="false">합성</button>
-                </nav>
-                <div id="army-production">
-                    <div class="production-line">
-                        <p id="production-status"></p>
-                        <div class="meter"><span id="queue-progress"></span></div>
-                        <button id="production-toggle" class="production-toggle">
-                            <i id="production-icon" data-icon="pause"></i>
-                            <span id="production-action">생산 중지</span>
-                        </button>
-                    </div>
-                    <div id="ratio-rows"></div>
-                    <small id="production-note"></small>
-                </div>
-                <div id="army-merge" hidden>
-                    <div id="merge-cards"></div>
-                    <section id="merge-panel" class="facility-upgrade-panel" aria-labelledby="merge-name">
-                        <div class="facility-upgrade-heading">
-                            <b id="merge-name"></b>
-                        </div>
-                        <div id="merge-level-bar" class="level-distribution" role="group" aria-label="합성 등급"></div>
-                        <div class="facility-upgrade-preview">
-                            <p id="merge-effect"></p>
-                            <p id="merge-hint" role="status"></p>
-                        </div>
-                        <div class="facility-upgrade-actions">
-                            <button id="merge-rally" type="button" class="secondary" hidden>집결</button>
-                            <button id="merge-purchase" type="button" class="primary">
-                                <b id="merge-action"></b><span id="merge-result"></span>
-                            </button>
-                        </div>
-                    </section>
-                </div>
-            </div>
-            <div id="build-tab" class="tab-content" hidden>
-                <nav class="segmented facility-mode" aria-label="시설">
-                    <button id="facility-mode-build" type="button" aria-pressed="true">건설</button>
-                    <button id="facility-mode-upgrade" type="button" aria-pressed="false">일괄 강화</button>
-                    <button id="facility-mode-manage" type="button" aria-pressed="false">시설 관리</button>
-                </nav>
+            <div id="build-tab" class="tab-content">
                 <div id="facility-browser" data-mode="build">
                     <section id="village-expansion" aria-labelledby="village-grid-level">
                         <div class="village-grid-info">
@@ -494,33 +451,12 @@
                             <i data-icon="focus"></i><span data-t="showVillage">마을 보기</span>
                         </button>
                         <button id="facility-manage-selection" class="small-button" type="button" hidden>선택 해제</button>
+                        <button id="move-facility" class="small-button" type="button" hidden>재배치</button>
+                        <button id="merge-facility" class="primary" type="button" hidden>합성</button>
                         <button id="facility-purchase" class="primary" hidden>강화</button>
                         <button id="demolish-building" class="small-button" hidden>철거</button>
                     </div>
                 </div>
-            </div>
-            <div id="tech-tab" class="tab-content" hidden>
-                <div class="research-tools">
-                    <span class="research-stock">
-                        <i data-icon="parts"></i><span data-t="parts">부품</span>
-                        <b id="research-parts">0</b>
-                    </span>
-                </div>
-                <div id="tech-root"></div>
-            </div>
-            <div id="expedition-tab" class="tab-content" hidden>
-                <section class="expedition-card" aria-labelledby="expedition-goal">
-                    <h3 id="expedition-goal"></h3>
-                    <p id="expedition-goal-detail"></p>
-                    <div id="field-actions" hidden>
-                        <button type="button" id="field-mine"></button>
-                        <button type="button" id="field-station"></button>
-                    </div>
-                </section>
-                <section id="world-portals" class="expedition-card" hidden>
-                    <h3 id="portal-heading">연결된 세계</h3>
-                    <div id="portal-list" class="portal-list"></div>
-                </section>
             </div>
         </section>
         <div id="settings-overlay" class="full-overlay" hidden data-gamekit-ui>
@@ -762,7 +698,6 @@
                     "@gamekit/scenario": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@25cbd14d03860cb0a84610b9347502e06904c1f6/scenario.js",
                     "@gamekit/simloop": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@25cbd14d03860cb0a84610b9347502e06904c1f6/simloop.js",
                     "@gamekit/spatial": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@25cbd14d03860cb0a84610b9347502e06904c1f6/spatial.js",
-                    "@gamekit/tech-tree": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@25cbd14d03860cb0a84610b9347502e06904c1f6/tech-tree.js",
                     "@gamekit/transport": "https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@25cbd14d03860cb0a84610b9347502e06904c1f6/transport.js"
                 }
             }

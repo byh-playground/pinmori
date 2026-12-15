@@ -1,9 +1,8 @@
 // 모드별 규칙. sim.js의 틱·명령·판정은 모드 이름이 아니라 이 규칙 데이터를 읽는다.
 // BASE_RULES가 기본 규칙이고, 각 모드는 기본과 다른 항목만 선언한다. 규칙은 상태에 저장하지
 // 않고 state.mode로 조회하므로 저장 형식과 네트워크 형식에는 영향을 주지 않는다.
-import { RECIPES } from '@game/content';
 import { DUEL, duelZone, outsideDuelZone } from '@game/duel-rules';
-import { hasBoardEcology, isOpenCampaign, onPlayerBoard } from '@game/board-runtime';
+import { isOpenCampaign, onPlayerBoard } from '@game/board-runtime';
 import { OPEN_WORLD } from '@game/world-ecology';
 import { hullFarthestDistance } from '@game/village-footprint';
 import {
@@ -26,7 +25,6 @@ function applyDuelCommand(state, command) {
     if (!Number.isInteger(command?.playerIndex)) return;
     const v = duelPlayer(state, command.playerIndex);
     if (!v || v.base.hp <= 0 || ['rebuild', 'portal'].includes(command.type)) return;
-    if (command.type === 'merge' && !Object.hasOwn(RECIPES, command.unitType)) return;
     if (command.type === 'attack' && command.targetId != null) {
         const target =
             state.units.find((u) => u.id === command.targetId) ??
@@ -89,6 +87,7 @@ const shrinkingZone = {
 export const BASE_RULES = Object.freeze({
     // 명령 한 건을 상태에 반영한다.
     command: applyCommand,
+    replenish: true,
     // 틱마다 작용하는 환경 위험. 없으면 빈 배열이다.
     hazards: Object.freeze([]),
     // 코어 상태로 승패를 가른다. 경기가 끝났으면 true를 돌려 이후 정리를 멈춘다.
@@ -104,13 +103,13 @@ export const BASE_RULES = Object.freeze({
     },
     // 중립 마을이 파괴되었을 때 부품 더미를 남기는가.
     dropsVillageLoot: () => true,
-    // 지역 코어 격파로 지역이 열리고 연구가 지역에 묶이는가.
+    // 지역 코어 격파로 지역이 열리는가.
     regions: true,
     // 마을 발견(지도 공개)을 쓰는가.
     discovery: true,
     // 마을·유닛이 관측한 범위만 보이고 표적이 되는가.
     sight: false,
-    // 경험치와 이벤트가 플레이어 마을별로 나뉘는가.
+    // 이벤트가 플레이어 마을별로 나뉘는가.
     perPlayerState: false,
     // 기판 하나만 쓰는가(지도 전체가 한 기판).
     singleBoard: false,
@@ -120,22 +119,14 @@ export const BASE_RULES = Object.freeze({
     fieldPressure: false,
     // 포털로 기판을 오가고 재건·재생 광맥이 있는 원정 세계인가.
     expedition: false,
-    // 싱글 원정의 호위·방전 및 부품 예약은 공유 원정과 대전에서 사용하지 않는다.
+    // 싱글 원정의 호위·방전은 공유 원정과 대전에서 사용하지 않는다.
     soloExpedition: false,
-    // 처치 칩 보상을 쓰는가.
-    unitChips: false,
-    firstKillChip: null,
-    // 일꾼이 없으면 정원 안에서 자동으로 다시 만드는가.
-    workerRecovery: false,
     // 경기가 끝난 뒤에도 SDK 틱을 계속 진행하는가.
     ticksAfterFinish: false,
     // 모드가 고정한 목표 문구. 없으면 진행도로 정한다.
     objective: null,
     // 저장 형식 번호.
     schema: (state) => (isOpenCampaign(state) ? OPEN_WORLD.schema : SAVE_FORMAT),
-    // 새 기판 시작 직후의 자동 생산 예약을 쓰는가.
-    startsOnFreshBoard: (world) =>
-        world.openWorld?.generationVersion >= OPEN_WORLD.generationVersion,
 });
 
 const extend = (base, additions) => Object.freeze({ ...base, ...additions });
@@ -144,15 +135,11 @@ export const CAMPAIGN_RULES = extend(BASE_RULES, {
     fieldPressure: true,
     expedition: true,
     soloExpedition: true,
-    unitChips: true,
-    firstKillChip: 'shield',
-    workerRecovery: true,
 });
 
 // A shared expedition never ends because one core is lost.
 export const MULTIPLAYER_RULES = extend(CAMPAIGN_RULES, {
     soloExpedition: false,
-    firstKillChip: null,
     command: applyMultiplayerCommand,
     multiplayer: true,
     perPlayerState: true,
@@ -171,6 +158,7 @@ export const MULTIPLAYER_RULES = extend(CAMPAIGN_RULES, {
 });
 
 export const SHOWCASE_RULES = extend(BASE_RULES, {
+    replenish: false,
     objective: '대규모 전투 체험 · 공격 위치를 바꾸며 전선을 지휘하세요',
 });
 
@@ -204,12 +192,9 @@ export const DUEL_RULES = extend(BASE_RULES, {
     perPlayerState: true,
     singleBoard: true,
     chunkEcology: true,
-    unitChips: true,
-    workerRecovery: true,
     ticksAfterFinish: true,
     objective: '상대 마을의 코어를 파괴하세요.',
     schema: () => DUEL_FORMAT,
-    startsOnFreshBoard: (world) => hasBoardEcology(world),
 });
 
 const RULES = { campaign: CAMPAIGN_RULES, multiplayer: MULTIPLAYER_RULES, duel: DUEL_RULES, showcase: SHOWCASE_RULES };

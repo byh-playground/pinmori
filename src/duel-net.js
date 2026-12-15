@@ -1,12 +1,12 @@
 import { CONFIG, createGame, stepGame, serializeDuel, restoreDuel, duelPlayer } from '@game/sim';
 import { tickTime } from '@gamekit/deterministic';
 import { createSession, profiles } from '@gamekit/rollback';
-import { PresentationEventQueue } from '@gamekit/presentation-events';
+import { acceptsBattleCommand } from './multiplayer-protocol.js';
 import { createNostrRoom } from '@gamekit/transport';
 import { afterNextPaint } from './duel-preparation.js';
 
 const time = tickTime({ tickRate: CONFIG.tickRate });
-export const DUEL_NETWORK_VERSION = 'pinmori-duel27';
+export const DUEL_NETWORK_VERSION = 'pinmori-duel28';
 export const DUEL_CONNECTION = Object.freeze({
     hostWaitMs: 3600000,
     guestFindMs: 30000,
@@ -45,26 +45,16 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const encode = (value) => encoder.encode(JSON.stringify(value));
 const decode = (bytes) => JSON.parse(decoder.decode(bytes));
-const commandTypes = new Set([
-    'move', 'attack', 'recall', 'ratios', 'production', 'build',
-    'demolish', 'upgrade-facilities', 'expand-village', 'research', 'repair', 'merge',
-]);
 
 export function createDuelSession({ seed, sessionId, localPlayerId, transport, clock, onEvent }) {
     let world = createGame({ mode: 'duel', seed });
     const index = localPlayerId === 'a' ? 0 : 1;
-    const confirmedResearch = [];
-    const recoveringResearch = [];
-    const researchFeedback = new PresentationEventQueue({
-        adapters: { research: { start: ({ payload }) => { confirmedResearch.push(payload); } } },
-    });
     const adapter = {
         saveInto(out) {
             out.write(encoder.encode(serializeDuel(world)));
         },
         load(bytes) {
             world = restoreDuel(decoder.decode(bytes));
-            recoveringResearch.length = 0;
         },
         validateSnapshot(bytes, context) {
             try {
@@ -74,7 +64,7 @@ export function createDuelSession({ seed, sessionId, localPlayerId, transport, c
                 return false;
             }
         },
-        step({ tick, inputs, recovering, replaying }) {
+        step({ tick, inputs }) {
             if (world.tick !== tick) throw new Error('대전 시뮬레이션 틱 불일치');
             const commands = [];
             for (const frame of inputs) {
@@ -82,47 +72,18 @@ export function createDuelSession({ seed, sessionId, localPlayerId, transport, c
                 for (const item of frame.commands) {
                     let command;
                     try { command = decode(item.payload); } catch { continue; }
-                    if (!command || !commandTypes.has(command.type)) continue;
-                    if (command.type === 'merge'
-                        && typeof command.unitType !== 'string') continue;
+                    if (!acceptsBattleCommand(command)) continue;
                     commands.push({ ...command, playerIndex });
                 }
             }
             stepGame(world, commands);
-            if (replaying || !commands.some((command) => command.type === 'research' && command.playerIndex === index)) return;
-            const villageId = duelPlayer(world, index).id;
-            for (const event of world.events) {
-                if (event.type !== 'research' || event.villageId !== villageId || event.tick !== tick) continue;
-                const feedback = {
-                    tick, sequence: event.level, entityId: event.researchId, generation: 0,
-                    kind: 'research', payload: event, durationMs: 0,
-                };
-                if (recovering) recoveringResearch.push(feedback);
-                else if (tick > researchFeedback.confirmedTick) researchFeedback.emit(feedback);
-            }
         },
     };
     const session = createSession({
         players: ['a', 'b'], localPlayerId, authorityPlayerId: 'a',
         sessionId, simulationVersion: DUEL_NETWORK_VERSION,
         seed, inputSize: 1, profile, adapter, clock,
-        onEvent(event) {
-            const firstUnconfirmed = researchFeedback.confirmedTick + 1;
-            if (event.type === 'rollback') {
-                researchFeedback.beginRollback(Math.max(event.from, firstUnconfirmed));
-            } else if (event.type === 'reconciled') {
-                researchFeedback.endRollback();
-            } else if (event.type === 'recovered') {
-                const from = Math.max(event.from, firstUnconfirmed);
-                researchFeedback.beginRollback(from);
-                for (const feedback of recoveringResearch) {
-                    if (feedback.tick >= from) researchFeedback.emit(feedback);
-                }
-                researchFeedback.endRollback();
-                recoveringResearch.length = 0;
-            }
-            onEvent?.(event);
-        },
+        onEvent,
     });
     session.attachTransport(localPlayerId === 'a' ? 'b' : 'a', transport);
     return {
@@ -134,18 +95,11 @@ export function createDuelSession({ seed, sessionId, localPlayerId, transport, c
                 ? world.duel.result : null;
         },
         command(command) {
-            if (world.status !== 'playing' || !commandTypes.has(command?.type)) return;
+            if (world.status !== 'playing' || !acceptsBattleCommand(command)) return;
             return session.queueCommand(encode(command));
-        },
-        drainConfirmedResearch(present) {
-            if (session.failure || session.resimulating) return;
-            const through = Math.min(session.confirmedTick, session.tick - 1);
-            if (through >= 0) researchFeedback.confirmThrough(through);
-            if (confirmedResearch.length) confirmedResearch.splice(0).forEach(present);
         },
         close() {
             session.close();
-            researchFeedback.dispose();
         },
     };
 }
