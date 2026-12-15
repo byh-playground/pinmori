@@ -1358,7 +1358,13 @@ export class GameRenderer {
         const theme = BOARD_ART[this.openBoard.id];
         const geometry = this.prepareBoardFloor(loX, loY, hiX, hiY);
         this.ctx.fillTriangleFan(geometry.background, '#182f32');
+        // The inverse-projected viewport bounds include large off-screen corners.
+        // Test the projected diamond with a margin for the two-unit trace strokes.
+        const extentX = halfX + step * (YAW_COS + YAW_SIN) / 2 + 2;
+        const extentY = halfY + step * (YAW_COS + YAW_SIN) * PITCH_SIN / 2 + 2;
         for (const tile of geometry.tiles) {
+            const { x, y } = tile.projectedCenter;
+            if (Math.abs(x - camera.x) > extentX || Math.abs(y - camera.y) > extentY) continue;
             const light = this.boardSurfaceLight(state, tile.center);
             if (!light) continue;
             this.ctx.globalAlpha = light;
@@ -1369,6 +1375,8 @@ export class GameRenderer {
         }
         for (const tile of geometry.tiles) {
             if (!tile.terrain.length) continue;
+            const { x, y } = tile.projectedCenter;
+            if (Math.abs(x - camera.x) > extentX || Math.abs(y - camera.y) > extentY) continue;
             const light = this.boardSurfaceLight(state, tile.center);
             if (!light) continue;
             this.ctx.globalAlpha = light;
@@ -1395,12 +1403,18 @@ export class GameRenderer {
 
     prepareBoardFloor(loX, loY, hiX, hiY) {
         const cached = this.boardFloorGeometry;
-        if (cached?.board === this.openBoard && cached.map === this.map &&
-            cached.loX === loX && cached.loY === loY && cached.hiX === hiX && cached.hiY === hiY) return cached;
+        const sameBoard = cached?.board === this.openBoard && cached.map === this.map;
+        if (sameBoard && cached.loX === loX && cached.loY === loY && cached.hiX === hiX && cached.hiY === hiY) return cached;
         const { motif } = BOARD_ART[this.openBoard.id];
         const step = OPEN_WORLD.fogCell;
         const tiles = [];
         for (let y = loY; y < hiY; y += step) for (let x = loX; x < hiX; x += step) {
+            // Reuse the overlapping rows of the previous view, never its fog state.
+            if (sameBoard && x >= cached.loX && x < cached.hiX && y >= cached.loY && y < cached.hiY) {
+                const row = (y - cached.loY) / step;
+                tiles.push(cached.tiles[row * cached.columns + (x - cached.loX) / step]);
+                continue;
+            }
             let traces;
             if (motif === 'bus') {
                 traces = [
@@ -1424,6 +1438,7 @@ export class GameRenderer {
             }
             tiles.push({
                 center: { x: x + step / 2, y: y + step / 2 },
+                projectedCenter: project(x + step / 2, y + step / 2),
                 panel: this.projectRect(x, y, x + step, y + step, 0),
                 terrain: terrainTile(this.terrainPresentation, x, y, step, (points) => this.projectPolygon(points)),
                 traces: traces.map((points) => this.projectGeometry(points)),
@@ -1434,6 +1449,7 @@ export class GameRenderer {
         // Only retain tiles in the current quantized view. Fog is evaluated at draw time.
         const floor = {
             loX, loY, hiX, hiY, board: this.openBoard, map: this.map, tiles,
+            columns: Math.ceil((hiX - loX) / step),
             background: this.projectRect(0, 0, this.map.width, this.map.height, 0),
         };
         this.boardFloorGeometry = floor;
@@ -2024,7 +2040,7 @@ export class GameRenderer {
         const cached = this.stationaryDeckGeometry.get(base);
         if (cached && cached.x === x && cached.y === y && cached.heading === heading &&
             cached.cols === cols && cached.rows === rows && cached.compactGrid === compactGrid && cached.height === height) return cached;
-        const geometry = { x, y, cols, rows, compactGrid, heading, height, pins: {}, cells: null };
+        const geometry = { x, y, cols, rows, compactGrid, heading, height, pins: {} };
         this.stationaryDeckGeometry.set(base, geometry);
         return geometry;
     }
@@ -2206,7 +2222,7 @@ export class GameRenderer {
         const gridLeft = x - (base.cols * size) / 2;
         const gridTop = y - (base.rows * size) / 2;
         const planning = Boolean(options.planning || options.buildType);
-        this.drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, stationary);
+        this.drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, axes);
         let placement;
         if (options.buildType && options.hoverWorld) {
             const h = options.hoverWorld;
@@ -2346,58 +2362,38 @@ export class GameRenderer {
             this.bar(p.x, p.y - 100, 89, base.hp / base.maxHp, hostile ? trim : '#83e6a9', 6);
     }
 
-    drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, stationary) {
-        const cached = !planning && stationary?.cells;
-        if (cached) {
-            for (const cell of cached) this.drawProjectedDeckCell(cell);
-            return;
-        }
-        const cells = !planning && stationary ? (stationary.cells = []) : null;
+    drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, axes) {
         const { base } = state;
         const size = villageCellSize(base);
         const scale = facilityScale(base);
         const inset = 0.9 * scale;
-        for (let row = 0; row < base.rows; row += 1) {
-            for (let col = 0; col < base.cols; col += 1) {
-                const left = gridLeft + col * size;
-                const top = gridTop + row * size;
-                const occupied =
-                    planning &&
-                    state.buildings.some(
-                        (b) =>
-                            col >= b.col && col < b.col + b.w && row >= b.row && row < b.row + b.h,
-                    );
+        const ctx = this.ctx;
+
+        // Orthographic projection makes every cell a translation of the first.
+        // Only project the template once, even during a turn or a vertical bob.
+        const at = (u, v, z) => this.deckProject(pose, gridLeft + u, gridTop + v, deck + z);
+        const edge = size - inset;
+        const corners = [at(inset, inset, 0.2), at(edge, inset, 0.2), at(edge, edge, 0.2), at(inset, edge, 0.2)];
+        const dot = at(size - 4 * scale, size - 3 * scale, 0.4);
+        const face = corners.map(() => [0, 0]);
+        const ux = axes.ux * size, uy = axes.uy * size;
+        const vx = axes.vx * size, vy = axes.vy * size;
+        for (let row = 0; row < base.rows; row++) {
+            for (let col = 0; col < base.cols; col++) {
+                const dx = col * ux + row * vx, dy = col * uy + row * vy;
+                const occupied = planning && state.buildings.some((b) =>
+                    col >= b.col && col < b.col + b.w && row >= b.row && row < b.row + b.h);
+                const odd = (row + col) % 2;
                 const color = planning
-                    ? occupied
-                        ? '#48677b'
-                        : (row + col) % 2
-                          ? '#719d91'
-                          : '#7fa99a'
-                    : (row + col) % 2
-                      ? '#647984'
-                      : '#6a7c84';
-                const bounds = [left + inset, top + inset, left + size - inset, top + size - inset, deck + 0.2];
-                const notch = [
-                    [left + 4 * scale, top + 6 * scale, deck + 0.3],
-                    [left + 4 * scale, top + 3 * scale, deck + 0.3],
-                    [left + 9 * scale, top + 3 * scale, deck + 0.3],
-                ];
-                const dot = (row + col) % 3 === 1
-                    ? this.deckProject(pose, left + size - 4 * scale, top + size - 3 * scale, deck + 0.4)
-                    : null;
-                if (cells) {
-                    const cell = {
-                        face: this.projectRect(...bounds, pose),
-                        notch: this.projectGeometry(notch, pose),
-                        color, dot, scale,
-                    };
-                    cells.push(cell);
-                    this.drawProjectedDeckCell(cell);
-                    continue;
+                    ? (occupied ? '#48677b' : odd ? '#719d91' : '#7fa99a')
+                    : (odd ? '#647984' : '#6a7c84');
+                for (let i = 0; i < 4; i++) {
+                    face[i][0] = corners[i].x + dx;
+                    face[i][1] = corners[i].y + dy;
                 }
-                this.worldRect(...bounds, color, pose);
-                this.lineWorld(notch, '#90a2a4', 0.8 * scale, pose);
+                ctx.fillTriangleFan(face, color);
                 if (planning) {
+                    const left = gridLeft + col * size, top = gridTop + row * size;
                     this.lineWorld(
                         [
                             [left, top, deck + 0.35],
@@ -2421,15 +2417,26 @@ export class GameRenderer {
                         this.line(center.x, center.y - 3 * scale, center.x, center.y + 3 * scale, '#d9f8df', scale);
                     }
                 }
-                if (dot) this.painter.circle(dot.x, dot.y, inset, '#c9c7aa');
+                if ((row + col) % 3 === 1) this.painter.circle(dot.x + dx, dot.y + dy, inset, '#c9c7aa');
             }
         }
-    }
 
-    drawProjectedDeckCell(cell) {
-        this.ctx.fillTriangleFan(cell.face, cell.color);
-        this.drawProjectedLine(cell.notch, '#90a2a4', 0.8 * cell.scale);
-        if (cell.dot) this.painter.circle(cell.dot.x, cell.dot.y, 0.9 * cell.scale, '#c9c7aa');
+        // Independent inset marks share the same stroke and never touch cell borders.
+        const a = at(4 * scale, 6 * scale, 0.3);
+        const b = at(4 * scale, 3 * scale, 0.3);
+        const c = at(9 * scale, 3 * scale, 0.3);
+        ctx.strokeStyle = '#90a2a4';
+        ctx.lineWidth = 0.8 * scale;
+        ctx.beginPath();
+        for (let row = 0; row < base.rows; row++) {
+            for (let col = 0; col < base.cols; col++) {
+                const dx = col * ux + row * vx, dy = col * uy + row * vy;
+                ctx.moveTo(a.x + dx, a.y + dy);
+                ctx.lineTo(b.x + dx, b.y + dy);
+                ctx.lineTo(c.x + dx, c.y + dy);
+            }
+        }
+        ctx.stroke();
     }
 
     rail(left, right, y, z, pose = null) {
