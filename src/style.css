@@ -1598,11 +1598,16 @@ input[type='range']::-moz-range-thumb {
     background-image: radial-gradient(#7896b525 1px, transparent 1px);
     background-size: 16px 16px;
 }
+/* Fit an icon and two complete lines inside GameKit's fixed 64px node. */
 #tech-root .tt-node {
-    gap: 2px;
+    gap: 1px;
     padding: 2px;
     border-radius: 8px;
-    font: 800 13px/1.05 var(--font);
+    font: 800 13px/1.15 var(--font);
+}
+#tech-root .tt-node .tt-icon {
+    width: 26px;
+    height: 26px;
 }
 :lang(en) #tech-root .tt-node {
     font-size: 12px;
@@ -1632,6 +1637,7 @@ input[type='range']::-moz-range-thumb {
     font: 800 11px/1 var(--font);
 }
 #tech-root .research-node-name {
+    flex-shrink: 0;
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -2545,6 +2551,8 @@ body:has(#hud:not([hidden])) #demo-badge {
 }
 #facility-status {
     color: var(--accent-ink);
+    word-break: keep-all;
+    text-wrap: balance;
 }
 .facility-actions {
     display: flex;

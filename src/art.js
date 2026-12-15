@@ -15,7 +15,7 @@ const UNIT_PARTS = Object.fromEntries(
 );
 
 export const CELL = VILLAGE_CELL;
-export const ART_ATLAS = Object.freeze({ width: 1664, height: 3072, layers: 3 });
+export const ART_ATLAS = Object.freeze({ width: 1664, height: 2560, layers: 2 });
 const YAW = (45 * Math.PI) / 180;
 const PITCH = (45 * Math.PI) / 180;
 export const YAW_COS = Math.cos(YAW);
@@ -1016,297 +1016,6 @@ async function createUnitFrames(device) {
     return new UnitLighting(device, unitMaterials(canvas, placed, half, part, scale), sprites, UNIT_DENSITY);
 }
 
-const boardPaints = [
-    ['#57a375', '#1f755e', '#12384b', '#183347', '#0e2439'],
-    ['#48958a', '#26736e', '#235e63', '#1a4a52', '#163947'],
-    ['#b7b4a7', '#89877d', '#706e67', '#514f4b', '#353531'],
-];
-
-function trace(d, width, vibrant = false) {
-    const gold = vibrant ? '#e2b254' : '#a5b56c';
-    const dark = vibrant ? '#937846' : '#51856a';
-    return (
-        line(d, dark, width + 2.8, 'transform="translate(0 2)"') +
-        line(d, gold, width) +
-        line(
-            d,
-            vibrant ? '#ffeaa1' : '#c9cb8c',
-            width * 0.18,
-            'transform="translate(0 -.8)" opacity=".77"',
-        )
-    );
-}
-
-function pad(x, y, radius = 5, bright = false) {
-    return (
-        oval(x, y + 1.6, radius, radius, '#184b43', 'opacity=".63"') +
-        oval(x, y, radius, radius, bright ? '#e0bb73' : '#aba870') +
-        oval(x, y, radius * 0.51, radius * 0.51, '#3b6655') +
-        line(
-            `M${x - radius * 0.55} ${y - radius * 0.6}l${radius * 0.51} ${-radius * 0.18}`,
-            '#fff0bd',
-            0.9,
-            'opacity=".63"',
-        )
-    );
-}
-
-function floorDesign(index, width, height) {
-    const paint = boardPaints[index % boardPaints.length];
-    const boardDefs = [
-        lg('field', paint.slice(0, 3), 'x2="85%" y2="100%"'),
-        lg('board-wall', paint.slice(2)),
-        lg('land', ['#f6dc99', '#ba8f52', '#dbc084']),
-        rg('territory', '#e48d62', 0.26),
-        rg('work-light', '#ffdc91', 0.25),
-        rg('blue-rim', '#629bec', 0.24),
-        `<pattern id="grain" width="31" height="27" patternUnits="userSpaceOnUse">
-            <path d="M2 8h1m8 13h1m10-8h1m-18 5h.8m21 7h.7" stroke="#e6e5aa" stroke-width=".8" opacity=".22"/>
-            <path d="M14 5h1.3m4 16h1m-13-8h1m19 3h.9" stroke="#113c3a" stroke-width=".85" opacity=".25"/>
-        </pattern>`,
-    ].join('');
-    const outline = `M25 0H${width - 28}l28 29v${height - 62}l-33 33H29L0 ${height - 30}V25z`;
-    const art = [
-        path(outline, fill('field'), 'stroke="#75aa7f" stroke-width="3"'),
-        path(outline, fill('grain')),
-        path(
-            `M43 23h${width - 91}l24 22v${height - 95}l-24 25H52l-29-27V46Z`,
-            'none',
-            'stroke="#b7c986" stroke-width="2" opacity=".74"',
-        ),
-        path(
-            `M57 37h${width - 112}l18 15v${height - 104}l-18 16H56l-18-18V55z`,
-            'none',
-            'stroke="#396957" stroke-width="3" opacity=".88"',
-        ),
-    ];
-    const highwayY = index === 0 ? 806 : 742;
-    art.push(line(`M55 ${highwayY + 60}h330l104-99H790l111 62h454l100-56H1735`, '#39785a', 90));
-    art.push(
-        range(5, (i) => {
-            const n = i * 13 - 26;
-            return trace(
-                `M53 ${highwayY + 60 + n}H${390 + n * 0.4}l105-98H${796 + n * 0.32}l104 62H${1364 - n * 0.28}l100-61H1772`,
-                i % 2 ? 5.5 : 8,
-                true,
-            );
-        }),
-    );
-    const lowerY = index ? 1140 : 1200;
-    art.push(
-        range(4, (i) => {
-            const n = i * 13;
-            return trace(
-                `M${160 + n} 1442v-135l99-95h${184 - n}l75-77H${690 + n}l51 51h318l78-84h${223 + n}l94 92h218`,
-                i === 1 ? 6.7 : 3.5,
-                i % 3 !== 0,
-            );
-        }),
-    );
-    art.push(
-        range(4, (i) => {
-            const n = i * 15;
-            return trace(
-                `M49 ${372 + n}H${360 + n}l101-98h${267 - n}l88 67h257l73-66h${215 + n}l153 118h165`,
-                i === 2 ? 7 : 4,
-                i !== 3,
-            );
-        }),
-    );
-    const branch = [
-        [276, 642, 'h108l53-57v-122l46-44h132'],
-        [599, 655, 'v-136l58-56h158l49-57'],
-        [756, 927, 'h137l42 48v86l36 39h88'],
-        [1122, 629, 'h92l63-57v-99h232l41-34'],
-        [1275, 953, 'h123l53-66h112l131 107h92'],
-        [94, 1135, 'h133l75-73h183l39-39'],
-        [140, 548, 'h128l49-45h62'],
-        [1600, 554, 'v92l48 48h114'],
-        [1065, 195, 'h156l52-52h337'],
-        [864, 138, 'v55l-32 30H486l-59-55H178'],
-        [840, lowerY, 'v95l-59 55H489'],
-        [1054, 1280, 'h103l69 66h316l99-52h95'],
-        [269, 1017, 'h88l45-42h114'],
-    ];
-    art.push(
-        branch
-            .map(
-                ([x, y, suffix], i) =>
-                    trace(`M${x} ${y}${suffix}`, i % 4 ? 2.9 : 4.9, i % 4 === 0) +
-                    pad(x, y, 4.6, i % 4 === 0),
-            )
-            .join(''),
-    );
-    const solderGroups = [
-        [112, 580, 4, 3],
-        [390, 146, 6, 2],
-        [700, 430, 4, 3],
-        [618, 950, 8, 2],
-        [550, 1396, 8, 2],
-        [968, 536, 6, 2],
-        [1098, 809, 6, 2],
-        [1240, 1144, 5, 2],
-        [1583, 253, 4, 4],
-        [1670, 1257, 4, 3],
-        [1540, 570, 7, 2],
-        [1310, 413, 5, 2],
-        [201, 1296, 3, 3],
-        [204, 965, 5, 2],
-        [795, 537, 4, 3],
-        [880, 1415, 8, 2],
-    ];
-    art.push(
-        solderGroups
-            .map(([x, y, cols, rows]) =>
-                range(cols * rows, (i) =>
-                    pad(
-                        x + (i % cols) * 15,
-                        y + Math.floor(i / cols) * 16,
-                        i % 5 === 0 ? 4.5 : 3.4,
-                        i % 4 === 0,
-                    ),
-                ),
-            )
-            .join(''),
-    );
-    for (const [x, y] of [
-        [76, 76],
-        [1724, 76],
-        [76, 1424],
-        [1724, 1424],
-    ]) {
-        art.push(
-            oval(x, y, 28, 28, '#286551'),
-            oval(x, y, 22, 22, fill('land')),
-            oval(x, y, 13, 13, '#102e33'),
-            oval(x - 1, y + 1, 9, 9, '#0d222c'),
-        );
-    }
-    const cages = [
-        [215, 236, 131, 130],
-        [153, 1028, 133, 103],
-        [486, 610, 116, 104],
-        [1058, 303, 122, 90],
-        [1122, 1120, 135, 105],
-        [1470, 310, 140, 117],
-        [1551, 1074, 146, 124],
-        [740, 1270, 131, 106],
-        [214, 1294, 130, 85],
-        [174, 433, 133, 106],
-    ];
-    art.push(
-        cages
-            .map(
-                ([x, y, w, h], i) => `<g opacity=".68">
-        ${box(x, y, w, h, 8, '#427558', 'stroke="#c6c98d" stroke-width="1.8"')}
-        ${box(x + 7, y + 7, w - 14, h - 14, 5, 'none', 'stroke="#65977a" stroke-width="1.25"')}
-        ${line(`M${x - 7} ${y + 19}v-18q0-8 8-8h17m${w - 27} 7q11 0 11 10`, '#e3d9a4', 1.5)}
-        ${range(5, (j) => box(x + 11 + j * 12, y + h + 7, 6, 2.7, 0.8, j === i % 5 ? '#e0d8a0' : '#8ea77c'))}</g>`,
-            )
-            .join(''),
-    );
-    art.push(
-        `<g fill="#e1e4a8" opacity=".49" font-family="monospace" font-size="13" font-weight="bold" letter-spacing="2">${[
-            [88, 181, ['PCB / VCC', 'PCB / GND', 'PCB / BUS'][index]],
-            [529, 585, 'C13'],
-            [149, 1005, 'U05'],
-            [717, 1012, 'VCC'],
-            [1001, 600, 'TP3'],
-            [1528, 1090, 'D01'],
-            [1124, 1261, 'R15'],
-            [350, 838, 'GND'],
-            [1682, 714, 'BUS'],
-        ]
-            .map(([x, y, label]) => `<text x="${x}" y="${y}">${label}</text>`)
-            .join('')}</g>`,
-    );
-    const gateX = [1480, 3530 - 2100, 5630 - 4200][index];
-    const gateY = 750;
-    art.push(oval(gateX, gateY, 213, 175, fill('territory')));
-    art.push(
-        oval(
-            gateX,
-            gateY,
-            135,
-            122,
-            'none',
-            'stroke="#c19676" stroke-width="2.9" stroke-dasharray="23 7" opacity=".59"',
-        ),
-    );
-    art.push(
-        oval(
-            gateX,
-            gateY,
-            117,
-            103,
-            'none',
-            'stroke="#d2a27f" stroke-width="2" stroke-dasharray="2 7" opacity=".49"',
-        ),
-    );
-    const edge = [
-        [25, 0],
-        [width - 28, 0],
-        [width, 29],
-        [width, height - 33],
-        [width - 33, height],
-        [29, height],
-        [0, height - 30],
-        [0, 25],
-    ];
-    art.push(oval(520, 730, 620, 625, fill('work-light')),
-        oval(1160, 1000, 480, 450, fill('blue-rim')));
-    const shadow = `<g transform="translate(10 17)"><g transform="${FLOOR_MATRIX}">${path(outline, '#031d27', 'opacity=".66"')}</g></g>`;
-    const walls = [3, 4, 5, 6, 7]
-        .map((i) => {
-            const a = edge[i],
-                b = edge[(i + 1) % edge.length];
-            return (
-                polygon3(
-                    [
-                        [...a, 0],
-                        [...b, 0],
-                        [...b, -20],
-                        [...a, -20],
-                    ],
-                    fill('board-wall'),
-                ) +
-                line3(
-                    [
-                        [...a, -15],
-                        [...b, -15],
-                    ],
-                    '#6c8562',
-                    1.5,
-                )
-            );
-        })
-        .join('');
-    return {
-        boardDefs,
-        content: `${shadow}${walls}<g transform="${FLOOR_MATRIX}">${art.join('')}</g>`,
-    };
-}
-
-async function createBoard(device, board, index) {
-    const { w, h } = board;
-    const nw = project(0, 0);
-    const ne = project(w, 0);
-    const sw = project(0, h);
-    const se = project(w, h);
-    const left = nw.x - 22;
-    const top = ne.y - 24;
-    const width = se.x - left + 46;
-    const height = sw.y - top + 52;
-    const resolution = 0.68;
-    const px = Math.ceil(width * resolution);
-    const py = Math.ceil(height * resolution);
-    const bounds = `${left} ${top} ${width} ${height}`;
-    const origin = project(board.x, board.y);
-    const { boardDefs, content } = floorDesign(index, w, h);
-    const region = await loadSvg(device, px, py, svg(px, py, bounds, boardDefs, content));
-    return { region, x: origin.x + left, y: origin.y + top, width, height };
-}
-
 // 성장 패널이 쓰는 병사·건물 그림. 게임에 서는 원본에서 만들고 그려진 부분만 잘라 낸다.
 function trimmed(canvas) {
     const { width, height } = canvas;
@@ -1335,22 +1044,59 @@ const decoded = async (url) => {
     await image.decode();
     return image;
 };
+// Menu images are cached by fillPictures. Bake the idle pose with its own
+// high-resolution combat material maps, one portrait at a time. No GL readback.
+function unitPortrait(type, cell, part) {
+    const [, , w, h] = cell;
+    const scale = 216 / h;
+    const pad = 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(w * scale) + pad * 2;
+    canvas.height = Math.ceil(h * scale) + pad * 2;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const frame = {
+        x: pad, y: pad, w: canvas.width - 2 * pad, h: canvas.height - 2 * pad,
+        cell, type, motion: 'idle', ms: 0,
+    };
+    ctx.translate(pad - cell[0] * scale, pad - cell[1] * scale);
+    ctx.scale(scale, scale);
+    drawUnitPose(ctx, type, frame.motion, frame.ms, part);
+    const { albedo, normal, ormh, emissive } = unitMaterials(canvas, [frame], canvas.height, part, scale);
+    const px = albedo.data;
+    // The upper-left key lights the enamel, and the cool rim catches exposed
+    // metal. The ink is rough enough to stay dark even on a steep bevel.
+    const sun = [1, 0.88, 0.72], sky = [0.37, 0.67, 1];
+    for (let i = 0; i < px.length; i += 4) {
+        if (!px[i + 3]) continue;
+        const nx = (normal.data[i] - 128) * 1.55;
+        const ny = (normal.data[i + 1] - 128) * 1.55;
+        const nz = normal.data[i + 2] - 128;
+        const norm = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+        const key = Math.max(0, (-0.51 * nx + 0.55 * ny + 0.66 * nz) / norm);
+        const rim = Math.max(0, (0.76 * nx - 0.42 * ny + 0.5 * nz) / norm);
+        const ao = ormh.data[i] / 255;
+        const gloss = 1 - ormh.data[i + 1] / 255;
+        const metal = ormh.data[i + 2] / 255;
+        const nh = Math.max(0, (-0.28 * nx + 0.30 * ny + 0.91 * nz) / norm);
+        const sheen = gloss * (0.45 + metal) * nh ** 32;
+        for (let c = 0; c < 3; c++) {
+            const light = 0.56 + 0.56 * sun[c] * key + 0.20 * sky[c] * rim;
+            px[i + c] = px[i + c] * light * ao +
+                115 * sheen * sun[c] + 0.25 * emissive.data[i + c];
+        }
+    }
+    ctx.putImageData(albedo, 0, 0);
+    return trimmed(canvas);
+}
+
 export async function menuPictures() {
     const units = {};
-    for (const [type, { cell }] of Object.entries(UNIT_RIGS)) {
-        const parts = new Map();
-        for (const [key, url] of Object.entries(UNIT_PARTS))
-            if (key.startsWith(type + '/')) parts.set(key, await decoded(url));
-        const [left, top, w, h] = cell;
-        const scale = 144 / h;
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.ceil(w * scale);
-        canvas.height = 144;
-        const ctx = canvas.getContext('2d');
-        ctx.scale(scale, scale);
-        ctx.translate(-left, -top);
-        drawUnitPose(ctx, type, 'idle', 0, (key) => parts.get(key));
-        units[type] = trimmed(canvas);
+    for (const [type, { cell, parts }] of Object.entries(UNIT_RIGS)) {
+        const images = new Map(await Promise.all(Object.keys(parts).map(async (name) => {
+            const key = type + '/' + name;
+            return [key, await decoded(UNIT_PARTS[key])];
+        })));
+        units[type] = unitPortrait(type, cell, (key) => images.get(key));
     }
     const buildings = {};
     for (const type of Object.keys(CONFIG.buildings)) {
@@ -1369,48 +1115,15 @@ export async function menuPictures() {
     return { units, buildings };
 }
 
-export async function createArt(device, boards) {
-    // Keep the three full-resolution surfaces and the existing three-layer atlas budget.
-    // Per-board color is a vertex tint in the same GameKit atlas batch, not a new texture.
-    const [sheet, units, surfaces] = await Promise.all([
+export async function createArt(device) {
+    // The small showcase boards now share the campaign material atlases.
+    const [sheet, unitLighting] = await Promise.all([
         createSpriteSheet(device),
         createUnitFrames(device),
-        Promise.all(boards.slice(0, 3).map((board, index) => createBoard(device, board, index))),
     ]);
-    const themes = [
-        [0, [1, 1, 1, 1]],
-        [1, [1, 1, 1, 1]],
-        [2, [1, 0.94, 0.62, 1]],
-        [2, [1, 0.73, 0.55, 1]],
-        [1, [0.86, 0.78, 1, 1]],
-        [2, [0.72, 0.84, 0.96, 1]],
-    ];
-    const drawnBoards = boards.map((board, index) => {
-        const [sourceIndex, color] = themes[index];
-        const source = surfaces[sourceIndex];
-        const from = project(boards[sourceIndex].x, boards[sourceIndex].y);
-        const to = project(board.x, board.y);
-        const x = source.x + to.x - from.x;
-        const y = source.y + to.y - from.y;
-        return {
-            ...source,
-            x,
-            y,
-            quad: {
-                layer: source.region.layer,
-                filter: source.region.filter,
-                uvRects: source.region.uvRect,
-                localRects: [x, y, source.width, source.height],
-                color,
-                alpha: 1,
-            },
-        };
-    });
-    // Load the shared face sheet after the existing sheets; all use the same fixed three-layer atlas.
     const facilityFaces = await createFacilityFaces(device);
-    return { ...sheet, unitLighting: units, boards: drawnBoards, facilityFaces };
+    return { ...sheet, unitLighting, facilityFaces };
 }
-
 
 // The common facility authoring primitives are the single art source for menu and world.
 async function createFacilityFaces(device) {
