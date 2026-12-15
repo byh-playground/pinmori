@@ -1,14 +1,14 @@
 // Paint exact collision outlines into the same projected/fogged floor batch.
 const STYLE = {
-    cut: ['#355364', '#b6e2c2', -40],
-    ledge: ['#53776d', '#b5d6ad', 20],
-    chip: ['#4b596c', '#b7bfa9', 32],
-    memory: ['#416170', '#9bd6da', 32],
-    socket: ['#455667', '#f4d18d', 44],
-    capacitor: ['#545c79', '#b8cbff', 46],
-    fin: ['#494e67', '#beafdc', 34],
-    coil: ['#60505f', '#e1b68b', 30],
-    bridge: ['#d5a469', '#ffe0a1', 0],
+    cut: ['#243b50', '#c0efbb', -40],
+    ledge: ['#39776a', '#aee6ae', 20],
+    chip: ['#36435e', '#c3ccda', 32],
+    memory: ['#254961', '#76cfde', 32],
+    socket: ['#334059', '#ffe292', 44],
+    capacitor: ['#788cae', '#e7f1ff', 46],
+    fin: ['#414b6d', '#b0bfdc', 34],
+    coil: ['#7a494b', '#fcbf7a', 30],
+    bridge: ['#d9954e', '#ffe39a', 0],
 };
 const CIRCLE_POINTS = 48;
 function clipEdge(points, axis, limit, sign) {
@@ -38,6 +38,43 @@ function clip(points, x, y, step) {
         -1,
     );
 }
+// All lighting and surface geometry is prepared once when the board changes.
+// A fixed key light falls from screen upper left across the projected edges.
+function mixColor(dark, light, amount) {
+    const a = parseInt(dark.slice(1), 16),
+        b = parseInt(light.slice(1), 16);
+    let result = 0;
+    for (const shift of [16, 8, 0]) {
+        const lo = (a >> shift) & 255,
+            hi = (b >> shift) & 255;
+        result |= Math.round(lo + (hi - lo) * amount) << shift;
+    }
+    return '#' + result.toString(16).padStart(6, '0');
+}
+
+// Cut the reflection into non-overlapping strips. Shearing into the brush axis
+// works for both a round aluminium lid and a rectangular moulded surface.
+function brushedFace(points, base, strength, face) {
+    const slant = 0.25;
+    const plane = points.map(([x, y]) => [x + slant * y, y]);
+    const us = plane.map(([u]) => u);
+    const start = Math.min(...us),
+        width = Math.max(...us) - start;
+    const lobes = [0.08, 0.25, 0.62, 1, 0.68, 0.4, 0.23, 0.1, 0, 0];
+    const cycles = Math.max(1, Math.round(width / 2000));
+    const count = lobes.length * cycles;
+    const colors = lobes.map((v) => mixColor(base, '#fff6e6', v * strength));
+    for (let i = 0; i < count; i++) {
+        const a = start + (width * i) / count;
+        const b = start + (width * (i + 1)) / count;
+        const band = clipEdge(clipEdge(plane, 0, a, 1), 0, b, -1);
+        face(
+            band.map(([u, y]) => [u - slant * y, y]),
+            colors[i % colors.length],
+        );
+    }
+}
+
 // Work in the projected top face, before fog clipping. Repetition is anchored
 // to the whole component so a cell boundary never starts a new pin or groove.
 function surfaceDetails(kind, [left, top, right, bottom], rect) {
@@ -49,15 +86,16 @@ function surfaceDetails(kind, [left, top, right, bottom], rect) {
         for (let i = 0; i < count; i++) {
             const x = left + width * i;
             if (i > 0) {
-                rect(x - 4, top, x, bottom, '#ab754d');
-                rect(x, top, x + 4, bottom, '#efc48a');
+                rect(x - 4, top, x, bottom, '#93543b');
+                rect(x, top, x + 4, bottom, '#ffe4a4');
             }
             // Stagger the panel joints so no seam spans the crossing.
             const start = top + pad + (i % 2) * pitch * 2;
             for (let y = start; y + pad < bottom; y += pitch * 4) {
-                rect(x + 4, y, x + width - 4, y + 4, '#b88153');
+                rect(x + 4, y, x + width - 4, y + 4, '#a9663e');
                 for (const u of [x + 20, x + width - 32]) {
-                    rect(u, y + 16, u + 12, y + 28, '#956341');
+                    rect(u, y + 16, u + 12, y + 28, '#824d3d');
+                    rect(u + 2, y + 17, u + 10, y + 24, '#ffdc8d');
                 }
             }
         }
@@ -66,30 +104,28 @@ function surfaceDetails(kind, [left, top, right, bottom], rect) {
         const gap = pin / 4;
         for (let y = top + gap; y + gap < bottom; y += pin) {
             for (const x of [left + gap, right - gap - pin]) {
-                rect(x, y, x + pin, y + pin * 0.15, '#283d50');
-                rect(x, y, x + pin, y + pin * 0.1, '#e3ce91');
+                rect(x, y, x + pin, y + pin * 0.2, '#182942');
+                rect(x, y, x + pin, y + pin * 0.13, '#e8ac52');
+                rect(x, y, x + pin, y + pin * 0.05, '#fff4bd');
+                rect(x + pin * 0.25, y, x + pin * 0.4, y + pin * 0.13, '#ffdf81');
             }
         }
     } else if (kind === 'socket') {
         for (const y of [top + pad, bottom - pad * 2]) {
             for (let x = left + pad; x + pad < right; x += pitch) {
-                rect(x, y, x + pad, y + pad, '#f4cb7b');
+                rect(x, y, x + pad, y + pad, '#ab6026');
+                rect(x + 2, y + 2, x + pad - 2, y + pad - 8, '#ffca53');
+                rect(x + 2, y + 2, x + pad - 2, y + 10, '#fff2c4');
             }
         }
-        const inset = pitch * 1.5;
-        rect(left + inset, top + inset, right - inset, bottom - inset, '#e9bc73');
-        rect(
-            left + inset + 12,
-            top + inset + 12,
-            right - inset - 12,
-            bottom - inset - 12,
-            '#606980',
-        );
     } else if (kind === 'fin' || kind === 'coil') {
-        const highlight = kind === 'fin' ? '#868aa6' : '#b48d80';
+        const copper = kind === 'coil';
+        const highlight = copper ? '#ffd68a' : '#b8c8e5';
+        const bevel = copper ? '#cb7440' : '#697da7';
         for (let y = top + pad; y + pad < bottom; y += pitch / 2) {
-            rect(left + pad, y, right - pad, y + 16, '#30374a');
-            rect(left + pad, y + 16, right - pad, y + 24, highlight);
+            rect(left + pad, y, right - pad, y + 16, '#1a233b');
+            rect(left + pad, y + 16, right - pad, y + 20, highlight);
+            rect(left + pad, y + 20, right - pad, y + 32, bevel);
         }
     }
 }
@@ -146,7 +182,11 @@ function terrainFaces(item, projection) {
             const j = (i + 1) % outer.length;
             const [a, b] = outer[i],
                 [c, d] = outer[j];
-            face([outer[i], outer[j], inner[j], inner[i]], c - a > d - b ? light : shade);
+            const dx = c - a,
+                dy = d - b;
+            const key = (dx - dy * 0.55) / (Math.hypot(dx, dy) * Math.hypot(1, 0.55));
+            const amount = (1 + (height < 0 ? -key : key)) / 2;
+            face([outer[i], outer[j], inner[j], inner[i]], mixColor(shade, light, amount));
         }
         outer = inner;
     }
@@ -155,15 +195,20 @@ function terrainFaces(item, projection) {
         // Exposed laminate, copper layer, sloping inner wall and foot shadow.
         const lip = depth / 5;
         const foot = lip * 2 + depth * 1.5;
-        band(lip, 0, trim);
-        band(lip * 2, height / 8, '#efbd78', '#c58a52');
-        band(foot - lip * 3, height / 2, '#78989b', '#507483');
-        band(foot - lip * 2, height * 0.625, '#587982', '#3c5a68');
-        band(foot, height, '#709099', '#476c7b');
-        band(foot + lip, height, '#253e50');
+        band(lip, 0, trim, '#5faa94');
+        band(lip * 2, height / 8, '#ffdf88', '#aa5b34');
+        band(foot - lip * 3, height / 2, '#7dabb4', '#365670');
+        band(foot - lip * 2, height * 0.625, '#4b818c', '#263953');
+        band(foot, height, '#67939b', '#365670');
+        band(foot + lip, height, '#10253c');
+        band(foot + lip * 3, height, '#1b3247');
     } else if (height > 0) {
-        band(height, height, '#344251', '#202f40');
-        band(height + 8, height, trim);
+        const shoulder = height + 6;
+        band(4, 0, '#263753', '#112037');
+        band(shoulder, height, r ? '#438fe2' : '#62728e', '#15203b');
+        band(shoulder + 6, height, trim, '#536784');
+        band(shoulder + 9, height, '#fffadc', trim);
+        band(shoulder + 15, height, color, '#1d314b');
     } else {
         // Bridge ends open along X. Only the sides bordering the cuts have rails.
         const rail = 12;
@@ -188,16 +233,26 @@ function terrainFaces(item, projection) {
     if (r) {
         // The rolled rim and vent stay inside the circular collision footprint.
         const rim = 12;
-        const inset = Math.max(r * 0.125, height + 8 + rim);
-        band(inset, height, '#39465c');
-        band(inset + rim, height, trim);
-        face(outer, color);
+        const inset = Math.max(r * 0.125, height + 21 + rim);
+        band(inset, height, '#407cca', '#18315d');
+        band(inset + rim, height, trim, '#95b2d3');
+        brushedFace(outer, color, 0.45, face);
         const [l, t, right, bottom] = bounds(outer);
         const center = (l + right) / 2;
         const pad = Math.min(80, (bottom - t) / 8);
-        rect(center - rim, t + pad, center + rim, bottom - pad, '#a8b6d0');
+        rect(center - rim, t + pad, center + rim, bottom - pad, '#334b71');
+        rect(center + rim / 2, t + pad, center + rim, bottom - pad, '#e3edfc');
+    } else if (terrainKind === 'socket') {
+        const bezel = 240;
+        const topBounds = bounds(outer);
+        band(bezel, height, color, '#242e44');
+        band(bezel + 12, height, '#ffedaa', '#db9344');
+        band(bezel + 32, height, '#273249', '#101f38');
+        brushedFace(outer, '#536282', 0.2, face);
+        surfaceDetails(terrainKind, topBounds, rect);
     } else {
-        face(outer, color);
+        if (height < 0) face(outer, color);
+        else brushedFace(outer, color, height ? 0.12 : 0.24, face);
         surfaceDetails(terrainKind, bounds(outer), rect);
     }
     return { box, faces };

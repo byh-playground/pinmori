@@ -7,7 +7,8 @@ import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { CONFIG, FP, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, getRegionalStronghold, duelVisible, getPresentationEnds, campaignVisible, campaignDiscovered } from '@game/sim';
 import { OPEN_WORLD } from '@game/world-ecology';
 import { boardDefinition, hasBoardEcology } from '@game/board-runtime';
-import { BOARD_ART, SurfaceDetails } from '@game/world-scenery';
+import { BoardLighting } from './board-lighting.js';
+import { SurfaceDetails } from '@game/world-scenery';
 import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
@@ -261,6 +262,7 @@ class ShotPose extends RenderObject {
 }
 class EffectPose extends RenderObject {
     static renderSchema = {
+        sourceId: this.STEP,
         id: this.STEP,
         x: this.POSITION_X,
         y: this.POSITION_Y,
@@ -422,6 +424,7 @@ export class GameRenderer {
         this.camera = { ...initialCenter, zoom: 1 };
         this.focusTarget = { ...initialCenter };
         this.renderList = [];
+        this.beamTips = new Map();
         this.overlayEffects = [];
         this.bossWarnings = [];
         this.fuseWaves = new Map();
@@ -473,6 +476,12 @@ export class GameRenderer {
         this.planning = false;
         this.stats = { drawCalls: 0, visibleUnits: 0 };
         this.art = null;
+        this.lighting = new BoardLighting(this.device);
+        canvas.addEventListener('webglcontextrestored', () => {
+            if (this.device.state !== 'ready') return;
+            this.lighting.resize(canvas.width, canvas.height);
+            this.art?.unitLighting.restore();
+        });
         this.ready = createArt(this.device, CONFIG.boards).then((art) => {
             this.art = art;
             this.paintFacility = createFacePainter(this.ctx, art.facilityFaces, project);
@@ -931,6 +940,7 @@ export class GameRenderer {
         this.viewport
             .setViewport({ width, height, dpr, left: box.left, top: box.top })
             .resizeCanvas(this.canvas);
+        this.lighting.resize(this.canvas.width, this.canvas.height);
         this.syncCamera();
     }
 
@@ -1085,7 +1095,7 @@ export class GameRenderer {
     }
 
     sprite(name, x, y, scaleX = 1, scaleY = scaleX, flip = false, tilt = 0) {
-        const sprite = this.art.sprites[name];
+        const sprite = typeof name === 'string' ? this.art.sprites[name] : name;
         if (!sprite) return;
         const { left, top, w, h, source, region = this.art.region } = sprite;
         const transformed = flip || tilt;
@@ -1344,8 +1354,8 @@ export class GameRenderer {
         }
     }
 
-    // Render only the camera's ground footprint, using the existing vector batch.
-    // Tiles carry no per-cell texture, nor do they scale the old 1,800-unit image.
+    // Light the visible substrate first. Draw clipped terrain and scenery
+    // in the original vector batch so fog and painter order stay authoritative.
     drawBoardFloor(state) {
         const view=this.viewport, camera=view.camera, halfX=view.width/(2*camera.zoom), halfY=view.height/(2*camera.zoom);
         const corners=[[-halfX,-halfY],[-halfX,halfY],[halfX,-halfY],[halfX,halfY]]
@@ -1355,11 +1365,9 @@ export class GameRenderer {
         const loY=Math.max(0,Math.floor(Math.min(...corners.map(p=>p.y))/step)*step-step);
         const hiX=Math.min(this.map.width,Math.ceil(Math.max(...corners.map(p=>p.x))/step)*step+step);
         const hiY=Math.min(this.map.height,Math.ceil(Math.max(...corners.map(p=>p.y))/step)*step+step);
-        const theme = BOARD_ART[this.openBoard.id];
         const geometry = this.prepareBoardFloor(loX, loY, hiX, hiY);
-        this.ctx.fillTriangleFan(geometry.background, '#182f32');
         // The inverse-projected viewport bounds include large off-screen corners.
-        // Test the projected diamond with a margin for the two-unit trace strokes.
+        // Keep a small overlap margin for partially covered edge pixels.
         const extentX = halfX + step * (YAW_COS + YAW_SIN) / 2 + 2;
         const extentY = halfY + step * (YAW_COS + YAW_SIN) * PITCH_SIN / 2 + 2;
         for (const tile of geometry.tiles) {
@@ -1367,12 +1375,9 @@ export class GameRenderer {
             if (Math.abs(x - camera.x) > extentX || Math.abs(y - camera.y) > extentY) continue;
             const light = this.boardSurfaceLight(state, tile.center);
             if (!light) continue;
-            this.ctx.globalAlpha = light;
-            this.ctx.fillTriangleFan(tile.panel, this.openBoard.palette ?? '#416b50');
-            this.drawProjectedLine(tile.traces[0], theme.trace, 2);
-            this.drawProjectedLine(tile.traces[1], theme.trace, 2);
-            this.ctx.fillTriangleFan(tile.pad, theme.pad);
+            this.lighting.submit(tile.surface, light, camera.zoom);
         }
+        this.lighting.draw(view, state.base, this.reducedMotion ? [] : state.effects);
         for (const tile of geometry.tiles) {
             if (!tile.terrain.length) continue;
             const { x, y } = tile.projectedCenter;
@@ -1393,7 +1398,7 @@ export class GameRenderer {
             if (!light) continue;
             const p=project(item.x,item.y);
             if (!this.visible(p.x,p.y,100)) continue;
-            this.ctx.globalAlpha = this.duelMode ? 0.83 * light : light === 1 ? 0.83 : 0.38;
+            this.ctx.globalAlpha = this.duelMode ? light : light === 1 ? 1 : 0.38;
             this.sprite(`surface:${item.asset}`, p.x, p.y, item.scale);
             visibleDetails++;
         }
@@ -1405,7 +1410,6 @@ export class GameRenderer {
         const cached = this.boardFloorGeometry;
         const sameBoard = cached?.board === this.openBoard && cached.map === this.map;
         if (sameBoard && cached.loX === loX && cached.loY === loY && cached.hiX === hiX && cached.hiY === hiY) return cached;
-        const { motif } = BOARD_ART[this.openBoard.id];
         const step = OPEN_WORLD.fogCell;
         const tiles = [];
         for (let y = loY; y < hiY; y += step) for (let x = loX; x < hiX; x += step) {
@@ -1415,42 +1419,17 @@ export class GameRenderer {
                 tiles.push(cached.tiles[row * cached.columns + (x - cached.loX) / step]);
                 continue;
             }
-            let traces;
-            if (motif === 'bus') {
-                traces = [
-                    [[x, y + step * 0.25, 0], [x + step, y + step * 0.25, 0]],
-                    [[x, y + step * 0.5, 0], [x + step * 0.55, y + step * 0.5, 0],
-                        [x + step * 0.8, y + step * 0.75, 0], [x + step, y + step * 0.75, 0]],
-                ];
-            } else if (motif === 'pins') {
-                traces = [
-                    [[x + step * 0.25, y, 0], [x + step * 0.25, y + step * 0.3, 0],
-                        [x + step * 0.5, y + step * 0.5, 0], [x + step * 0.5, y + step, 0]],
-                    [[x + step * 0.75, y, 0], [x + step * 0.75, y + step, 0]],
-                ];
-            } else {
-                const at = (Math.floor(x / step) + Math.floor(y / step)) % 2 ? 0.25 : 0.75;
-                traces = [
-                    [[x, y + step / 2, 0], [x + step * 0.5, y + step / 2, 0],
-                        [x + step * 0.75, y + step * at, 0], [x + step, y + step * at, 0]],
-                    [[x + step / 2, y, 0], [x + step / 2, y + step * 0.3, 0]],
-                ];
-            }
             tiles.push({
                 center: { x: x + step / 2, y: y + step / 2 },
                 projectedCenter: project(x + step / 2, y + step / 2),
-                panel: this.projectRect(x, y, x + step, y + step, 0),
+                surface: this.lighting.tile(this.openBoard.id, x, y, step),
                 terrain: terrainTile(this.terrainPresentation, x, y, step, (points) => this.projectPolygon(points)),
-                traces: traces.map((points) => this.projectGeometry(points)),
-                pad: this.projectRect(x + step * 0.5 - 5, y + step * 0.3 - 5,
-                    x + step * 0.5 + 5, y + step * 0.3 + 5, 0),
             });
         }
         // Only retain tiles in the current quantized view. Fog is evaluated at draw time.
         const floor = {
             loX, loY, hiX, hiY, board: this.openBoard, map: this.map, tiles,
             columns: Math.ceil((hiX - loX) / step),
-            background: this.projectRect(0, 0, this.map.width, this.map.height, 0),
         };
         this.boardFloorGeometry = floor;
         return floor;
@@ -1466,14 +1445,23 @@ export class GameRenderer {
         const p=project(portal.x,portal.y);
         if(!this.visible(p.x,p.y,PORTAL.radius*2))return;
         const {x,y}=portal,r=PORTAL.radius,pad=r*1.15;
-        this.worldRect(x-pad,y-pad,x+pad,y+pad,0,'#285b60');
+        this.worldRect(x-pad,y-pad,x+pad,y+pad,0,'#183b50');
+        this.worldRect(x-pad+6,y-pad+6,x+pad-6,y+pad-6,0,'#25606b');
         this.lineWorld([[x-pad,y-pad,0],[x+pad,y-pad,0],[x+pad,y+pad,0],[x-pad,y+pad,0],[x-pad,y-pad,0]],'#9ccbc3',3);
         for(const [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]]) {
             const px=x+dx*pad,py=y+dy*pad;
-            this.worldRect(px-12,py-12,px+12,py+12,0,'#d6bb79');
+            this.worldRect(px-12,py-12,px+12,py+12,0,'#b78143');
+            this.worldRect(px-9,py-9,px+9,py+9,2,'#ffde8e');
+            const led=project(px,py,3);
+            this.fxGlow('mintGlow',led.x,led.y,24,0.86,0.7);
+            this.painter.circle(led.x,led.y,4,'#e1fffc');
         }
+        this.sprite('mintGlow',p.x,p.y,r/16,r/23);
+        this.ring(x,y,r+5,'#123e59',10);
         this.ring(x,y,r,'#a9e9ff',5);
         this.ring(x,y,r*.73,'#a9e9ff',2.5,true);
+        this.ring(x,y,r*.88,'#69e9dc',1.6);
+        this.fxGlow('mintGlow',p.x,p.y,62,0.44,0.72);
     }
 
     drawDuelZone(elapsedMs) {
@@ -1601,6 +1589,9 @@ export class GameRenderer {
         ctx.beginPath();
         ctx.arc(0, 0, radius, 0, TAU);
         ctx.fill();
+        ctx.strokeStyle = '#7b2535';
+        ctx.lineWidth = 2 / this.camera.zoom;
+        ctx.stroke();
         ctx.fillStyle = [1, 0.3, 0.16, 0.18 + fraction * 0.16];
         ctx.beginPath();
         ctx.arc(0, 0, Math.max(1, radius * fraction), 0, TAU);
@@ -1630,6 +1621,7 @@ export class GameRenderer {
         ctx.arc(0, 0, front, 0, TAU);
         ctx.fill();
         ctx.restore();
+        this.fxGlow('glow', point.x, point.y, front, 0.65, PITCH_SIN);
         // 맞은 자리의 균열. 서서히 사라진다.
         const phase = idPhase(effect.id);
         if (effect.type === 'pulse') {
@@ -1648,13 +1640,13 @@ export class GameRenderer {
             }
         }
         // 압착기 위의 낙하선.
-        if (effect.type === 'stamp' && t < 0.45) {
+        if (!this.reducedMotion && effect.type === 'stamp' && t < 0.45) {
             this.ctx.globalAlpha = 1 - t / 0.45;
             for (const [dx, high, wide] of [[-17, 92, 3], [0, 108, 5], [17, 84, 3]])
                 this.line(point.x + dx, point.y - high, point.x + dx, point.y - 36, '#fff8e0', wide);
         }
         // 때리는 순간의 섬광.
-        if (t < 0.2) {
+        if (!this.reducedMotion && t < 0.2) {
             const flash = radius * 0.3;
             this.painter.ellipse(
                 point.x,
@@ -1702,6 +1694,7 @@ export class GameRenderer {
             const from = project(unit.x, unit.y, 15),
                 to = project(targetX, targetY, 15);
             if (!this.visibleSegment(from, to, 32)) return;
+            this.line(from.x, from.y, to.x, to.y, '#492d66', (2.5 + progress * 0.45) / this.camera.zoom);
             this.line(from.x, from.y, to.x, to.y, '#dacaff', (1 + progress * 0.45) / this.camera.zoom);
             this.ring(targetX, targetY, 8, '#e5d6ff', 1.6);
             return;
@@ -1734,6 +1727,9 @@ export class GameRenderer {
         ctx.translate(point.x, point.y);
         ctx.scale(1, PITCH_SIN);
         ctx.globalAlpha = 0.95;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, TAU);
+        strokeBossPath(ctx, { dark: BOSS_ART.dark, accent: BOSS_ART.amber }, stroke);
         if (progress > 0) {
             ctx.strokeStyle = BOSS_ART.hot;
             ctx.lineWidth = stroke + 1;
@@ -1766,6 +1762,12 @@ export class GameRenderer {
         ctx.translate(point.x, point.y);
         ctx.scale(1, PITCH_SIN);
         if (shape !== 'mark') ctx.rotate(angle - FLOOR_YAW);
+        if (impact) {
+            const center = shape === 'mark' ? 0 : radius * 0.5;
+            const glow = shape === 'fan' ? 'glow' : shape === 'line' ? 'mintGlow' : 'dangerGlow';
+            this.fxGlow(glow, center, 0, radius * (shape === 'mark' ? 1 : 0.5), 0.54,
+                shape === 'line' ? 2 * width / radius : 1);
+        }
         ctx.globalAlpha = impact ? (art.impactOutline ?? 0.6) * fade : 0.96;
         if (shape === 'fan') this.drawBossFan(radius, halfAngle, art, stroke, progress, impact);
         else if (shape === 'line') this.drawBossLine(radius, width, art, stroke, progress, impact);
@@ -1775,13 +1777,12 @@ export class GameRenderer {
 
     drawBossFan(radius, halfAngle, art, stroke, progress, impact) {
         const ctx = this.ctx;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, radius, -halfAngle, halfAngle);
+        ctx.closePath();
+        strokeBossPath(ctx, art, stroke);
         if (impact) {
-            ctx.beginPath();
-            ctx.moveTo(0, 0);
-            ctx.arc(0, 0, radius, -halfAngle, halfAngle);
-            ctx.closePath();
-            strokeBossPath(ctx, art, stroke);
-
             const front = this.reducedMotion ? 1 : 0.34 + 0.66 * (1 - (1 - progress) ** 3);
             ctx.globalAlpha = 1 - progress;
             ctx.beginPath();
@@ -1809,16 +1810,14 @@ export class GameRenderer {
 
     drawBossLine(length, halfWidth, art, stroke, progress, impact) {
         const ctx = this.ctx;
-        if (impact) {
-            ctx.beginPath();
-            ctx.moveTo(0, -halfWidth);
-            ctx.lineTo(length, -halfWidth);
-            ctx.arc(length, 0, halfWidth, -Math.PI / 2, Math.PI / 2);
-            ctx.lineTo(0, halfWidth);
-            ctx.arc(0, 0, halfWidth, Math.PI / 2, 3 * Math.PI / 2);
-            ctx.closePath();
-            strokeBossPath(ctx, art, stroke);
-        }
+        ctx.beginPath();
+        ctx.moveTo(0, -halfWidth);
+        ctx.lineTo(length, -halfWidth);
+        ctx.arc(length, 0, halfWidth, -Math.PI / 2, Math.PI / 2);
+        ctx.lineTo(0, halfWidth);
+        ctx.arc(0, 0, halfWidth, Math.PI / 2, 3 * Math.PI / 2);
+        ctx.closePath();
+        strokeBossPath(ctx, art, stroke);
 
         const tooth = Math.min(14, halfWidth * 0.64);
         const fade = 1 - progress;
@@ -1829,12 +1828,6 @@ export class GameRenderer {
         };
         ctx.beginPath();
         for (const fraction of [0.3, 0.57, 0.84]) chevron(length * fraction);
-        if (!impact) {
-            ctx.moveTo(0, -halfWidth);
-            ctx.lineTo(length, -halfWidth);
-            ctx.moveTo(0, halfWidth);
-            ctx.lineTo(length, halfWidth);
-        }
         ctx.strokeStyle = impact ? art.hot : art.accent;
         ctx.lineWidth = stroke;
         ctx.stroke();
@@ -1872,6 +1865,11 @@ export class GameRenderer {
         const fade = 1 - progress;
         const outer = impact && !this.reducedMotion ? radius * (0.46 + 0.54 * (1 - fade ** 3)) : radius;
         if (impact) ctx.globalAlpha = fade;
+        else {
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, TAU);
+            strokeBossPath(ctx, art, stroke);
+        }
         ctx.beginPath();
         for (let i = 0; i < 4; i += 1) {
             const middle = quadrant * (i + 0.5);
@@ -1948,6 +1946,8 @@ export class GameRenderer {
         this.polyWorld([at(0, -1), at(progress, -1), at(progress, 1), at(0, 1)], accent);
         this.ctx.globalAlpha = 0.92;
         const stroke = 2 / this.camera.zoom;
+        this.lineWorld([...lane, lane[0]], '#813c34', stroke * 1.8);
+        this.lineWorld([...lane, lane[0]], accent, stroke);
         for (const t of [0.27, 0.54, 0.81]) {
             this.lineWorld(
                 [at(t - 0.055, -0.6), at(t + 0.055, 0), at(t - 0.055, 0.6)],
@@ -1973,6 +1973,13 @@ export class GameRenderer {
         ctx.arc(0, 0, radius, 0, TAU);
         ctx.fill();
         ctx.globalAlpha = 0.86;
+        // The outside edge is the real hazard radius. The inside arc counts down.
+        ctx.strokeStyle = '#512d3e';
+        ctx.lineWidth = stroke * 1.95;
+        ctx.stroke();
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = stroke;
+        ctx.stroke();
         ctx.strokeStyle = hot;
         ctx.lineWidth = stroke * 1.26;
         ctx.beginPath();
@@ -2045,8 +2052,17 @@ export class GameRenderer {
         return geometry;
     }
 
+    drawPinContact(sole, lift) {
+        const ctx = this.ctx;
+        const opacity = ctx.globalAlpha;
+        this.sprite('shadow', sole.x + 3, sole.y + 2, 0.36, 0.4);
+        ctx.globalAlpha = opacity * (0.78 - lift * 0.07);
+        this.sprite('glow', sole.x, sole.y, 0.83, 0.45);
+        ctx.globalAlpha = opacity;
+    }
+
     drawProjectedPin(pin) {
-        this.sprite('shadow', pin.sole.x + 1, pin.sole.y + 1, 0.24, 0.23);
+        this.drawPinContact(pin.sole, 0);
         for (const segment of pin.segments) {
             this.ctx.fillTriangleFan(segment.face, segment.color);
             this.drawProjectedLine(segment.edge, segment.trim, 0.85);
@@ -2064,9 +2080,9 @@ export class GameRenderer {
         const count = Math.max(8, Math.round((halfWidth * 2) / 21));
         const spacing = (halfWidth * 2 - 24) / (count - 1);
         const edge = y + side * halfHeight;
-        const colors = side > 0
-            ? ['#f5f0ed', '#dfe8e8', '#a4b4bf', '#edeee7']
-            : ['#d8e5ed', '#aec4d0', '#899ca6', '#d7ecec'];
+        const colors = side * axes.dv > 0
+            ? ['#8892aa', '#ffebc3', '#fffaf0', '#777f9d', '#d79b58', '#ffe69b']
+            : ['#687598', '#c5daeb', '#f4f7ff', '#566884', '#aa7243', '#fff2b0'];
         // +X recedes from this camera, so submit that end of the pin row first.
         for (let order = 0; order < count; order++) {
             const i = axes.du < 0 ? count - 1 - order : order;
@@ -2076,14 +2092,17 @@ export class GameRenderer {
             const swing = moving ? Math.max(0, Math.cos(phase)) * 7 : 0;
             const sections = [
                 { x: xx, y: edge - side * 6, z: height - 4, w: 7.1 },
-                { x: xx, y: edge + side * 18, z: height - 4, w: 7.1 },
+                { x: xx, y: edge + side * 5, z: height - 4, w: 7.1 },
+                { x: xx, y: edge + side * 15, z: height - 4, w: 7.1 },
+                { x: xx, y: edge + side * 19, z: height - 5, w: 7.1 },
                 { x: xx + bend * 0.26, y: edge + side * (24 + bend * 0.2), z: height - 14, w: 5.9 },
                 { x: xx + bend, y: edge + side * (30 + bend * 0.22), z: 3 + swing, w: 3.8 },
                 { x: xx + bend, y: edge + side * (36 + bend * 0.22), z: 1 + swing, w: 3.45 },
             ];
-            const sole = this.deckProject(pose,sections[4].x, sections[4].y);
+            const foot = sections.at(-1);
+            const sole = this.deckProject(pose, foot.x, foot.y);
             const pin = retained ? { sole, segments: [] } : null;
-            this.sprite('shadow', sole.x + 1, sole.y + 1, 0.24, 0.23);
+            this.drawPinContact(sole, swing);
             for (let s = 0; s < sections.length - 1; s += 1) {
                 const a = sections[s];
                 const b = sections[s + 1];
@@ -2094,7 +2113,7 @@ export class GameRenderer {
                     [b.x - b.w / 2, b.y, b.z],
                 ];
                 const edge = [face[0], face[3]];
-                const trim = s === 2 ? '#d5dddd' : '#fff8ef';
+                const trim = s >= 4 ? '#fff4ad' : s === 3 ? '#9caecc' : '#fffff8';
                 if (pin) {
                     const segment = {
                         face: this.projectPolygon(face, pose), edge: this.projectGeometry(edge, pose),
@@ -2109,11 +2128,7 @@ export class GameRenderer {
                 }
             }
             if (pin) retained.push(pin);
-            if (moving && side > 0 && swing < 1.1) {
-                this.ctx.globalAlpha = 0.45;
-                this.sprite('glow', sole.x, sole.y, 0.42, 0.3);
-                this.ctx.globalAlpha = 1;
-            }
+
         }
     }
 
@@ -2191,6 +2206,7 @@ export class GameRenderer {
             shade.x,
             shade.y,
         );
+        this.sprite('shadow', 10, 12, halfWidth / 19, halfHeight / 6.8);
         this.sprite('shadow', 0, 0, halfWidth / 25, halfHeight / 9);
         this.sprite('shadow', -8, -8, halfWidth / 30, halfHeight / 12);
         this.ctx.restore();
@@ -2201,7 +2217,7 @@ export class GameRenderer {
             const normalX = b[1] - a[1];
             const normalY = a[0] - b[0];
             if (normalX*axes.du+normalY*axes.dv <= 0) continue;
-            const color = normalX < 0 ? '#353e49' : '#272e3b';
+            const color = normalX * axes.ux + normalY * axes.vx < 0 ? '#48526d' : '#222a44';
             poly([a, b, [b[0], b[1], deck - 20], [a[0], a[1], deck - 20]], '#131d27');
             poly([a, b, [b[0], b[1], deck - 12], [a[0], a[1], deck - 12]], color);
             line(
@@ -2213,10 +2229,11 @@ export class GameRenderer {
                 1.4,
             );
         }
-        poly(top, '#596070');
-        line([...top, top[0]], hostile ? trim : '#7b8490', hostile ? 3 : 1.35);
-        rect(left + 7, back + 7, right - 7, front - 7, deck + 0.1, '#828582');
-        rect(left + 12, back + 10, right - 12, front - 10, deck + 0.2, '#5b6a71');
+        poly(top, '#27344f');
+        line([...top, top[0]], hostile ? trim : '#abbbd0', hostile ? 3 : 1.6);
+        rect(left + 6, back + 6, right - 6, front - 6, deck + 0.1, '#c8a575');
+        rect(left + 8, back + 8, right - 8, front - 8, deck + 0.15, '#101d34');
+        rect(left + 12, back + 10, right - 12, front - 10, deck + 0.2, '#354259');
         const size = villageCellSize(base);
         const scale = facilityScale(base);
         const gridLeft = x - (base.cols * size) / 2;
@@ -2386,7 +2403,7 @@ export class GameRenderer {
                 const odd = (row + col) % 2;
                 const color = planning
                     ? (occupied ? '#48677b' : odd ? '#719d91' : '#7fa99a')
-                    : (odd ? '#647984' : '#6a7c84');
+                    : (odd ? '#546984' : '#5b708b');
                 for (let i = 0; i < 4; i++) {
                     face[i][0] = corners[i].x + dx;
                     face[i][1] = corners[i].y + dy;
@@ -2499,8 +2516,8 @@ export class GameRenderer {
         this.ctx.globalAlpha = 1 - clearance * 0.64;
         this.sprite(
             'shadow',
-            point.x + 2,
-            point.y + 2,
+            point.x + 4 * magnitude,
+            point.y + 3 * magnitude,
             (specialArt?.shadow[0] ?? 0.46) * magnitude * (1 + clearance * 0.26),
             (specialArt?.shadow[1] ?? 0.5) * magnitude * (1 + clearance * 0.18),
         );
@@ -2512,7 +2529,8 @@ export class GameRenderer {
                   : '#87d2f0'
             : factionColor(unit.factionId ?? 1);
         const ctx = this.ctx;
-        const alpha = (unit.side === 0 ? 0.43 : 0.7) * (1 - clearance * 0.52);
+        this.sprite('shadow', point.x, point.y, 0.39*magnitude, 0.43*magnitude);
+        const alpha = (unit.side === 0 ? 0.23 : 0.39) * (1 - clearance * 0.52);
         const radius = unit.boss || unitLevelOf(unit) > 1 ? unit.radius : 9.8;
         if (this.primitivePaint(color, alpha)) {
             this.submitFilledPrimitive(0, point.x, point.y + 1, radius, radius * PITCH_SIN, this.worldTransform ?? ctx.getTransform());
@@ -2528,14 +2546,13 @@ export class GameRenderer {
         ctx.globalAlpha = 1;
     }
 
-    drawUnit(unit, point, now) {
+    prepareUnit(unit, point, now) {
         const phase = idPhase(unit.id);
         const height = unit.z ?? 0;
         const flying = airborne(unit);
         const chargePhase = unit.special?.phase === 'charge';
         const walking =
             !chargePhase && (unit.action === 'walk' || unit.action === 'haul' || unit.action === 'return');
-        const specialArt = SPECIAL_ART[unit.type];
         const magnitude = unitScale(unit);
         const knocked = Boolean(unit.impact);
         const vxFP = unit.impact?.vxFP ?? 0;
@@ -2566,17 +2583,33 @@ export class GameRenderer {
         const stride = lunge - recoil * 2.5;
         const sx = point.x + heading.x * stride;
         const sy = (height > 0 ? point.y - height * PITCH_COS : point.y) + heading.y * stride;
-        // Airborne ground marks were painted with the floor; grounded ones keep their normal depth order.
-        if (height === 0) this.drawUnitGroundMarks(unit, point, 0, specialArt, magnitude);
         const asset = this.unitFrame(unit, walking || charging, attack, hit, now + phase * 97, flying);
         const flip = heading.x < -0.24;
+        const sprite = this.art.unitLighting.queue(asset, flip);
+        if (sprite.tip) {
+            const x = sprite.tip.x * (flip ? -1 : 1) * magnitude * squash;
+            const y = sprite.tip.y * magnitude / squash;
+            this.beamTips.set(unit.id, {
+                x: sx + Math.cos(tilt) * x - Math.sin(tilt) * y,
+                y: sy + Math.sin(tilt) * x + Math.cos(tilt) * y,
+            });
+        }
+        return { sx, sy, magnitude, squash, tilt, flip, sprite, hit, attack, windup, windupFraction, facingLeft: heading.x < 0 };
+    }
+
+    drawUnit(unit, point, pose) {
+        const { sx, sy, magnitude, squash, tilt, flip, sprite, hit, attack, windup, windupFraction } = pose;
+        const specialArt = SPECIAL_ART[unit.type];
+        if (!unit.z) this.drawUnitGroundMarks(unit, point, 0, specialArt, magnitude);
         if (unit.hp <= 0) this.ctx.globalAlpha = 0.58;
-        this.sprite(asset, sx, sy, magnitude * squash, magnitude / squash, flip, tilt);
+        this.sprite(sprite, sx, sy, magnitude * squash, magnitude / squash, false, tilt);
+        if (hit && unit.hp > 0 && !this.reducedMotion)
+            this.fxGlow('glow', sx, sy - 16 * magnitude, 18 * magnitude, 0.27, 1);
         this.ctx.globalAlpha = 1;
         if (specialArt && windup)
             this.drawSpecialUnitCue(unit.type, sx, sy, magnitude, windupFraction, flip);
         if (unit.carry > 0) {
-            this.sprite('crate', sx + (heading.x < 0 ? 10 : -10), sy - 22, 0.5);
+            this.sprite('crate', sx + (pose.facingLeft ? 10 : -10), sy - 22, 0.5);
             this.sprite('partsMark', sx, sy - 41, 0.56);
         }
         if (unit.boss && unit.hp > 0) {
@@ -2659,7 +2692,7 @@ export class GameRenderer {
         const px = x + (type === 'artillery' ? (flip ? -5 : 5) * scale : 0);
         const py = y - (type === 'charger' ? 19 : top - 10) * scale;
         this.ctx.globalAlpha = 0.38 + progress * 0.47 + bright;
-        this.sprite(glow, px, py, 0.56 + progress * 0.19, 0.34);
+        this.fxGlow(glow, px, py, (14 + progress * 8) * scale, 0.9, 0.7);
         this.painter.circle(px, py, 1.6 + progress * 1.5, hot);
         this.ctx.globalAlpha = 1;
     }
@@ -2672,7 +2705,7 @@ export class GameRenderer {
         ctx.save();
         ctx.translate(point.x, point.y);
         ctx.scale(1, PITCH_SIN);
-        ctx.fillStyle = [0.2, 0.85, 0.75, 0.2];
+        ctx.fillStyle = '#185854';
         ctx.beginPath();
         ctx.arc(0, 0, 34, 0, TAU);
         ctx.fill();
@@ -2717,6 +2750,35 @@ export class GameRenderer {
         }
     }
 
+    // Soft falloff uses the existing atlas. Preserve the parent effect's fade
+    // and keep hot cores small so overlapping attacks don't obscure silhouettes.
+    fxGlow(name, x, y, radius, strength = 1, aspect = 1, angle = 0) {
+        const alpha = this.ctx.globalAlpha;
+        this.ctx.globalAlpha = alpha * strength * (this.reducedMotion ? 0.55 : 1);
+        this.sprite(name, x, y, radius / 24, radius * aspect / 24, false, angle);
+        this.ctx.globalAlpha = alpha;
+    }
+
+    fxFlash(name, x, y, radius, hot) {
+        this.fxGlow(name, x, y, radius, 0.8);
+        const w = radius * (this.reducedMotion ? 0.22 : 0.44);
+        const h = w * 0.24;
+        this.painter.quad(x - w, y, x, y - h, x + w, y, x, y + h, hot);
+        if (!this.reducedMotion)
+            this.painter.quad(x, y - w * 0.7, x + h * 0.7, y, x, y + w * 0.7, x - h * 0.7, y, hot);
+    }
+
+    fxStreak(x, y, angle, length, radius, accent, hot, glow) {
+        const u = Math.cos(angle), v = Math.sin(angle);
+        const tail = this.reducedMotion ? radius * 2 : length;
+        const backX = x - u * tail, backY = y - v * tail;
+        this.fxGlow(glow, (x + backX) / 2, (y + backY) / 2, tail, 0.64, 0.45, angle);
+        this.painter.tri(backX, backY, x + v * radius, y - u * radius,
+            x - v * radius, y + u * radius, accent);
+        this.line(x - u * tail * 0.55, y - v * tail * 0.55, x, y, hot, radius * 0.48);
+        this.painter.circle(x, y, radius * 0.82, hot, 8);
+    }
+
     drawProjectile(projectile) {
         if (projectile.special === 'artillery') {
             this.drawLobbedShell(projectile);
@@ -2737,17 +2799,7 @@ export class GameRenderer {
         const angle = Math.atan2(target.y - p.y, target.x - p.x);
         const hot = projectile.side ? '#ffc09b' : '#d5fff8';
         const trail = projectile.side ? '#f46e91' : '#6cdbe8';
-        const length = 11;
-        this.line(
-            p.x - Math.cos(angle) * length,
-            p.y - Math.sin(angle) * length,
-            p.x,
-            p.y,
-            trail,
-            3.5,
-        );
-        this.painter.circle(p.x, p.y, 2.65, hot);
-        this.sprite(projectile.side ? 'dangerGlow' : 'mintGlow', p.x, p.y, 0.42);
+        this.fxStreak(p.x, p.y, angle, 16, 3, trail, hot, projectile.side ? 'dangerGlow' : 'mintGlow');
     }
 
     drawLobbedShell(shot) {
@@ -2762,7 +2814,6 @@ export class GameRenderer {
         if (!this.visible(p.x, p.y, 100)) return;
         const offset = (flip ? -5 : 5) * scale * (1 - t);
         p.x += offset;
-        this.ctx.globalAlpha = 0.57;
         if (!this.reducedMotion) {
             const tailFraction = Math.max(0, t - 0.08);
             const tail = project(
@@ -2770,10 +2821,10 @@ export class GameRenderer {
                 shot.originY + dy * tailFraction,
                 height(tailFraction),
             );
-            this.line(tail.x + offset, tail.y, p.x, p.y, accent, 4.5);
+            const vx = p.x - tail.x - offset, vy = p.y - tail.y;
+            this.fxStreak(p.x, p.y, Math.atan2(vy, vx), Math.hypot(vx, vy), 5, accent, hot, 'glow');
         }
-        this.ctx.globalAlpha = 1;
-        this.sprite('dangerGlow', p.x, p.y, 0.54);
+        this.fxGlow('dangerGlow', p.x, p.y, 18);
         this.painter.circle(p.x, p.y, 7, '#79475d');
         this.painter.circle(p.x, p.y, 5.5, accent);
         this.painter.circle(p.x - 1.5, p.y - 1.8, 2.3, hot);
@@ -2801,13 +2852,8 @@ export class GameRenderer {
         if (!this.visible(p.x, p.y)) return;
         const goal = project(shot.tx, shot.ty, 13);
         const angle = Math.atan2(goal.y - p.y, goal.x - p.x);
-        const trail = capacitor ? 15 : 20;
-        const u = Math.cos(angle),
-            v = Math.sin(angle);
-        this.line(p.x - u * trail, p.y - v * trail, p.x, p.y, art.accent, capacitor ? 5 : 2.8);
-        this.line(p.x - u * trail * 0.48, p.y - v * trail * 0.48, p.x, p.y, art.hot, 1.5);
-        this.painter.circle(p.x, p.y, capacitor ? 4.5 : 2.4, art.hot);
-        if (capacitor) this.sprite('glow', p.x, p.y, 0.52);
+        this.fxStreak(p.x, p.y, angle, capacitor ? 22 : 26, capacitor ? 5.5 : 3,
+            art.accent, art.hot, capacitor ? 'glow' : 'mintGlow');
     }
 
     drawTurretEffect(effect, art, t) {
@@ -2816,9 +2862,12 @@ export class GameRenderer {
         const z = launch && effect.type !== 'turret-impact' && !(effect.hop > 0)
             ? this.getDeckHeight({ base: launch, elapsedMs: launch.timeMs }) + art.muzzleHeight * facilityScale(launch) + 1
             : targetZ;
-        const from = project(x, y, z);
+        const tip = effect.hop === 0 && this.beamTips.get(effect.sourceId);
+        const from = tip || project(x, y, z);
+        const glow = effect.turret === 'capacitorTurret' ? 'glow' : 'mintGlow';
         if (effect.type === 'turret-fire') {
-            this.painter.circle(from.x, from.y, 2.4 + t * 5, art.hot);
+            this.fxFlash(glow, from.x, from.y, 26 - t * 12, art.hot);
+            if (this.reducedMotion) return;
             for (let i = 0; i < 4; i += 1) {
                 const a = idPhase(effect.id) + (i * TAU) / 4;
                 const u = Math.cos(a),
@@ -2838,9 +2887,9 @@ export class GameRenderer {
             const splash = effect.turret === 'capacitorTurret';
             if (splash) {
                 this.ring(x, y, effect.radius * Math.min(1, 0.46 + t * 1.45), art.accent, 2.7);
-                this.sprite('glow', from.x, from.y, 0.65 + t * 0.75, 0.5);
+                this.fxGlow(glow, from.x, from.y, effect.radius * 0.84, 0.6, PITCH_SIN);
             }
-            this.painter.circle(from.x, from.y, 2.7 + t * (splash ? 10 : 4), art.hot);
+            this.fxFlash(glow, from.x, from.y, (splash ? 46 : 20) * (1 - t * 0.5), art.hot);
             return;
         }
         const to = project(effect.tx, effect.ty, targetZ);
@@ -2848,11 +2897,13 @@ export class GameRenderer {
         const dy = to.y - from.y;
         const length = Math.hypot(dx, dy) || 1;
         const phase = idPhase(effect.id);
+        this.fxGlow(glow, from.x, from.y, 17, 0.7);
         let px = from.x;
         let py = from.y;
         for (let i = 1; i <= 5; i += 1) {
             const progress = i / 5;
-            const skew = i === 5 ? 0 : Math.sin(phase + i * 4.3) * Math.min(7, length * 0.15);
+            const skew = i === 5 || this.reducedMotion ? 0 :
+                Math.sin(phase + i * 4.3) * Math.min(7, length * 0.15);
             const qx = from.x + dx * progress - (dy * skew) / length;
             const qy = from.y + dy * progress + (dx * skew) / length;
             this.line(px, py, qx, qy, art.accent, 4.3);
@@ -2860,7 +2911,7 @@ export class GameRenderer {
             px = qx;
             py = qy;
         }
-        this.painter.circle(to.x, to.y, 3.2, art.hot);
+        this.fxFlash(glow, to.x, to.y, 24, art.hot);
         this.ring(effect.tx, effect.ty, 9 + 5 * t, art.accent, 1.5);
     }
 
@@ -2956,20 +3007,20 @@ export class GameRenderer {
         const strength = defeated ? 1 : clamp(effect.impactStrength ?? 1, 0.65, 1.6);
         const distance = 4 + (this.reducedMotion ? 0.35 : progress) * (defeated ? 17 : 10) * strength;
         const tail = (defeated ? 7 : 5) * (1 - progress);
-        const count = defeated && !this.reducedMotion ? 2 : 1;
+        const count = this.reducedMotion ? 1 : defeated ? 4 : 2;
         const direction = idPhase(effect.id);
+        const glow = effect.side ? 'dangerGlow' : 'glow';
+        const y = point.y - 8;
+        this.fxGlow(glow, point.x, y, (defeated ? 24 : 13) * strength, defeated ? 0.78 : 0.42);
         for (let i = 0; i < count; i++) {
             const angle = direction + i * 2.39;
             const dx = Math.cos(angle);
             const dy = Math.sin(angle);
-            this.line(
-                point.x + dx * distance,
-                point.y - 8 + dy * distance,
-                point.x + dx * (distance + tail),
-                point.y - 8 + dy * (distance + tail),
-                i ? (effect.side ? danger : sunlight) : '#fff5c4',
-                1.6,
-            );
+            const start = distance * (i % 2 ? 0.7 : 1);
+            const px = point.x + dx * start, py = y + dy * start;
+            this.painter.tri(px - dy * 1.35, py + dx * 1.35,
+                px + dy * 1.35, py - dx * 1.35, px + dx * tail, py + dy * tail,
+                i % 2 ? (effect.side ? danger : sunlight) : '#fff5c4');
         }
     }
 
@@ -2978,20 +3029,25 @@ export class GameRenderer {
     }
 
     drawUnitEffect(effect, t) {
-        const from = project(effect.x, effect.y, 15);
+        const from = this.beamTips.get(effect.sourceId) ?? project(effect.x, effect.y, 15);
         const glow = effect.side ? factionColor(effect.factionId ?? 1) : '#d9c2ff';
         if (effect.type === 'pierce') {
             const to = project(effect.tx, effect.ty, 15);
             this.ctx.globalAlpha = 1 - t;
             this.line(from.x, from.y, to.x, to.y, glow, 7 * (1 - t) + 1);
             this.line(from.x, from.y, to.x, to.y, '#fbf7ff', 2.2 * (1 - t));
-            this.sprite('mintGlow', to.x, to.y, 0.8 * (1 - t));
+            this.fxFlash(effect.side ? 'dangerGlow' : 'mintGlow', to.x, to.y, 27, '#fcf8ff');
         } else if (effect.type === 'repair-beam') {
             const to = project(effect.tx, effect.ty, 17);
             this.line(from.x, from.y, to.x, to.y, '#7bdfba', 3.1);
             this.line(from.x, from.y, to.x, to.y, '#efffce', 1.1);
-            const px = from.x + (to.x - from.x) * t;
-            const py = from.y + (to.y - from.y) * t;
+            const pulse = this.reducedMotion ? 1 : t;
+            const px = from.x + (to.x - from.x) * pulse;
+            const py = from.y + (to.y - from.y) * pulse;
+            this.fxGlow('mintGlow', px, py, 14, 0.7);
+            this.fxGlow('mintGlow', to.x, to.y, 22);
+            this.line(to.x - 5, to.y, to.x + 5, to.y, '#d3ffbe', 2.4);
+            this.line(to.x, to.y - 5, to.x, to.y + 5, '#d3ffbe', 2.4);
             this.line(px - 3, py, px + 3, py, '#f4ffd3', 1.8);
             this.line(px, py - 3, px, py + 3, '#f4ffd3', 1.8);
         } else if (effect.type === 'shield-block') {
@@ -3001,9 +3057,14 @@ export class GameRenderer {
                 const a = angle - 0.85 + (i * 1.7) / 6;
                 return [effect.x + Math.cos(a) * r, effect.y + Math.sin(a) * r, 12];
             });
-            this.lineWorld(points, '#d9ffe1', 4 * (1 - t) + 1);
+            const center = project(...points[3]);
+            this.fxGlow('mintGlow', center.x, center.y, 19, 0.7);
+            this.lineWorld(points, '#36bccc', 6 * (1 - t) + 1);
+            this.lineWorld(points, '#e3fff1', 2 * (1 - t) + 1);
         } else {
             this.ring(effect.x, effect.y, 9 + t * 38, '#d3f6c6', 3 * (1 - t) + 1);
+            this.fxFlash('mintGlow', from.x, from.y, 34, '#faffdf');
+            if (this.reducedMotion) return;
             for (let i = 0; i < 4; i++) {
                 const a = (i * TAU) / 4 + t;
                 this.painter.circle(
@@ -3030,6 +3091,8 @@ export class GameRenderer {
         const size = (this.reducedMotion ? 0.15 : 0.1 + progress * 0.22) * radius;
         const yCenter = point.y - 3;
         this.ctx.globalAlpha = flash;
+        this.fxGlow('dangerGlow', point.x, yCenter, radius * 0.62, 0.68, PITCH_SIN);
+        this.fxFlash('glow', point.x, yCenter, radius * 0.42, hot);
         this.painter.quad(point.x - size, yCenter, point.x, yCenter - size * 0.75,
             point.x + size, yCenter, point.x, yCenter + size * 0.55, accent);
         this.painter.quad(point.x - size * 0.5, yCenter, point.x, yCenter - size * 0.55,
@@ -3075,6 +3138,7 @@ export class GameRenderer {
         const wave = radius * front;
         const ctx = this.ctx;
         ctx.globalAlpha = fades;
+        this.fxGlow('glow', point.x, point.y, wave, 0.48, PITCH_SIN);
         this.ring(x, y, wave, dark, 5 + 6 * fades, false, z);
         this.ring(x, y, wave, amber, 2.5 + 4 * fades, false, z);
         if (this.reducedMotion) return;
@@ -3122,6 +3186,7 @@ export class GameRenderer {
             const aim = project(Math.cos(dir), Math.sin(dir));
             const fades = 1 - progress;
             const length = (launch ? 15 : 29) * (this.reducedMotion ? 0.65 : 0.5 + progress * 0.5);
+            this.fxGlow(glow, point.x, point.y - 5, length, 0.85, 0.48, Math.atan2(aim.y, aim.x));
             this.line(point.x - aim.x * length * 0.4, point.y - aim.y * length * 0.4 - 5,
                 point.x + aim.x * length, point.y + aim.y * length - 5, accent, 2.2 + 3 * fades);
             this.line(point.x, point.y - 5, point.x + aim.x * length * 0.6,
@@ -3132,14 +3197,15 @@ export class GameRenderer {
             return;
         }
         if (launch) {
-            const muzzleY = point.y - muzzleHeight * PITCH_COS;
-            this.sprite(glow, point.x, muzzleY, 0.58 + progress * 0.6, 0.48);
-            this.painter.circle(point.x, muzzleY, 2.7 + progress * 4, hot);
+            const tip = this.beamTips.get(effect.sourceId);
+            this.fxFlash(glow, tip?.x ?? point.x, tip?.y ?? point.y - muzzleHeight * PITCH_COS,
+                29 - progress * 10, hot);
             return;
         }
         const front = Math.min(1, 0.27 + progress * 1.8);
         this.ring(x, y, radius * front, accent, 2.1 + (1 - progress) * 1.6, false, z);
-        this.sprite(glow, point.x, point.y - 5, 1 + progress * 1.1, 0.64);
+        this.fxGlow(glow, point.x, point.y, radius * front, 0.56, PITCH_SIN);
+        this.fxFlash(glow, point.x, point.y - 5, 36 - progress * 16, hot);
         if (this.reducedMotion) return;
         const count = 6;
         const direction = idPhase(effect.id);
@@ -3240,6 +3306,19 @@ export class GameRenderer {
             return;
         this.viewport.applyToContext(this.ctx);
         this.worldTransform = this.ctx.getTransform();
+        this.beamTips.clear();
+        const list = this.renderList;
+        list.length = 0;
+        for (const unit of state.units) {
+            if (!presentUnit(unit)) continue;
+            const height = unit.z ?? 0;
+            const p = project(unit.x, unit.y);
+            const margin = (unit.boss ? 58 : 44) * unitBodyScale(unitLevelOf(unit), unit.boss);
+            if (!this.visible(p.x, p.y, margin) && !(height > 0 && this.visible(p.x, p.y - height * PITCH_COS, margin))) continue;
+            list.push({kind:'unit',p,item:unit,pose:this.prepareUnit(unit,p,now)});
+        }
+        const visibleUnits = list.length;
+        this.art.unitLighting.draw(now, this.reducedMotion);
         if (this.openBoard) this.drawBoardFloor(state);
         else this.layFloor();
         if (this.duelMode) this.drawDuelZone(now);
@@ -3264,19 +3343,15 @@ export class GameRenderer {
             options.buildType ? null : options.hoverWorld,
             now,
         );
-        const list = this.renderList;
-        list.length = 0;
         const bossWarnings = this.bossWarnings;
         bossWarnings.length = 0;
-        let visibleUnits = 0;
         for (const unit of state.units) {
             if (!presentUnit(unit)) continue;
-            const height = unit.z ?? 0;
             if (unit.bossAction?.radius > 0) bossWarnings.push(unit);
             if (groundThreat(unit.special)) this.drawSpecialWarning(unit);
-            const p = project(unit.x, unit.y);
-            const margin = (unit.boss ? 58 : 44) * unitBodyScale(unitLevelOf(unit), unit.boss);
-            if (!this.visible(p.x, p.y, margin) && !(height > 0 && this.visible(p.x, p.y - height * PITCH_COS, margin))) continue;
+        }
+        for (const {item:unit, p} of list) {
+            const height = unit.z ?? 0;
             if (height > 0) {
                 this.drawUnitGroundMarks(unit, p, height);
                 // The raised body is closer to the camera, while its shadow stays on the floor.
@@ -3289,8 +3364,6 @@ export class GameRenderer {
                 if (velocity >= FP * CONFIG.impact.settleSpeed)
                     this.drawChargeTracks(unit, Math.atan2(vy, vx), chargeTrailLength(velocity), SPECIAL_ART.charger.accent);
             }
-            visibleUnits += 1;
-            list.push({ kind: 'unit', p, item: unit });
         }
         // Keep the independent warning outlines legible over native translucent ground markers.
         for (const unit of bossWarnings) this.drawBossActionWarning(unit);
@@ -3317,16 +3390,19 @@ export class GameRenderer {
         }
         this.orderAroundVillages(list, state);
         list.sort(compareWorldEntries);
-        for (const { kind, p, item } of list) {
+        for (const { kind, p, item, pose } of list) {
             if (kind === 'scenery') {
                 if (this.duelMode) this.ctx.globalAlpha = this.boardSurfaceLight(state, item);
                 this.sprite(item.asset, p.x, p.y, item.scale);
                 this.ctx.globalAlpha = 1;
             }
-            if (kind === 'loot') this.drawLoot(item, p, now);
+            if (kind === 'loot') {
+                if (options.title) this.sprite('crate', p.x, p.y, 0.48);
+                else this.drawLoot(item, p, now);
+            }
             if (kind === 'base') this.drawBase(state, options, now);
             if (kind === 'village') this.drawBase(item, {}, now);
-            if (kind === 'unit') this.drawUnit(item, p, now);
+            if (kind === 'unit') this.drawUnit(item, p, pose);
         }
         // Gameplay warnings always use one overlay pass.
         this.drawThreats(state);

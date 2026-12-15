@@ -969,11 +969,20 @@ function warningLamp(ctx, [x, y, w, h], p, draw) {
     }
 }
 
+// Attachment points in normalized coordinates of the animated gear image.
+const BEAM_TIPS = {
+    piercer: [0.46, -0.23],
+    repair: [0, -0.41],
+    electric: [0, -0.46],
+    artillery: [0.10, -0.45],
+};
+
 /**
  * 발 기준점이 (0, 0)인 좌표계에 한 병종의 한 장면을 그린다. 그림은 오른쪽을 본다.
  * @param {(key: string) => CanvasImageSource} image `병종/파츠`
+ * @param {(p: DOMPoint) => void} [attachment] 현재 프레임의 장비 끝점 (시트 픽셀)
  */
-export function drawUnitPose(ctx, type, motion, ms, image) {
+export function drawUnitPose(ctx, type, motion, ms, image, attachment) {
     const rig = UNIT_RIGS[type];
     const P = rig.parts;
     const [gx, gy] = rig.ground;
@@ -984,6 +993,10 @@ export function drawUnitPose(ctx, type, motion, ms, image) {
         ctx.translate(x + dx, y + dy);
         ctx.rotate((-angle * Math.PI) / 180);
         ctx.drawImage(image(`${type}/${name}`), -w / 2, -h / 2, w, h);
+        if (attachment && name === 'gear' && BEAM_TIPS[type]) {
+            const [u, v] = BEAM_TIPS[type];
+            attachment(ctx.getTransform().transformPoint({ x: w * u, y: h * v }));
+        }
         ctx.restore();
     };
     // 윗몸: 전진·높이 뒤에 발 높이를 축으로 밀어 눕힌다.

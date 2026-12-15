@@ -201,7 +201,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.38.1',
+    version: '0.38.2',
     units: {
         worker: {
             name: '일꾼',
@@ -5658,7 +5658,7 @@ function fire(state, unit, target) {
                 damage: attackDamage,
                 chainJumps: COIL.chainJumps + abilityTier(state, unit),
             },
-            { side: unit.side, factionId: unit.factionId },
+            { side: unit.side, factionId: unit.factionId, sourceId: unit.id },
         );
     } else if (def.range > 50) launchProjectile(state, unit, target, attackDamage, PROJECTILE);
     else damage(state, target, attackDamage, unit, { kind: 'melee', recoil: true });
@@ -6207,6 +6207,7 @@ function releaseSpecial(state, rt, unit, profile) {
             );
         recoilUnit(unit, profile.damage, 'pierce');
         effect(state, 'pierce', unit.x, unit.y, {
+            sourceId: unit.id,
             side: unit.side,
             tx: targetX,
             ty: targetY,
@@ -6395,6 +6396,7 @@ function updateCombat(state, rt, dtMs) {
                 unit.fireAcc = TIME.spend(unit.fireAcc, def.attackIntervalMs);
                 unit.attackMs = 180;
                 effect(state, 'repair-beam', unit.x, unit.y, {
+                    sourceId: unit.id,
                     tx: t.x,
                     ty: t.y,
                     side: unit.side,
