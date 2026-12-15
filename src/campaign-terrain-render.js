@@ -62,10 +62,12 @@ function surfaceDetails(kind, [left, top, right, bottom], rect) {
             }
         }
     } else if (kind === 'memory' || kind === 'chip') {
-        for (let y = top + pad; y + pad < bottom; y += pitch) {
-            for (const x of [left + pad, right - pad - pitch]) {
-                rect(x, y, x + pitch, y + 24, '#283d50');
-                rect(x, y, x + pitch, y + 16, '#e3ce91');
+        const pin = Math.min(pitch, (right - left) / 3, (bottom - top) / 3);
+        const gap = pin / 4;
+        for (let y = top + gap; y + gap < bottom; y += pin) {
+            for (const x of [left + gap, right - gap - pin]) {
+                rect(x, y, x + pin, y + pin * 0.15, '#283d50');
+                rect(x, y, x + pin, y + pin * 0.1, '#e3ce91');
             }
         }
     } else if (kind === 'socket') {
@@ -185,12 +187,15 @@ function terrainFaces(item, projection) {
     }
     if (r) {
         // The rolled rim and vent stay inside the circular collision footprint.
-        band(r * 0.125, height, '#39465c');
-        band(r * 0.125 + 12, height, trim);
+        const rim = 12;
+        const inset = Math.max(r * 0.125, height + 8 + rim);
+        band(inset, height, '#39465c');
+        band(inset + rim, height, trim);
         face(outer, color);
         const [l, t, right, bottom] = bounds(outer);
         const center = (l + right) / 2;
-        rect(center - 12, t + 80, center + 12, bottom - 80, '#a8b6d0');
+        const pad = Math.min(80, (bottom - t) / 8);
+        rect(center - rim, t + pad, center + rim, bottom - pad, '#a8b6d0');
     } else {
         face(outer, color);
         surfaceDetails(terrainKind, bounds(outer), rect);

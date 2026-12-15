@@ -1315,7 +1315,8 @@ function handleEvents(current, { confirmedResearch = true } = {}) {
         if (event.type === 'portal' || event.type === 'rebuild') {
             renderer.invalidatePresentation();
             renderer.setWorld(current);
-            renderer.focus(current.base.x, current.base.y, true);
+            if (event.type === 'portal' && current.base.compactGrid) renderer.focusPortalArrival(current.base);
+            else renderer.focus(current.base.x, current.base.y, true);
             follow = true;
             hoverWorld = null;
         }

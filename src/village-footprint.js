@@ -11,8 +11,15 @@ import {
 
 export const VILLAGE_CELL = Object.freeze({ width: 34, height: 34 });
 const DECK_BORDER = 11;
-const deckHalfWidth = (base) => (base.cols * VILLAGE_CELL.width) / 2 + DECK_BORDER;
-const deckHalfHeight = (base) => (base.rows * VILLAGE_CELL.height) / 2 + DECK_BORDER;
+// Keep the six-column starting pitch. Add one unit of linear density per
+// 15 extra columns, so the full 40-column deck spans about 438 including its border.
+export function villageCellSize(base) {
+    return base.compactGrid
+        ? VILLAGE_CELL.width / (1 + (base.cols - 6) / 15)
+        : VILLAGE_CELL.width;
+}
+const deckHalfWidth = (base) => (base.cols * villageCellSize(base)) / 2 + DECK_BORDER;
+const deckHalfHeight = (base) => (base.rows * villageCellSize(base)) / 2 + DECK_BORDER;
 
 export function villageShape(base) {
     return {
@@ -651,7 +658,7 @@ export function hullMotionClear(base, next, other, otherNext = other) {
 export function planVillageTurnRecovery(base, goal, terrain, otherBases, fixedPoint) {
     const heading = villageHeading(base);
     const radius = cornerRadius(base);
-    const reach = Math.max(VILLAGE_CELL.width, radius);
+    const reach = Math.max(villageCellSize(base), radius);
     const round = (value) => Math.round(value * fixedPoint) / fixedPoint;
     const point = (from, angle, distance, facing = angle) => ({
         x: round(from.x + Math.cos(angle) * distance),

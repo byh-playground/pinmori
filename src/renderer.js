@@ -13,7 +13,7 @@ import { hasSalvage, presentSalvage } from '@game/salvage';
 import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
 import { DEPOSITS, PORTAL } from '@game/content';
 import { unitLevelOf, unitLevelSize } from '@game/unit-growth';
-import { villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
+import { villageCellSize, villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
 import { createFacePainter, projectedAxes, visibleSides } from './facility-face-probe.js';
 import { unitBodyScale } from './campaign-encounters.js';
 import { BOSS_PATTERN_EFFECT, bossPatternGeometry, bossPatternSpec } from './boss-patterns.js';
@@ -32,6 +32,16 @@ import {
 } from '@game/art';
 
 const TAU = Math.PI * 2;
+const facilityScale = (base) => villageCellSize(base) / CELL.width;
+
+function buildCell(base, point) {
+    const size = villageCellSize(base);
+    const local = worldToLocal(base, point.x, point.y);
+    const col = Math.floor((local.x + (base.cols * size) / 2) / size);
+    const row = Math.floor((local.y + (base.rows * size) / 2) / size);
+    return { col, row, inBounds: col >= 0 && row >= 0 && col < base.cols && row < base.rows };
+}
+
 // sim이 공격 순간에 주는 attackMs. 이 동안 타격 전후 장면을 보인다.
 const ATTACK_SHOWN_MS = 180;
 const HIT_SPARK_MS = CONFIG.timing.simulationStepMs;
@@ -122,6 +132,7 @@ class VillagePose extends RenderObject {
         maxHp: this.STEP,
         stage: this.STEP,
         cols: this.STEP,
+        compactGrid: this.STEP,
         rows: this.STEP,
         moving: this.STEP,
         heading: this.ANGLE,
@@ -234,6 +245,8 @@ class ShotPose extends RenderObject {
         villageId: this.STEP,
         turret: this.STEP,
         'launchDeck.stage': this.STEP,
+        'launchDeck.compactGrid': this.STEP,
+        'launchDeck.cols': this.STEP,
         'launchDeck.moving': this.STEP,
         'launchDeck.timeMs': this.STEP,
         ageMs: this.LINEAR,
@@ -264,6 +277,8 @@ class EffectPose extends RenderObject {
         radius: this.STEP,
         turret: this.STEP,
         'launchDeck.stage': this.STEP,
+        'launchDeck.compactGrid': this.STEP,
+        'launchDeck.cols': this.STEP,
         'launchDeck.moving': this.STEP,
         'launchDeck.timeMs': this.STEP,
         tx: this.STEP,
@@ -744,15 +759,7 @@ export class GameRenderer {
         const screen = view.clientToScreenInto(clientX, clientY, {});
         const point = {};
         view.screenToGroundInto(screen.x, screen.y, point, { z });
-        const local = worldToLocal(base, point.x, point.y);
-        const col = Math.floor((local.x + (base.cols * CELL.width) / 2) / CELL.width);
-        const row = Math.floor((local.y + (base.rows * CELL.height) / 2) / CELL.height);
-        return {
-            ...point,
-            col,
-            row,
-            inBounds: col >= 0 && row >= 0 && col < base.cols && row < base.rows,
-        };
+        return { ...point, ...buildCell(base, point) };
     }
 
     focusVillage(state, { planning = false, area, targets = [] } = {}) {
@@ -861,7 +868,7 @@ export class GameRenderer {
             if (this.resourceFocus !== 'energy' && !this.planning) break;
             if (building.progress < 1 || !['core', 'generator'].includes(building.type)) continue;
             const {x:wx,y:wy} = getBuildingPosition(shown.base,building,this.buildingPoint);
-            const p = this.worldToScreen(wx, wy, deck + FACILITY_HEIGHTS[building.type] + 38);
+            const p = this.worldToScreen(wx, wy, deck + FACILITY_HEIGHTS[building.type] * facilityScale(shown.base) + 38);
             if (inside(p))
                 markers.push({
                     id: `energy:${building.id}`,
@@ -976,7 +983,25 @@ export class GameRenderer {
         return 35 + base.stage * 2 + (base.moving ? Math.cos(elapsedMs / 56) * 1.35 : 0);
     }
 
+    focusPortalArrival(base) {
+        // Show the nearest fork and both sides without changing the player's zoom.
+        let nearest = Infinity;
+        let target = base;
+        for (const item of [...(this.map.terrainWalls ?? []), ...this.map.landmarks]) {
+            if (item.returnTo == null) continue;
+            const x = item.r ? item.x : item.x + item.w / 2;
+            const y = item.r ? item.y : item.y + item.h / 2;
+            const distance = Math.hypot(x - base.x, y - base.y);
+            if (distance >= nearest) continue;
+            nearest = distance;
+            target = { x: base.x + (x - base.x) / 3, y: base.y + (y - base.y) / 3 };
+        }
+        this.focus(target.x, target.y, true);
+        if (target !== base) this.arrival = { x: base.x, y: base.y };
+    }
+
     focus(x, y, instant = false) {
+        this.arrival = null;
         const board = this.campaignBoard == null ? null : this.openCampaign ? this.map.boards[0] : CONFIG.boards[this.campaignBoard];
         this.focusTarget.x = clamp(x, board?.x ?? 0, board ? board.x + board.w : this.map.width);
         this.focusTarget.y = clamp(y, -130, this.map.height + 60);
@@ -1008,6 +1033,11 @@ export class GameRenderer {
     }
 
     updateCamera(state, { follow, frameTimeMs, growthOpen }) {
+        if (this.arrival) {
+            if (follow && !growthOpen && state.base.x === this.arrival.x && state.base.y === this.arrival.y)
+                return;
+            this.arrival = null;
+        }
         if (follow && growthOpen && this.villageFrameOffset) {
             this.camera.x = state.base.x + this.villageFrameOffset.x;
             this.camera.y = state.base.y + this.villageFrameOffset.y;
@@ -1016,7 +1046,13 @@ export class GameRenderer {
             return;
         }
         if (follow) {
-            const lead = this.narrow ? 112 : 240;
+            let lead = this.narrow ? 112 : 240;
+            if (this.narrow && state.base.compactGrid) {
+                // Give the growing deck the horizontal space previously used for look-ahead.
+                const { halfWidth, halfHeight } = villageShape(state.base);
+                const room = this.viewport.width / (2 * this.camera.zoom) - Math.hypot(halfWidth, halfHeight);
+                lead = clamp(room / YAW_COS, -10, lead);
+            }
             this.focus(state.base.x + lead, state.base.y - 10);
         }
         const target = project(this.focusTarget.x, this.focusTarget.y);
@@ -1965,31 +2001,30 @@ export class GameRenderer {
         this.ctx.globalAlpha = 1;
     }
 
-    drawBuilding(building, wx, wy, height, now, opacity = 1, heading = 0) {
+    drawBuilding(building, wx, wy, height, now, opacity, heading, scale) {
         const pt = project(wx, wy, height);
         const done = building.progress >= 1;
         this.ctx.globalAlpha = opacity * (done ? 1 : 0.32 + building.progress * 0.53);
-        // SVG footprints use the same world-space cell size as the deck, at scale 1.
         const stamp = building.weapon?.telegraph ? ':charge' : building.weapon?.slam ? ':slam' : '';
-        this.paintFacility(building.type + stamp, pt.x, pt.y, heading);
+        this.paintFacility(building.type + stamp, pt.x, pt.y, heading, scale);
         this.ctx.globalAlpha = 1;
         if (!done) {
             this.ctx.globalAlpha = 1;
-            const w = 38;
-            const top = this.art.sprites[building.type].top;
+            const w = 38 * scale;
+            const top = this.art.sprites[building.type].top * scale;
             this.bar(pt.x, pt.y + top - 6, w, building.progress, '#ffe38f', 4);
             const blinking = Math.floor(now / 160) % 2 === 0;
-            if (blinking) this.sprite('glow', pt.x + 13, pt.y - 15, 0.52);
+            if (blinking) this.sprite('glow', pt.x + 13 * scale, pt.y - 15 * scale, 0.52 * scale);
         }
     }
 
     prepareStationaryDeck(base, heading, height) {
         if (base.moving) return null;
-        const { x, y, cols, rows } = base;
+        const { x, y, cols, rows, compactGrid } = base;
         const cached = this.stationaryDeckGeometry.get(base);
         if (cached && cached.x === x && cached.y === y && cached.heading === heading &&
-            cached.cols === cols && cached.rows === rows && cached.height === height) return cached;
-        const geometry = { x, y, cols, rows, heading, height, pins: {}, cells: null };
+            cached.cols === cols && cached.rows === rows && cached.compactGrid === compactGrid && cached.height === height) return cached;
+        const geometry = { x, y, cols, rows, compactGrid, heading, height, pins: {}, cells: null };
         this.stationaryDeckGeometry.set(base, geometry);
         return geometry;
     }
@@ -2166,25 +2201,23 @@ export class GameRenderer {
         line([...top, top[0]], hostile ? trim : '#7b8490', hostile ? 3 : 1.35);
         rect(left + 7, back + 7, right - 7, front - 7, deck + 0.1, '#828582');
         rect(left + 12, back + 10, right - 12, front - 10, deck + 0.2, '#5b6a71');
-        const gridLeft = x - (base.cols * CELL.width) / 2;
-        const gridTop = y - (base.rows * CELL.height) / 2;
+        const size = villageCellSize(base);
+        const scale = facilityScale(base);
+        const gridLeft = x - (base.cols * size) / 2;
+        const gridTop = y - (base.rows * size) / 2;
         const planning = Boolean(options.planning || options.buildType);
         this.drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, stationary);
+        let placement;
         if (options.buildType && options.hoverWorld) {
             const h = options.hoverWorld;
-            const local=worldToLocal(base,h.x,h.y);
-            const col=h.col??Math.floor((local.x+base.cols*CELL.width/2)/CELL.width);
-            const row=h.row??Math.floor((local.y+base.rows*CELL.height/2)/CELL.height);
+            const { col, row } = h.col == null || h.row == null ? buildCell(base, h) : h;
             if (col >= 0 && row >= 0 && col < base.cols && row < base.rows) {
                 const preview = getBuildPreview(this.displaySource, options.buildType, col, row);
-                rect(
-                    gridLeft + col * CELL.width,
-                    gridTop + row * CELL.height,
-                    gridLeft + (col + preview.w) * CELL.width,
-                    gridTop + (row + preview.h) * CELL.height,
-                    deck + 0.5,
-                    preview.ok ? 'rgba(124,255,211,.56)' : 'rgba(255,111,128,.58)',
-                );
+                const left = gridLeft + col * size, top = gridTop + row * size;
+                const right = left + preview.w * size, bottom = top + preview.h * size;
+                placement = { left, top, right, bottom, ok: preview.ok };
+                rect(left, top, right, bottom, deck + 0.5,
+                    preview.ok ? 'rgba(124,255,211,.56)' : 'rgba(255,111,128,.58)');
             }
         }
         this.drawPinRing(shape, nearSide, deck, now, base.moving, pose, axes, stationary);
@@ -2236,12 +2269,12 @@ export class GameRenderer {
         facilities.sort((a, b) => a.depth - b.depth);
         for (const { building, wx, wy } of facilities) {
             const inspected = planning && building.id === options.inspectedBuildingId;
-            this.drawBuilding(building, wx, wy, deck + 1, now, planning && !inspected ? 0.48 : 1, heading);
+            this.drawBuilding(building, wx, wy, deck + 1, now, planning && !inspected ? 0.48 : 1, heading, scale);
             if (inspected) {
-                const left = gridLeft + building.col * CELL.width;
-                const top = gridTop + building.row * CELL.height;
-                const right = left + building.w * CELL.width;
-                const bottom = top + building.h * CELL.height;
+                const left = gridLeft + building.col * size;
+                const top = gridTop + building.row * size;
+                const right = left + building.w * size;
+                const bottom = top + building.h * size;
                 line(
                     [
                         [left, top, deck + 1],
@@ -2259,8 +2292,8 @@ export class GameRenderer {
                 building.progress >= 1 &&
                 ['core', 'generator'].includes(building.type)
             ) {
-                const pt = project(wx, wy, deck + FACILITY_HEIGHTS[building.type] + 14);
-                this.sprite('energyMark', pt.x, pt.y, 0.53);
+                const pt = project(wx, wy, deck + (FACILITY_HEIGHTS[building.type] + 14) * scale);
+                this.sprite('energyMark', pt.x, pt.y, 0.53 * scale);
                 const pulse = state.effects.find(
                     (fx) =>
                         fx.type === 'energy' &&
@@ -2269,40 +2302,28 @@ export class GameRenderer {
                 );
                 if (pulse) {
                     this.ctx.globalAlpha = (1 - pulse.ageMs / pulse.durationMs) * 0.65;
-                    this.sprite('mintGlow', pt.x, pt.y, 0.8);
+                    this.sprite('mintGlow', pt.x, pt.y, 0.8 * scale);
                     this.ctx.globalAlpha = 1;
                 }
             }
         }
-        if (planning && options.buildType && options.hoverWorld) {
-            const h = options.hoverWorld;
-            const local=worldToLocal(base,h.x,h.y);
-            const col=h.col??Math.floor((local.x+base.cols*CELL.width/2)/CELL.width);
-            const row=h.row??Math.floor((local.y+base.rows*CELL.height/2)/CELL.height);
-            if (col >= 0 && row >= 0 && col < base.cols && row < base.rows) {
-                const preview = getBuildPreview(this.displaySource, options.buildType, col, row);
-                const left = gridLeft + col * CELL.width,
-                    top = gridTop + row * CELL.height;
-                line(
-                    [
-                        [left, top, deck + 1],
-                        [left + preview.w * CELL.width, top, deck + 1],
-                        [left + preview.w * CELL.width, top + preview.h * CELL.height, deck + 1],
-                        [left, top + preview.h * CELL.height, deck + 1],
-                        [left, top, deck + 1],
-                    ],
-                    preview.ok ? '#d8ffda' : '#ff96a7',
-                    2.6,
-                );
-                const anchor = deckProject(
-                    left + (preview.w * CELL.width) / 2,
-                    top + (preview.h * CELL.height) / 2,
-                    deck + 1,
-                );
-                this.ctx.globalAlpha = preview.ok ? 0.6 : 0.24;
-                this.paintFacility(options.buildType, anchor.x, anchor.y, heading);
-                this.ctx.globalAlpha = 1;
-            }
+        if (placement) {
+            const { left, top, right, bottom, ok } = placement;
+            line(
+                [
+                    [left, top, deck + 1],
+                    [right, top, deck + 1],
+                    [right, bottom, deck + 1],
+                    [left, bottom, deck + 1],
+                    [left, top, deck + 1],
+                ],
+                ok ? '#d8ffda' : '#ff96a7',
+                2.6,
+            );
+            const anchor = deckProject((left + right) / 2, (top + bottom) / 2, deck + 1);
+            this.ctx.globalAlpha = ok ? 0.6 : 0.24;
+            this.paintFacility(options.buildType, anchor.x, anchor.y, heading, scale);
+            this.ctx.globalAlpha = 1;
         }
         for (const [ox, oy] of [
             [-halfWidth + 21, halfHeight - 17],
@@ -2333,10 +2354,13 @@ export class GameRenderer {
         }
         const cells = !planning && stationary ? (stationary.cells = []) : null;
         const { base } = state;
+        const size = villageCellSize(base);
+        const scale = facilityScale(base);
+        const inset = 0.9 * scale;
         for (let row = 0; row < base.rows; row += 1) {
             for (let col = 0; col < base.cols; col += 1) {
-                const left = gridLeft + col * CELL.width;
-                const top = gridTop + row * CELL.height;
+                const left = gridLeft + col * size;
+                const top = gridTop + row * size;
                 const occupied =
                     planning &&
                     state.buildings.some(
@@ -2352,34 +2376,34 @@ export class GameRenderer {
                     : (row + col) % 2
                       ? '#647984'
                       : '#6a7c84';
-                const bounds = [left + 0.9, top + 0.9, left + CELL.width - 0.9, top + CELL.height - 0.9, deck + 0.2];
+                const bounds = [left + inset, top + inset, left + size - inset, top + size - inset, deck + 0.2];
                 const notch = [
-                    [left + 4, top + 6, deck + 0.3],
-                    [left + 4, top + 3, deck + 0.3],
-                    [left + 9, top + 3, deck + 0.3],
+                    [left + 4 * scale, top + 6 * scale, deck + 0.3],
+                    [left + 4 * scale, top + 3 * scale, deck + 0.3],
+                    [left + 9 * scale, top + 3 * scale, deck + 0.3],
                 ];
                 const dot = (row + col) % 3 === 1
-                    ? this.deckProject(pose, left + CELL.width - 4, top + CELL.height - 3, deck + 0.4)
+                    ? this.deckProject(pose, left + size - 4 * scale, top + size - 3 * scale, deck + 0.4)
                     : null;
                 if (cells) {
                     const cell = {
                         face: this.projectRect(...bounds, pose),
                         notch: this.projectGeometry(notch, pose),
-                        color, dot,
+                        color, dot, scale,
                     };
                     cells.push(cell);
                     this.drawProjectedDeckCell(cell);
                     continue;
                 }
                 this.worldRect(...bounds, color, pose);
-                this.lineWorld(notch, '#90a2a4', 0.8, pose);
+                this.lineWorld(notch, '#90a2a4', 0.8 * scale, pose);
                 if (planning) {
                     this.lineWorld(
                         [
                             [left, top, deck + 0.35],
-                            [left + CELL.width, top, deck + 0.35],
-                            [left + CELL.width, top + CELL.height, deck + 0.35],
-                            [left, top + CELL.height, deck + 0.35],
+                            [left + size, top, deck + 0.35],
+                            [left + size, top + size, deck + 0.35],
+                            [left, top + size, deck + 0.35],
                             [left, top, deck + 0.35],
                         ],
                         occupied ? '#a7b9c0' : '#d7f9da',
@@ -2389,23 +2413,23 @@ export class GameRenderer {
                     if (!occupied) {
                         const center = this.deckProject(
                             pose,
-                            left + CELL.width / 2,
-                            top + CELL.height / 2,
+                            left + size / 2,
+                            top + size / 2,
                             deck + 0.4,
                         );
-                        this.line(center.x - 3, center.y, center.x + 3, center.y, '#d9f8df', 1);
-                        this.line(center.x, center.y - 3, center.x, center.y + 3, '#d9f8df', 1);
+                        this.line(center.x - 3 * scale, center.y, center.x + 3 * scale, center.y, '#d9f8df', scale);
+                        this.line(center.x, center.y - 3 * scale, center.x, center.y + 3 * scale, '#d9f8df', scale);
                     }
                 }
-                if (dot) this.painter.circle(dot.x, dot.y, 0.9, '#c9c7aa');
+                if (dot) this.painter.circle(dot.x, dot.y, inset, '#c9c7aa');
             }
         }
     }
 
     drawProjectedDeckCell(cell) {
         this.ctx.fillTriangleFan(cell.face, cell.color);
-        this.drawProjectedLine(cell.notch, '#90a2a4', 0.8);
-        if (cell.dot) this.painter.circle(cell.dot.x, cell.dot.y, 0.9, '#c9c7aa');
+        this.drawProjectedLine(cell.notch, '#90a2a4', 0.8 * cell.scale);
+        if (cell.dot) this.painter.circle(cell.dot.x, cell.dot.y, 0.9 * cell.scale, '#c9c7aa');
     }
 
     rail(left, right, y, z, pose = null) {
@@ -2762,7 +2786,7 @@ export class GameRenderer {
         const remaining = Math.hypot(shot.tx - shot.x, shot.ty - shot.y);
         const fraction = clamp(traveled / (traveled + remaining || 1), 0, 1);
         const startZ = this.getDeckHeight({ base: shot.launchDeck, elapsedMs: shot.launchDeck.timeMs })
-            + art.muzzleHeight + 1;
+            + art.muzzleHeight * facilityScale(shot.launchDeck) + 1;
         const capacitor = shot.turret === 'capacitorTurret';
         const arc = capacitor ? Math.sin(fraction * Math.PI) * 34 : 0;
         const z = startZ + (13 - startZ) * fraction + arc;
@@ -2783,7 +2807,7 @@ export class GameRenderer {
         const targetZ = 13;
         const { x, y, launchDeck: launch } = effect;
         const z = launch && effect.type !== 'turret-impact' && !(effect.hop > 0)
-            ? this.getDeckHeight({ base: launch, elapsedMs: launch.timeMs }) + art.muzzleHeight + 1
+            ? this.getDeckHeight({ base: launch, elapsedMs: launch.timeMs }) + art.muzzleHeight * facilityScale(launch) + 1
             : targetZ;
         const from = project(x, y, z);
         if (effect.type === 'turret-fire') {
@@ -2895,7 +2919,7 @@ export class GameRenderer {
                 const roof = project(
                     wx,
                     wy,
-                    this.getDeckHeight(state) + FACILITY_HEIGHTS.core + 20 + t * 12,
+                    this.getDeckHeight(state) + (FACILITY_HEIGHTS.core + 20) * facilityScale(state.base) + t * 12,
                 );
                 this.sprite('energyMark', roof.x, roof.y, 0.65 + t * 0.15);
             }
@@ -3312,6 +3336,7 @@ export class GameRenderer {
             y: base.y,
             cols: base.cols,
             rows: base.rows,
+            compactGrid: base.compactGrid,
             heading: villageHeading(base),
             deckZ: this.getDeckHeight(state) + 0.2,
         });

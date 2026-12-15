@@ -89,6 +89,7 @@ import { bossStrikeTouches, createBossStrikeShape } from './boss-pattern-geometr
 // Game policy and tuning are local. Shared geometry, timing and spatial algorithms are GameKit.
 import {
     VILLAGE_CELL,
+    villageCellSize,
     villageShape,
     villageBounds,
     localToWorld,
@@ -200,7 +201,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.37.3',
+    version: '0.38.0',
     units: {
         worker: {
             name: '일꾼',
@@ -676,9 +677,10 @@ const clamp = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
 const countBuilt = (state, type) =>
     state.buildings.reduce((n, b) => n + (b.type === type && b.progress >= 1 ? 1 : 0), 0);
 export function getBuildingPosition(base, building, output = {}) {
+    const cell = villageCellSize(base);
     return localToWorld(base,
-        (building.col + building.w / 2 - base.cols / 2) * VILLAGE_CELL.width,
-        (building.row + building.h / 2 - base.rows / 2) * VILLAGE_CELL.height, output);
+        (building.col + building.w / 2 - base.cols / 2) * cell,
+        (building.row + building.h / 2 - base.rows / 2) * cell, output);
 }
 
 // Technical integer bound, not a progression tier. All effects derive from the facility's own level.
@@ -755,6 +757,8 @@ const gridRadiusLimit = (large) => large ? OPEN_WORLD.portalClearance / 2 : 1500
 function validVillageGrid(base, large) {
     if (!base || ![0, 1, 2].includes(base.stage) ||
         !Number.isSafeInteger(base.cols) || !Number.isSafeInteger(base.rows)) return false;
+    // A denser deck must not unlock additional grid levels.
+    if (base.compactGrid && base.cols > 40) return false;
     const level = getVillageLevel(base);
     if (!Number.isSafeInteger(level) || level < 1 || base.rows !== gridDimensions(level).rows)
         return false;
@@ -916,10 +920,12 @@ export function getPresentationEnds(state) {
 }
 
 function launchDeckPose(state, timeMs = state.elapsedMs) {
-    return { stage: state.base.stage, moving: Boolean(state.base.moving), timeMs };
+    const { stage, moving, compactGrid, cols, rows } = state.base;
+    return { stage, moving: Boolean(moving), timeMs, ...(compactGrid && { compactGrid, cols, rows }) };
 }
 function validLaunchDeck(deck) {
     return !!deck && [0, 1, 2].includes(deck.stage) && typeof deck.moving === 'boolean' &&
+        (!deck.compactGrid || validVillageGrid(deck, true)) &&
         Number.isSafeInteger(deck.timeMs) && deck.timeMs >= 0;
 }
 // Only old campaign saves lack the immutable launch deck observation. Migrate once on load.
@@ -2116,6 +2122,7 @@ function restoreLegacyStronghold(state, site, saved) {
 function initializeOpenCampaign(state, rng, generation) {
     const player = state.villages[0];
     state.rngState = rng.state;
+    if (generation === CAMPAIGN_TERRAIN_GENERATION) player.base.compactGrid = true;
     startCampaignWorld(state, CONFIG, 0, generation);
     initializeOpenBoard(state, 0, player);
     return state;
@@ -2775,7 +2782,7 @@ function createVillageNavigation(rt, base, blockers = [], axis = 'x') {
     return { terrain, map, stage: gridStage(base), axis, grid: null, finder: null };
 }
 function villageNavigation(rt, base, axis = 'x') {
-    const key = gridStage(base) + ':' + axis;
+    const key = (base.compactGrid ? 'compact:' : '') + gridStage(base) + ':' + axis;
     let nav = rt.villageNavigation.get(key);
     if (!nav) nav = createVillageNavigation(rt, base, [], axis);
     else rt.villageNavigation.delete(key);
@@ -7913,6 +7920,7 @@ function restoreOpenCampaign(snapshot) {
         const slots = new Set();
         for (const v of villages) {
             register(v.id);
+            if ((v.base.compactGrid ?? false) !== (v === player)) fail();
             if ((v.id===0)!==(v===player) || (v.id===0 && id!==data.currentBoardId) ||
                 v.boardId!==id || v.base.boardId!==id || v.base.id!==v.id ||
                 !FACTIONS[v.factionId] || !v.buildings || !v.research || !v.upgrades ||

@@ -210,6 +210,10 @@ export function makeBoardTerrain(seed, boardId, boards, links, fixedSites, gener
     }));
     const reserved = [...ecologyAnchors, start];
     const noLandmarks = [...reserved, ...strongholds];
+    // Distributed travel endpoints differ from the seed anchors. Keep their
+    // actual approach and landing lanes free of random solid components too.
+    if (generation === CAMPAIGN_TERRAIN_GENERATION)
+        noLandmarks.push(...portals.filter((p) => p.arrival === 'distributed'));
     const fixed = [
         { x: 10000, y: 10000 }, { x: 30000, y: 10000 },
         { x: 10000, y: 30000 }, { x: 30000, y: 30000 },
