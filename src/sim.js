@@ -1,3 +1,4 @@
+import { settlementProfile, strongholdLoot } from './settlement-profile.js';
 import { CAMPAIGN_TERRAIN_GENERATION } from './campaign-terrain.js';
 import {
     SQUAD_BUILDINGS,
@@ -198,7 +199,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.45.0',
+    version: '0.46.0',
     units: {
         worker: {
             name: '일꾼',
@@ -290,8 +291,8 @@ export const CONFIG = {
         radar: {
             ...socketDefinition('radar', 500),
             unique: true, name: '레이더', color: '#39cfc0',
-            description: '기판 전체의 광맥과 마을, 주변 적 무리를 지도에 표시합니다.',
-            scanRadius: 6000, scanIntervalMs: 5000, energyPerScan: 5,
+            description: '주변 자원과 적을 탐지하고 원정에서 필드 IC 전력을 분석합니다.',
+            scanRadius: OPEN_WORLD.radarRadius, scanIntervalMs: 5000, energyPerScan: 5,
         },
         engine: {
             ...socketDefinition('engine', 600),
@@ -1462,9 +1463,12 @@ function boardSpawnAdapter(state, definition) {
             create(site) {
                 const { profile } = site;
                 const formation = (site.id + definition.boardId) % FORMATIONS.length;
-                const mounts = [['core',2,1], ['generator',4,0], ['barracks',0,2]];
-                for (let i = 1; i < profile.squadCount; i++) {
-                    mounts.push([squadFacility(FORMATIONS[formation].units[i - 1]), i, 0]);
+                const mounts = [['core',2,1], ['generator',4,0]];
+                const roster = profile.units ?? ['melee', ...FORMATIONS[formation].units];
+                for (let i = 0; i < profile.squadCount; i++) {
+                    // Skip the generator in column four on larger field ICs.
+                    const col = i < 4 ? i : i + 1;
+                    mounts.push([squadFacility(roster[i]), col, i === 0 ? 2 : 0]);
                 }
                 if (profile.stage > 0) mounts.push(['socket',5,2]);
                 const v = makeSettlement(state, {
@@ -2396,7 +2400,19 @@ export function getRegionStrongholdName(boardId) {
 
 // Public objective metadata does not activate a sleeping village or reveal ordinary
 // enemies. The live/dormant record owns position; the fixed site is the fallback.
-const villageLoot = (site) => GATES[site.gate]?.loot ?? (site.giant ? 500 : 150);
+// Read the fixed site rather than the surviving garrison or the attacker's power.
+// The same amount is used by the radar, objective preview and physical drop.
+export function villageLoot(state, site) {
+    if (rulesOf(worldOf(state)).soloExpedition) {
+        if (site.villageSlot != null) {
+            const slot = boardDefinition(state, site.boardId).villages[site.villageSlot];
+            return settlementProfile(site.boardId, slot.rank).loot;
+        }
+        if (processingBoardId(state) !== STARTER_ROUTE.board && (site.gate != null || site.giant))
+            return strongholdLoot;
+    }
+    return GATES[site.gate]?.loot ?? (site.giant ? 500 : 150);
+}
 export function getRegionalStronghold(state) {
     const world = worldOf(state);
     if (!isOpenCampaign(world) || !rulesOf(world).expedition) return null;
@@ -2409,7 +2425,7 @@ export function getRegionalStronghold(state) {
     );
     const point = village?.base ?? site;
     return { boardId, name: site.name, x: point.x, y: point.y, id: village?.id ?? null,
-        loot: villageLoot(site), cleared };
+        loot: villageLoot(state, site), cleared };
 }
 
 export function getPortalTravel(state) {
@@ -6114,8 +6130,12 @@ function cleanDeaths(state, rt) {
         if (ecology && v.villageSlot != null)
             villageDeath(boardDefinition(state), ecology, v.villageSlot, v.id, state.elapsedMs);
         const gate = GATES[v.gate];
-        if (rules.dropsVillageLoot(v))
-            addNode(state, v.base.x, v.base.y, villageLoot(v));
+        if (rules.dropsVillageLoot(v)) {
+            const parts = villageLoot(state, v);
+            addNode(state, v.base.x, v.base.y, parts);
+            if (rules.soloExpedition && v.villageSlot != null && v.base.lastHitFaction === state.base.factionId)
+                event(state, 'fieldVictory', '필드 IC 격파', { parts });
+        }
         if (rules.regions && (gate || v.giant) && !state.clearedRegions.includes(v.board)) {
             state.clearedRegions.push(v.board);
             if (onPlayerBoard(state)) state.base.route = null;
@@ -6616,6 +6636,14 @@ function validateRadarScan(building, board, world) {
     for (const point of [scan, ...scan.villages, ...scan.threats]) {
         assertFinite(point?.x, 'radar.x', 0, OPEN_WORLD.boardSize);
         assertFinite(point?.y, 'radar.y', 0, OPEN_WORLD.boardSize);
+    }
+    if (rulesOf(world).soloExpedition) {
+        const seen = new Set();
+        for (const { id } of scan.villages) {
+            if (!Number.isSafeInteger(id) || id <= 0 || id > world.nextId || seen.has(id))
+                throw new Error('저장된 레이더 마을 정보가 잘못되었습니다.');
+            seen.add(id);
+        }
     }
     if (scan.threats.some(signal => typeof signal.boss !== 'boolean'))
         throw new Error('저장된 적 신호가 잘못되었습니다.');

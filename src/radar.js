@@ -51,11 +51,11 @@ export function sampleRadar(state) {
     const villages = savedBoardVillages(board)
         .filter(
             (v) => !players.includes(v.id) && v.base.hp > 0 && hostile(state.base, v.base) && local(v.base) &&
-                (!solo || inScanRange(state.base, v.base)),
+                (!solo || (v.villageSlot != null && inScanRange(state.base, v.base))),
         )
         .sort((a, b) => a.id - b.id)
         .slice(0, RADAR_LIMITS.villages)
-        .map(({ base }) => ({ x: base.x, y: base.y }));
+        .map(({ id, base }) => ({ x: base.x, y: base.y, ...(solo && { id }) }));
 
     const threats = groupSignals(state, board.units, p => inScanRange(state.base, p) && local(p),
         sleepingNear(board.ecology, state.base, radius));

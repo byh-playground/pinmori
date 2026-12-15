@@ -1592,6 +1592,35 @@ body:has(#hud:not([hidden])) #settings-button {
     background: var(--surface-soft);
     border-color: var(--primary);
 }
+.resource-combat > i {
+    color: #bc5143;
+}
+@media (max-width: 440px) {
+    .resourcebar:has(#combat-info:not([hidden])) {
+        gap: 3px;
+    }
+    .resourcebar:has(#combat-info:not([hidden])) .resource {
+        min-width: 44px;
+        padding-inline: 4px;
+        justify-content: center;
+        gap: 2px;
+    }
+    .resourcebar:has(#combat-info:not([hidden])) strong {
+        font-size: 13px;
+    }
+    .resourcebar:has(#combat-info:not([hidden])) strong small {
+        font-size: 10px;
+    }
+    .resourcebar:has(#combat-info:not([hidden])) i svg {
+        width: 14px;
+        height: 14px;
+    }
+}
+@media (max-width: 380px) {
+    .resourcebar:has(#combat-info:not([hidden])) .resource {
+        flex-direction: column;
+    }
+}
 .resource-parts > i {
     color: #647fbc;
 }
@@ -2652,6 +2681,29 @@ body.map-open #hud .minimap-wrap:has(#map-radar:not([hidden])) > p { display: no
 }
 .map-contact[data-kind="threat"] { --signal: #ffa794; }
 .map-contact[data-kind="pad"] { --signal: #ffe185; }
+[data-risk="favored"] { --signal: #91eda8; }
+[data-risk="even"] { --signal: #ffe185; }
+[data-risk="danger"] { --signal: #ffb470; }
+[data-risk="extreme"] { --signal: #ff9292; }
+#radar-comparison {
+    margin-block: 5px;
+    color: #e8fffa;
+    font-size: 12px;
+    font-weight: 700;
+}
+.map-contact[data-kind="village"] em {
+    display: block;
+    color: #ffe185;
+    font-size: 11px;
+    font-style: normal;
+}
+.map-contact[data-kind="village"] span {
+    display: block;
+    margin-block: 2px;
+    font-size: 11px;
+    line-height: 1.4;
+}
+[data-field-ic] { cursor: pointer; }
 .map-contact button, #contact-more {
     min-height: 44px;
     padding: 5px 8px;
