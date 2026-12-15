@@ -17,6 +17,7 @@ import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWor
 import { canExtendBarracks, nextBarracks } from './barracks.js';
 import { SOCKET_SHAPES, canExtendSocket, nextSocket } from './sockets.js';
 import { occupiesCell } from './grid-patterns.js';
+import { orbitGeometry, orbitLength } from './orbit.js';
 import { DEPOSITS, PORTAL } from '@game/content';
 import { unitLevelOf, unitLevelSize } from '@game/unit-growth';
 import { villageCellSize, villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
@@ -43,8 +44,8 @@ const TAU = Math.PI * 2;
 const facilityScale = (base) => villageCellSize(base) / CELL.width;
 const CARDINAL_EDGES = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const chainFamilies = new Map([
-    ['barracks', { canExtend: canExtendBarracks, next: nextBarracks }],
-    ['socket', { canExtend: canExtendSocket, next: nextSocket }],
+    ['barracks', { block: 'barracks', canExtend: canExtendBarracks, next: nextBarracks }],
+    ['socket', { block: 'socket', canExtend: canExtendSocket, next: nextSocket }],
 ]);
 
 function buildCell(base, point) {
@@ -66,6 +67,7 @@ function createWorldPresentation(multiplayer = false) {
 const KILL_SPARK_MS = HIT_SPARK_MS * 2;
 const FUSE_WAVE_MS = 360;
 const FUSE_WAVE_CELL = CONFIG.units.bomber.special.blastRadius * 0.7;
+const MAX_MAGNET_TRAILS = 8;
 const DUEL_FOG_LIGHT = 0.64;
 const DUEL_ZONE_EDGE_TOLERANCE = 2;
 const initialCenter = { x: 614, y: 835 };
@@ -149,6 +151,11 @@ class VillagePose extends RenderObject {
         compactGrid: this.STEP,
         rows: this.STEP,
         moving: this.STEP,
+        overclock: this.LINEAR,
+        'orbit.count': this.STATE_KEY,
+        'orbit.phase': this.CYCLE,
+        'orbit.fast': this.STEP,
+        'orbit.powered': this.STEP,
         heading: this.ANGLE,
         target: this.STEP,
     };
@@ -163,6 +170,7 @@ class BuildingPose extends RenderObject {
         h: this.STEP,
         cells: this.STEP,
         progress: this.LINEAR,
+        'scan.tick': this.STEP,
         'weapon.dir': this.ANGLE,
         'weapon.slam': this.STEP,
         'weapon.telegraph.x': this.STEP,
@@ -266,6 +274,10 @@ class ShotPose extends RenderObject {
         'launchDeck.timeMs': this.STEP,
         ageMs: this.LINEAR,
         speed: this.STEP,
+        z: this.LINEAR,
+        delayMs: this.STEP,
+        buildingId: this.STEP,
+        slot: this.STEP,
         startDistance: this.STEP,
         special: this.STEP,
         durationMs: this.STEP,
@@ -442,6 +454,10 @@ export class GameRenderer {
         this.rolePins = [];
         this.chainHints = [];
         this.chainHintCells = new Set();
+        this.orbitTips = [];
+        this.orbitTails = [];
+        this.orbitPool = [];
+        this.launchedCells = new Map();
         this.overlayEffects = [];
         this.bossWarnings = [];
         this.fuseWaves = new Map();
@@ -628,7 +644,7 @@ export class GameRenderer {
             // completed tick boundary (age 0); they must not be backdated by a generic spawn seed.
             const initial = !discontinuity && shot.special !== 'artillery' && shot.ageMs === stepMs
                 ? {
-                    initialSource: { ...shot, x: shot.originX, y: shot.originY, ageMs: 0 },
+                    initialSource: { ...shot, x: shot.originX, y: shot.originY, z: 0, ageMs: 0 },
                     initialTimeMs: state.elapsedMs - stepMs,
                 }
                 : undefined;
@@ -2194,14 +2210,16 @@ export class GameRenderer {
         this.ctx.globalAlpha = 1;
     }
 
-    drawBuilding(building, wx, wy, height, now, opacity, heading, scale, linked) {
+    drawBuilding(building, wx, wy, height, now, opacity, heading, scale, slot) {
         const pt = project(wx, wy, height);
         const done = building.progress >= 1;
         this.ctx.globalAlpha = opacity * (done ? 1 : 0.32 + building.progress * 0.53);
-        const stamp = linked ? ':link' : building.weapon?.telegraph ? ':charge' : building.weapon?.slam ? ':slam' : '';
+        const empty = this.launchedCells.get(building.id) & (1 << slot);
+        const stamp = empty ? ':empty' : slot ? ':link' :
+            building.weapon?.telegraph ? ':charge' : building.weapon?.slam ? ':slam' : '';
         this.paintFacility(building.type + stamp, pt.x, pt.y, heading, scale);
         this.ctx.globalAlpha = 1;
-        if (!done && !linked) {
+        if (!done && !slot) {
             this.ctx.globalAlpha = 1;
             const w = 38 * scale;
             const top = FACILITY_BOUNDS[building.type][1] * scale;
@@ -2380,6 +2398,16 @@ export class GameRenderer {
         this.sprite('shadow', 0, 0, halfWidth / 25, halfHeight / 9);
         this.sprite('shadow', -8, -8, halfWidth / 30, halfHeight / 12);
         this.ctx.restore();
+        if (base.overclock && base.moving && !this.planning) {
+            // Exhaust leaves the trailing edge in local -X. The hull and soldiers
+            // can occlude it exactly as they do the far-side pins.
+            const facing = Math.atan2(axes.uy, axes.ux);
+            for (const side of [-1, 1]) {
+                const nozzle = deckProject(left - 4, y + side * halfHeight * .48, deck - 10);
+                const thrust = 14 + base.overclock * (45 + (this.reducedMotion ? 0 : 6 * Math.sin(now / 63 + side)));
+                this.fxStreak(nozzle.x, nozzle.y, facing, thrust, 4 + 5 * base.overclock, '#509aff', '#cbffff', 'mintGlow');
+            }
+        }
         this.drawPinRing(shape, farSide, deck, now, base.moving, pose, axes, stationary);
         for (let edge = 0; edge < top.length; edge += 1) {
             const a = top[edge];
@@ -2487,15 +2515,24 @@ export class GameRenderer {
                 const offset = building.cells[i];
                 const point = localToWorld(base, (building.col + offset.col + .5 - base.cols / 2) * size,
                     (building.row + offset.row + .5 - base.rows / 2) * size);
-                facilities.push({ building, wx: point.x, wy: point.y, offset, depth: project(point.x, point.y).depth });
+                facilities.push({ building, wx: point.x, wy: point.y, offset, slot: i, depth: project(point.x, point.y).depth });
             }
         }
         facilities.sort((a, b) => a.depth - b.depth);
-        for (const { building, wx, wy, offset } of facilities) {
+        for (const { building, wx, wy, offset, slot = 0 } of facilities) {
             const inspected = planning && building.id === focusId;
             const extending = family && family.canExtend(building) && (focusId == null || inspected);
             const opacity = planning && !inspected && !extending ? 0.48 : 1;
-            this.drawBuilding(building, wx, wy, deck + 1, now, opacity, heading, scale, Boolean(offset));
+            this.drawBuilding(building, wx, wy, deck + 1, now, opacity, heading, scale, slot);
+            if (!offset && !planning && building.progress >= 1) {
+                if (building.scan && !this.reducedMotion) {
+                    const tip = project(wx, wy, deck + 1 + (FACILITY_HEIGHTS.radar + 1) * scale);
+                    this.drawRadarSweep(tip.x, tip.y - 16 * scale, scale, now - building.scan.tick * CONFIG.timing.simulationStepMs);
+                } else if (building.type === 'engine' && base.overclock && base.moving) {
+                    const tip = project(wx, wy, deck + 1 + (FACILITY_HEIGHTS.engine + 1) * scale);
+                    this.fxGlow('mintGlow', tip.x - 8 * scale, tip.y - 6 * scale, 18 * scale);
+                }
+            }
             if (building.cells?.length > 1) {
                 const col = building.col + (offset?.col ?? 0);
                 const row = building.row + (offset?.row ?? 0);
@@ -2579,6 +2616,22 @@ export class GameRenderer {
             this.bar(p.x, p.y - 100, 89, base.hp / base.maxHp, hostile ? trim : '#83e6a9', 6);
     }
 
+    drawRadarSweep(x, y, scale, ageMs) {
+        const phase = ageMs / CONFIG.buildings.radar.scanIntervalMs;
+        if (phase < 0 || phase >= 1) return;
+        const radius = 20 * scale;
+        const angle = phase * TAU;
+        const tipX = x + Math.cos(angle) * radius;
+        const tipY = y + Math.sin(angle) * radius * PITCH_SIN;
+        this.ctx.globalAlpha = .28;
+        this.painter.tri(x, y, tipX, tipY, x + Math.cos(angle - .58) * radius,
+            y + Math.sin(angle - .58) * radius * PITCH_SIN, '#6affda');
+        this.ctx.globalAlpha = .9;
+        this.line(x, y, tipX, tipY, '#90ffe7', 1.6 * scale);
+        this.painter.circle(tipX, tipY, 2.1 * scale, '#defff4', 8);
+        this.ctx.globalAlpha = 1;
+    }
+
     // Draw each half-link in its tile's depth pass. A taller building in front
     // can then occlude the circuit, including when the deck is turning.
     drawChainRoof(building, offset, pose, cx, cy, size, deck, scale, opacity, extending) {
@@ -2589,7 +2642,7 @@ export class GameRenderer {
         const accent = extending ? '#ffda60' : '#d3fffc';
         const col = offset?.col ?? 0;
         const row = offset?.row ?? 0;
-        const start = size * (offset ? .1 : .38);
+        const start = size * (offset && type !== 'missileTurret' ? .1 : .38);
         this.ctx.globalAlpha = opacity * (.45 + .55 * building.progress);
         for (const [dx, dy] of CARDINAL_EDGES) {
             if (!cells.some(c => c.col === col + dx && c.row === row + dy)) continue;
@@ -2625,7 +2678,8 @@ export class GameRenderer {
                     const sprite = def.squad
                         ? this.art.unitLighting.queue(UNIT_FRAME_KEYS[def.squad.type][0].idle[0], false)
                         : this.art.sprites['hint:' + next.type];
-                    this.chainHints.push({ col, row, sprite, color: def.color });
+                    const { code } = getBuildPreview(this.displaySource, family.block, col, row);
+                    this.chainHints.push({ col, row, sprite, color: def.color, code });
                 }
             }
         }
@@ -2637,15 +2691,23 @@ export class GameRenderer {
         const pose = villageTransform(base);
         const deck = this.getDeckHeight(state);
         const r = size * .35;
-        for (const { col, row, sprite, color } of this.chainHints) {
+        for (const { col, row, sprite, color, code } of this.chainHints) {
+            const blocked = code === 'unique';
             const point = this.deckProject(pose, base.x + (col + .5 - base.cols / 2) * size,
                 base.y + (row + .5 - base.rows / 2) * size, deck + .4);
-            this.painter.circle(point.x, point.y, r + 1, '#ffe391');
+            this.painter.circle(point.x, point.y, r + 1, blocked || code === 'parts' ? '#ff626e' : '#ffe391');
             this.painter.circle(point.x, point.y, r, color);
             this.painter.circle(point.x, point.y, r * .86, '#172d44');
             const scale = r * 1.65 / Math.max(sprite.w, sprite.h);
+            if (blocked) this.ctx.globalAlpha = .48;
             this.sprite(sprite, point.x - (sprite.left + sprite.w / 2) * scale,
                 point.y - (sprite.top + sprite.h / 2) * scale, scale);
+            if (blocked) {
+                this.ctx.globalAlpha = 1;
+                const d = r * .72;
+                this.line(point.x - d, point.y + d, point.x + d, point.y - d, '#331b30', r * .35);
+                this.line(point.x - d, point.y + d, point.x + d, point.y - d, '#ff777e', r * .21);
+            }
         }
     }
 
@@ -3017,6 +3079,10 @@ export class GameRenderer {
                 const progress = 1 - clamp(unit.attackMs / ATTACK_SHOWN_MS, 0, 1);
                 index = Math.min(3, Math.floor(progress * 4));
             } else if (hit && unit.hp > 0) motion = 'hurt';
+            else if (unit.action === 'mine') {
+                motion = 'attack';
+                index = Math.floor((clock % CONFIG.economy.mineMs) / CONFIG.economy.mineMs * 8) % 4;
+            }
             else if (moving) {
                 motion = 'walk';
                 index = Math.floor((clock % 480) / 80);
@@ -3150,6 +3216,57 @@ export class GameRenderer {
         this.painter.circle(x, y, radius * 0.82, hot, 8);
     }
 
+    // Reuse the simulation's perimeter and phase. Only the visible tails trail
+    // the contact point. Each orb remains in the chip's normal depth order.
+    queueOrbitBodies(state, list) {
+        let index = 0;
+        const weapon = CONFIG.buildings.orbit.weapon;
+        for (const { base, factionId } of state.villages) {
+            const orbit = base.orbit;
+            if (!orbit?.count || base.hp <= 0) continue;
+            const { count, phase, fast, powered } = orbit;
+            const tail = (fast ? 44 : 16) / orbitLength(base, weapon);
+            orbitGeometry(base, weapon, phase, count, this.orbitTips);
+            orbitGeometry(base, weapon, (phase + 1 - tail) % 1, count, this.orbitTails);
+            for (let i = 0; i < count; i++) {
+                const tip = this.orbitTips[i];
+                const entry = this.orbitPool[index] ??= { kind: 'orb', p: {}, item: { z: 15 }, tail: {} };
+                const { item, p } = entry;
+                project(tip.x, tip.y, item.z, p);
+                if (!this.visible(p.x, p.y, 64)) continue;
+                item.x = tip.x;
+                item.y = tip.y;
+                item.active = fast && powered[i % powered.length];
+                item.enemy = factionId !== 0;
+                const previous = this.orbitTails[i];
+                project(previous.x, previous.y, item.z, entry.tail);
+                list.push(entry);
+                index++;
+            }
+        }
+    }
+
+    drawOrbitBody({ p, item, tail }) {
+        const { active, enemy, z } = item;
+        const art = CONFIG.buildings.orbit;
+        const r = art.weapon.orbRadius * (active ? .9 : .65);
+        const glow = enemy ? 'dangerGlow' : 'mintGlow';
+        const tint = enemy ? '#ff677b' : art.color;
+        this.ctx.globalAlpha = this.planning ? .4 : active ? 1 : .78;
+        this.sprite('shadow', p.x, p.y + z * PITCH_COS, r / 25);
+        if (!this.reducedMotion) {
+            const dx = p.x - tail.x, dy = p.y - tail.y;
+            this.fxStreak(p.x, p.y, Math.atan2(dy, dx), Math.hypot(dx, dy), r * .62,
+                tint, '#fff6ce', glow);
+        }
+        this.fxGlow(glow, p.x, p.y, r * 2.4);
+        this.painter.circle(p.x, p.y, r, '#14334c');
+        this.painter.circle(p.x, p.y, r * .86, tint);
+        this.painter.circle(p.x, p.y, r * .57, active ? '#fffcea' : '#325581');
+        this.painter.circle(p.x - r * .26, p.y - r * .3, r * .27, '#fff');
+        this.ctx.globalAlpha = 1;
+    }
+
     drawProjectile(projectile) {
         if (projectile.special === 'artillery') {
             this.drawLobbedShell(projectile);
@@ -3157,7 +3274,9 @@ export class GameRenderer {
         }
         const turret = TURRET_ART[projectile.turret];
         if (turret) {
-            this.drawTurretProjectile(projectile, turret);
+            if (projectile.turret === 'capacitorTurret') this.drawHighArc(projectile, turret);
+            else if (projectile.turret === 'missileTurret') this.drawComet(projectile, turret);
+            else this.drawTurretProjectile(projectile, turret);
             return;
         }
         const p = project(projectile.x, projectile.y, 11);
@@ -3210,21 +3329,74 @@ export class GameRenderer {
         this.ctx.globalAlpha = 1;
     }
 
+    launchHeight(shot, art) {
+        return this.getDeckHeight({ base: shot.launchDeck, elapsedMs: shot.launchDeck.timeMs }) +
+            art.muzzleHeight * facilityScale(shot.launchDeck) + 1;
+    }
+
     drawTurretProjectile(shot, art) {
         const traveled = shot.ageMs * shot.speed / 1000;
         const remaining = Math.hypot(shot.tx - shot.x, shot.ty - shot.y);
         const fraction = clamp(traveled / (traveled + remaining || 1), 0, 1);
-        const startZ = this.getDeckHeight({ base: shot.launchDeck, elapsedMs: shot.launchDeck.timeMs })
-            + art.muzzleHeight * facilityScale(shot.launchDeck) + 1;
-        const capacitor = shot.turret === 'capacitorTurret';
-        const arc = capacitor ? Math.sin(fraction * Math.PI) * 34 : 0;
-        const z = startZ + (13 - startZ) * fraction + arc;
+        const z = this.launchHeight(shot, art) * (1 - fraction) + 13 * fraction;
         const p = project(shot.x, shot.y, z);
         if (!this.visible(p.x, p.y)) return;
         const goal = project(shot.tx, shot.ty, 13);
-        const angle = Math.atan2(goal.y - p.y, goal.x - p.x);
-        this.fxStreak(p.x, p.y, angle, capacitor ? 22 : 26, capacitor ? 5.5 : 3,
-            art.accent, art.hot, capacitor ? 'glow' : 'mintGlow');
+        this.fxStreak(p.x, p.y, Math.atan2(goal.y - p.y, goal.x - p.x),
+            21, 3, art.accent, art.hot, 'mintGlow');
+    }
+
+    drawHighArc(shot, art) {
+        const t = clamp(shot.ageMs / shot.durationMs, 0, 1);
+        const launch = this.launchHeight(shot, art);
+        const z = shot.z + launch * Math.max(0, 1 - 2 * t);
+        const p = project(shot.x, shot.y, z);
+        if (!this.visible(p.x, p.y, 100)) return;
+        if (!this.reducedMotion) {
+            // The target is stationary. Reconstruct the short tail from that
+            // same arc so it curves around the apex instead of pointing down.
+            const { arcHeight } = CONFIG.buildings[shot.turret].weapon;
+            let previous = p;
+            for (let i = 1; i <= 5; i++) {
+                const u = Math.max(0, t - .016 * i);
+                const tail = project(
+                    shot.originX + (shot.tx - shot.originX) * u,
+                    shot.originY + (shot.ty - shot.originY) * u,
+                    4 * arcHeight * u * (1 - u) + launch * Math.max(0, 1 - 2 * u),
+                );
+                this.line(previous.x, previous.y, tail.x, tail.y, art.accent, 8 - i * 1.45);
+                this.line(previous.x, previous.y, tail.x, tail.y, art.hot, 3.6 - i * .7);
+                previous = tail;
+                if (!u) break;
+            }
+        }
+        this.fxGlow('glow', p.x, p.y, 28, .8);
+        this.painter.circle(p.x, p.y, 9, '#563344');
+        this.painter.circle(p.x, p.y, 7.5, art.accent);
+        this.painter.circle(p.x - 1, p.y - 2, 5, art.hot);
+        this.painter.circle(p.x - 2, p.y - 3, 2.5, '#ffffff');
+    }
+
+    drawComet(shot, art) {
+        const age = shot.ageMs - shot.delayMs;
+        if (age < 0) return;
+        const { riseMs, hoverMs } = CONFIG.buildings[shot.turret].weapon;
+        const lift = clamp(age / riseMs, 0, 1);
+        const turn = clamp((age - riseMs) / hoverMs, 0, 1);
+        const z = shot.z + this.launchHeight(shot, art) * (1 - lift);
+        const p = project(shot.x, shot.y, z);
+        if (!this.visible(p.x, p.y, 72)) return;
+        const goal = project(shot.tx, shot.ty, 8);
+        const delta = Math.atan2(goal.x - p.x, p.y - goal.y);
+        const heading = -Math.PI / 2 + delta * turn * turn * (3 - 2 * turn);
+        const scale = clamp(1.1 / this.camera.zoom, 1, 1.6);
+        const glow = shot.side ? 'dangerGlow' : 'glow';
+        const flame = Math.max(.4, Math.abs(2 * turn - 1));
+        const backX = p.x - Math.cos(heading) * 10 * scale;
+        const backY = p.y - Math.sin(heading) * 10 * scale;
+        this.fxStreak(backX, backY, heading, (7 + 20 * flame) * scale, 3.5 * scale,
+            art.accent, art.hot, glow);
+        this.sprite('comet', p.x, p.y, scale, scale, false, heading + Math.PI / 2);
     }
 
     drawTurretEffect(effect, art, t) {
@@ -3235,7 +3407,7 @@ export class GameRenderer {
             : targetZ;
         const tip = effect.hop === 0 && this.beamTips.get(effect.sourceId);
         const from = tip || project(x, y, z);
-        const glow = effect.turret === 'capacitorTurret' ? 'glow' : 'mintGlow';
+        const glow = effect.turret === 'capacitorTurret' || effect.turret === 'missileTurret' ? 'glow' : 'mintGlow';
         if (effect.type === 'turret-fire') {
             this.fxFlash(glow, from.x, from.y, 26 - t * 12, art.hot);
             if (this.reducedMotion) return;
@@ -3255,12 +3427,9 @@ export class GameRenderer {
             return;
         }
         if (effect.type === 'turret-impact') {
-            const splash = effect.turret === 'capacitorTurret';
-            if (splash) {
-                this.ring(x, y, effect.radius * Math.min(1, 0.46 + t * 1.45), art.accent, 2.7);
-                this.fxGlow(glow, from.x, from.y, effect.radius * 0.84, 0.6, PITCH_SIN);
-            }
-            this.fxFlash(glow, from.x, from.y, (splash ? 46 : 20) * (1 - t * 0.5), art.hot);
+            const comet = effect.turret === 'missileTurret';
+            this.fxFlash(glow, from.x, from.y, (comet ? 36 : 20) * (1 - t * .5), art.hot);
+            if (comet) this.ring(x, y, 8 + t * 20, art.accent, 2.4 * (1 - t));
             return;
         }
         const to = project(effect.tx, effect.ty, targetZ);
@@ -3289,6 +3458,17 @@ export class GameRenderer {
     drawEffect(effect) {
         const t = clamp(effect.ageMs / effectDuration(effect), 0, 1);
         if (t >= 1) return;
+        if (effect.type === 'orbit-hit') {
+            const tip = project(effect.x, effect.y, 15);
+            if (!this.visible(tip.x, tip.y, 48)) return;
+            this.fxFlash('mintGlow', tip.x, tip.y, 33 * (1 - t), '#d6ffff');
+            this.ring(effect.x, effect.y, 12 + 20 * t, '#81f3ff', 2.5 * (1 - t), false, 15);
+            return;
+        }
+        if (effect.type === 'magnet') {
+            this.drawMagnetPickup(effect, t);
+            return;
+        }
         const height = effect.z ?? 0;
         const p = project(effect.x, effect.y, height);
         const turret =
@@ -3373,6 +3553,29 @@ export class GameRenderer {
                 }
             }
         }
+        this.ctx.globalAlpha = 1;
+    }
+
+    drawMagnetPickup(effect, t) {
+        const village = this.villageFrame(effect.villageId);
+        const magnet = village?.buildings.find(b => b.id === effect.buildingId);
+        if (!magnet || magnet.type !== 'magnet') return;
+        const target = getBuildingPosition(village.base, magnet, this.buildingPoint);
+        const z = this.getDeckHeight(village) + (FACILITY_HEIGHTS.magnet + 25) * facilityScale(village.base);
+        const tip = project(target.x, target.y, z);
+        if (this.reducedMotion || this.planning) {
+            this.fxGlow('glow', tip.x, tip.y, 14, 1 - t);
+            return;
+        }
+        // Accelerate the box into the moving receiver on a short arcing path.
+        const u = t * (.3 + .7 * t);
+        const p = project(effect.x + (target.x - effect.x) * u, effect.y + (target.y - effect.y) * u,
+            8 + (z - 8) * u + 160 * t * (1 - t));
+        if (!this.visible(p.x, p.y, 48)) return;
+        const angle = Math.atan2(tip.y - p.y, tip.x - p.x);
+        this.ctx.globalAlpha = Math.min(1, (1 - t) * 5);
+        this.fxStreak(p.x, p.y, angle, 12 + 18 * t, 3, '#ffc65f', '#fff4cc', 'glow');
+        this.sprite('crate', p.x, p.y, .55 - .28 * u);
         this.ctx.globalAlpha = 1;
     }
 
@@ -3642,6 +3845,17 @@ export class GameRenderer {
                 if (building.weapon?.telegraph) this.drawWarning(building.weapon);
         for (const shot of state.projectiles) {
             if (shot.special === 'artillery') this.drawLobbedShellGround(shot);
+            else if (shot.turret === 'capacitorTurret') {
+                const weapon = CONFIG.buildings[shot.turret].weapon;
+                this.drawRadialThreat(shot.tx, shot.ty, weapon.splashRadius,
+                    'artillery', clamp(shot.ageMs / shot.durationMs, 0, 1), true);
+                const ground = project(shot.x, shot.y);
+                this.sprite('shadow', ground.x, ground.y, .52 + shot.z / weapon.arcHeight * .2);
+                this.painter.ellipse(ground.x, ground.y, 6, 6 * PITCH_SIN, '#2b2038', 12);
+            } else if (shot.turret === 'missileTurret' && shot.ageMs >= shot.delayMs) {
+                const ground = project(shot.x, shot.y);
+                this.sprite('shadow', ground.x, ground.y, .36);
+            }
         }
     }
 
@@ -3658,7 +3872,7 @@ export class GameRenderer {
             });
         if (!villages.length) return;
         for (const entry of list) {
-            if (entry.kind !== 'unit' && entry.kind !== 'loot') continue;
+            if (entry.kind !== 'unit' && entry.kind !== 'loot' && entry.kind !== 'orb') continue;
             const actor = entry.item;
             for (const { depth, shape, base, own, axes, deckZ } of villages) {
                 if (actor.z >= deckZ) continue;
@@ -3695,6 +3909,12 @@ export class GameRenderer {
         this.viewport.applyToContext(this.ctx);
         this.worldTransform = this.ctx.getTransform();
         this.beamTips.clear();
+        this.launchedCells.clear();
+        for (const shot of state.projectiles) {
+            if (shot.turret !== 'missileTurret' || shot.ageMs < shot.delayMs) continue;
+            const mask = this.launchedCells.get(shot.buildingId) ?? 0;
+            this.launchedCells.set(shot.buildingId, mask | (1 << shot.slot));
+        }
         const list = this.renderList;
         list.length = 0;
         this.rolePins.length = 0;
@@ -3727,7 +3947,9 @@ export class GameRenderer {
         for (const entry of list) this.drawUnitShadow(entry);
         this.overlayEffects.length = 0;
         this.fuseWaves.clear();
+        let magnetTrails = 0;
         for (const effect of state.effects) {
+            if (effect.type === 'magnet' && ++magnetTrails > MAX_MAGNET_TRAILS) continue;
             if (battleUnderlay(effect)) this.drawEffect(effect);
             else this.overlayEffects.push(effect);
         }
@@ -3784,9 +4006,12 @@ export class GameRenderer {
             if (!this.visible(p.x, p.y, 80)) continue;
             list.push({ kind: 'loot', p, item: node });
         }
+        this.queueOrbitBodies(state, list);
         this.orderAroundVillages(list, state);
         list.sort(compareWorldEntries);
-        for (const { kind, p, item, pose } of list) {
+        for (const entry of list) {
+            const { kind, p, item, pose } = entry;
+            if (kind === 'orb') this.drawOrbitBody(entry);
             if (kind === 'scenery') {
                 if (this.duelMode) this.ctx.globalAlpha = this.boardSurfaceLight(state, item);
                 this.sprite(item.asset, p.x, p.y, item.scale);

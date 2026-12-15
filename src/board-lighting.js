@@ -8,6 +8,7 @@ import { boardTextures, CELLS_PER_REPEAT, TILE_RESOLUTION } from './board-materi
 const FLASHES = {
     'special-impact': [1, 0.34, 0.09],
     'turret-impact': [1, 0.55, 0.13],
+    'orbit-hit': [0.21, 0.76, 1],
     'turret-arc': [0.46, 0.48, 1],
     'shield-block': [0.17, 0.72, 1],
     'repair-beam': [0.17, 1, 0.64],

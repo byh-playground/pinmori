@@ -4,7 +4,7 @@
 
 ## 실행
 
-저장소 루트에서 npm ci로 의존성을 설치하고 Chrome과 인터넷 연결을 준비한다. 다른 Chromium 실행 파일을 사용하려면 PINMORI_CHROMIUM_PATH를 지정한다. 기준본 경로는 해당 커밋의 index.html, src, assets, pwa가 있는 별도 체크아웃이다. 0.42.0 전후는 각 버전의 건설 명령으로 121곳을 구성한다. 코어 일꾼과 소켓 점유 칸 수가 달라져 최대 장면은 동일 부하 비교가 아니다.
+저장소 루트에서 npm ci로 의존성을 설치하고 Chrome과 인터넷 연결을 준비한다. 다른 Chromium 실행 파일을 사용하려면 PINMORI_CHROMIUM_PATH를 지정한다. 기준본 경로는 해당 커밋의 index.html, src, assets, pwa가 있는 별도 체크아웃이다. 각 버전에서 같은 순서로 소켓을 놓아 121곳을 구성한다. 0.43.0과 0.44.0은 배치와 칸 수가 같지만 두 칸과 네 칸 시설의 기능이 달라 최대 장면의 부하가 다르다.
 
 ```sh
 npm run --silent metrics:campaign -- ../pinmori-baseline > before.jsonl
@@ -17,7 +17,7 @@ npm run --silent metrics:campaign > after.jsonl
 | --- | --- |
 | start | 새싹 회로 시작 공터 |
 | portal | 출발 위치를 맞추고 포털 명령으로 메모리 정원에 도착한 후 |
-| max | 검수용 부품으로 17회 확장, 40×21칸·시설 121개(코어·병영·발전소 71·포격포 48), 초기 부대 자동 충원 |
+| max | 검수용 부품으로 17회 확장, 40×21칸·시설 121개(코어·병영·궤도 회전기 71·유도 미사일 48), 초기 부대 자동 충원 |
 | maxMove | 같은 최대 마을로 0.44배에서 시작점 기준 (+1100, +500)으로 이동 |
 
 ## 판독

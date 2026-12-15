@@ -139,9 +139,9 @@ export const DEPOSITS = [
     { x: 11150, y: 1200, perSecond: 6, max: 500 },
 ];
 export const FORMATIONS = [
-    { name: '압축 전열', units: ['shield', 'charger', 'bomber'], turret: 'rapidTurret' },
+    { name: '압축 전열', units: ['shield', 'charger', 'bomber'], turret: 'socket' },
     { name: '곡사 화망', units: ['artillery', 'shield'], turret: 'capacitorTurret' },
-    { name: '직선 관통대', units: ['piercer', 'charger'], turret: 'rapidTurret' },
+    { name: '직선 관통대', units: ['piercer', 'charger'], turret: 'socket' },
     { name: '코일 수리대', units: ['electric', 'repair'], turret: 'coilTurret' },
     { name: '장갑 보급대', units: ['shield', 'repair'], turret: 'coilTurret' },
     { name: '축전 포열', units: ['artillery', 'electric'], turret: 'capacitorTurret' },
@@ -158,7 +158,7 @@ export const GATES = [
         stage: 1, hp: 15000, parts: 1200, loot: 500,
         mounts: [
             ['core', 2, 1], ['shieldHall', 0, 0], ['bomberHall', 2, 0], ['generator', 4, 0],
-            ['pulseTurret', 0, 2], ['pulseTurret', 0, 4], ['rapidTurret', 5, 3],
+            ['pulseTurret', 0, 2], ['pulseTurret', 0, 4], ['socket', 5, 3],
         ],
     },
     {
@@ -167,7 +167,7 @@ export const GATES = [
         mounts: [
             ['core', 2, 1], ['barracks', 0, 0], ['range', 2, 0], ['chargerHall', 6, 0], ['generator', 4, 0],
             ['generator', 8, 0], ['artilleryHall', 6, 2], ['pulseTurret', 0, 2], ['pulseTurret', 0, 4],
-            ['pulseTurret', 8, 4], ['rapidTurret', 5, 3],
+            ['pulseTurret', 8, 4], ['socket', 5, 3],
         ],
     },
 ];

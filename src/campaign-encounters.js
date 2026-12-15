@@ -29,8 +29,8 @@ export const GROWTH_WEIGHTS = Object.freeze({
     army: 1,
     support: 0.25,
     facility: Object.freeze({
-        generator: 0.25, repair: 1,
-        rapidTurret: 3, capacitorTurret: 3, coilTurret: 3,
+        generator: 0.25, radar: 1, engine: 1, magnet: 1,
+        socket: 1, orbit: 2, capacitorTurret: 3, coilTurret: 3, missileTurret: 4,
     }),
     villageLevel: 2,
     firstLevelForce: 400,

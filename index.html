@@ -7,14 +7,14 @@
         <!-- bloom-pwa:start -->
         <link rel="manifest" href="manifest.webmanifest" />
         <meta name="theme-color" content="#243c58" />
-        <meta name="description" content="걷는 반도체 마을에서 병영은 부대로, 소켓은 시설로 이어집니다. 모양을 바꿔 나만의 마을을 만드세요." />
+        <meta name="description" content="걷는 반도체 마을에서 병영과 소켓을 이어 보세요. 아홉 가지 시설을 조합해 기판을 탐험하세요." />
         <link rel="icon" type="image/png" sizes="192x192" href="pwa/icon-192.png" />
         <link rel="apple-touch-icon" href="pwa/apple-touch-icon.png" />
         <meta name="apple-mobile-web-app-title" content="핀모리" />
         <meta property="og:type" content="website" />
         <meta property="og:url" content="https://byh-playground.github.io/pinmori/" />
         <meta property="og:title" content="핀모리 · Pinmori" />
-        <meta property="og:description" content="걷는 반도체 마을에서 병영은 부대로, 소켓은 시설로 이어집니다. 모양을 바꿔 나만의 마을을 만드세요." />
+        <meta property="og:description" content="걷는 반도체 마을에서 병영과 소켓을 이어 보세요. 아홉 가지 시설을 조합해 기판을 탐험하세요." />
         <meta property="og:image" content="https://byh-playground.github.io/pinmori/pwa/share.png" />
         <meta property="og:image:width" content="1200" />
         <meta property="og:image:height" content="630" />
@@ -273,6 +273,13 @@
                     data-aria-key="worldMinimap"
                 ></svg>
                 <p data-t="mapHint">지도를 눌러 둘러보기</p>
+                <section id="map-radar" hidden>
+                    <div class="radar-status"><b id="radar-radius"></b><span id="radar-threat"></span></div>
+                    <div class="radar-deposit">
+                        <div><b id="radar-vein"></b><small id="radar-bearing"></small></div>
+                        <button id="radar-go" type="button"></button>
+                    </div>
+                </section>
                 <section id="map-portal-controls" hidden>
                     <div class="map-legend"><span><i class="map-dot self"></i><span id="map-legend-self">아군</span></span><span><i class="map-dot portal"></i><span id="map-legend-portal">포털</span></span><span><i class="map-dot enemy"></i><span id="map-legend-enemy">적 마을</span></span><span><i class="map-dot resource"></i><span id="map-legend-resource">광맥</span></span></div>
                     <div class="gate-row">

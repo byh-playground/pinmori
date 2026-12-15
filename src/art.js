@@ -295,14 +295,18 @@ export const FACILITY_HEIGHTS = {
     core: 64,
     socket: 9,
     generator: 28,
+    radar: 16,
+    engine: 17,
+    magnet: 16,
     ...Object.fromEntries(Object.entries(SQUAD_BUILDINGS).map(([id, spec]) => [
         id, spec.patternOnly ? 38 : 34,
     ])),
-    repair: 32,
+    orbit: 18,
 };
 
 export const TURRET_ART = {
-    rapidTurret: { muzzleHeight: 27, accent: '#84fff0', hot: '#eafffc' },
+    socket: { muzzleHeight: 23, accent: '#84fff0', hot: '#eafffc' },
+    missileTurret: { muzzleHeight: 32, accent: '#ff7b74', hot: '#fff4bf' },
     capacitorTurret: { muzzleHeight: 33, accent: '#ffc35e', hot: '#fff4c0' },
     coilTurret: { muzzleHeight: 49, accent: '#c7a0ff', hot: '#f8e5ff' },
     pulseTurret: { muzzleHeight: 46, accent: '#ff9b4a', hot: '#fff4c0' },
@@ -330,7 +334,7 @@ function stampArt(w, state, primitives = SVG_PRIMITIVES) {
 const SVG_PRIMITIVES = { box3, topSurface, wallSurface, line3, atWorld, shadow3, dish, group: (_x, _y, draw) => draw() };
 
 function turretArt(type, w, d, state = 'idle', primitives = SVG_PRIMITIVES) {
-    const { box3, topSurface, wallSurface, atWorld, shadow3, group } = primitives;
+    const { box3, topSurface, atWorld, shadow3, group } = primitives;
     const { muzzleHeight, accent, hot } = TURRET_ART[type];
     let result =
         shadow3(w, d, 0.3) +
@@ -353,38 +357,22 @@ function turretArt(type, w, d, state = 'idle', primitives = SVG_PRIMITIVES) {
 
     if (type === 'pulseTurret') {
         result += stampArt(w, state, primitives);
-    } else if (type === 'rapidTurret') {
-        result += box3(0, 0, 8, 17, 19, 6, '#afced0', '#597985', '#426270');
-        for (const offset of [6, -6]) {
-            result += group(offset, 0, () => {
-                let parts = '';
-                parts += box3(
-                    offset,
-                    0,
-                    14,
-                    7,
-                    16,
-                    muzzleHeight - 14,
-                    '#e7fbeb',
-                    '#437d85',
-                    '#28545f',
-                );
-                parts += topSurface(
-                    offset,
-                    0,
-                    muzzleHeight + 0.1,
-                    box(-2.25, -5, 4.5, 10, 1.5, '#287487') + line('M0 -3.5v7', accent, 1.4),
-                );
-                parts += wallSurface(
-                    'x',
-                    offset,
-                    8.1,
-                    muzzleHeight - 4,
-                    line('M-1.4 0h2.8', hot, 1.5),
-                );
-                return parts;
-            });
-        }
+    } else if (type === 'socket') {
+        // A single luminous glass diode with a brass collar.
+        result += box3(0, 0, 8, 17, 17, 4, '#afced0', '#597985', '#426270');
+        result += atWorld(0, 0, 12,
+            oval(0, -1, 10, 4, fill('brass')) +
+            path('M-7 -3V-9A7 7 0 0 1 7 -9V-3Q0 1 -7 -3Z', fill('glass-cyan'),
+                'stroke="#125569" stroke-width="1.2"') +
+            oval(0, -9, 16, 16, fill('mint-glow')) +
+            line('M-3 -6V-10Q-3 -12 -1 -12', hot, 2.2) +
+            line('M-7 -3Q0 1 7 -3', '#62c8da', 1.4));
+    } else if (type === 'missileTurret') {
+        result += box3(0, 0, 8, 20, 20, 6, '#a7bac8', '#516084', '#334463');
+        result += atWorld(0, 0, 14, oval(0, 0, 11, 4.5, fill('brass')) +
+            oval(0, 0, 9, 3, '#24263d') +
+            (state === 'empty' ? oval(0, 0, 4, 1.5, accent) :
+                '<g transform="translate(0 -10)">' + cometArt() + '</g>'));
     } else if (type === 'capacitorTurret') {
         result += box3(0, 0, 8, w - 4, 18, 10, '#ae8565', '#78523e', '#634638');
         const top = project(0, 0, muzzleHeight).y;
@@ -425,8 +413,20 @@ function turretArt(type, w, d, state = 'idle', primitives = SVG_PRIMITIVES) {
     return result;
 }
 
-// The first pad has a recessed brass contact. Only the anchor cell carries
-// a functional building; connected satellite pads light up in its color.
+// Shared portrait and flight sprite for the small, toy-like comet.
+function cometArt() {
+    return path('M-5 0L-9 7V11L0 7 9 11V7L5 0Z', fill('salmon'),
+        'stroke="#532f50" stroke-width="1.6"') +
+        box(-3, 6, 6, 6, 1, fill('chrome'), 'stroke="#27354e" stroke-width="1"') +
+        path('M-5 7Q-8 -7 0 -15Q8 -7 5 7Z', fill('satin'),
+            'stroke="#312c52" stroke-width="1.5"') +
+        path('M-4 -8Q-3 -11 0 -14Q3 -11 4 -8Z', fill('salmon')) +
+        oval(0, -2, 3.3, 3.3, fill('glass-cyan'), 'stroke="#2b4767" stroke-width="1.3"') +
+        line('M-4 5H4', '#f48447', 2.5);
+}
+
+// Satellite cells use a shared recessed brass contact.
+
 function socketPad(w, d, accent, primitives) {
     const { box3, topSurface, shadow3 } = primitives;
     const h = FACILITY_HEIGHTS.socket;
@@ -437,13 +437,65 @@ function socketPad(w, d, accent, primitives) {
         oval(0, 0, 9, 9, fill('brass')) +
         oval(0, 0, 6.7, 6.7, fill('contact')) +
         line('M-7 0A7 7 0 0 1 4 -5.7', '#fff4c8', 1.1) +
-        (accent ? oval(0, 0, 6, 6, accent) + oval(-1, -1, 2.7, 2.7, '#fff9dc')
-            : oval(0, 0, 4.5, 4.5, '#152136'));
+        oval(0, 0, 6, 6, accent) + oval(-1, -1, 2.7, 2.7, '#fff9dc');
     return shadow3(w, d, .27) +
         box3(0, 0, 0, w, d, 4, '#dbd4b8', '#78758a', '#4b546e') +
         box3(0, 0, 4, w - 2, d - 2, h - 4, '#ffde8c', '#b47f45', '#865239') +
         topSurface(0, 0, h + .1, face);
 }
+
+// Each attachment is shared by the facility face atlas, menu and placement hints.
+// The short chassis turns with the board. The polished silhouette stays readable
+// from any heading, just like the core's dish or the squad insignia.
+const socketAttachments = {
+    orbit: () =>
+        oval(0, 0, 8, 3, fill('chrome')) +
+        '<g transform="translate(0 -10) rotate(-28)">' +
+        oval(0, 0, 15, 8, 'none', 'stroke="#263957" stroke-width="6"') +
+        oval(0, 0, 15, 8, 'none', 'stroke="#47d2fc" stroke-width="3"') +
+        oval(0, 0, 6, 6, fill('cobalt'), 'stroke="#213b5a" stroke-width="1"') +
+        oval(-1, -1, 3.5, 3.5, fill('glass-cyan')) +
+        range(2, i => oval(i ? 15 : -15, 0, 5, 5, fill('glass-amber'),
+            'stroke="#462f44" stroke-width="1.2"')) + '</g>',
+    radar: () =>
+        box(-4, -11, 8, 13, 2, fill('chrome')) +
+        oval(0, 1, 8, 3, '#38576b') +
+        oval(0, -1, 7, 2.4, fill('brass')) +
+        '<g transform="translate(0 -16) rotate(32)">' +
+        path('M-16 0Q-10 14 0 14T16 0Z', fill('satin'), 'stroke="#25435e" stroke-width="1.2"') +
+        oval(0, 0, 16, 6.5, '#edfffb') +
+        oval(0, 0, 14.5, 5.1, fill('turquoise')) +
+        oval(0, 0, 11, 3.4, 'none', 'stroke="#70fff1" stroke-width="1"') +
+        line('M-10 1L0 -10L10 1M0 -10V1', '#ccfff6', 1.4) +
+        oval(0, -10, 5, 5, fill('mint-glow')) +
+        oval(0, -10, 2.4, 2.4, '#ffdb6c', 'stroke="#5a4b47" stroke-width=".7"') +
+        '</g>',
+    engine: () =>
+        '<g transform="translate(0 -11) rotate(-32)">' +
+        box(-9, -10, 19, 20, 4, fill('cobalt'), 'stroke="#193353" stroke-width="2"') +
+        range(2, i => {
+            const y = i ? 6.6 : -6.6;
+            return box(-8, y - 6, 20, 12, 6, fill('satin'), 'stroke="#263954" stroke-width="1"') +
+                box(-4, y - 5, 10, 10, 2.5, fill('cobalt')) +
+                box(4, y - 5, 3, 10, 1, fill('brass')) +
+                line(`M-2 ${y - 3}l3 3-3 3`, '#bfffff', 1.6) +
+                oval(-9, y, 5.5, 6.2, fill('chrome'), 'stroke="#182c4f" stroke-width="1.5"') +
+                oval(-9, y, 4, 4.8, '#133b75') +
+                oval(-9, y, 3.2, 3.7, fill('glass-cyan')) +
+                oval(-10, y - .4, 1.8, 2.5, '#edffff');
+        }) + '</g>',
+    magnet: () =>
+        '<g transform="translate(0 -13) rotate(-18)">' +
+        line('M-10 -9V2A10 10 0 0 0 10 2V-9', '#472640', 11) +
+        line('M-10 -11V1A10 10 0 0 0 10 1V-11', fill('salmon'), 8) +
+        line('M-12 -5V1Q-12 8 -6 11', '#ffc7a8', 1.6) +
+        range(2, i => {
+            const x = i ? 10 : -10;
+            return box(x - 5, -16, 10, 9, 1.5, fill('satin'), 'stroke="#44294c" stroke-width="1.4"') +
+                box(x - 5, -8, 10, 2.5, .8, fill('brass')) +
+                line(`M${x - 2.4} -12h4.8` + (i ? '' : 'm-2.4 -2.4v4.8'), '#323d59', 1.5);
+        }) + '</g>',
+};
 
 function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
     const { box3, topSurface, wallSurface, line3, atWorld, shadow3, dish, group } = primitives;
@@ -451,8 +503,16 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
     const w = spec.w * CELL.width - 6;
     const d = spec.h * CELL.height - 6;
     const footprint = `${spec.w * CELL.width} ${spec.h * CELL.height}`;
-    if (type === 'socket' || (state === 'link' && !spec.squad))
-        return socketPad(w, d, state === 'link' ? spec.color : null, primitives);
+    if (state === 'link' && !spec.squad && type !== 'missileTurret')
+        return socketPad(w, d, spec.color, primitives);
+    if (socketAttachments[type]) {
+        const h = FACILITY_HEIGHTS[type];
+        return socketPad(w, d, spec.color, primitives) +
+            box3(0, 0, FACILITY_HEIGHTS.socket, 21, 21, h - FACILITY_HEIGHTS.socket,
+                '#293854', '#657592', '#36466a') +
+            topSurface(0, 0, h + .1, oval(0, 0, 9, 9, spec.color)) +
+            atWorld(0, 0, h + 1, socketAttachments[type]());
+    }
     if (spec.weapon)
         return `<g data-asset="${type}" data-footprint="${footprint}">${turretArt(type, w, d, state, primitives)}</g>`;
     const [roof, wall, side, trim] = spec.squad
@@ -460,7 +520,6 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
         : {
               core: ['#fff2dc', '#9d8490', '#3e4867', '#2a65ae'],
               generator: ['#fff0c8', '#d8b675', '#ae8558', '#f3b53e'],
-              repair: ['#e9e6fa', '#c5bbdc', '#9486ae', '#9d78d3'],
           }[type];
     const bodyW = w - 6,
         bodyD = d - 6;
@@ -543,9 +602,6 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
             h - 9,
             path('M1 -1l-7 10h6l-2 9L8 5H2l4-7z', '#fff7ba'),
         );
-    } else {
-        result += box3(0, 0, h, bodyW - 5, bodyD - 5, 3, '#9d8bc3', '#78689e', '#6c5e90');
-        result += topSurface(0, 0, h + 3.1, line('M-6 0h12M0 -6v12', '#fff2d8', 3.1));
     }
     return `<g data-asset="${type}" data-footprint="${footprint}">${result}</g>`;
 }
@@ -812,6 +868,7 @@ const SPRITES = {
     'surface:ledGreen': [-31, -47, 69, 70, led('glass-cyan', 'mint-glow', true)],
     'surface:ledPink': [-31, -47, 69, 70, led('glass-pink', 'red-glow', true)],
     'surface:ledAmber': [-31, -47, 69, 70, led('glass-amber', 'amber-glow', true)],
+    comet: [-11, -16, 22, 30, cometArt()],
     partsMark: [-14, -14, 28, 28, partsMark],
     energyMark: [-14, -14, 28, 28, energyMark],
     shadow: [-34, -12, 68, 24, oval(0, 0, 34, 12, fill('shadow'))],
@@ -844,7 +901,8 @@ const SPRITES = {
     // Like their menu counterparts, they use the actual anchor artwork.
     ...Object.fromEntries(Object.keys(SOCKET_SHAPES).filter(type => type !== 'socket').map(type => {
         const h = TURRET_ART[type]?.muzzleHeight ?? FACILITY_HEIGHTS[type];
-        const top = Math.ceil((h + (type === 'generator' ? 20 : 0)) * PITCH_COS) + 10;
+        const top = Math.ceil((h + (type === 'generator' ? 20 : 0)) * PITCH_COS) +
+            (socketAttachments[type] ? 34 : 10);
         return ['hint:' + type, [-21, -top, 42, top + 17, facilityArt(type)]];
     })),
 };
@@ -1151,6 +1209,7 @@ async function createFacilityFaces(device) {
     const models = {};
     const statesFor = (type) => {
         if (type === 'pulseTurret') return ['idle', 'charge', 'slam'];
+        if (type === 'missileTurret') return ['idle', 'link', 'empty'];
         return CONFIG.buildings[type].patternOnly ? ['idle', 'link'] : ['idle'];
     };
     for (const type of Object.keys(CONFIG.buildings)) for (const state of statesFor(type)) {

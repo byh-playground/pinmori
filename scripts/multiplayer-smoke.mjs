@@ -10,7 +10,8 @@ registerHooks({resolve(spec,context,next) {
     return next(spec,context);
 }});
 const {CONFIG,createGame,createMultiplayerWorld,joinMultiplayer,leaveMultiplayer,multiplayerPlayer,stepGame,
-    snapshotMultiplayer,restoreMultiplayer,snapshotGame,getView,getMovePreview,applyCommand}=await import('../src/sim.js');
+    snapshotMultiplayer,restoreMultiplayer,snapshotGame,getView,getMovePreview,getBuildPreview,applyCommand,multiplayerRegionReport}=await import('../src/sim.js');
+const { zonesAround } = await import('../src/multiplayer-grid.js');
 const squads = player => player.buildings.filter(hall => hall.cells && CONFIG.buildings[hall.type].squad);
 const world=createMultiplayerWorld({seed:271828,playerId:'a'});
 joinMultiplayer(world,'b');joinMultiplayer(world,'c');
@@ -95,7 +96,7 @@ applyCommand(single,{type:'rebuild'});
 assert.equal(single.status,'playing');assert.deepEqual({x:single.base.x,y:single.base.y},firstSingle);
 console.log('Independent defeat/rebuild, leave and campaign save isolation: PASS');
 
-// An empty socket separates two squads. Removing it does not change existing squads.
+// A diode separates two squads. Removing it does not change existing squads.
 const separated = createGame({ mode: 'campaign', seed: 271828 });
 const [starter] = squads(separated);
 applyCommand(separated, { type: 'build', buildingType: 'socket', col: 5, row: 2 });
@@ -119,3 +120,48 @@ assert.deepEqual(squads(separated).map(hall=>hall.type), ['range','barracks']);
 assert.equal(starter.type, 'range', 'Tied neighbors choose the older squad');
 assert.equal(getView(separated).cap, 25);
 console.log('Blocked adjacent singles and deterministic tie after socket removal: PASS');
+
+// Both players can own a radar. Repeating the same pattern in one input
+// batch cannot charge for or construct a second one in the same village.
+const survey = createMultiplayerWorld({ seed: 271828, playerId: 'home' });
+joinMultiplayer(survey, 'guest');
+const home = multiplayerPlayer(survey, 'home');
+const guest = multiplayerPlayer(survey, 'guest');
+const square = (playerId, x, y) => [[0,0],[1,0],[0,1],[1,1]].map(([dx,dy]) => ({
+    playerId, type: 'build', buildingType: 'socket', col: x + dx, row: y + dy,
+}));
+const radarPrice = CONFIG.buildings.radar.cost.parts;
+const funded = 2 * radarPrice;
+home.resources.parts = guest.resources.parts = funded;
+const surveyCommands = [
+    ...square('home', 0, 0),
+    ...square('home', 4, 2),
+    ...square('guest', 0, 0),
+];
+stepGame(survey, surveyCommands);
+for (const village of [home, guest]) {
+    const radars = village.buildings.filter(b => b.type === 'radar');
+    assert.equal(radars.length, 1);
+    assert.equal(radars[0].invested.parts, radarPrice);
+    assert.ok(radars[0].progress < 1);
+}
+assert.equal(getBuildPreview(home, 'socket', 5, 3).code, 'unique');
+assert.equal(home.resources.parts, funded - radarPrice - CONFIG.buildings.generator.cost.parts);
+assert.equal(guest.resources.parts, funded - radarPrice);
+const resumed = restoreMultiplayer(snapshotMultiplayer(survey));
+const advance = Math.ceil((CONFIG.buildings.socket.buildMs + CONFIG.buildings.radar.scanIntervalMs) * CONFIG.tickRate / 1000);
+for (let i = 0; i < advance; i++) {
+    stepGame(survey);
+    stepGame(resumed);
+}
+const coverage = multiplayerRegionReport(survey);
+for (const village of [home, guest]) {
+    const radar = village.buildings.find(b => b.type === 'radar');
+    assert.equal(radar.scan?.boardId, village.boardId);
+    const row = coverage.players.find(player => player.id === village.regionPlayer);
+    const nearby = zonesAround(village.boardId, village.base, CONFIG.buildings.radar.scanRadius);
+    assert.ok(nearby.every(zone => row.hard.includes(zone)), 'Scan radius covered by region ownership');
+}
+multiplayerRegionReport(resumed);
+assert.deepEqual(snapshotMultiplayer(resumed), snapshotMultiplayer(survey), 'Radar checkpoint parity');
+console.log('Per-village radar limit, construction reservation, cost delta and scan parity: PASS');
