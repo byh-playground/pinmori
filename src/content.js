@@ -1,4 +1,5 @@
 import { BOARD_SIZE } from './multiplayer-grid.js';
+import { BARRACKS_SHAPES } from './barracks.js';
 
 // AI-008: one combat reference scale; role factors are authored here, not scattered in behavior.
 export const UNIT_BASE = Object.freeze({
@@ -34,33 +35,37 @@ export const UNIT_STATS = Object.freeze({
     repair: scaledStats({ damageRatio: 0, range: UNIT_BASE.rangedRange * 0.75 }),
     bomber: scaledStats({ hpRatio: 0.5, damageRatio: 0, speedRatio: 1.2, intervalRatio: 1.2 }),
 });
-// Each squad facility owns its roster. Merge targets are facility IDs.
+// Cost is per placed block. Extending an existing group never adds roster slots.
 const SQUAD_SIZE = 10;
 const BASIC_COST = 50;
-function squadBuilding(name, type, color, { support, basic, mergeType, mergeOnly } = {}) {
-    return {
+const squadFacilities = {
+    barracks: ['병영', 'melee', '#3973be'],
+    range: ['사격장', 'ranged', '#705bb4'],
+    workshop: ['작업장', 'worker', '#cf7925', SQUAD_SIZE / 2],
+    repairHall: ['수리대', 'repair', '#389865'],
+    artilleryHall: ['곡사포병소', 'artillery', '#bd5a33'],
+    chargerHall: ['돌파병영', 'charger', '#c3455a'],
+    shieldHall: ['방패병영', 'shield', '#198881'],
+    piercerHall: ['관통포병소', 'piercer', '#315491'],
+    electricHall: ['전격병영', 'electric', '#8742a5'],
+    bomberHall: ['자폭병영', 'bomber', '#b34d31'],
+};
+function squadBuilding([id, [name, type, color, capacity = SQUAD_SIZE]]) {
+    const definition = Object.freeze({
         name,
         w: 1,
         h: 1,
-        cost: { parts: basic ? BASIC_COST : BASIC_COST * 2, energy: 0 },
+        cost: Object.freeze({ parts: BASIC_COST, energy: 0 }),
         buildMs: 4000,
         color,
-        squad: { type, capacity: support ? SQUAD_SIZE / 2 : SQUAD_SIZE, mergeType: mergeType ?? null },
-        ...(mergeOnly && { mergeOnly: true }),
-    };
+        squad: Object.freeze({ type, capacity }),
+        ...(BARRACKS_SHAPES[id]?.length > 1 && { patternOnly: true }),
+    });
+    return [id, definition];
 }
-export const SQUAD_BUILDINGS = Object.freeze({
-    barracks: squadBuilding('병영', 'melee', '#3973be', { basic: true, mergeType: 'shieldHall' }),
-    range: squadBuilding('사격장', 'ranged', '#705bb4', { basic: true, mergeType: 'piercerHall' }),
-    workshop: squadBuilding('작업장', 'worker', '#cf7925', { basic: true, support: true }),
-    repairHall: squadBuilding('수리대', 'repair', '#389865', { support: true }),
-    artilleryHall: squadBuilding('곡사포병소', 'artillery', '#bd5a33', { mergeType: 'electricHall' }),
-    chargerHall: squadBuilding('돌파병영', 'charger', '#c3455a', { mergeType: 'bomberHall' }),
-    shieldHall: squadBuilding('방패병영', 'shield', '#198881', { mergeOnly: true }),
-    piercerHall: squadBuilding('관통포병소', 'piercer', '#315491', { mergeOnly: true }),
-    electricHall: squadBuilding('전격병영', 'electric', '#8742a5', { mergeOnly: true }),
-    bomberHall: squadBuilding('자폭병영', 'bomber', '#b34d31', { mergeOnly: true }),
-});
+export const SQUAD_BUILDINGS = Object.freeze(
+    Object.fromEntries(Object.entries(squadFacilities).map(squadBuilding)),
+);
 
 // 양방향 포털. 끝점은 각 기판의 왼쪽 위를 기준으로 한 좌표다.
 export const WORLD_LINKS = [
@@ -273,10 +278,13 @@ export function extendContent(config) {
             frontOffset: stats.range < 50 ? 45 : -35,
         };
     }
-    for (const facility of Object.values(SQUAD_BUILDINGS)) {
+    for (const [id, facility] of Object.entries(SQUAD_BUILDINGS)) {
         const { type, capacity } = facility.squad;
         const unit = config.units[type];
-        facility.description = unit.name + ' ' + capacity + '명 · ' + unit.description;
+        config.buildings[id] = {
+            ...facility,
+            description: unit.name + ' ' + capacity + '명 · ' + unit.description,
+        };
     }
     config.units.bomber.radius = 9;
     config.units.repair.heal = { amount: 25, energy: 1 };

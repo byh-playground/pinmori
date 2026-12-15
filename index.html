@@ -7,14 +7,14 @@
         <!-- bloom-pwa:start -->
         <link rel="manifest" href="manifest.webmanifest" />
         <meta name="theme-color" content="#243c58" />
-        <meta name="description" content="걷는 반도체 마을에 부대를 배치하고 같은 시설을 합쳐 거점에 도전하세요." />
+        <meta name="description" content="걷는 반도체 마을에 병영을 놓으세요. 붙이면 병종이 바뀌고 띄우면 부대가 늘어납니다." />
         <link rel="icon" type="image/png" sizes="192x192" href="pwa/icon-192.png" />
         <link rel="apple-touch-icon" href="pwa/apple-touch-icon.png" />
         <meta name="apple-mobile-web-app-title" content="핀모리" />
         <meta property="og:type" content="website" />
         <meta property="og:url" content="https://byh-playground.github.io/pinmori/" />
         <meta property="og:title" content="핀모리 · Pinmori" />
-        <meta property="og:description" content="걷는 반도체 마을에 부대를 배치하고 같은 시설을 합쳐 거점에 도전하세요." />
+        <meta property="og:description" content="걷는 반도체 마을에 병영을 놓으세요. 붙이면 병종이 바뀌고 띄우면 부대가 늘어납니다." />
         <meta property="og:image" content="https://byh-playground.github.io/pinmori/pwa/share.png" />
         <meta property="og:image:width" content="1200" />
         <meta property="og:image:height" content="630" />
@@ -114,7 +114,7 @@
             <h1 class="home-title">핀모리<small>PINMORI</small></h1>
             <div class="home-copy">
                 <p class="hero-description" data-t="heroDescription">
-                    걷는 마을에 병영을 짓고 같은 시설을 합성하세요.
+                    병영을 이어 짓고 모양에 따라 부대를 키우세요.
                 </p>
                 <div class="home-actions">
                     <button id="continue-button" class="primary" hidden>
@@ -381,9 +381,9 @@
         >
             <nav class="panel-tabs">
                 <div class="segmented facility-mode">
-                    <button id="facility-mode-build" type="button" aria-pressed="true">부대</button>
+                    <button id="facility-mode-build" type="button" aria-pressed="true">병영</button>
                     <button id="facility-mode-utility" type="button" aria-pressed="false">지원</button>
-                    <button id="facility-mode-manage" type="button" aria-pressed="false">관리·합성</button>
+                    <button id="facility-mode-manage" type="button" aria-pressed="false">관리</button>
                     <button id="facility-mode-upgrade" type="button" aria-pressed="false">강화</button>
                 </div>
                 <button
@@ -407,6 +407,13 @@
                         <button id="village-expand" type="button" class="primary">
                             <b id="village-expand-label">확장</b><span id="village-expand-cost"></span>
                         </button>
+                    </section>
+                    <section id="barracks-patterns" hidden aria-labelledby="barracks-pattern-title">
+                        <div class="pattern-header">
+                            <b id="barracks-pattern-title"></b>
+                            <span id="barracks-pattern-note"></span>
+                        </div>
+                        <ul id="pattern-list"></ul>
                     </section>
                     <div id="building-options"></div>
                     <section id="facility-detail" class="facility-detail" aria-labelledby="facility-name">
@@ -438,21 +445,18 @@
                         </div>
                     </section>
                 </div>
-                <div id="guided-build-complete" class="build-actions" hidden>
-                    <button id="guided-build-return" class="primary" type="button">전장으로</button>
-                </div>
                 <div id="build-placement" hidden>
                     <div id="build-selection"><b></b><span></span></div>
                     <p id="build-turret-stats" hidden></p>
                     <div id="build-reason" class="grid-feedback" role="status"></div>
                     <p id="build-upgrade-note" class="upgrade-note" hidden></p>
                     <div class="build-actions">
+                        <div id="quick-build" hidden></div>
                         <button id="build-focus" class="small-button">
                             <i data-icon="focus"></i><span data-t="showVillage">마을 보기</span>
                         </button>
                         <button id="facility-manage-selection" class="small-button" type="button" hidden>선택 해제</button>
                         <button id="move-facility" class="small-button" type="button" hidden>재배치</button>
-                        <button id="merge-facility" class="primary" type="button" hidden>합성</button>
                         <button id="facility-purchase" class="primary" hidden>강화</button>
                         <button id="demolish-building" class="small-button" hidden>철거</button>
                     </div>

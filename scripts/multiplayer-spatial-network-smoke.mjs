@@ -51,7 +51,7 @@ try{
     const count=relay.metrics.checkpointTransfers;
     assert.equal(a.world.multiplayer.players.length,1);assert.equal(b.world.multiplayer.players.length,1);
     const hasRange=client=>client.player.buildings.some(x=>x.type==='range');
-    assert.ok(a.command({type:'build',buildingType:'range',col:0,row:1}));
+    assert.ok(a.command({type:'build',buildingType:'barracks',col:4,row:1}));
     const target=a.world.tick+6;
     await until(()=>hasRange(a)&&a.world.tick>=target&&b.world.tick>=target,'Independent input');
     assert.equal(hasRange(b),false);assert.equal(relay.metrics.checkpointTransfers,count,'Split and steady play do not transfer checkpoints');

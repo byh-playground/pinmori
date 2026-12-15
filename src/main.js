@@ -43,7 +43,8 @@ import { PORTAL, WORLD_ROSTERS } from '@game/content';
 import { GameRenderer } from '@game/renderer';
 import { createMinimapSpace, minimapViewBox } from '@game/minimap-projection';
 import { menuPictures } from '@game/art';
-import { GUIDE_STEPS, advanceGuide, createGuide, guideBarracks } from '@game/guide';
+import { GUIDE_STEPS, advanceGuide, createGuide } from '@game/guide';
+import { BARRACKS_SHAPES } from './barracks.js';
 import { createLoop } from '@gamekit/simloop';
 import { ActionState, createDOMInput } from '@gamekit/input';
 import { createSave, indexedDbAdapter, memoryAdapter, SaveError } from '@gamekit/save';
@@ -137,7 +138,7 @@ const EN = {
     backToBattlefield: 'Return to battlefield',
     closeSettings: 'Close settings',
     closeHelp: 'Close help',
-    heroDescription: 'Build barracks on a walking village and combine matching facilities.',
+    heroDescription: 'Connect barracks to shape your squads.',
     continue: 'Continue expedition',
     newGame: 'New expedition',
     installApp: 'Install app',
@@ -293,7 +294,7 @@ function translate() {
         tr('유닛을 마을로 불러옵니다 (3)', 'Recall units to the village (3)'),
     );
     buildConstructionUI();
-    updateGrowthAction(guidedGrowthRoute);
+    setAttribute($('growth-button'), 'aria-label', tr('건설', 'Build'));
     updateHelp();
     updateHUD();
     updatePause();
@@ -503,13 +504,12 @@ let paused = false,
 const facilityUpgrade = { level: null, group: null, individual: null };
 let resourceFocus = null,
     facilityMode = null,
-    guidedBuildComplete = null,
     selectedBuildCell = null,
     buildReturnView = null,
     frameLayout = 0;
 const facilityPlanning = () => ['place', 'manage', 'move'].includes(facilityMode);
 const upgradingFacilities = () => facilityMode === 'upgrade';
-const placingFacility = () => (facilityMode === 'place' || facilityMode === 'move') && !guidedBuildComplete;
+const placingFacility = () => facilityMode === 'place' || facilityMode === 'move';
 const fieldRoutes = ['play', 'showcase', 'build'];
 const managementCommands = new Set([
     'build',
@@ -518,7 +518,6 @@ const managementCommands = new Set([
     'expand-village',
     'moveFacility',
     'repair',
-    'mergeFacility',
 ]);
 const worldLabels = { elements: new Map(), frame: 0 };
 const minimap = {
@@ -548,7 +547,7 @@ let lastHUDMs = 0,
 const pending = [];
 const placeable = (type) =>
     type !== 'core' && Object.hasOwn(CONFIG.buildings, type) &&
-    !CONFIG.buildings[type].enemyOnly && !CONFIG.buildings[type].mergeOnly;
+    !CONFIG.buildings[type].enemyOnly && !CONFIG.buildings[type].patternOnly;
 function validateRecord(record) {
     if (!record || typeof record !== 'object') throw new Error('Invalid save record');
     if (record.savedAt != null && (!Number.isFinite(record.savedAt) || record.savedAt < 0))
@@ -738,7 +737,7 @@ const audio = new AudioPlayer({
                 { kind: 'tone', type: 'sine', hz: 660, end: 740, ms: 140, gain: 0.18, delay: 70 },
             ],
         },
-        merge: {
+        evolve: {
             category: 'reward',
             priority: 4,
             layers: [
@@ -895,8 +894,6 @@ function setRoute(route) {
         : ['place', 'manage', 'move'].includes(stage)
           ? stage
           : route.query.get('mode') === 'upgrade' ? 'upgrade' : 'build';
-    guidedBuildComplete = null;
-    $('guided-build-complete').hidden = true;
     const cell = facilityMode === 'build' && /^(\d{1,2}),(\d{1,2})$/.exec(route.query.get('cell'));
     selectedBuildCell = cell ? { col: Number(cell[1]), row: Number(cell[2]) } : null;
     if (!['settings', 'help'].includes(activeScreen)) priorRoute = route;
@@ -1090,7 +1087,7 @@ function issue(command) {
             )
         )
             return;
-        if (['upgrade-facilities', 'expand-village', 'mergeFacility', 'moveFacility'].includes(command.type) &&
+        if (['upgrade-facilities', 'expand-village', 'moveFacility'].includes(command.type) &&
             pending.some((next) => next.type === command.type)) return;
         pending.push(command);
     }
@@ -1140,7 +1137,7 @@ function handleEvents(current) {
             hoverWorld = null;
             scheduleVillageFrame();
         }
-        if (event.type === 'moveFacility' || event.type === 'merge') {
+        if (event.type === 'moveFacility') {
             const facility = current.buildings.find((b) => b.id === event.buildingId);
             if (facility && inspectedBuildingId === event.buildingId) inspectBuilding(facility);
             lastHUDMs = 0;
@@ -1156,11 +1153,11 @@ function handleEvents(current) {
             facilityUpgrade.level = null;
             pulseResource('parts');
         }
-        if (event.type === 'build' && facilityPlanning()) {
+        if ((event.type === 'build' || event.type === 'evolve') && facilityPlanning()) {
             hoveredCell = null;
             hoverWorld = null;
         }
-        if (event.type === 'build' && !event.upgrade && facilityMode === 'build' && selectedBuildCell)
+        if ((event.type === 'evolve' || (event.type === 'build' && !event.upgrade)) && facilityMode === 'build' && selectedBuildCell)
             navigation.replace({ screen: 'build', item: selectedBuilding });
         if (event.type === 'demolish') {
             if (event.refund.parts > 0) pulseResource('parts');
@@ -1183,7 +1180,7 @@ function handleEvents(current) {
                 'unlock',
                 'portal',
                 'repair',
-                'merge',
+                'evolve',
                 'moveFacility',
                 'rebuild',
             ].includes(event.type)
@@ -1263,7 +1260,7 @@ function eventEnglish(event) {
     if (event.type === 'unlock' && event.worldOpened) return 'Training complete. Explore the world through portals!';
     if (event.type === 'unlock')
         return event.regionCleared ? 'Regional stronghold defeated.' : 'A new circuit is open!';
-    if (event.type === 'merge') return unitName(event.unitType) + ' squad formed!';
+    if (event.type === 'evolve') return unitName(event.unitType) + (event.open ? ' · Open' : ' · Locked');
     if (event.type === 'moveFacility') return 'Squad repositioned.';
     if (event.type === 'rebuild') return 'Village rebuilt.';
     if (event.type === 'warning' && event.text?.startsWith('충격 압착기'))
@@ -1811,21 +1808,10 @@ function syncGuide(current) {
 }
 
 function openGuidedGrowth() {
-    if (guidedGrowthRoute === 'merge') {
-        const ready = guideBarracks(state);
-        if (ready) return inspectBuilding(ready);
-    }
     if (guidedGrowthRoute === 'build') return enterPlacement('barracks');
     navigate('build', 'barracks');
 }
 
-function updateGrowthAction(route) {
-    guidedGrowthRoute = route ?? null;
-    const button = $('growth-button');
-    const label = route === 'merge' ? tr('합성', 'Merge') : tr('건설', 'Build');
-    setText(button.querySelector('[data-t="growth"]'), label);
-    setAttribute(button, 'aria-label', label);
-}
 const visibleElement = (selector) => {
     const el = document.querySelector(selector);
     return el?.checkVisibility({ visibilityProperty: true }) ? el : null;
@@ -1838,17 +1824,32 @@ function screenPoint(x, y, z = 20) {
 }
 function freeCellPoint(type) {
     const shown = displayedWorld();
-    if (!shown?.base) return null;
+    if (!shown?.base || frameLayout) return null;
     const def = CONFIG.buildings[type];
+    const open = facilityMode !== 'move' && type === 'barracks' && state.buildings.find(b => b.open);
+    const extend = open && (settings.guideOff || GUIDE_STEPS[guide.step]?.id !== 'lock');
+    const pointAt = (col, row, requireExtension) => {
+        const preview = facilityMode === 'move' ? getMovePreview(state, inspectedBuildingId, col, row)
+            : getBuildPreview(state, type, col, row);
+        if (!preview.ok || (open && (preview.chain.buildingId != null) !== requireExtension)) return null;
+        const spot = getBuildingPosition(shown.base, { col, row, w: 1, h: 1 });
+        const point = screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown));
+        if (!point || document.elementFromPoint(point.x, point.y) !== $('world')) return null;
+        const pick = renderer.screenToBuildCell(point.x, point.y, state);
+        return pick.col === col && pick.row === row ? point : null;
+    };
+    if (extend) {
+        for (const cell of open.cells) {
+            for (const [dx, dy] of [[0, 1], [-1, 0], [1, 0], [0, -1]]) {
+                const point = pointAt(open.col + cell.col + dx, open.row + cell.row + dy, true);
+                if (point) return point;
+            }
+        }
+    }
     for (let row = state.base.rows - def.h; row >= 0; row--)
         for (let col = state.base.cols - def.w; col >= 0; col--) {
-            const preview = facilityMode === 'move' ? getMovePreview(state, inspectedBuildingId, col, row)
-                : getBuildPreview(state, type, col, row);
-            if (!preview.ok) continue;
-            // Placement uses the tapped cell as the top-left anchor, not the footprint center.
-            const spot = getBuildingPosition(shown.base, { col, row, w: 1, h: 1 });
-            const point = screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown));
-            if (point && document.elementFromPoint(point.x, point.y) === $('world')) return point;
+            const point = pointAt(col, row, false);
+            if (point) return point;
         }
     return null;
 }
@@ -1968,40 +1969,28 @@ function showGuideScout() {
     goal.hidden = false;
 }
 function guideContent(id) {
-    if (id === 'barracks') {
-        const def = CONFIG.buildings.barracks;
-        if (state.buildings.some(b => b.type === 'barracks' && b.progress < 1)) return {
-            title: tr('병영을 짓고 있어요', 'Building barracks'),
-            detail: tr('완공하면 부대가 자동으로 충원돼요', 'The squad fills automatically'),
-        };
-        if (state.resources.parts < def.cost.parts)
-            return gatheringGuide(tr('병영을 지을 부품을 모으세요', 'Gather parts for barracks'), def.cost.parts);
+    if (id === 'connect' || id === 'lock') {
+        const cost = CONFIG.buildings.barracks.cost.parts;
+        if (state.resources.parts < cost)
+            return gatheringGuide(tr('병영을 지을 부품을 모으세요', 'Gather parts for barracks'), cost);
+        const open = state.buildings.find(b => b.open);
         const placing = facilityMode === 'place' && selectedBuilding === 'barracks';
+        const target = placing ? null : activeScreen !== 'build' ? '#growth-button'
+            : facilityMode === 'place' ? '[data-quick-build="barracks"]'
+            : facilityMode !== 'build' || selectedBuilding !== 'barracks' ? '#facility-mode-build'
+            : '#facility-place';
+        const locking = id === 'lock';
+        const name = open && unitName(CONFIG.buildings[open.type].squad.type);
         return {
-            title: placing ? tr('빈 칸에 병영을 지으세요', 'Tap a free cell') : tr('병영 하나를 더 지으세요', 'Build another barracks'),
-            detail: tr(`부품 ${def.cost.parts} · 병영 하나에 근거리 ${def.squad.capacity}명`,
-                `${def.cost.parts} parts · ${def.squad.capacity} fighters per barracks`),
-            target: placing ? null : activeScreen !== 'build' ? '#growth-button'
-                : facilityMode !== 'build' || !CONFIG.buildings[selectedBuilding].squad ? '#facility-mode-build'
-                : selectedBuilding === 'barracks' ? '#facility-place' : '[data-building="barracks"]',
+            title: !open ? tr('빈 칸에 병영을 지으세요', 'Start a barracks')
+                : locking ? tr('떨어진 칸에 새 병영을 지으세요', 'Start a separate barracks')
+                : tr('병영을 한 칸 더 지으세요', 'Add a barracks cell'),
+            detail: !open ? tr('병영 하나로 첫 부대를 만들어요', 'One barracks starts a squad')
+                : locking ? tr(name + ' 확정 · 사이에 포탑이나 발전소도 가능', 'Lock ' + name + ' · A gun or station can fill the gap')
+                : tr('붙이면 원거리 10명 · 띄우면 근거리 20명', 'Link for 10 ranged · Separate for 20 melee'),
             point: placing ? freeCellPoint('barracks') : null,
+            target,
             growthRoute: 'build',
-        };
-    }
-    if (id === 'merge') {
-        const ready = guideBarracks(state);
-        const selected = state.buildings.find(b => b.id === inspectedBuildingId);
-        const merge = facilityMode === 'manage' && selected?.type === 'barracks' && selected.progress >= 1;
-        const manage = facilityMode === 'manage';
-        const shown = displayedWorld();
-        const spot = manage && !merge && ready && shown && getBuildingPosition(shown.base, ready);
-        return {
-            title: tr('두 병영을 방패병영으로 합치세요', 'Combine two barracks'),
-            detail: tr('선택한 칸에 방패병 부대가 남아요', 'The selected cell keeps the shield squad'),
-            growthRoute: 'merge',
-            point: spot && screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown)),
-            target: guidedBuildComplete ? '#guided-build-return' : activeScreen !== 'build' ? '#growth-button'
-                : merge ? '#merge-facility' : manage ? null : '#facility-mode-manage',
         };
     }
     if (id === 'hunt') {
@@ -2038,21 +2027,8 @@ function renderGuide() {
         !modalOpen &&
         !resourceFocus &&
         !settings.guideOff;
-    const previous = GUIDE_STEPS[guide.step]?.id;
     const step = active ? advanceGuide(guide, state) : GUIDE_STEPS.length;
     const id = GUIDE_STEPS[step]?.id;
-    if (previous === 'barracks' && id === 'merge' && facilityMode === 'place' && selectedBuilding === 'barracks') {
-        guidedBuildComplete = true;
-        $('build-placement').hidden = true;
-        $('guided-build-complete').hidden = false;
-        setText($('guided-build-return'), tr('병영 합성하기', 'Combine barracks'));
-        scheduleVillageFrame();
-    }
-    if (guidedBuildComplete && (!active || id !== 'merge')) {
-        guidedBuildComplete = null;
-        $('build-placement').hidden = false;
-        $('guided-build-complete').hidden = true;
-    }
     const scout = active && step === GUIDE_STEPS.length && guide.stronghold && activeScreen === 'play'
         ? guideScoutPortal() : null;
     const shown = step < GUIDE_STEPS.length || Boolean(scout);
@@ -2076,7 +2052,7 @@ function renderGuide() {
     if (!shown) {
         guideFocus = null;
         huntFocus.hidden = true;
-        if (guidedGrowthRoute !== null) updateGrowthAction(null);
+        guidedGrowthRoute = null;
         return;
     }
     const { title, detail, target, point, enemyPoint, growthRoute, focusHunt, focusParts } = id ? guideContent(id) : {
@@ -2094,7 +2070,7 @@ function renderGuide() {
     huntFocus.hidden = !guideFocus;
     if (focusHunt) setText(huntFocus, tr('사냥터 보기', 'View hunting spot'));
     if (focusParts) setText(huntFocus, tr('부품 획득처 보기', 'Show parts source'));
-    if (guidedGrowthRoute !== (growthRoute ?? null)) updateGrowthAction(growthRoute);
+    guidedGrowthRoute = growthRoute ?? null;
     setText($('guide-title'), title);
     setText($('guide-detail'), detail);
     $('guide-count').hidden = !id;
@@ -2691,12 +2667,64 @@ const FACILITY_FX = {
         about: ['번개가 옮겨 가며 느리게 해요', 'Lightning jumps and slows'],
     },
 };
-const FACILITY_ORDER = Object.keys(CONFIG.buildings).filter(placeable);
+const FACILITY_ORDER = Object.keys(CONFIG.buildings).filter(type => placeable(type) && type !== 'barracks');
+
+function patternDiagram(cells) {
+    const left = Math.min(...cells.map(c => c.col));
+    const top = Math.min(...cells.map(c => c.row));
+    const width = Math.max(...cells.map(c => c.col)) - left + 1;
+    const height = Math.max(...cells.map(c => c.row)) - top + 1;
+    const blocks = cells.map(({col, row}) =>
+        `<rect x="${(col - left) * 10}" y="${(row - top) * 10}" width="9" height="9" rx="1.8"/>`
+    ).join('');
+    return `<svg viewBox="0 0 40 30" aria-hidden="true" fill="currentColor"><g transform="translate(${20 - width * 5} ${15 - height * 5})">${blocks}</g></svg>`;
+}
+
+const squadName = type => unitName(CONFIG.buildings[type].squad.type);
+const SQUAD_ROLES = {
+    melee: ['근접전', 'Melee'],
+    ranged: ['후방 사격', 'Support'],
+    piercer: ['직선 관통', 'Pierce'],
+    shield: ['전면 방어', 'Guard'],
+    charger: ['돌진', 'Charge'],
+    repair: ['아군 수리', 'Heal'],
+    artillery: ['범위 포격', 'Area hit'],
+    electric: ['연쇄 공격', 'Chain'],
+    bomber: ['폭발', 'Blast'],
+};
+function chainPreviewText(chain, open) {
+    const next = squadName(chain.type);
+    const cap = CONFIG.buildings[chain.type].squad.capacity;
+    if (chain.buildingId == null) {
+        if (!open) return tr(`새 근거리 부대 · 정원 +${cap}명`, `New melee squad · +${cap} capacity`);
+        const current = squadName(open.type);
+        return tr(`${current} 확정 · 새 근거리 부대 +${cap}명`, `Lock ${current} · New melee squad +${cap}`);
+    }
+    return tr(`${next} · 정원 ${cap}명 유지 · ${chain.open ? '연결 가능' : '자동 확정'}`,
+        `${next} · Still ${cap} · ${chain.open ? 'Open' : 'Locks in'}`);
+}
+
 let facilityLanguage = null;
 
 function buildConstructionUI() {
     if (facilityLanguage === settings.language) return;
     facilityLanguage = settings.language;
+    setText($('barracks-pattern-title'), tr('병영 연결 모양', 'Barracks shapes'));
+    setText($('barracks-pattern-note'), tr('회전·뒤집기 가능', 'Rotations and flips count'));
+    $('pattern-list').innerHTML = Object.entries(BARRACKS_SHAPES).map(([type, cells]) => {
+        const unit = CONFIG.buildings[type].squad.type;
+        const role = tr(...SQUAD_ROLES[unit]);
+        return `<li data-pattern="${type}" aria-label="${unitName(unit)} · ${cells.length}${tr('칸', ' cells')} · ${role}">
+            ${patternDiagram(cells)}<img data-art="units:${unit}" alt=""><span>${unitName(unit)}<small>${role}</small></span>
+        </li>`;
+    }).join('');
+    $('quick-build').innerHTML = [
+        ['barracks', tr('병영', 'Barracks')],
+        ['rapidTurret', tr('속사포', 'Gun')],
+        ['generator', tr('발전소', 'Power')],
+    ].map(([type, name]) => `<button type="button" data-quick-build="${type}" aria-pressed="false">
+        <img data-art="buildings:${type}" alt=""><span>${name}<small>${icon('parts')}${CONFIG.buildings[type].cost.parts}</small></span>
+    </button>`).join('');
     $('building-options').innerHTML = FACILITY_ORDER.map((type) => {
         const def = CONFIG.buildings[type];
         return `<button class="building-option" data-building="${type}" aria-pressed="false">
@@ -2714,8 +2742,6 @@ function squadSummary(squad) {
     return unitName(squad.type) + ' ×' + squad.capacity + tr(' · 자동 충원', ' · Auto-fill');
 }
 function squadBenefit(squad) {
-    const next = CONFIG.buildings[squad.mergeType];
-    if (next) return tr(`같은 시설 2개 → ${next.name}`, `Combine two → ${nameFor(squad.mergeType, next)}`);
     return tr(CONFIG.units[squad.type].description, englishDescriptions[squad.type === 'repair' ? 'repairUnit' : squad.type]);
 }
 function updateVillageExpansion() {
@@ -2760,22 +2786,31 @@ function updateFacilityBrowser() {
         picture.dataset.art = 'buildings:' + selectedBuilding;
         fillPictures();
     }
-    setText($('facility-name'), nameFor(selectedBuilding, def));
-    const about = def.squad ? squadSummary(def.squad) : tr(...FACILITY_FX[selectedBuilding].about);
-    setText(
-        $('facility-description'),
-        `${about} · ${tr(`${def.w}×${def.h}칸`, `${def.w}×${def.h}`)}`,
-    );
-    const status = $('facility-status');
     const cell = selectedBuildCell;
     const check = cell && getBuildPreview(state, selectedBuilding, cell.col, cell.row);
-    const reason = check
-        ? check.ok
-            ? check.linked ? powerLinkLabel() : tr('배치 가능', 'Ready to build')
-            : buildCheckReason(check)
-        : partsShort
-          ? tr(`부품 ${partsShort} 부족`, `Need ${partsShort} more parts`)
-          : def.squad ? squadBenefit(def.squad) : def.weapon ? turretStatsText(def.weapon) : '';
+    const isBarracks = selectedBuilding === 'barracks';
+    const open = state.buildings.find(b => b.open);
+    const status = $('facility-status');
+    let reason = '';
+    if (isBarracks) {
+        for (const el of $('pattern-list').children)
+            el.classList.toggle('highlighted', el.dataset.pattern === (check?.chain?.type ?? open?.type));
+        setText($('facility-name'), tr(`병영 · 한 칸에 부품 ${def.cost.parts}`, `Barracks · ${def.cost.parts} parts/cell`));
+        setText($('facility-description'), tr('상하좌우로 연결 · 부대당 최대 10명', 'Connect edges · 10 per squad'));
+        reason = open
+            ? tr(`${squadName(open.type)} 연결 중 · 떨어져 지으면 확정`,
+                `${squadName(open.type)} · Build apart to lock`)
+            : tr('4칸을 채우면 자동 확정돼요.', 'Four cells lock a squad.');
+    } else {
+        setText($('facility-name'), nameFor(selectedBuilding, def));
+        const about = def.squad ? squadSummary(def.squad) : tr(...FACILITY_FX[selectedBuilding].about);
+        setText($('facility-description'), `${about} · ${tr(`${def.w}×${def.h}칸`, `${def.w}×${def.h}`)}`);
+        reason = def.squad ? squadBenefit(def.squad) : def.weapon ? turretStatsText(def.weapon) : '';
+    }
+    if (check) reason = !check.ok ? buildCheckReason(check)
+        : check.chain ? chainPreviewText(check.chain, open)
+        : check.linked ? powerLinkLabel() : tr('배치 가능', 'Ready to build');
+    else if (partsShort) reason = tr(`부품 ${partsShort} 부족`, `Need ${partsShort} more parts`);
     setText(
         status,
         cell
@@ -2807,7 +2842,7 @@ function enterPlacement(item = selectedBuilding) {
     navigation.navigate({ screen: 'build', item, query: 'stage=place' });
 }
 function inspectBuilding(building) {
-    if (facilityMode === 'place' && !guidedBuildComplete) return;
+    if (facilityMode === 'place') return;
     const route = {
         screen: 'build',
         item: placeable(building.type) ? building.type : 'barracks',
@@ -2825,22 +2860,23 @@ function updateFacilityMode() {
     $('facility-detail').hidden = upgrading;
     $('village-expansion').hidden = upgrading;
     $('facility-upgrade-panel').hidden = !upgrading;
-    const squad = Boolean(CONFIG.buildings[selectedBuilding].squad);
-    setText($('facility-mode-build'), tr('부대', 'Squads'));
+    const barracks = selectedBuilding === 'barracks';
+    $('barracks-patterns').hidden = upgrading || !barracks;
+    $('building-options').hidden = !upgrading && barracks;
+    setText($('facility-mode-build'), tr('병영', 'Barracks'));
     setText($('facility-mode-utility'), tr('지원', 'Support'));
     setText($('facility-mode-upgrade'), tr('강화', 'Upgrade'));
-    setText($('facility-mode-manage'), tr('관리·합성', 'Manage'));
+    setText($('facility-mode-manage'), tr('관리', 'Manage'));
     const editing = managing || facilityMode === 'move';
-    setAttribute($('facility-mode-build'), 'aria-pressed', !upgrading && !editing && squad);
-    setAttribute($('facility-mode-utility'), 'aria-pressed', !upgrading && !editing && !squad);
+    setAttribute($('facility-mode-build'), 'aria-pressed', !upgrading && !editing && barracks);
+    setAttribute($('facility-mode-utility'), 'aria-pressed', !upgrading && !editing && !barracks);
     setAttribute($('facility-mode-upgrade'), 'aria-pressed', upgrading);
     setAttribute($('facility-mode-manage'), 'aria-pressed', editing);
     for (const el of $('building-options').querySelectorAll('.building-option')) {
         const type = el.dataset.building;
         const def = CONFIG.buildings[type];
         const count = state.buildings.filter((b) => b.type === type).length;
-        el.hidden = upgrading ? !def.upgrade || (!count && type !== selectedBuilding)
-            : Boolean(def.squad) !== squad;
+        el.hidden = upgrading && (!def.upgrade || (!count && type !== selectedBuilding));
         setAttribute(el, 'aria-pressed', type === selectedBuilding);
         setText(el.querySelector('.facility-owned'), count ? '×' + count : '');
     }
@@ -3017,24 +3053,18 @@ function updateSquadDetails(building) {
         : squad.count >= squad.capacity ? tr('완편', 'Full')
         : tr(`충원 ${Math.floor(squad.progress * 100)}%`, `Filling ${Math.floor(squad.progress * 100)}%`);
     setText($('build-selection').children[1], `${unitName(squad.type)} ${squad.count}/${squad.capacity} · ${status}`);
-    const merge = $('merge-facility');
-    merge.hidden = !squad.mergeType;
-    merge.disabled = squad.otherId == null || pending.some(c => c.type === 'mergeFacility');
-    merge.dataset.other = squad.otherId ?? '';
-    setText(merge, tr('합성', 'Merge'));
-    $('move-facility').hidden = !ready;
+    $('move-facility').hidden = !ready || building.open;
     setText($('move-facility'), tr('재배치', 'Move'));
-    if (!ready) return;
-    const next = CONFIG.buildings[squad.mergeType];
-    const other = state.buildings.find(b => b.id === squad.otherId);
-    const result = next && other
-        ? tr(`(${other.col + 1}, ${other.row + 1})와 합성 → 이 칸에 ${next.name} · ${unitName(next.squad.type)} 최대 ${next.squad.capacity}명`,
-            `Merge with (${other.col + 1}, ${other.row + 1}) → ${nameFor(squad.mergeType, next)} (max ${next.squad.capacity}) here`)
+    if (building.cells) {
+        const label = building.open ? tr('연결 중', 'Open') : tr('확정', 'Locked');
+        setText($('build-selection').children[0], nameFor(building.type, CONFIG.buildings[building.type]) + ' · ' + label);
+    }
+    const reason = building.open
+        ? tr('떨어진 곳에 새 병영을 지어 확정하면 옮길 수 있어요.', 'Build apart to lock this group before moving it.')
         : squadBenefit(squad);
-    setText($('build-reason'), $('demolish-building').title || result);
+    setText($('build-reason'), $('demolish-building').title || reason);
 }
 function updateFacilityPlanning() {
-    if (guidedBuildComplete) return;
     const managing = facilityMode === 'manage';
     const inspected = managing
         ? state.buildings.find((building) => building.id === inspectedBuildingId)
@@ -3046,9 +3076,14 @@ function updateFacilityPlanning() {
     const selection = $('build-selection');
     setText(selection.children[0], nameFor(type, def));
     if (!inspected || !def.weapon) selection.classList.remove('power-shortage');
+    $('quick-build').hidden = facilityMode !== 'place';
+    if (facilityMode === 'place') {
+        for (const el of $('quick-build').children)
+            setAttribute(el, 'aria-pressed', el.dataset.quickBuild === selectedBuilding);
+    }
+    setAttribute($('build-focus'), 'aria-label', tr('마을 보기', 'Find village'));
     $('build-focus').hidden = Boolean(inspected);
     $('facility-manage-selection').hidden = !inspected || Boolean(def.squad);
-    $('merge-facility').hidden = true;
     $('move-facility').hidden = true;
     setText($('facility-manage-selection'), tr('선택 해제', 'Deselect'));
     $('facility-purchase').hidden = true;
@@ -3109,7 +3144,23 @@ function updateFacilityPlanning() {
     if (moving) {
         setText(selection.children[1], tr('무료 재배치', 'Free move'));
         if (hoveredCell) previewCell(hoveredCell.col, hoveredCell.row);
-        else setText($('build-reason'), tr('빈 칸을 누르면 부대의 위치도 바뀌어요.', 'Choose a free cell to reposition this squad.'));
+        else setText($('build-reason'), tr('첫 칸을 놓을 곳을 누르세요. 모양은 그대로 유지돼요.', 'Tap a destination for the first cell. The shape stays intact.'));
+        return;
+    }
+    if (type === 'barracks') {
+        const open = state.buildings.find(b => b.open);
+        setText(selection.children[0], open
+            ? tr(`${squadName(open.type)} · ${open.cells.length}칸 연결 중`, `${squadName(open.type)} · ${open.cells.length} open`)
+            : tr('새 병영', 'New barracks'));
+        setText(selection.children[1], tr(`한 칸에 부품 ${def.cost.parts}`, `${def.cost.parts} parts/cell`));
+        if (hoveredCell) previewCell(hoveredCell.col, hoveredCell.row);
+        else {
+            const reason = $('build-reason');
+            reason.classList.remove('invalid');
+            setText(reason, open
+                ? tr('붙이면 정원 10명 유지 · 떨어지면 새 부대 +10명', 'Connect to keep 10 · Build apart for +10')
+                : tr('빈 칸에서 새 근거리 부대를 시작하세요.', 'Start a new melee squad on an empty cell.'));
+        }
         return;
     }
     setText(
@@ -3119,12 +3170,6 @@ function updateFacilityPlanning() {
             `${def.cost.parts} parts · ${def.w}×${def.h}`,
         ),
     );
-    if (!settings.guideOff && placingFacility() && GUIDE_STEPS[guide.step]?.id === 'barracks' &&
-        state.buildings.some(b => b.type === type && b.progress < 1)) {
-        $('build-reason').classList.remove('invalid');
-        setText($('build-reason'), tr('건설 중이에요. 완성되면 자동으로 작동해요.', 'Building · activates when complete.'));
-        return;
-    }
     if (hoveredCell) {
         previewCell(hoveredCell.col, hoveredCell.row);
         return;
@@ -3134,6 +3179,8 @@ function updateFacilityPlanning() {
     setText(
         reason,
         def.squad ? tr('배치한 방향에 부대가 모여요. 빈 칸을 누르세요.', 'Squads rally on their side. Tap a free cell.')
+            : (def.weapon || def.storageCapacity) && state.buildings.some(b => b.open)
+              ? tr('병영 사이를 띄워 보세요. 이 시설은 연결을 바꾸지 않아요.', 'Use as a spacer. The open group stays open.')
             : guide.view?.economy.linkSaving && (def.storageCapacity || def.weapon)
               ? tr('포탑과 발전소를 나란히 놓으면 전류를 아껴요.', 'Place turrets beside generators to save power.')
               : tr('빈 칸을 누르세요. 이어서 더 지을 수 있어요.', 'Tap empty cells to build in sequence.'),
@@ -3148,7 +3195,9 @@ function buildCheckReason(check) {
             return 'This space overlaps another facility.';
         case 'parts':
             return `Construction needs ${check.cost.parts} parts.`;
-        case 'capacity': return tr(check.reason, 'Squad capacity reached. Merge or remove facilities.');
+        case 'capacity': return 'Squad limit reached. Extend an existing group or remove a facility.';
+        case 'open': return 'Build apart to lock this group before moving it.';
+        case 'target': return 'Choose a different cell.';
         default:
             return 'This facility cannot be placed.';
     }
@@ -3163,6 +3212,7 @@ function previewCell(col, row) {
         $('build-reason'),
         check.ok
             ? facilityMode === 'move' ? tr('이 칸으로 재배치', 'Move to this cell')
+            : check.chain ? chainPreviewText(check.chain, state.buildings.find(b => b.open))
             : check.linked ? powerLinkLabel() : paused
                 ? tr('여기에 배치 · 일시정지 중', 'Place here · expedition paused')
                 : tr(
@@ -3257,10 +3307,10 @@ function updateHelp() {
         ],
         [
             'sprout',
-            tr('시설 하나에 부대 하나', 'One facility, one squad'),
+            tr('병영 모양으로 부대 만들기', 'Shape your squad'),
             tr(
-                '부대 시설을 지으면 병력이 자동 충원돼요. 관리·합성에서 시설을 누르면 재배치할 수 있어요. 같은 병영 두 개를 합치면 선택한 자리에 방패병영 하나가 남아요.',
-                'Build a squad facility to recruit and replenish its units for free. In Manage, tap a facility to move it. Combine two barracks to keep one shield squad on the selected cell.',
+                '상하좌우로 이어 지어도 한 부대는 최대 10명이에요. 수를 늘리려면 떨어져 짓고, 특수 능력이 필요하면 이어 지으세요. 포탑이나 발전소로 간격을 둬도 돼요. 4칸을 채우거나 떨어진 곳에 새 병영을 지으면 모양이 확정돼요. 확정된 병영은 관리에서 통째로 옮길 수 있어요.',
+                'Each squad refills to 10 units. Build apart for more troops, or connect edges for special abilities. A gun or generator can fill the gap. A fourth cell or a separate barracks locks the shape. Move locked groups under Manage.',
             ),
         ],
         [
@@ -3642,7 +3692,6 @@ function bindButtons() {
     $('close-help').onclick = $('help-done').onclick = returnToPriorRoute;
     $('growth-button').onclick = openGuidedGrowth;
     $('close-growth').onclick = closeToPlay;
-    $('guided-build-return').onclick = openGuidedGrowth;
     $('building-options').onclick = ({ target }) => {
         const button = target.closest('button');
         if (button) navigation.replace({ ...navigation.snapshot(), item: button.dataset.building });
@@ -3670,9 +3719,8 @@ function bindButtons() {
         if (facilityMode !== 'manage') return;
         navigation.replace({ screen: 'build', item: selectedBuilding, query: { stage: 'manage' } });
     };
-    function chooseCategory(squads) {
-        const current = Boolean(CONFIG.buildings[selectedBuilding].squad);
-        const item = current === squads ? selectedBuilding : squads ? 'barracks' : 'generator';
+    function chooseCategory(barracks) {
+        const item = barracks ? 'barracks' : selectedBuilding === 'barracks' ? 'workshop' : selectedBuilding;
         const query = selectedBuildCell ? { cell: `${selectedBuildCell.col},${selectedBuildCell.row}` } : {};
         navigation.navigate({ screen: 'build', item, query });
     }
@@ -3703,12 +3751,6 @@ function bindButtons() {
         navigation.navigate({ screen: 'build', item: selectedBuilding,
             query: { stage: 'move', building: String(inspectedBuildingId) } });
     };
-    $('merge-facility').onclick = () => {
-        if (facilityMode !== 'manage' || inspectedBuildingId == null) return;
-        const otherId = Number($('merge-facility').dataset.other);
-        if (getSquadStatus(state, inspectedBuildingId)?.otherId !== otherId) return;
-        issue({ type: 'mergeFacility', buildingId: inspectedBuildingId, otherId });
-    };
     $('demolish-building').onclick = async () => {
         if (facilityMode !== 'manage' || inspectedBuildingId === null || modalOpen) return;
         const buildingId = inspectedBuildingId;
@@ -3718,6 +3760,11 @@ function bindButtons() {
             tr(`시설과 소속 ${unitName(squad.type)} ${squad.count}명이 사라져요.`,
                 `This removes the facility and its ${squad.count} ${unitName(squad.type)} units.`))) return;
         issue({ type: 'demolish', buildingId });
+    };
+    $('quick-build').onclick = ({ target }) => {
+        const item = target.closest('[data-quick-build]')?.dataset.quickBuild;
+        if (!item || item === selectedBuilding || facilityMode !== 'place') return;
+        navigation.replace({ screen: 'build', item, query: 'stage=place' });
     };
     $('build-focus').onclick = focusVillage;
     $('parts-info').onclick = () => toggleResourceDetails('parts');
@@ -3963,7 +4010,7 @@ function render(frameTimeMs) {
         hidden:document.hidden,
         paused: scenePaused(),
         speed,
-        planning: facilityPlanning() && !guidedBuildComplete,
+        planning: facilityPlanning(),
         growthOpen: activeScreen === 'build',
         resourceFocus,
         follow: activeScreen === 'main' ? false : follow,

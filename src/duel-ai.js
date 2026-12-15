@@ -1,4 +1,8 @@
-import { getSquadStatus, duelPlayer, duelVisible, getBuildPreview, getWorldMap, getVillageExpansion, getVillageLevel } from '@game/sim';
+import { BARRACKS_SHAPES } from './barracks.js';
+import {
+    duelPlayer, duelVisible, getBuildPreview, getBuildingAtCell,
+    getWorldMap, getVillageExpansion, getVillageLevel,
+} from '@game/sim';
 import { duelZone } from '@game/duel-rules';
 import { hasSalvage } from '@game/salvage';
 import { hullFarthestDistance } from '@game/village-footprint';
@@ -22,34 +26,53 @@ const TACTICS = {
 };
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-function findBuildSite(player, buildingType, front = false) {
-    for (let row = 0; row < player.base.rows; row++) {
-        for (let i = 0; i < player.base.cols; i++) {
-            const col = front ? player.base.cols - 1 - i : i;
-            if (getBuildPreview(player, buildingType, col, row).ok)
+function findBuildSite(player, buildingType, front, accepts = () => true) {
+    for (let i = 0; i < player.base.cols; i++) {
+        const col = front ? player.base.cols - 1 - i : i;
+        for (let row = 0; row < player.base.rows; row++) {
+            const preview = getBuildPreview(player, buildingType, col, row);
+            if (preview.ok && accepts(preview.chain, col, row))
                 return { type: 'build', buildingType, col, row };
         }
     }
     return null;
 }
 
+// A new group locks in the previous squad. Reserve a clear footprint for its
+// whole pattern before laying the first block, then follow that pattern in order.
+const squadPlan = ['range', 'shieldHall', 'piercerHall', 'barracks', 'repairHall'];
 function economyCommand(player) {
-    const buildings = new Set(player.buildings.map(({ type }) => type));
-    if (!buildings.has('range')) return findBuildSite(player, 'range');
-    if (!buildings.has('rapidTurret')) return findBuildSite(player, 'rapidTurret', true);
-    if (!buildings.has('repairHall') && player.base.hp < player.base.maxHp)
-        return findBuildSite(player, 'repairHall');
+    const groups = player.buildings.filter((building) => building.cells);
+    const current = groups.at(-1);
+    if (!current) return findBuildSite(player, 'barracks', true);
+    if (groups.length === 1 && current.type === 'barracks') {
+        return findBuildSite(player, 'barracks', true, (chain) => chain.type === 'range');
+    }
+    if (!player.buildings.some((building) => building.type === 'rapidTurret'))
+        return findBuildSite(player, 'rapidTurret', false);
 
-    // Keep a basic squad in each lane after its first pair becomes an elite squad.
-    for (const type of ['barracks', 'range']) {
-        const halls = player.buildings.filter((building) => building.type === type);
-        if (!halls.length) return findBuildSite(player, type, type === 'barracks');
-        const first = halls[0];
-        const squad = getSquadStatus(player, first.id);
-        if (!squad?.mergeType || buildings.has(squad.mergeType)) continue;
-        if (squad.otherId != null)
-            return { type: 'mergeFacility', buildingId: first.id, otherId: squad.otherId };
-        if (halls.length === 1) return findBuildSite(player, type, type === 'barracks');
+    const complete = current.type === squadPlan[groups.length - 1];
+    const goal = squadPlan[complete ? groups.length : groups.length - 1];
+    if (goal && (goal !== 'repairHall' || !complete || player.base.hp < player.base.maxHp)) {
+        const shape = BARRACKS_SHAPES[goal];
+        if (!complete) {
+            const next = shape[current.cells.length];
+            if (!next || !current.open) return null;
+            const col = current.col + next.col;
+            const row = current.row + next.row;
+            const preview = getBuildPreview(player, 'barracks', col, row);
+            if (preview.ok && preview.chain.buildingId === current.id)
+                return { type: 'build', buildingType: 'barracks', col, row };
+            return null;
+        }
+        const site = findBuildSite(player, 'barracks', goal === 'shieldHall', (chain, col, row) =>
+            chain.buildingId === null && shape.every((cell) =>
+                col + cell.col < player.base.cols &&
+                row + cell.row < player.base.rows &&
+                !getBuildingAtCell(player, col + cell.col, row + cell.row),
+            ),
+        );
+        if (site) return site;
     }
     if (getVillageLevel(player.base) < 2) {
         const plan = getVillageExpansion(player);

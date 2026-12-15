@@ -44,7 +44,7 @@ try {
     assert.deepEqual(snapshotMultiplayer(a.world),snapshotMultiplayer(b.world));
     const c=connect();await until(()=>c.connected&&a.world.multiplayer.players.length===3&&clients.every(x=>x.world.tick===a.world.tick),'Third admission');
     assert.equal((await metrics()).checkpointTransfers,2);
-    const build={type:'build',buildingType:'range',col:0,row:1};
+    const build={type:'build',buildingType:'barracks',col:4,row:1};
     const hasRange=client=>client.player.buildings.some(x=>x.type==='range');
     assert.ok(b.command(build));
     await until(()=>clients.every(x=>x.world.tick===a.world.tick&&x.world.multiplayer.players.length===3)&&hasRange(b),'Command');

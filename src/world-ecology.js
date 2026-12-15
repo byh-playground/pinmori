@@ -15,7 +15,7 @@ import {
 export const OPEN_WORLD = Object.freeze({
     generationVersion: 2,
     terrainGenerationVersion: 1,
-    schema: 11,
+    schema: 12,
     boardSize: BOARD_SIZE,
     zoneSize: ECOLOGY_ZONE_SIZE,
     densityArea: 1500 ** 2,
