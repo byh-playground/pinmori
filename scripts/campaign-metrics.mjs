@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
+import { chromium } from 'playwright';
+import { serveGame } from './lib/serve-game.mjs';
+
+const scenes = ['start', 'portal', 'max', 'maxMove'];
+const seed = 271828;
+
+// Run inside the local game module via Playwright only. The normal loop and
+// FrameMetrics own all measured frames. Accelerate construction before sampling.
+function prepareScene({ scene, seed }) {
+    settings.guideOff = true;
+    beginCampaign(createGame({ mode: 'campaign', seed }));
+    const base = state.base;
+    if (scene === 'portal') {
+        const portal = getWorldPortals(state).find((p) => p.to === 1);
+        for (const unit of state.units.filter((u) => u.villageId === 0)) {
+            unit.x += portal.x - base.x;
+            unit.y += portal.y - base.y;
+        }
+        Object.assign(base, { x: portal.x, y: portal.y });
+        stepGame(state, [{ type: 'portal', to: portal.to }]);
+        handleEvents(state);
+        if (getCampaignBoard(state) !== portal.to) throw Error('Portal transfer failed');
+    }
+    if (scene === 'max' || scene === 'maxMove') {
+        state.resources.parts = 180000;
+        state.productionPaused = true;
+        const types = ['rapidTurret', 'generator', 'factory', 'housing', 'lab', 'repair'];
+        for (let level = 1; level < 18; level++) {
+            stepGame(state, [{ type: 'expand-village', level }]);
+            if (base.cols !== 6 + level * 2) throw Error('Expansion failed at level ' + level);
+            if (level !== 7 && level !== 17) continue;
+            const commands = [];
+            for (let col = 0; col < base.cols; col += 3) {
+                for (let row = 0; row < base.rows; row += 3) {
+                    const buildingType = types[(row / 3 + col / 3) % types.length];
+                    if (getBuildPreview(state, buildingType, col, row).ok)
+                        commands.push({ type: 'build', col, row, buildingType });
+                }
+            }
+            for (let i = 0; i < commands.length; i += 8) stepGame(state, commands.slice(i, i + 8));
+            for (let i = 0; i < 55; i++) stepGame(state, []);
+        }
+        if (state.buildings.length !== 121) throw Error('Unexpected building count');
+    }
+    if (scene === 'maxMove') {
+        stepGame(state, [{ type: 'move', x: base.x + 1100, y: base.y + 500 }]);
+        renderer.zoomBy(0.1);
+    }
+    renderer.invalidatePresentation();
+    renderer.capture(state, performance.now(), true);
+    loop.resetTiming();
+    return { tick: state.tick, buildings: state.buildings.length, zoom: renderer.camera.zoom };
+}
+
+function summarize({ report, frames }) {
+    const draws = frames.filter((frame) => frame.counts.renderedFrames);
+    assert(!report.paused && draws.length > 1 && report.rates.ticks > 0, 'No active sample');
+    const intervals = draws.slice(1).map((frame, i) => frame.timestampMs - draws[i].timestampMs);
+    intervals.sort((a, b) => a - b);
+    const percentile = (p) => intervals[Math.ceil(intervals.length * p) - 1];
+    return {
+        version: report.version,
+        sdk: report.sdk,
+        viewport: report.viewport,
+        board: report.campaignBoard,
+        endTick: report.tick,
+        windowMs: report.timing.windowMs,
+        rates: report.rates,
+        submissionIntervalP95Ms: percentile(0.95),
+        submissionIntervalP99Ms: percentile(0.99),
+        over33_5Ms: intervals.filter((v) => v > 33.5).length,
+        intervals: intervals.length,
+        drawCpuP95Ms: draws.map((f) => f.stagesMs.draw).sort((a, b) => a - b)[
+            Math.ceil(draws.length * 0.95) - 1
+        ],
+        counters: report.rendering.counters,
+        droppedMs: frames.reduce((n, f) => n + f.counts.droppedMs, 0),
+    };
+}
+
+async function measure(browser, url, mobile) {
+    const page = await browser.newPage({
+        viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+        deviceScaleFactor: mobile ? 2 : 1,
+        isMobile: mobile,
+        hasTouch: mobile,
+        locale: 'ko-KR',
+        serviceWorkers: 'block',
+    });
+    try {
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        await page.route(url.origin + '/src/main.js', async (route) => {
+            const response = await route.fetch();
+            const bridge = `
+                window.benchmark = {
+                    prepare: ${prepareScene.toString()},
+                    reset() { frameMetrics.clear(); return [state.base.x, state.base.y]; },
+                    read() { return { report: performanceReport(),
+                        frames: frameMetrics.snapshot({limit:frameMetrics.capacity}).frames,
+                        position: [state.base.x,state.base.y] }; }
+                };`;
+            await route.fulfill({ response, body: (await response.text()) + '\n' + bridge });
+        });
+        await page.goto(url.href, { waitUntil: 'domcontentloaded' });
+        await page.waitForFunction(() => window.__pinVillage && window.benchmark);
+        await page.locator('#start-button').click();
+        await page.waitForFunction(() => window.__pinVillage.diagnostics().mode === 'campaign');
+        const graphics = await page.evaluate(() => {
+            const gl = document.querySelector('#world').getContext('webgl2');
+            const info = gl.getExtension('WEBGL_debug_renderer_info');
+            return {
+                renderer: info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL),
+                width: gl.drawingBufferWidth,
+                height: gl.drawingBufferHeight,
+            };
+        });
+        for (const scene of scenes) {
+            const setup = await page.evaluate((args) => window.benchmark.prepare(args), {
+                scene,
+                seed,
+            });
+            await page.waitForTimeout(1400);
+            const [x, y] = await page.evaluate(() => window.benchmark.reset());
+            await page.waitForTimeout(4800);
+            const sample = await page.evaluate(() => window.benchmark.read());
+            const travel = Math.hypot(sample.position[0] - x, sample.position[1] - y);
+            if (scene === 'maxMove') assert(travel > 0, 'Village did not move');
+            assert.deepEqual(errors, []);
+            console.log(
+                JSON.stringify({
+                    scene,
+                    seed,
+                    setup,
+                    travel,
+                    browser: browser.version(),
+                    graphics,
+                    ...summarize(sample),
+                }),
+            );
+        }
+    } finally {
+        await page.close();
+    }
+}
+
+const root = process.argv[2];
+const server = serveGame(root && resolve(root));
+let browser;
+try {
+    await new Promise((ok, fail) => {
+        server.once('error', fail);
+        server.listen(0, '127.0.0.1', ok);
+    });
+    const url = new URL('http://127.0.0.1:' + server.address().port + '/?save=memory');
+    browser = await chromium.launch(
+        process.env.PINMORI_CHROMIUM_PATH
+            ? { executablePath: process.env.PINMORI_CHROMIUM_PATH }
+            : { channel: 'chrome' },
+    );
+    await measure(browser, url, false);
+    await measure(browser, url, true);
+} finally {
+    await browser?.close();
+    server.close();
+}
