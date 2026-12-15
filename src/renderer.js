@@ -15,6 +15,7 @@ import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
 import { canExtendBarracks, nextBarracks } from './barracks.js';
+import { SOCKET_SHAPES, canExtendSocket, nextSocket } from './sockets.js';
 import { occupiesCell } from './grid-patterns.js';
 import { DEPOSITS, PORTAL } from '@game/content';
 import { unitLevelOf, unitLevelSize } from '@game/unit-growth';
@@ -40,8 +41,11 @@ import {
 
 const TAU = Math.PI * 2;
 const facilityScale = (base) => villageCellSize(base) / CELL.width;
-const FORWARD_EDGES = [[1, 0], [0, 1]];
-const CARDINAL_EDGES = [...FORWARD_EDGES, [-1, 0], [0, -1]];
+const CARDINAL_EDGES = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+const chainFamilies = new Map([
+    ['barracks', { canExtend: canExtendBarracks, next: nextBarracks }],
+    ['socket', { canExtend: canExtendSocket, next: nextSocket }],
+]);
 
 function buildCell(base, point) {
     const size = villageCellSize(base);
@@ -2410,6 +2414,7 @@ export class GameRenderer {
         const planning = Boolean(options.planning || options.buildType);
         this.drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, axes);
         const placements = [];
+        const family = options.movingBuildingId == null && chainFamilies.get(options.buildType);
         let focusId = options.inspectedBuildingId ?? options.movingBuildingId;
         if (options.buildType && options.hoverWorld) {
             const h = options.hoverWorld;
@@ -2489,9 +2494,15 @@ export class GameRenderer {
         facilities.sort((a, b) => a.depth - b.depth);
         for (const { building, wx, wy, offset } of facilities) {
             const inspected = planning && building.id === focusId;
-            const extending = planning && canExtendBarracks(building) && (focusId == null || inspected);
+            const extending = family && family.canExtend(building) && (focusId == null || inspected);
             const opacity = planning && !inspected && !extending ? 0.48 : 1;
             this.drawBuilding(building, wx, wy, deck + 1, now, opacity, heading, scale, Boolean(offset));
+            if (building.cells?.length > 1) {
+                const col = building.col + (offset?.col ?? 0);
+                const row = building.row + (offset?.row ?? 0);
+                this.drawChainRoof(building, offset, pose, gridLeft + (col + .5) * size,
+                    gridTop + (row + .5) * size, size, deck, scale, opacity, extending);
+            }
             if (inspected || extending) {
                 const left = gridLeft + (building.col + (offset?.col ?? 0)) * size;
                 const top = gridTop + (building.row + (offset?.row ?? 0)) * size;
@@ -2510,7 +2521,7 @@ export class GameRenderer {
                 );
             }
             if (
-                !planning &&
+                !planning && !offset &&
                 building.progress >= 1 &&
                 ['core', 'generator'].includes(building.type)
             ) {
@@ -2528,10 +2539,6 @@ export class GameRenderer {
                     this.ctx.globalAlpha = 1;
                 }
             }
-        }
-        for (const building of state.buildings) {
-            if (!building.cells) continue;
-            this.drawChainRoof(building, pose, gridLeft, gridTop, size, deck, scale, planning, focusId);
         }
         for (const { left, top, right, bottom, ok, type, linked } of placements) {
             line(
@@ -2573,48 +2580,37 @@ export class GameRenderer {
             this.bar(p.x, p.y - 100, 89, base.hp / base.maxHp, hostile ? trim : '#83e6a9', 6);
     }
 
-    // Trace only the group's own cells, even if two neighboring groups share a role.
-    drawChainRoof(building, pose, gridLeft, gridTop, size, deck, scale, planning, focusId) {
+    // Draw each half-link in its tile's depth pass. A taller building in front
+    // can then occlude the circuit, including when the deck is turning.
+    drawChainRoof(building, offset, pose, cx, cy, size, deck, scale, opacity, extending) {
         const { cells, type } = building;
-        const extendable = canExtendBarracks(building);
-        const highlight = planning && (focusId == null ? extendable : building.id === focusId);
-        if (cells.length === 1 && !highlight) return;
-        const x = gridLeft + (building.col + .5) * size;
-        const y = gridTop + (building.row + .5) * size;
-        const z = deck + 1 + (FACILITY_HEIGHTS[type] + 2) * scale;
+        const pad = Object.hasOwn(SOCKET_SHAPES, type);
+        const z = deck + 1 + ((pad ? FACILITY_HEIGHTS.socket : FACILITY_HEIGHTS[type]) + 2) * scale;
         const trim = CONFIG.buildings[type].color;
-        const accent = extendable && highlight ? '#ffda60' : '#d3fffc';
-        this.ctx.globalAlpha = (planning && !highlight ? .5 : 1) * (.45 + .55 * building.progress);
-        for (const { col, row } of cells) {
-            const cx = x + col * size, cy = y + row * size;
-            for (const [dx, dy] of FORWARD_EDGES) {
-                if (!cells.some(c => c.col === col + dx && c.row === row + dy)) continue;
-                // Leave the central badge unobstructed on the anchor roof.
-                const a = col === 0 && row === 0 ? .38 : .1;
-                const b = col + dx === 0 && row + dy === 0 ? .62 : .9;
-                const trace = [[cx + dx * size * a, cy + dy * size * a, z],
-                    [cx + dx * size * b, cy + dy * size * b, z]];
-                this.lineWorld(trace, '#27364d', 9 * scale, pose);
-                this.lineWorld(trace, trim, 7 * scale, pose);
-                this.lineWorld(trace, accent, 2.5 * scale, pose);
-            }
-            if (highlight && (col || row)) {
-                const r = size * .41;
-                this.lineWorld([[cx-r,cy-r,z],[cx+r,cy-r,z],[cx+r,cy+r,z],[cx-r,cy+r,z],[cx-r,cy-r,z]],
-                    extendable ? accent : '#a6dfff', 1.9 * scale, pose);
-            }
+        const accent = extending ? '#ffda60' : '#d3fffc';
+        const col = offset?.col ?? 0;
+        const row = offset?.row ?? 0;
+        const start = size * (offset ? .1 : .38);
+        this.ctx.globalAlpha = opacity * (.45 + .55 * building.progress);
+        for (const [dx, dy] of CARDINAL_EDGES) {
+            if (!cells.some(c => c.col === col + dx && c.row === row + dy)) continue;
+            const trace = [[cx + dx * start, cy + dy * start, z],
+                [cx + dx * size * .5, cy + dy * size * .5, z]];
+            this.lineWorld(trace, '#27364d', (pad ? 7 : 9) * scale, pose);
+            this.lineWorld(trace, trim, (pad ? 5 : 7) * scale, pose);
+            this.lineWorld(trace, accent, (pad ? 1.7 : 2.5) * scale, pose);
         }
         this.ctx.globalAlpha = 1;
     }
 
     // Discover shared neighbors once. The game rule selects which group will grow,
     // regardless of the order in which the renderer encounters the candidate tile.
-    queueChainHints(state) {
+    queueChainHints(state, family) {
         const { cols, rows } = state.base;
         const visited = this.chainHintCells;
         visited.clear();
         for (const group of state.buildings) {
-            if (!canExtendBarracks(group)) continue;
+            if (!family.canExtend(group)) continue;
             for (const cell of group.cells) {
                 for (const [dx, dy] of CARDINAL_EDGES) {
                     const col = group.col + cell.col + dx;
@@ -2624,11 +2620,12 @@ export class GameRenderer {
                     if (visited.has(key)) continue;
                     visited.add(key);
                     if (state.buildings.some(b => occupiesCell(b, col, row))) continue;
-                    const next = nextBarracks(state.buildings, col, row);
+                    const next = family.next(state.buildings, col, row);
                     if (next.buildingId == null) continue;
                     const def = CONFIG.buildings[next.type];
-                    const frame = UNIT_FRAME_KEYS[def.squad.type][0].idle[0];
-                    const sprite = this.art.unitLighting.queue(frame, false);
+                    const sprite = def.squad
+                        ? this.art.unitLighting.queue(UNIT_FRAME_KEYS[def.squad.type][0].idle[0], false)
+                        : this.art.sprites['hint:' + next.type];
                     this.chainHints.push({ col, row, sprite, color: def.color });
                 }
             }
@@ -3309,9 +3306,9 @@ export class GameRenderer {
         }
         const fades = 1 - t;
         this.ctx.globalAlpha = fades;
-        if (
-            ['pierce', 'repair-beam', 'shield-block', 'evolve'].includes(effect.type)
-        ) {
+        if (effect.type === 'transform' || effect.type === 'evolve') {
+            this.drawEvolution(effect, t);
+        } else if (['pierce', 'repair-beam', 'shield-block'].includes(effect.type)) {
             this.drawUnitEffect(effect, t);
         } else if (effect.attackKind) {
             this.drawSpecialEffect(effect, t, p);
@@ -3407,10 +3404,6 @@ export class GameRenderer {
     }
 
     drawUnitEffect(effect, t) {
-        if (effect.type === 'evolve') {
-            this.drawEvolution(effect, t);
-            return;
-        }
         const from = this.beamTips.get(effect.sourceId) ?? project(effect.x, effect.y, 15);
         const glow = effect.side ? factionColor(effect.factionId ?? 1) : '#d9c2ff';
         if (effect.type === 'pierce') {
@@ -3454,18 +3447,21 @@ export class GameRenderer {
         if (!building) return;
         const point = getBuildingPosition(village.base, building, this.buildingPoint);
         const scale = facilityScale(village.base);
-        const height = this.getDeckHeight(village) + FACILITY_HEIGHTS[building.type] * scale;
+        const roof = TURRET_ART[building.type]?.muzzleHeight ?? FACILITY_HEIGHTS[building.type];
+        const height = this.getDeckHeight(village) + roof * scale;
         const radius = scale * CELL.width * (this.reducedMotion ? 0.65 : 0.5 + t * 0.6);
         this.ctx.globalAlpha = 1 - t;
-        this.ring(point.x, point.y, radius, '#ffe59f', 3 - 2 * t, false, height);
+        const socket = effect.type === 'transform';
+        this.ring(point.x, point.y, radius, socket ? '#a1faff' : '#ffe59f', 3 - 2 * t, false, height);
         if (this.reducedMotion) return;
         const size = villageCellSize(village.base);
         for (const { col, row } of building.cells) {
             const position = localToWorld(village.base,
                 (building.col + col + .5 - village.base.cols / 2) * size,
                 (building.row + row + .5 - village.base.rows / 2) * size);
-            const tip = project(position.x, position.y, height + 3 * scale);
-            this.fxFlash('glow', tip.x, tip.y - t * size * .3, size * .6 * (1 - t), '#fffde5');
+            const pad = socket && (col || row);
+            const tip = project(position.x, position.y, height + (3 + (pad ? FACILITY_HEIGHTS.socket - roof : 0)) * scale);
+            this.fxFlash(socket ? 'mintGlow' : 'glow', tip.x, tip.y - t * size * .3, size * .6 * (1 - t), '#fffde5');
         }
     }
 
@@ -3715,8 +3711,8 @@ export class GameRenderer {
         }
         const visibleUnits = list.length;
         this.chainHints.length = 0;
-        if (options.buildType === 'barracks' && options.movingBuildingId == null)
-            this.queueChainHints(state);
+        const family = chainFamilies.get(options.buildType);
+        if (family && options.movingBuildingId == null) this.queueChainHints(state, family);
         this.art.unitLighting.draw(now, this.reducedMotion);
         if (this.openBoard) this.drawBoardFloor(state);
         else this.drawShowcaseFloor(state);

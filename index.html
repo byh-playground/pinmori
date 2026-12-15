@@ -7,14 +7,14 @@
         <!-- bloom-pwa:start -->
         <link rel="manifest" href="manifest.webmanifest" />
         <meta name="theme-color" content="#243c58" />
-        <meta name="description" content="걷는 반도체 마을에 병영을 놓으세요. 붙이면 병종이 바뀌고 띄우면 부대가 늘어납니다." />
+        <meta name="description" content="걷는 반도체 마을에서 병영은 부대로, 소켓은 시설로 이어집니다. 모양을 바꿔 나만의 마을을 만드세요." />
         <link rel="icon" type="image/png" sizes="192x192" href="pwa/icon-192.png" />
         <link rel="apple-touch-icon" href="pwa/apple-touch-icon.png" />
         <meta name="apple-mobile-web-app-title" content="핀모리" />
         <meta property="og:type" content="website" />
         <meta property="og:url" content="https://byh-playground.github.io/pinmori/" />
         <meta property="og:title" content="핀모리 · Pinmori" />
-        <meta property="og:description" content="걷는 반도체 마을에 병영을 놓으세요. 붙이면 병종이 바뀌고 띄우면 부대가 늘어납니다." />
+        <meta property="og:description" content="걷는 반도체 마을에서 병영은 부대로, 소켓은 시설로 이어집니다. 모양을 바꿔 나만의 마을을 만드세요." />
         <meta property="og:image" content="https://byh-playground.github.io/pinmori/pwa/share.png" />
         <meta property="og:image:width" content="1200" />
         <meta property="og:image:height" content="630" />
@@ -114,7 +114,7 @@
             <h1 class="home-title">핀모리<small>PINMORI</small></h1>
             <div class="home-copy">
                 <p class="hero-description" data-t="heroDescription">
-                    병영을 이어 짓고 모양에 따라 부대를 키우세요.
+                    병영과 소켓을 이어 부대와 시설을 만드세요.
                 </p>
                 <div class="home-actions">
                     <button id="continue-button" class="primary" hidden>
@@ -382,7 +382,7 @@
             <nav class="panel-tabs">
                 <div class="segmented facility-mode">
                     <button id="facility-mode-build" type="button" aria-pressed="true">병영</button>
-                    <button id="facility-mode-utility" type="button" aria-pressed="false">지원</button>
+                    <button id="facility-mode-utility" type="button" aria-pressed="false">소켓</button>
                     <button id="facility-mode-manage" type="button" aria-pressed="false">관리</button>
                     <button id="facility-mode-upgrade" type="button" aria-pressed="false">강화</button>
                 </div>
@@ -408,10 +408,10 @@
                             <b id="village-expand-label">확장</b><span id="village-expand-cost"></span>
                         </button>
                     </section>
-                    <section id="barracks-patterns" hidden aria-labelledby="barracks-pattern-title">
+                    <section id="block-patterns" hidden aria-labelledby="pattern-title">
                         <div class="pattern-header">
-                            <b id="barracks-pattern-title"></b>
-                            <span id="barracks-pattern-note"></span>
+                            <b id="pattern-title"></b>
+                            <span id="pattern-note"></span>
                         </div>
                         <ul id="pattern-list"></ul>
                     </section>

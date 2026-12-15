@@ -12,6 +12,7 @@ const FLASHES = {
     'shield-block': [0.17, 0.72, 1],
     'repair-beam': [0.17, 1, 0.64],
     evolve: [0.45, 1, 0.38],
+    transform: [0.35, 0.9, 1],
     pulse: [1, 0.65, 0.26],
     kill: [1, 0.45, 0.12],
 };

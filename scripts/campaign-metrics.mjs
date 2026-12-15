@@ -25,24 +25,26 @@ function prepareScene({ scene, seed }) {
     }
     if (scene === 'max' || scene === 'maxMove') {
         state.resources.parts = 180000;
-        const types = ['rapidTurret', 'generator', 'repair'];
         const targetBuildings = 121;
         for (let level = 1; level < 18; level++) {
             stepGame(state, [{ type: 'expand-village', level }]);
             if (base.cols !== 6 + level * 2) throw Error('Expansion failed at level ' + level);
-            if (level !== 7 && level !== 17) continue;
-            const commands = [];
-            for (let col = 0; col < base.cols; col += 3) {
-                for (let row = 0; row < base.rows; row += 3) {
-                    const buildingType = types[(row / 3 + col / 3) % types.length];
-                    if (state.buildings.length + commands.length < targetBuildings &&
-                        getBuildPreview(state, buildingType, col, row).ok)
-                        commands.push({ type: 'build', col, row, buildingType });
-                }
-            }
-            for (let i = 0; i < commands.length; i += 8) stepGame(state, commands.slice(i, i + 8));
-            for (let i = 0; i < 55; i++) stepGame(state, []);
         }
+        // Alternate isolated generator pairs and complete four-cell cannons.
+        // Construct through normal block commands, never by buying a derived facility.
+        const commands = [];
+        let groups = state.buildings.length;
+        for (let row = 0; row < base.rows && groups < targetBuildings; row += 2) {
+            const width = row % 4 === 0 ? 2 : 4;
+            for (let col = 0; col + width <= base.cols && groups < targetBuildings; col += width === 2 ? 3 : 4) {
+                const tiles = Array.from({length: width}, (_, i) => col + i);
+                if (!tiles.every(x => getBuildPreview(state, 'socket', x, row).ok)) continue;
+                for (const x of tiles) commands.push({type: 'build', buildingType: 'socket', col: x, row});
+                groups++;
+            }
+        }
+        for (let i = 0; i < commands.length; i += 8) stepGame(state, commands.slice(i, i + 8));
+        for (let i = 0; i < 55; i++) stepGame(state, []);
         if (state.buildings.length !== targetBuildings) throw Error('Unexpected building count ' + state.buildings.length);
     }
     if (scene === 'maxMove') {

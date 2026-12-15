@@ -57,7 +57,7 @@ assert.equal(a.tick,b.tick);
 const merged=composeMultiplayerRegions([snapshotMultiplayer(a),snapshotMultiplayer(b)]);
 world=configureMultiplayerRegion(merged,group(4,['a','b']),ALL_ZONES,[0]);
 entityIds(world);
-const connected = multiplayerPlayer(world,'a').buildings.find(x => x.cells);
+const connected = multiplayerPlayer(world,'a').buildings.find(x => x.type === 'range');
 assert.equal(connected.type,'range');
 assert.equal(connected.cells.length,2);
 const separate = multiplayerPlayer(world,'b').buildings.filter(x=>x.type==='barracks');

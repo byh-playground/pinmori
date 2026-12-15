@@ -57,11 +57,22 @@ try {
     assert.equal(await b.locator('#pause-button').isVisible(),false);
     await b.locator('#growth-button').click();
     await b.locator('#facility-place').click();
-    await wait(b,()=>Boolean(window.__pinVillage.diagnostics().freeBuildCell));
-    const {x,y}=await b.evaluate(()=>window.__pinVillage.diagnostics().freeBuildCell);
-    await b.touchscreen.tap(x,y);
-    await wait(b,()=>window.__pinVillage.diagnostics().facilities.includes('range'));
-    assert.equal(await a.evaluate(()=>window.__pinVillage.diagnostics().facilities.includes('range')),false);
+    async function placeNext(expected) {
+        // Capture the accepted point in the same frame that reported it. The
+        // next frame may already be reframing the village after a block change.
+        const point=await b.waitForFunction(()=>window.__pinVillage.diagnostics().freeBuildCell,null,{timeout:45000});
+        const {x,y}=await point.jsonValue();
+        await point.dispose();
+        await b.touchscreen.tap(x,y);
+        await wait(b,type=>window.__pinVillage.diagnostics().facilities.includes(type),expected);
+        assert.equal(await a.evaluate(type=>window.__pinVillage.diagnostics().facilities.includes(type),expected),false);
+    }
+    await placeNext('range');
+    await b.locator('[data-quick-build="socket"]').tap();
+    await b.locator('[data-quick-build="socket"][aria-pressed="true"]').waitFor();
+    await placeNext('socket');
+    await placeNext('generator');
+    assert.equal(await b.evaluate(()=>window.__pinVillage.diagnostics().facilities.includes('range')),true);
     const before=await a.evaluate(()=>window.__pinVillage.diagnostics().tick);
     if(await b.locator('#result-overlay').isVisible())await b.locator('#result-menu').click();
     else {await b.locator('#settings-button').click();await b.locator('#menu-button').click();}
@@ -71,7 +82,7 @@ try {
     await wait(b,()=>{const d=window.__pinVillage.diagnostics();return d.mode==='campaign'&&d.tick>=15;});
     assert.equal(await b.locator('.world-label.player-tag:visible').count(),0);
     assert.deepEqual(errors,[]);
-    console.log('Browser one-click multiplayer, independent barracks evolution, leave and campaign: PASS',relay.metrics);
+    console.log('Browser one-click multiplayer, independent barracks and socket evolution, leave and campaign: PASS',relay.metrics);
 }finally{
     for(const context of contexts)await context.close();
     await browser.close();
