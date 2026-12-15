@@ -70,7 +70,7 @@ function nextPatternCell(player, group, shape, nextGroup) {
 }
 
 // A socket chain and a barracks chain each take one place in this build order.
-const buildPlan = ['range', 'rapidTurret', 'shieldHall', 'piercerHall', 'barracks', 'repairHall'];
+const buildPlan = ['range', 'orbit', 'shieldHall', 'generator', 'piercerHall', 'barracks', 'repairHall'];
 function economyCommand(player) {
     const groups = player.buildings.filter((building) => building.cells);
     const current = groups.at(-1);

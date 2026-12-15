@@ -67,8 +67,10 @@ import { PathGrid, RouteFinder, UNREACHED } from '@gamekit/pathfield';
 import { terrainNavigation } from './terrain-navigation.js';
 import { createUnitImpact } from './unit-impact.js';
 import { BARRACKS_SHAPES, canExtendBarracks, barracksType, nextBarracks } from './barracks.js';
+import { RADAR_LIMITS, sampleRadar } from './radar.js';
 import { SOCKET_SHAPES, canExtendSocket, nextSocket, socketType } from './sockets.js';
 import { occupiesCell, touchesCell } from './grid-patterns.js';
+import { orbitGeometry, orbitLength } from './orbit.js';
 import { buildRallySlots } from './rally-formation.js';
 import {
     CAMPAIGN_BOSS, unitBodyScale, bossPatternsFor, campaignGrowthScore,
@@ -184,11 +186,10 @@ const TIMING = Object.freeze({
 
 export const MAX_VILLAGE_UNITS = 300;
 
-const SOCKET_COST = 25;
-const socketDefinition = (type) => ({
+const socketDefinition = (type, parts) => ({
     w: 1,
     h: 1,
-    cost: { parts: SOCKET_COST * SOCKET_SHAPES[type].length, energy: 0 },
+    cost: { parts, energy: 0 },
     buildMs: 4000,
     patternOnly: type !== 'socket',
 });
@@ -197,7 +198,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.43.0',
+    version: '0.44.0',
     units: {
         worker: {
             name: '일꾼',
@@ -245,53 +246,69 @@ export const CONFIG = {
             powerPerSecond: 5,
             color: '#f1c46a',
         },
+        ...SQUAD_BUILDINGS,
         socket: {
-            ...socketDefinition('socket'),
-            name: '소켓',
-            description: '빈 소켓 · 상하좌우로 이어 시설을 만드세요.',
-            color: '#df9944',
+            ...socketDefinition('socket', 50),
+            name: '다이오드',
+            description: '남은 체력이 가장 낮은 적부터 공격합니다.',
+            color: '#eed07a',
+            weapon: { kind: 'diode', range: 400, damage: 10, intervalMs: 1000, energy: 1 },
+        },
+        orbit: {
+            ...socketDefinition('orbit', 100),
+            name: '궤도 회전기',
+            description: '마을을 도는 구체 2개. 적이 접근하면 전류를 써서 빠르게 돌며 밀어냅니다.',
+            color: '#64ecff',
+            weapon: { kind: 'orbit', range: 340, damage: 25, intervalMs: 1000, energy: 1,
+                idleSpeed: 80, activeSpeed: 320, clearance: 60, orbRadius: 14, count: 2 },
         },
         generator: {
-            name: '축전 발전소',
+            ...socketDefinition('generator', 150),
+            name: '발전소',
             description: '전류 +5/초 · 최대 전류 +100',
-            ...socketDefinition('generator'),
             storageCapacity: 100,
             powerPerSecond: 5,
             color: '#64c8b2',
         },
-        ...SQUAD_BUILDINGS,
-        repair: {
-            name: '수리 허브',
-            description: '전류 1/초로 마을 근처 코어와 병력의 체력을 합계 25/초까지 수리합니다.',
-            ...socketDefinition('repair'),
-            color: '#95bd83',
-        },
-        rapidTurret: {
-            name: '다이오드 속사포',
-            description: '빠른 단일 표적 사격',
-            ...socketDefinition('rapidTurret'),
-            color: '#f3aa68',
-            weapon: { kind: 'rapid', range: 800, damage: UNIT_BASE.damage, intervalMs: 500, energy: 1 },
-        },
         capacitorTurret: {
-            name: '축전 포격포',
-            description: '장거리 범위 포격',
-            ...socketDefinition('capacitorTurret'),
+            ...socketDefinition('capacitorTurret', 200),
+            name: '포격포',
+            description: '적이 모인 땅을 표시하고 높은 포물선으로 범위 공격을 합니다.',
             color: '#e58d95',
-            weapon: {
-                kind: 'capacitor',
-                range: 1000,
-                minRange: 100,
-                damage: UNIT_BASE.damage * 2,
-                intervalMs: 2000,
-                energy: 5,
-                splashRadius: 50,
-            },
+            weapon: { kind: 'lob', range: 1000, minRange: 100, damage: UNIT_BASE.damage * 2,
+                intervalMs: 2000, energy: 5, splashRadius: 80, flightMs: 1500, impulse: 255, arcHeight: 220 },
+        },
+        missileTurret: {
+            ...socketDefinition('missileTurret', 300),
+            name: '유도 미사일',
+            description: '네 발이 떠올라 서로 다른 적을 우선 추적합니다. 적이 적으면 집중 공격합니다.',
+            color: '#ff9962',
+            weapon: { kind: 'swarm', range: 900, damage: UNIT_BASE.damage, intervalMs: 3000,
+                energy: 8, count: 4, staggerMs: 100, riseMs: 400, hoverMs: 300, hoverHeight: 130,
+                speed: 700, flightMs: 2500 },
+        },
+        radar: {
+            ...socketDefinition('radar', 500),
+            unique: true, name: '레이더', color: '#39cfc0',
+            description: '기판 전체의 광맥과 마을, 주변 적 무리를 지도에 표시합니다.',
+            scanRadius: 6000, scanIntervalMs: 5000, energyPerScan: 5,
+        },
+        engine: {
+            ...socketDefinition('engine', 600),
+            unique: true, name: '오버클록 엔진', color: '#6294ff',
+            description: '8초간 이동하면 최고 2배속. 멈추면 가속이 초기화됩니다.',
+            speedMultiplier: 2, rampMs: 8000, energyPerSecond: 8,
+        },
+        magnet: {
+            ...socketDefinition('magnet', 700),
+            unique: true, name: '전자석 회수기', color: '#ef6969',
+            description: '일꾼이 채굴한 부품과 근처 전리품을 가까운 순서로 회수합니다.',
+            pickupRange: 900, pickupIntervalMs: 200, energyPerPickup: 1, effectMs: 550,
         },
         coilTurret: {
             name: '유도 코일탑',
             description: '연쇄 전격 · 적 이동 감속',
-            ...socketDefinition('coilTurret'),
+            ...socketDefinition('coilTurret', 250),
             color: '#91c8f1',
             weapon: {
                 kind: 'coil',
@@ -397,7 +414,6 @@ export const CONFIG = {
         powerLine: themedPatrol(5, 11400, 370, [['shield', 20], ['piercer', 16], ['electric', 12]], 1850),
         powerAssault: themedPatrol(5, 11050, 1260, [['charger', 18], ['shield', 8], ['ranged', 20]], 1750),
     },
-    repair: { intervalMs: 1000, radius: 250, hpPerHub: 25, energyPerHub: 1 },
     // One contact/impulse policy for every unit and attack. World units and milliseconds.
     impact: {
         durationMs: 350, halfLifeMs: 175, contactMs: 200, maxSpeed: 320, settleSpeed: 5,
@@ -416,7 +432,7 @@ export const CONFIG = {
             charge: { mass: 2, speed: 255 },
         },
     },
-    economy: { energySampleMs: 1000, energyWindowMs: 5000 },
+    economy: { mineMs: 1000, energySampleMs: 1000, energyWindowMs: 5000 },
     boards: [
         {
             id: 0,
@@ -462,8 +478,8 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const DUEL_FORMAT = 13;
-export const MULTIPLAYER_FORMAT = 17;
+export const DUEL_FORMAT = 14;
+export const MULTIPLAYER_FORMAT = 18;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -478,7 +494,7 @@ const MAX_TURRET_RANGE = Math.max(
 );
 const COIL = CONFIG.buildings.coilTurret.weapon;
 const PROJECTILE = { speed: 450, radius: 4, durationMs: 1400 };
-const TURRET_PROJECTILE = { rapidSpeed: 1100, capacitorSpeed: 850, radius: 4, flightSlackMs: 600 };
+const TURRET_PROJECTILE = { diodeSpeed: 1100, radius: 4, flightSlackMs: 600 };
 export const FP = 100;
 const unitImpact = createUnitImpact(FP, TIME, CONFIG.impact, impactMass);
 const { isAirborne } = unitImpact;
@@ -541,6 +557,12 @@ export function getBuildingPowerPerSecond(building) {
     return building?.progress >= 1 ? CONFIG.buildings[building.type].powerPerSecond ?? 0 : 0;
 }
 
+export function hasFacility(state, type) {
+    return state.buildings.some(b => b.type === type && b.progress >= 1);
+}
+export function engineActive(state) {
+    return state.base.overclock > 0 && state.base.moving;
+}
 const powerSources = (state) => {
     let corePowerPerSecond = 0;
     let generatorCount = 0;
@@ -698,7 +720,7 @@ function recordPower(state, category, value) {
     }
     const index = second % samples.length;
     if (samples[index]?.second !== second)
-        samples[index] = { second, repair: 0, turret: 0, generation: 0 };
+        samples[index] = { second, repair: 0, turret: 0, orbit: 0, engine: 0, magnet: 0, radar: 0, generation: 0 };
     samples[index][category] += value;
 }
 
@@ -710,7 +732,6 @@ const VILLAGE_FIELDS = [
     'order',
     'recallRemaining',
     'powerAcc',
-    'repairAcc',
     'stats',
 ];
 const PORTAL_TRAVEL = new WeakMap();
@@ -855,12 +876,11 @@ function makeSettlement(state, site) {
         order: { type: 'follow', x, y, targetId: null },
         recallRemaining: 0,
         powerAcc: 0,
-        repairAcc: 0,
         stats: { kills: 0, losses: 0, partsCollected: 0, produced: 0 },
     });
     const mounts = site.mounts ?? [
         ['core', 2, 1], ['barracks', 2, 0], ['generator', 4, 0],
-        [formationData.turret, 5, 2], ['repair', 0, 3],
+        [formationData.turret, 5, 2],
         ...formationData.units.map((unit, index) => [squadFacility(unit), index, 4]),
         ...(site.giant ? [['range', 6, 0], ['generator', 8, 0], [formationData.turret, 6, 4],
             ['barracks', 9, 1]] : []),
@@ -1022,6 +1042,7 @@ function extendGroup(state, chain, cost) {
     building.invested.energy += cost.energy;
     if (!def.squad) {
         if (CONFIG.buildings[previousType].weapon) clearTurret(state, building.id);
+        if (previousType === 'orbit' || chain.type === 'orbit') delete state.base.orbit;
         if (def.weapon) building.weapon = { fireAcc: 0, dir: 0 };
         else delete building.weapon;
         syncStorage(state);
@@ -1158,6 +1179,8 @@ function rebuild(state) {
 }
 export function defeatPlayer(state) {
     state.base.hp = 0;
+    delete state.base.orbit;
+    delete state.base.overclock;
     state.status = 'defeat';
     if (rulesOf(state).multiplayer) {
         setBaseDestination(state.base);
@@ -1204,7 +1227,7 @@ function discoverVillages(state) {
 }
 
 function recentRates(state) {
-    const rates = { repair: 0, turret: 0, generation: 0 };
+    const rates = { repair: 0, turret: 0, orbit: 0, engine: 0, magnet: 0, radar: 0, generation: 0 };
     const samples = ENERGY_SPENDING.get(state.world ? state : primaryPlayer(state)) ?? [];
     const { energySampleMs, energyWindowMs } = CONFIG.economy;
     const second = Math.floor(state.elapsedMs / energySampleMs);
@@ -1212,7 +1235,7 @@ function recentRates(state) {
         if (sample && second - sample.second < samples.length)
             for (const key of Object.keys(rates))
                 rates[key] += (sample[key] * 1000) / energyWindowMs;
-    rates.net = rates.generation - rates.repair - rates.turret;
+    rates.net = rates.generation - rates.repair - rates.turret - rates.orbit - rates.engine - rates.magnet - rates.radar;
     return rates;
 }
 // A linked shape changes the role only. It never multiplies stats by its footprint.
@@ -1443,7 +1466,7 @@ function boardSpawnAdapter(state, definition) {
                 for (let i = 1; i < profile.squadCount; i++) {
                     mounts.push([squadFacility(FORMATIONS[formation].units[i - 1]), i, 0]);
                 }
-                if (profile.stage > 0) mounts.push(['rapidTurret',5,2], ['repair',0,3]);
+                if (profile.stage > 0) mounts.push(['socket',5,2]);
                 const v = makeSettlement(state, {
                     x: site.x, y: site.y, board: definition.boardId,
                     key: 'field-village-' + site.id, slotId: site.id,
@@ -1627,7 +1650,6 @@ function initialGameState(mode, seed) {
         recallRemaining: 0,
         aiAcc: 0,
         powerAcc: 0,
-        repairAcc: 0,
     };
 }
 
@@ -1652,7 +1674,7 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
             makeBuilding(state, 'generator', 6, 0),
             makeBuilding(state, 'range', 0, 2),
             makeBuilding(state, 'piercerHall', 5, 3),
-            makeBuilding(state, 'repair', 7, 4),
+            makeBuilding(state, 'radar', 7, 4),
             makeBuilding(state, 'shieldHall', 4, 0),
         );
         const count = clamp(Math.floor(armySize), 20, MAX_VILLAGE_UNITS);
@@ -1875,7 +1897,7 @@ export function restoreMultiplayer(snapshot) {
     attachCampaignRuntime(world,CONFIG);
     for (const board of world.openWorld.boards) if (board) {
         const villages = savedBoardVillages(board);
-        validateSquads(villages, savedBoardUnits(board), boardPlayerIds(world), savedBoardProjectiles(board), Boolean(world.multiplayer.region));
+        validateSquads(villages, savedBoardUnits(board), boardPlayerIds(world), savedBoardProjectiles(board), board, world, Boolean(world.multiplayer.region));
         for (const v of villages) attachVillage(world, v);
     }
     for(const record of world.openWorld.boards)if(record)stampRegionBoard(world,record,boardDefinition(world,record.boardId));
@@ -1906,6 +1928,9 @@ export function multiplayerRegionReport(world) {
         const v=multiplayerPlayer(world,id);
         if(v.status==='defeat')extra.push({id,boardId:v.boardId,point:boardDefinition(world,v.boardId).start,
             radius:margin+REBUILD_SPAWN_RADIUS+PORTAL.exitSearchRadius+OPEN_WORLD.portalClearance});
+        if (hasFacility(v, 'radar')) extra.push({
+            id, boardId: v.boardId, point: v.base, radius: CONFIG.buildings.radar.scanRadius,
+        });
         const travel=PORTAL_TRAVEL.get(v);
         for(const portal of portalsFor(v)) {
             if(travel?.to!==portal.to&&DISTANCE(v.base,portal)>PORTAL.radius+2*OPEN_WORLD.simulationChunk)continue;
@@ -2103,7 +2128,7 @@ export function restoreDuel(snapshot) {
         validateUnitAltitude(unit);
         unit.z ??= 0;
     }
-    validateSquads(villages, units, state.duel.playerIds, savedBoardProjectiles(state));
+    validateSquads(villages, units, state.duel.playerIds, savedBoardProjectiles(state), state, state);
     validateCombatAlerts(state);
     state.combatAlerts ??= {};
     for (const v of villages) attachVillage(state, v);
@@ -2618,9 +2643,9 @@ function sharedEdge(a, b) {
 function powerLink(state, building) {
     if (!rulesOf(state).soloExpedition || !playerOwned(state)) return false;
     const def = CONFIG.buildings[building.type];
-    if (!def.weapon && !def.storageCapacity) return false;
+    if ((!def.weapon && !def.storageCapacity) || def.weapon?.kind === 'orbit') return false;
     return state.buildings.some((other) => {
-        if (building.id === other.id) return false;
+        if (building.id === other.id || CONFIG.buildings[other.type].weapon?.kind === 'orbit') return false;
         const candidate = CONFIG.buildings[other.type];
         return other.progress >= 1 && (def.weapon ? candidate.storageCapacity : candidate.weapon) &&
             sharedEdge(building, other);
@@ -2695,14 +2720,20 @@ export function getBuildPreview(state, type, col, row) {
         : nextSocket(state.buildings, col, row);
     if (def.squad && result.chain.buildingId == null && capacity(state, true) + def.squad.capacity > MAX_VILLAGE_UNITS)
         return { ...result, code: 'capacity', reason: '마을 병력은 최대 ' + MAX_VILLAGE_UNITS + '명입니다.' };
-    if (!costAvailable(state, def.cost))
+    const anchor = result.chain.buildingId == null ? { col, row }
+        : state.buildings.find(b => b.id === result.chain.buildingId);
+    if (type === 'socket') {
+        const target = CONFIG.buildings[result.chain.type];
+        result.cost = { parts: target.cost.parts - (anchor.invested?.parts ?? 0), energy: 0 };
+        if (target.unique && state.buildings.some(b => b.type === result.chain.type))
+            return { ...result, code: 'unique', reason: target.name + ' · 마을마다 하나만 지을 수 있어요.' };
+    }
+    if (!costAvailable(state, result.cost))
         return {
             ...result,
             code: 'parts',
-            reason: `건설에 부품 ${def.cost.parts}개가 필요합니다.`,
+            reason: `건설에 부품 ${result.cost.parts}개가 필요합니다.`,
         };
-    const anchor = result.chain.buildingId == null ? { col, row }
-        : state.buildings.find(b => b.id === result.chain.buildingId);
     const planned = { ...anchor, type: result.chain.type, cells: result.chain.cells };
     return { ...result, ok: true, code: 'ready', reason: '클릭하여 건설', linked: powerLink(state, planned) };
 }
@@ -2728,6 +2759,7 @@ export function getDemolitionPreview(state, buildingId) {
 
 function assignWorkerNode(state, worker, node = null) {
     if (worker.nodeId === (node?.id ?? null)) return;
+    delete worker.miningAcc;
     if (worker.nodeId != null) {
         const previous = state.nodes.find((item) => item.id === worker.nodeId);
         if (previous?.force > 1 && previous.carriers.includes(worker.id)) {
@@ -2770,7 +2802,10 @@ function setBaseDestination(base, target = null, route = null) {
     base.route = route;
     delete base.turnRecovery;
     base.turnBlockedMs = 0;
-    if (!target) base.moving = false;
+    if (!target) {
+        base.moving = false;
+        delete base.overclock;
+    }
 }
 function portalRoute(state, portal) {
     const rt = runtime(state);
@@ -3017,6 +3052,11 @@ function transferOpenPortal(state, to, army, plan) {
 }
 
 function relocatePortalArmy(state, army, plan) {
+    delete state.base.orbit;
+    for (const b of state.buildings) if (b.type === 'radar') {
+        delete b.scan;
+        delete b.nextScanTick;
+    }
     const travelers = new Set([ownerId(state), ...army.map((u) => u.id)]);
     for (let i = 0; i < army.length; i++) {
         const unit = army[i];
@@ -3130,7 +3170,7 @@ export function applyCommand(state, command) {
     } else if (command.type === 'build') {
         const preview = getBuildPreview(state, command.buildingType, command.col, command.row);
         if (!preview.ok) {
-            event(state, 'warning', preview.reason);
+            event(state, 'warning', preview.reason, { code: preview.code, buildingType: preview.chain?.type });
             return;
         }
         spend(state, preview.cost);
@@ -3155,6 +3195,8 @@ export function applyCommand(state, command) {
         if (CONFIG.buildings[type].squad) disbandSquad(state, id);
         state.buildings = state.buildings.filter((building) => building.id !== id);
         if (CONFIG.buildings[type].weapon) clearTurret(state, id);
+        if (type === 'orbit') delete state.base.orbit;
+        if (type === 'engine') delete state.base.overclock;
         if (CONFIG.buildings[type].storageCapacity) syncStorage(state);
         state.resources.parts += refund.parts;
         state.resources.energy = Math.min(state.energyCap, state.resources.energy + refund.energy);
@@ -3215,53 +3257,17 @@ function updateEconomy(state) {
             });
         }
     });
-    state.repairAcc = TIME.every(state.repairAcc, CONFIG.repair.intervalMs, () =>
-        repairVillage(state),
-    );
-}
-
-function needsLocalRepair(state, unit) {
-    return (
-        owned(state, unit) &&
-        unit.hp > 0 &&
-        unit.hp < unit.maxHp &&
-        DISTANCE(unit, state.base) < CONFIG.repair.radius
-    );
-}
-
-function requestedRepairHubs(state) {
-    let hubs = 0;
-    for (const building of state.buildings)
-        if (building.type === 'repair' && building.progress >= 1) hubs++;
-    if (!hubs) return 0;
-    const { hpPerHub } = CONFIG.repair;
-    let missingHp = Math.max(0, state.base.maxHp - state.base.hp);
-    for (const unit of state.units) {
-        if (missingHp >= hubs * hpPerHub) break;
-        if (needsLocalRepair(state, unit)) missingHp += unit.maxHp - unit.hp;
+    if (state.base.hp <= 0 || !hasBoardEcology(state)) return;
+    const radar = state.buildings.find(b => b.type === 'radar' && b.progress >= 1);
+    if (radar && state.tick >= (radar.nextScanTick ?? 0)) {
+        const { scanIntervalMs, energyPerScan } = CONFIG.buildings.radar;
+        radar.nextScanTick = state.tick + Math.round(scanIntervalMs / TIME.stepMs);
+        if (state.resources.energy >= energyPerScan) {
+            spend(state, { parts: 0, energy: energyPerScan }, 'radar');
+            radar.scan = { ...sampleRadar(state), boardId: processingBoardId(state), tick: state.tick };
+        }
     }
-    return Math.min(hubs, Math.ceil(missingHp / hpPerHub));
-}
-
-function repairVillage(state) {
-    const { hpPerHub, energyPerHub } = CONFIG.repair;
-    const hubs = Math.min(
-        requestedRepairHubs(state),
-        Math.floor(state.resources.energy / energyPerHub),
-    );
-    if (!hubs) return;
-    spend(state, { parts: 0, energy: hubs * energyPerHub }, 'repair');
-    let budget = hubs * hpPerHub;
-    const coreRepair = Math.min(budget, state.base.maxHp - state.base.hp);
-    state.base.hp += coreRepair;
-    budget -= coreRepair;
-    for (const unit of state.units) {
-        if (!budget) break;
-        if (!needsLocalRepair(state, unit)) continue;
-        const healing = Math.min(budget, unit.maxHp - unit.hp);
-        unit.hp += healing;
-        budget -= healing;
-    }
+    collectMagneticPickup(state);
 }
 
 const CORE_REPAIR_COST = Object.freeze({ parts: 25, energy: 10 });
@@ -3793,13 +3799,71 @@ export function getSalvageApproach(state, node) {
     return !point.warning && siteAccess(state, rt, node, point) ? { node, point } : null;
 }
 
+function poweredMagnet(state) {
+    if (state.base.hp <= 0 || state.resources.energy < CONFIG.buildings.magnet.energyPerPickup)
+        return null;
+    return state.buildings.find(b => b.type === 'magnet' && b.progress >= 1);
+}
+
+function transferParts(state, magnet, source, amount) {
+    const { energyPerPickup, effectMs } = CONFIG.buildings.magnet;
+    const destination = getBuildingPosition(state.base, magnet);
+    spend(state, { parts: 0, energy: energyPerPickup }, 'magnet');
+    depositParts(state, amount, false);
+    effect(state, 'magnet', source.x, source.y, {
+        buildingId: magnet.id,
+        tx: destination.x, ty: destination.y, value: amount, durationMs: effectMs,
+    });
+}
+
+// Mining and ground loot share one collector. Workers hold a completed load
+// at the vein until the next pulse, or carry it home if the collector loses power.
+function collectMagneticPickup(state) {
+    const { pickupIntervalMs, pickupRange } = CONFIG.buildings.magnet;
+    if (!periodDue(state, pickupIntervalMs)) return;
+    const magnet = poweredMagnet(state);
+    if (!magnet) return;
+    let best = null;
+    let nearest = pickupRange;
+    const consider = source => {
+        const gap = Math.max(0, hullDistance(state.base, source));
+        if (gap > nearest || (gap === nearest && best && source.id >= best.id)) return;
+        best = source;
+        nearest = gap;
+    };
+    for (const node of state.nodes) {
+        if (node.deposit !== undefined || node.force !== 1 || !hasSalvage(node)) continue;
+        if (node.carriers.some(id => !state.units.some(u => u.id === id && owned(state, u)))) continue;
+        consider(node);
+    }
+    for (const u of state.units)
+        if (u.hp > 0 && owned(state, u) && u.type === 'worker' && u.carry > 0) consider(u);
+    if (!best) return;
+    magnet.lastPickupTick = state.tick;
+    if (best.carry > 0) {
+        transferParts(state, magnet, best, best.carry);
+        best.carry = 0;
+        return;
+    }
+    if (best.carriers.length)
+        for (const worker of state.units)
+            if (worker.nodeId === best.id) assignWorkerNode(state, worker);
+    transferParts(state, magnet, best, best.parts);
+    best.parts = 0;
+    best.delivered = true;
+}
+
 function assignWorkers(state, rt) {
     const workers = state.units.filter(
         (unit) => owned(state, unit) && unit.type === 'worker' && unit.hp > 0,
     );
     if (!workers.length || !TIME.done(state.recallRemaining)) return;
     const sites = new Map();
+    const magnet = poweredMagnet(state);
     for (const node of state.nodes) {
+        // Keep workers on veins instead of chasing loose parts already in magnetic reach.
+        if (magnet && node.deposit === undefined && node.force === 1 &&
+            hullDistance(state.base, node) <= CONFIG.buildings.magnet.pickupRange) continue;
         const point = siteAccess(state, rt, node);
         if (point) sites.set(node.id, { node, point });
     }
@@ -3879,6 +3943,8 @@ function workerGoal(state, rt, unit) {
     }
     if (unit.carry > 0) {
         unit.action = 'haul';
+        if (poweredMagnet(state) && hullDistance(state.base, unit) <= CONFIG.buildings.magnet.pickupRange)
+            return unit;
         if (hullDistance(state.base, unit) <= 35) {
             depositParts(state, unit.carry, false);
             unit.carry = 0;
@@ -3895,12 +3961,26 @@ function workerGoal(state, rt, unit) {
         const point = pickupPosition(state, rt, node, unit.radius);
         if (point) {
             unit.action = 'walk';
-            if (DISTANCE(unit, node) >= SALVAGE.pickupRadius) return point;
-            unit.carry = Math.min(node.parts, workerLoad(state));
-            node.parts -= unit.carry;
+            if (DISTANCE(unit, node) >= SALVAGE.pickupRadius) {
+                delete unit.miningAcc;
+                return point;
+            }
+            const mining = node.deposit !== undefined;
+            if (mining) {
+                unit.action = 'mine';
+                const acc = unit.miningAcc ?? 0;
+                const ready = TIME.fires(acc, CONFIG.economy.mineMs);
+                unit.miningAcc = TIME.every(acc, CONFIG.economy.mineMs);
+                if (!ready) return unit;
+                if (!unit.miningAcc) delete unit.miningAcc;
+            }
+            const amount = Math.min(node.parts, workerLoad(state));
+            node.parts -= amount;
+            unit.carry = amount;
             assignWorkerNode(state, unit);
             unit.action = 'haul';
-            return state.base;
+            return poweredMagnet(state) && hullDistance(state.base, unit) <= CONFIG.buildings.magnet.pickupRange
+                ? unit : state.base;
         }
     }
     assignWorkerNode(state, unit);
@@ -4315,6 +4395,7 @@ function beginVillageTurnRecovery(state, rt) {
 function turnRecoveryStep(base, dtMs) {
     const plan = base.turnRecovery;
     if (!plan?.steps) return null;
+    delete base.overclock;
     while (plan.index < plan.steps.length) {
         const step = plan.steps[plan.index];
         if (DISTANCE(base, step) >= 1 / FP) {
@@ -4386,7 +4467,19 @@ function baseGoal(state, rt, dtMs) {
         }
     }
     base.moving = true;
-    const speed = 60 * (getCircuitEffect(state)?.speedMultiplier ?? 1);
+    const engine = CONFIG.buildings.engine;
+    let boost = 0;
+    if (hasFacility(state, 'engine')) {
+        const turn = Math.abs(headingDelta(villageHeading(base), Math.atan2(goal.y - base.y, goal.x - base.x)));
+        const ramp = dtMs / engine.rampMs;
+        const previous = Math.round((base.overclock ?? 0) / ramp);
+        const steps = turn > Math.PI / 3 ? previous - 4 : previous + 1;
+        boost = clamp(steps * ramp, 0, 1);
+        if (state.resources.energy < boost * engine.energyPerSecond * dtMs / 1000) boost = 0;
+    }
+    if (boost) base.overclock = boost;
+    else delete base.overclock;
+    const speed = 60 * (getCircuitEffect(state)?.speedMultiplier ?? 1) * (1 + boost * (engine.speedMultiplier - 1));
     return directStep(base, goal.x, goal.y, speed, dtMs, 1 / FP);
 }
 function staggered(unit) {
@@ -4434,6 +4527,8 @@ function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
     const goal = villageWorker ? workerGoal(state, rt, unit) : combatGoal(state, rt, unit);
     const assault = unit.villageId == null ? unit.targetId != null : state.order.type === 'attack';
     let speed = assault ? (def.assaultSpeed ?? def.speed) : def.speed;
+    if (unit.villageId != null && state.base.overclock && goal?.followBase && DISTANCE(unit, goal) > FOLLOW.hullClearance)
+        speed *= 1 + state.base.overclock * (CONFIG.buildings.engine.speedMultiplier - 1);
     if (unit.slowRemaining) speed *= COIL.slowMultiplier;
     if (!goal) return unit;
     const portal = portalFor(state);
@@ -4660,6 +4755,19 @@ function moveBodies(state, rt, dtMs) {
     const motions = [];
     for (const v of bases) {
         const base = v.base;
+        // Capture before motion, including the first step after restore. This
+        // excludes teleporting between boards from the swept orb paths.
+        if (base.orbit) {
+            rt.orbitStarts ??= new WeakMap();
+            let pose = rt.orbitStarts.get(base);
+            if (!pose) rt.orbitStarts.set(base, pose = {});
+            pose.x = base.x;
+            pose.y = base.y;
+            pose.heading = villageHeading(base);
+            pose.cols = base.cols;
+            pose.rows = base.rows;
+            pose.compactGrid = base.compactGrid;
+        }
         const desired = baseGoal(v, rt, dtMs);
         const terrain = villageNavigation(rt, base).terrain;
         const moving = desired.x !== base.x || desired.y !== base.y;
@@ -4671,6 +4779,15 @@ function moveBodies(state, rt, dtMs) {
         motions.push(motion);
     }
     separateVillagePositions(bases, motions, rt);
+    for (const [i, village] of bases.entries()) {
+        const base = village.base;
+        if (!base.moving || !base.overclock || DISTANCE(base, motions[i]) <= 1 / FP) {
+            delete base.overclock;
+            continue;
+        }
+        const energy = base.overclock * CONFIG.buildings.engine.energyPerSecond * dtMs / 1000;
+        spend(village, { parts: 0, energy }, 'engine');
+    }
     rt.movementHulls = bases.map(({ base }) => ({ base, ...villageBounds(base) }));
     const bodies = rt.solver.begin(movers.length, dtMs / 1000);
     const decay = Math.pow(0.5, dtMs / CONFIG.impact.halfLifeMs);
@@ -4927,39 +5044,39 @@ function fire(state, unit, target) {
     else damage(state, target, attackDamage, unit, { kind: 'melee', recoil: true });
 }
 
-function turretEnemy(state, rt, origin, range, minRange = 0, visited = null, attacker = state) {
+// Use the same visibility, terrain and hostility tests for ordinary fire and
+// delayed effects. Only the ranking policy differs between the four sockets.
+function turretEnemy(state, rt, origin, range, minRange = 0, visited = null, attacker = state, mode, splash = 0) {
     queryHostileUnits(rt, attacker, origin.x, origin.y, range);
     const needsSight = rulesOf(state).sight && playerOwned(state);
-    let nearest = null;
-    let best = range;
-    for (const index of rt.nearby) {
-        const enemy = state.units[index];
-        if (!hostile(attacker, enemy) || enemy.hp <= 0 || visited?.includes(enemy)) continue;
-        const distance = DISTANCE(origin, enemy);
-        if (distance < minRange || distance > best || (distance === best && nearest?.id < enemy.id))
-            continue;
-        if (needsSight && !visibleInDuel(enemy, state, state.units)) continue;
-        if (!canStrike(rt, origin, enemy, range)) continue;
-        nearest = enemy;
-        best = distance;
-    }
-    for (const v of state.villages) {
-        const core = v.base,
-            d = hullDistance(core, origin);
-        if (
-            core.hp > 0 &&
-            hostile(attacker, core) &&
-            !visited?.includes(core) &&
-            d >= minRange &&
-            d <= best &&
-            (!needsSight || visibleInDuel(core, state, state.units)) &&
-            canStrike(rt, origin, core, range)
-        ) {
-            nearest = core;
-            best = d;
+    let picked = null, bestRank = Infinity, bestDistance = Infinity;
+    const cluster = splash > 0 ? [] : null;
+    function consider(enemy) {
+        if (!hostile(attacker, enemy) || enemy.hp <= 0 || visited?.includes(enemy)) return;
+        const distance = enemy.isCore ? hullDistance(enemy, origin) : DISTANCE(origin, enemy);
+        if (distance < minRange || distance > range) return;
+        if (needsSight && !visibleInDuel(enemy, state, state.units)) return;
+        let rank = mode === 'diode' ? enemy.hp : 0;
+        if (cluster && !enemy.isCore) {
+            // Evaluate density only on a ready volley. Do not overwrite rt.nearby
+            // while enumerating the broad-phase candidates.
+            rt.spatial.queryCircle(enemy.x, enemy.y, splash, cluster, -1);
+            for (const index of cluster) {
+                const member = state.units[index];
+                if (member.hp > 0 && hostile(attacker, member) &&
+                    DISTANCE(enemy, member) <= splash) rank--;
+            }
         }
+        if (rank > bestRank || (rank === bestRank &&
+            (distance > bestDistance || (distance === bestDistance && enemy.id >= picked.id)))) return;
+        if (!canStrike(rt, origin, enemy, range)) return;
+        picked = enemy;
+        bestRank = rank;
+        bestDistance = distance;
     }
-    return nearest;
+    for (const index of rt.nearby) consider(state.units[index]);
+    for (const village of state.villages) consider(village.base);
+    return picked;
 }
 
 function chainTurretShot(state, rt, origin, first, weapon, details) {
@@ -4987,6 +5104,43 @@ function chainTurretShot(state, rt, origin, first, weapon, details) {
     if (report) report.chain = Math.max(report.chain, visited.length);
 }
 
+function fireSwarm(state, rt, building, origin, first, weapon, details) {
+    const reserved = [];
+    let salvoId = null;
+    for (let slot = 0; slot < weapon.count; slot++) {
+        // Spread the group evenly; start another pass only after all live
+        // candidates have received one sprite.
+        let target = slot > 0 ? turretEnemy(state, rt, origin, weapon.range, 0, reserved) : null;
+        if (!target) {
+            reserved.length = 0;
+            target = first;
+        }
+        reserved.push(target);
+        recordCombatAlert(state, target, origin);
+        const start = swarmCell(state.base, building, slot);
+        const aim = target.isCore ? hullExterior(target, start) : target;
+        const delayMs = slot * weapon.staggerMs;
+        launchProjectile(state, { ...origin, ...start }, target, weapon.damage, {
+            speed: weapon.speed,
+            radius: TURRET_PROJECTILE.radius,
+            durationMs: weapon.flightMs + delayMs,
+        }, {
+            ...details, slot, delayMs, z: 0, tx: aim.x, ty: aim.y,
+            startDistance: DISTANCE(start, aim),
+        });
+        const shot = state.projectiles.at(-1);
+        salvoId ??= shot.id;
+        shot.salvoId = salvoId;
+    }
+}
+
+function swarmCell(base, building, slot) {
+    const offset = building.cells?.[slot];
+    return getBuildingPosition(base, {
+        col: building.col + (offset?.col ?? 0), row: building.row + (offset?.row ?? 0), w: 1, h: 1,
+    });
+}
+
 function fireTurret(state, rt, building, origin, target, weapon) {
     const details = {
         buildingId: building.id,
@@ -4995,36 +5149,33 @@ function fireTurret(state, rt, building, origin, target, weapon) {
         factionId: origin.factionId,
         launchDeck: launchDeckPose(state),
     };
+    if (weapon.kind === 'swarm') {
+        fireSwarm(state, rt, building, origin, target, weapon, details);
+        return;
+    }
     recordCombatAlert(state, target, origin);
+    const aim = target.isCore ? hullExterior(target, origin) : target;
     effect(state, 'turret-fire', origin.x, origin.y, {
-        ...details,
-        tx: target.x,
-        ty: target.y,
-        // A straight shot advances during its launch interval; its muzzle flash uses that same birth time.
-        ageMs: weapon.chainJumps ? 0 : TIME.stepMs,
-        durationMs: 170,
+        ...details, tx: aim.x, ty: aim.y,
+        ageMs: weapon.chainJumps ? 0 : TIME.stepMs, durationMs: 170,
     });
     if (weapon.chainJumps) {
         chainTurretShot(state, rt, origin, target, weapon, details);
-    } else {
-        const speed = weapon.splashRadius
-            ? TURRET_PROJECTILE.capacitorSpeed
-            : TURRET_PROJECTILE.rapidSpeed;
-        // Full-range shots must survive the entire flight, including a retreating target.
-        const profile = {
-            speed,
-            radius: TURRET_PROJECTILE.radius,
-            durationMs: Math.ceil((weapon.range / speed) * 1000) + TURRET_PROJECTILE.flightSlackMs,
-        };
-        // Core targeting uses the hull, not its center; preserve that distance in saved shots.
-        const aim = target.isCore ? hullExterior(target, origin) : target;
-        launchProjectile(state, origin, target, weapon.damage, profile, {
-            ...details,
-            tx: aim.x,
-            ty: aim.y,
-            startDistance: DISTANCE(origin, aim),
-        });
+        return;
     }
+    // The lob has a visible, fixed landing marker. Its original occupant can
+    // leave, and a different actor entering the marker takes the impact instead.
+    const lob = weapon.kind === 'lob';
+    const speed = lob ? 0 : TURRET_PROJECTILE.diodeSpeed;
+    launchProjectile(state, origin, target, weapon.damage, {
+        speed,
+        radius: TURRET_PROJECTILE.radius,
+        durationMs: lob ? weapon.flightMs :
+            Math.ceil((weapon.range / speed) * 1000) + TURRET_PROJECTILE.flightSlackMs,
+    }, {
+        ...details, tx: aim.x, ty: aim.y, startDistance: DISTANCE(origin, aim),
+        ...(lob && { targetId: null, z: 0 }),
+    });
 }
 
 function slamPulse(state, rt, source, weapon, spot) {
@@ -5084,10 +5235,104 @@ function updatePulseTurret(state, rt, building, mount, weapon) {
     const player = worldOf(state).villages.find(v => v.id === target.villageId && playerOwned(v));
     if (player) event(player, 'warning', '충격 압착기가 내려찍으려 합니다. 유닛을 물리세요!');
 }
+function orbitThreat(state, rt, weapon) {
+    const { base } = state;
+    const { halfWidth, halfHeight } = villageShape(base);
+    const radius = Math.hypot(halfWidth, halfHeight) + weapon.range + actorRadiusLimit(state);
+    queryHostileUnits(rt, state, base.x, base.y, radius);
+    let threat = null, nearest = weapon.range;
+    function consider(enemy, gap) {
+        if (enemy.hp <= 0 || !hostile(state, enemy) || gap > nearest) return;
+        if (gap === nearest && threat && enemy.id > threat.id) return;
+        nearest = gap;
+        threat = enemy;
+    }
+    for (const index of rt.nearby) {
+        const unit = state.units[index];
+        consider(unit, hullDistance(base, unit) - unit.radius);
+    }
+    for (const village of state.villages) {
+        const core = village.base;
+        if (hostile(state, core)) consider(core, hullDistance(base, hullExterior(core, base)));
+    }
+    return threat;
+}
+
+function energizeOrbit(state, rt, building, weapon, threat) {
+    const gun = building.weapon;
+    gun.fireAcc = TIME.advance(gun.fireAcc);
+    if (!threat) return false;
+    rt.turretTargets.set(building.id, threat.id);
+    if (TIME.done(gun.fireAcc)) {
+        const cost = { parts: 0, energy: turretEnergy(state, building, weapon) };
+        if (!costAvailable(state, cost)) return false;
+        spend(state, cost, 'orbit');
+        gun.fireAcc = TIME.start(weapon.intervalMs);
+    }
+    rt.firedTurrets.add(building.id);
+    return true;
+}
+
+function stepOrbit(state, rt, buildings, powered, threat) {
+    const { base } = state;
+    const weapon = CONFIG.buildings.orbit.weapon;
+    const count = buildings.length * weapon.count;
+    const activeCount = powered.filter(Boolean).length;
+    const fast = activeCount > 0;
+    const start = base.orbit?.phase ?? 0;
+    const speed = fast ? weapon.activeSpeed : weapon.idleSpeed;
+    const phase = (start + speed * TIME.stepMs / (1000 * orbitLength(base, weapon))) % 1;
+    const prior = base.orbit?.count === count ? base.orbit.contacts : null;
+    const contacts = Array.from({ length: count }, () => []);
+    base.orbit = { phase, fast, count, activeCount, powered, contacts, enemyNearby: !!threat };
+    if (!threat) return;
+    const previousPose = prior && rt.orbitStarts?.get(base);
+    const before = orbitGeometry(previousPose ?? base, weapon, start, count, rt.orbitBefore ??= []);
+    const after = orbitGeometry(base, weapon, phase, count, rt.orbitAfter ??= []);
+    for (let i = 0; i < count; i++) {
+        const device = i % buildings.length;
+        const old = prior?.[i];
+        if (!powered[device] && !old?.length) continue;
+        const a = before[i], b = after[i];
+        const radius = weapon.orbRadius;
+        const source = { ...b, factionId: state.factionId, side: base.side, sourceId: ownerId(state),
+            buildingId: buildings[device].id, turret: 'orbit' };
+        function touch(enemy) {
+            if (enemy.hp <= 0 || !hostile(state, enemy) || (enemy.z ?? 0) > 2 * radius) return;
+            const latched = old?.includes(enemy.id);
+            if (!powered[device] && !latched) return;
+            if (distanceToAttackSegment(enemy, a.x, a.y, b.x, b.y) > radius) return;
+            // A swept-only contact must not remain latched once it has passed.
+            const gap = enemy.isCore ? hullDistance(enemy, b) : DISTANCE(enemy, b) - enemy.radius;
+            if (gap <= radius) contacts[i].push(enemy.id);
+            if (latched) return;
+            damage(state, enemy, weapon.damage, source, { kind: 'projectile', origin: base });
+            effect(state, 'orbit-hit', b.x, b.y, {
+                tx: enemy.x, ty: enemy.y, side: base.side,
+                durationMs: 220, buildingId: buildings[device].id,
+            });
+        }
+        queryHostileUnits(rt, state, b.x, b.y, radius + actorRadiusLimit(state) + DISTANCE(a, b));
+        for (const index of rt.nearby) touch(state.units[index]);
+        for (const village of state.villages) touch(village.base);
+    }
+}
+
 function updateTurrets(state, rt) {
+    let orbits, powered, threat;
     for (const building of state.buildings) {
         const weapon = CONFIG.buildings[building.type].weapon;
         if (!weapon || building.progress < 1) continue;
+        if (weapon.kind === 'orbit') {
+            if (!orbits) {
+                orbits = [];
+                powered = [];
+                threat = orbitThreat(state, rt, weapon);
+            }
+            orbits.push(building);
+            powered.push(energizeOrbit(state, rt, building, weapon, threat));
+            continue;
+        }
         const mount = getBuildingPosition(state.base, building, rt.turretMount);
         mount.side = state.factionId === 0 ? 0 : 1;
         mount.factionId = state.factionId ?? 0;
@@ -5098,40 +5343,32 @@ function updateTurrets(state, rt) {
         }
         const gun = building.weapon;
         gun.fireAcc = TIME.charge(gun.fireAcc, weapon.intervalMs);
-        const target = turretEnemy(state, rt, mount, weapon.range, weapon.minRange);
+        const ready = TIME.charged(gun.fireAcc, weapon.intervalMs);
+        const cost = { parts: 0, energy: turretEnergy(state, building, weapon) };
+        const firing = ready && costAvailable(state, cost);
+        const target = turretEnemy(state, rt, mount, weapon.range, weapon.minRange, null, state,
+            weapon.kind, firing ? weapon.splashRadius : 0);
         if (!target) continue;
         rt.turretTargets.set(building.id, target.id);
         gun.dir = Math.atan2(target.y - mount.y, target.x - mount.x);
-        if (!TIME.charged(gun.fireAcc, weapon.intervalMs)) continue;
-        const cost = { parts: 0, energy: turretEnergy(state, building, weapon) };
-        if (!costAvailable(state, cost)) continue;
+        if (!firing) continue;
         spend(state, cost, 'turret');
         gun.fireAcc = TIME.spend(gun.fireAcc, weapon.intervalMs);
         rt.firedTurrets.add(building.id);
         fireTurret(state, rt, building, mount, target, weapon);
     }
+    if (orbits) stepOrbit(state, rt, orbits, powered, threat);
+    else delete state.base.orbit;
 }
 
 function projectileImpact(state, rt, shot, target) {
-    const radius = shot.turret && CONFIG.buildings[shot.turret].weapon.splashRadius;
-    if (radius) {
-        const impact = { x: shot.tx, y: shot.ty };
-        rt.spatial.queryCircle(impact.x, impact.y, radius, rt.nearby, -1);
-        for (const index of rt.nearby) {
-            const enemy = state.units[index];
-            if (!hostile(shot, enemy) || enemy.hp <= 0 || !canStrike(rt, impact, enemy, radius))
-                continue;
-            damage(state, enemy, shot.damage, shot, { kind: 'area', origin: impact, radius });
-        }
-        for (const v of state.villages)
-            if (hostile(shot, v) && canStrike(rt, impact, v.base, radius))
-                damage(state, v.base, shot.damage, shot);
-        effect(state, 'turret-impact', impact.x, impact.y, {
-            turret: shot.turret,
-            buildingId: shot.buildingId,
-            radius,
-            durationMs: 420,
-        });
+    const weapon = shot.turret && CONFIG.buildings[shot.turret].weapon;
+    if (weapon?.kind === 'lob') {
+        const impact = { x: shot.tx, y: shot.ty, z: 0 };
+        blastAt(state, rt, impact, {
+            kind: 'artillery', blastRadius: weapon.splashRadius,
+            damage: shot.damage, impulse: weapon.impulse, launch: true,
+        }, shot, shot.sourceId);
     } else if (target && target.hp > 0) {
         damage(state, target, shot.damage, shot, { kind: 'projectile' });
         if (shot.turret)
@@ -5606,6 +5843,84 @@ function advanceLob(state, rt, shell) {
     }
 }
 
+function swarmTarget(state, rt, shot, weapon) {
+    const current = rt.idMap.get(shot.targetId);
+    if (current && current.hp > 0 && hostile(shot, current)) return current;
+    const owner = state.villages.find(v => v.id === shot.sourceId);
+    if (!owner) return null;
+    // Give still-unassigned targets priority before allowing a shared target.
+    const reserved = [];
+    for (const other of state.projectiles) {
+        if (other === shot || other.salvoId !== shot.salvoId || other.ageMs >= other.durationMs)
+            continue;
+        const target = rt.idMap.get(other.targetId);
+        if (target && target.hp > 0) reserved.push(target);
+    }
+    return turretEnemy(owner, rt, shot, weapon.range, 0, reserved, shot) ??
+        turretEnemy(owner, rt, shot, weapon.range, 0, null, shot);
+}
+
+function advanceSwarm(state, rt, shot, weapon, dtMs) {
+    const localAge = shot.ageMs - shot.delayMs;
+    if (localAge <= dtMs) {
+        const village = state.villages.find(v => v.id === shot.sourceId);
+        const building = village?.buildings.find(b => b.id === shot.buildingId);
+        if (building) {
+            const cell = swarmCell(village.base, building, shot.slot);
+            shot.x = shot.originX = cell.x;
+            shot.y = shot.originY = cell.y;
+            shot.launchDeck = launchDeckPose(village);
+        }
+        if (localAge <= 0) return null;
+        effect(state, 'turret-fire', shot.x, shot.y, {
+            turret: shot.turret, buildingId: shot.buildingId,
+            launchDeck: shot.launchDeck, side: shot.side, factionId: shot.factionId,
+            tx: shot.tx, ty: shot.ty, ageMs: dtMs, durationMs: 170,
+        });
+    }
+    const target = swarmTarget(state, rt, shot, weapon);
+    shot.targetId = target?.id ?? null;
+    if (target) {
+        const aim = target.isCore ? hullExterior(target, shot) : target;
+        shot.tx = aim.x;
+        shot.ty = aim.y;
+    }
+    if (localAge <= weapon.riseMs + weapon.hoverMs) {
+        const t = Math.min(1, localAge / weapon.riseMs);
+        shot.z = weapon.hoverHeight * t * (2 - t);
+        return null;
+    }
+    // Eased downward sweep. Decay the remaining height with the fraction
+    // still to travel so a target switch never teleports the sprite.
+    const distance = Math.hypot(shot.tx - shot.x, shot.ty - shot.y);
+    const stride = (shot.speed * dtMs) / 1000;
+    const step = Math.min(1, stride / Math.max(distance, shot.z, 1 / FP));
+    shot.x += (shot.tx - shot.x) * step;
+    shot.y += (shot.ty - shot.y) * step;
+    shot.z *= (1 - step) ** 2;
+    if (step < 1) return null;
+    shot.ageMs = shot.durationMs;
+    return target;
+}
+
+function advanceFacilityShot(state, rt, shot, weapon, dtMs) {
+    const initial = { ...shot };
+    shot.ageMs += dtMs;
+    let target = null;
+    if (weapon.kind === 'lob') {
+        const t = Math.min(1, shot.ageMs / shot.durationMs);
+        shot.x = shot.originX + (shot.tx - shot.originX) * t;
+        shot.y = shot.originY + (shot.ty - shot.originY) * t;
+        shot.z = 4 * weapon.arcHeight * t * (1 - t);
+    } else {
+        target = advanceSwarm(state, rt, shot, weapon, dtMs);
+    }
+    if (shot.ageMs < shot.durationMs) return;
+    recordPresentationEnd(state, 'shot', { ...shot, ageMs: initial.ageMs + dtMs },
+        initial, state.elapsedMs - dtMs, state.elapsedMs);
+    if (weapon.kind === 'lob' || target) projectileImpact(state, rt, shot, target);
+}
+
 function updateCombat(state, rt, dtMs) {
     // Snapshot eligibility before applying hits; a same-tick strike does not unfairly
     // cancel an already-ready opposing strike just because of array iteration order.
@@ -5679,6 +5994,11 @@ function updateCombat(state, rt, dtMs) {
             advanceLob(state, rt, projectile);
             continue;
         }
+        const weapon = projectile.turret && CONFIG.buildings[projectile.turret].weapon;
+        if (weapon?.kind === 'lob' || weapon?.kind === 'swarm') {
+            advanceFacilityShot(state, rt, projectile, weapon, dtMs);
+            continue;
+        }
         const x = projectile.x, y = projectile.y, tx = projectile.tx, ty = projectile.ty, ageMs = projectile.ageMs;
         projectile.ageMs += dtMs;
         const target = rt.idMap.get(projectile.targetId);
@@ -5732,7 +6052,10 @@ function pruneSalvage(state) {
     });
     if (exhausted.size)
         for (const unit of state.units)
-            if (exhausted.has(unit.nodeId)) unit.nodeId = null;
+            if (exhausted.has(unit.nodeId)) {
+                unit.nodeId = null;
+                delete unit.miningAcc;
+            }
 }
 
 function dropUnitLoot(state, unit) {
@@ -5937,15 +6260,18 @@ function turretPowerDemand(state) {
     let turretCount = 0;
     let turretCapacityPerSecond = 0;
     let turretDemandPerSecond = 0;
+    let orbitDemandPerSecond = 0;
     for (const building of state.buildings) {
         const weapon = CONFIG.buildings[building.type].weapon;
         if (!weapon || building.progress < 1) continue;
         const demand = (turretEnergy(state, building, weapon) * 1000) / weapon.intervalMs;
         turretCount++;
         turretCapacityPerSecond += demand;
-        if (turretTarget(rt, building)) turretDemandPerSecond += demand;
+        if (weapon.kind === 'orbit') {
+            if (state.base.orbit?.enemyNearby) orbitDemandPerSecond += demand;
+        } else if (turretTarget(rt, building)) turretDemandPerSecond += demand;
     }
-    return { turretCount, turretCapacityPerSecond, turretDemandPerSecond };
+    return { turretCount, turretCapacityPerSecond, turretDemandPerSecond, orbitDemandPerSecond };
 }
 
 export function getTurretStatus(state, buildingId) {
@@ -5958,6 +6284,12 @@ export function getTurretStatus(state, buildingId) {
     const result = { weapon, position, energyPerSecond };
     if (building.progress < 1) return { ...result, code: 'building', reason: '건설 중' };
     const rt = RUNTIMES.get(boardRuntimeKey(state));
+    if (weapon.kind === 'orbit') {
+        if (state.base.orbit?.enemyNearby && building.weapon.fireAcc > 0)
+            return { ...result, code: 'active', reason: '고속 회전 중' };
+        return state.base.orbit?.enemyNearby ? { ...result, code: 'no-power', reason: '전류 부족' }
+            : { ...result, code: 'idle', reason: '저속 회전 중' };
+    }
     if (rt?.firedTurrets.has(building.id)) return { ...result, code: 'active', reason: '사격 중' };
     if (!turretTarget(rt, building))
         return { ...result, code: 'idle', reason: '사거리 내 적 없음' };
@@ -5989,26 +6321,25 @@ export function getView(state) {
         if (node.force <= 1 || node.carriers.length < node.force) continue;
         if (assembledCrew(node, workerMap)) partsInTransit += node.parts;
     }
-    const { intervalMs, energyPerHub } = CONFIG.repair;
-    const repairDemandPerSecond = (requestedRepairHubs(state) * energyPerHub * 1000) / intervalMs;
+    const engineDemandPerSecond = (state.base.overclock ?? 0) * CONFIG.buildings.engine.energyPerSecond;
+    const recent = recentRates(state);
     const turrets = turretPowerDemand(state);
     const economy = {
         ...powerSources(state),
         linkSaving: LINK_SAVING,
         ...turrets,
-        recentRates: recentRates(state),
+        recentRates: recent,
         recentEnergyWindowMs: CONFIG.economy.energyWindowMs,
-        repairDemandPerSecond,
-        demandPerSecond:
-            repairDemandPerSecond +
-            turrets.turretDemandPerSecond,
+        engineDemandPerSecond,
+        demandPerSecond: engineDemandPerSecond + recent.repair + recent.magnet + recent.radar +
+            turrets.orbitDemandPerSecond + turrets.turretDemandPerSecond,
         partsInTransit,
         workingWorkers: workers.filter((unit) => unit.carry > 0 || activeNodes.has(unit.nodeId))
             .length,
         workersTotal: workers.length,
     };
     economy.recentEnergySpentPerSecond =
-        economy.recentRates.turret + economy.recentRates.repair;
+        recent.turret + recent.repair + recent.orbit + recent.engine + recent.magnet + recent.radar;
     const duelViewer = rulesOf(state).sight ? (state.world ? state : primaryPlayer(state)) : null;
     const duelObservers = duelViewer && state.units.filter(
         (unit) => unit.villageId === duelViewer.id && unit.hp > 0,
@@ -6158,6 +6489,7 @@ function validateFacilityLayout(village, player) {
         buildings.length > base.cols * base.rows)
         throw new Error('저장된 시설 목록이 잘못되었습니다.');
     const occupied = new Set();
+    const unique = new Set();
     const singles = [];
     let coreCount = 0;
     function claim(col, row) {
@@ -6171,6 +6503,10 @@ function validateFacilityLayout(village, player) {
         if (!building || !Object.hasOwn(CONFIG.buildings, building.type))
             throw new Error('저장된 시설 정보가 잘못되었습니다.');
         const def = CONFIG.buildings[building.type];
+        if (def.unique) {
+            if (unique.has(building.type)) throw new Error('마을에 같은 특수 시설이 두 곳 이상 있습니다.');
+            unique.add(building.type);
+        }
         const { col, row, w, h, cells } = building;
         if (Object.hasOwn(building, 'open')) throw new Error('사용하지 않는 건물 연결 상태입니다.');
         if (!Number.isSafeInteger(col) || !Number.isSafeInteger(row) || w !== def.w || h !== def.h)
@@ -6181,6 +6517,9 @@ function validateFacilityLayout(village, player) {
                 throw new Error('저장된 코어의 일꾼 정보가 잘못되었습니다.');
         }
         if (player && building.type !== 'core') {
+            if (Object.hasOwn(SOCKET_SHAPES, building.type) &&
+                (building.invested?.parts !== def.cost.parts || building.invested?.energy !== def.cost.energy))
+                throw new Error('저장된 소켓 누적 비용이 잘못되었습니다.');
             const classify = Object.hasOwn(BARRACKS_SHAPES, building.type) ? barracksType
                 : Object.hasOwn(SOCKET_SHAPES, building.type) ? socketType : null;
             if (!classify || classify(cells) !== building.type || cells[0].col !== 0 || cells[0].row !== 0)
@@ -6198,6 +6537,11 @@ function validateFacilityLayout(village, player) {
         }
     }
     if (coreCount !== 1) throw new Error('마을마다 코어가 하나 필요합니다.');
+    if (base.overclock !== undefined) {
+        assertFinite(base.overclock, 'base.overclock', 0, 1);
+        if (base.overclock > 0 && !buildings.some(b => b.type === 'engine' && b.progress === 1))
+            throw new Error('가속 중인 마을에 완공된 엔진이 없습니다.');
+    }
     if (singles.some(b => touchesSingleton(singles, b, b.col, b.row)))
         throw new Error('같은 종류의 한 칸 시설 두 곳이 서로 붙어 있습니다.');
 }
@@ -6237,15 +6581,111 @@ function validateFacilityState(building) {
     }
 }
 
+function validateRadarScan(building, board, world) {
+    const { scan, nextScanTick } = building;
+    if (scan === undefined && nextScanTick === undefined) return;
+    const def = CONFIG.buildings[building.type];
+    if (!def.scanIntervalMs || building.progress !== 1 || !Number.isSafeInteger(nextScanTick) ||
+        nextScanTick < 0 || nextScanTick > world.tick + Math.ceil(def.scanIntervalMs / TIME.stepMs))
+        throw new Error('저장된 레이더 주기가 잘못되었습니다.');
+    if (scan === undefined) return;
+    const boardId = world.duel?.boardId ?? board.boardId;
+    if (!scan || scan.boardId !== boardId || !Number.isSafeInteger(scan.tick) ||
+        scan.tick < 0 || scan.tick > world.tick || scan.tick >= nextScanTick)
+        throw new Error('저장된 레이더 탐지 시점이 잘못되었습니다.');
+    const deposits = boardDefinition(world, boardId).deposits;
+    if (!Array.isArray(scan.deposits) || scan.deposits.length !== deposits.length ||
+        !Array.isArray(scan.villages) || scan.villages.length > RADAR_LIMITS.villages ||
+        !Array.isArray(scan.threats) || scan.threats.length > RADAR_LIMITS.threats)
+        throw new Error('저장된 레이더 신호 목록이 잘못되었습니다.');
+    // The last scan survives power loss. Stock and enemy locations may be stale.
+    for (const [i, reading] of scan.deposits.entries()) {
+        const spot = deposits[i];
+        if (!reading || reading.x !== spot.x || reading.y !== spot.y)
+            throw new Error('저장된 광맥 신호가 잘못되었습니다.');
+        if (reading.parts !== null || !world.multiplayer?.region)
+            assertFinite(reading.parts, 'radar.parts', 0, spot.max);
+    }
+    for (const point of [scan, ...scan.villages, ...scan.threats]) {
+        assertFinite(point?.x, 'radar.x', 0, OPEN_WORLD.boardSize);
+        assertFinite(point?.y, 'radar.y', 0, OPEN_WORLD.boardSize);
+    }
+    if (scan.threats.some(signal => typeof signal.boss !== 'boolean'))
+        throw new Error('저장된 적 신호가 잘못되었습니다.');
+}
+
+function validateOrbit(village, nextId) {
+    const orbit = village.base.orbit;
+    if (orbit === undefined) return;
+    const count = village.buildings.filter(b => b.type === 'orbit' && b.progress === 1).length;
+    const orbs = count * CONFIG.buildings.orbit.weapon.count;
+    if (!orbit || !count || !Number.isFinite(orbit.phase) || orbit.phase < 0 || orbit.phase >= 1 ||
+        orbit.count !== orbs || typeof orbit.enemyNearby !== 'boolean' ||
+        !Array.isArray(orbit.powered) || orbit.powered.length !== count ||
+        orbit.powered.some(flag => typeof flag !== 'boolean') ||
+        orbit.activeCount !== orbit.powered.filter(Boolean).length ||
+        orbit.fast !== (orbit.activeCount > 0) || (orbit.fast && !orbit.enemyNearby) ||
+        !Array.isArray(orbit.contacts) || orbit.contacts.length !== orbs)
+        throw new Error('저장된 공전 상태가 잘못되었습니다.');
+    for (const ids of orbit.contacts) {
+        // A target may have died on this tick. Its identifier remains until separation.
+        if (!Array.isArray(ids) || ids.some(id => !Number.isSafeInteger(id) || id < 0 || id > nextId) ||
+            new Set(ids).size !== ids.length)
+            throw new Error('저장된 공전 접촉 기록이 잘못되었습니다.');
+    }
+}
+
+function validateTurretShot(shot, weapon, world) {
+    const { kind } = weapon;
+    const swarm = kind === 'swarm';
+    const lob = kind === 'lob';
+    if ((!swarm && !lob && kind !== 'diode') || !validLaunchDeck(shot.launchDeck) ||
+        shot.special !== undefined || shot.damage !== weapon.damage || shot.radius !== TURRET_PROJECTILE.radius ||
+        (shot.targetId !== null && (!Number.isSafeInteger(shot.targetId) ||
+            shot.targetId < 0 || shot.targetId > world.nextId)))
+        throw new Error('저장된 시설 공격 정보가 잘못되었습니다.');
+    for (const key of ['x', 'y', 'tx', 'ty', 'originX', 'originY'])
+        assertFinite(shot[key], 'projectile.' + key, 0, OPEN_WORLD.boardSize);
+    // A compact deck may expand between selecting the salvo and launching its last slot.
+    const extra = swarm ? (weapon.count - 1) * VILLAGE_CELL.width : 0;
+    assertFinite(shot.startDistance, 'projectile.startDistance', 0, weapon.range + extra + 1 / FP);
+    assertFinite(shot.ageMs, 'projectile.ageMs', 0, Number.MAX_SAFE_INTEGER);
+    if (!Number.isFinite(shot.durationMs) || shot.ageMs >= shot.durationMs)
+        throw new Error('저장된 발사체 시간이 잘못되었습니다.');
+    if (swarm) {
+        if (!Number.isSafeInteger(shot.salvoId) || shot.salvoId <= 0 || shot.salvoId > shot.id ||
+            !Number.isInteger(shot.slot) || shot.slot < 0 || shot.slot >= weapon.count ||
+            shot.delayMs !== shot.slot * weapon.staggerMs ||
+            shot.durationMs !== weapon.flightMs + shot.delayMs || shot.speed !== weapon.speed)
+            throw new Error('저장된 유도탄 연속 발사 상태가 잘못되었습니다.');
+        assertFinite(shot.z, 'projectile.z', 0, weapon.hoverHeight);
+    } else if (shot.salvoId !== undefined || shot.slot !== undefined || shot.delayMs !== undefined) {
+        throw new Error('연속 발사 정보가 잘못된 발사체에 있습니다.');
+    } else if (lob) {
+        if (shot.targetId !== null || shot.durationMs !== weapon.flightMs || shot.speed !== 0)
+            throw new Error('저장된 포격포 착탄 정보가 잘못되었습니다.');
+        assertFinite(shot.z, 'projectile.z', 0, weapon.arcHeight);
+    } else if (shot.speed !== TURRET_PROJECTILE.diodeSpeed ||
+        shot.durationMs !== Math.ceil(weapon.range * 1000 / shot.speed) + TURRET_PROJECTILE.flightSlackMs) {
+        throw new Error('저장된 다이오드 발사체가 잘못되었습니다.');
+    }
+}
+
 // Active and sleeping residents share a single roster per facility.
-function validateSquads(villages, units, playerIds, shots, partialBoard = false) {
+function validateSquads(villages, units, playerIds, shots, board, world, partialBoard = false) {
     const facilities = new Map();
     for (const village of villages) {
         validateFacilityLayout(village, playerIds.includes(village.id));
+        validateOrbit(village, world.nextId);
         for (const building of village.buildings) {
             if (!Number.isSafeInteger(building.id) || building.id <= 0 || facilities.has(building.id))
                 throw new Error('저장된 시설 정보가 잘못되었습니다.');
             validateFacilityState(building);
+            validateRadarScan(building, board, world);
+            if (building.lastPickupTick !== undefined && (building.type !== 'magnet' || building.progress !== 1 ||
+                !Number.isSafeInteger(building.lastPickupTick) || building.lastPickupTick < 0 ||
+                building.lastPickupTick > world.tick))
+                throw new Error('전자석 회수 시각이 잘못되었습니다.');
             const squad = squadOf(building);
             facilities.set(building.id, { village, building, squad, count: 0 });
             if (!squad) {
@@ -6262,18 +6702,30 @@ function validateSquads(villages, units, playerIds, shots, partialBoard = false)
     }
     // A turret transformed after firing must not retain the old type's projectiles.
     for (const shot of shots) {
-        if (shot.turret === undefined) continue;
+        if (shot.turret === undefined) {
+            if (shot.buildingId !== undefined || shot.salvoId !== undefined || shot.slot !== undefined)
+                throw new Error('소속 시설이 없는 포탑 발사체입니다.');
+            continue;
+        }
         const weapon = CONFIG.buildings[shot.turret]?.weapon;
         const owner = facilities.get(shot.buildingId);
-        if (!weapon || weapon.chainJumps || weapon.kind === 'pulse' ||
+        if (!weapon || !Number.isSafeInteger(shot.buildingId) || shot.buildingId <= 0 ||
             (!owner && (!partialBoard || villages.some(v => v.id === shot.sourceId))) ||
             (owner && (owner.building.type !== shot.turret || owner.building.progress !== 1 ||
                 owner.village.id !== shot.sourceId || owner.village.factionId !== shot.factionId)))
             throw new Error('저장된 포탑 발사체가 잘못되었습니다.');
-        assertFinite(shot.startDistance, 'projectile.startDistance', 0, weapon.range + 1 / FP);
-        if (!validLaunchDeck(shot.launchDeck)) throw new Error('저장된 포탑 발사 자세가 잘못되었습니다.');
+        validateTurretShot(shot, weapon, world);
     }
+    let deposits;
     for (const unit of units) {
+        if (unit.miningAcc !== undefined) {
+            deposits ??= new Map(board.nodes.filter(n => n.deposit != null).map(n => [n.id, n]));
+            const node = deposits.get(unit.nodeId);
+            if (unit.type !== 'worker' || unit.villageId == null || unit.carry !== 0 ||
+                !node?.carriers?.includes(unit.id) || !Number.isInteger(unit.miningAcc) ||
+                unit.miningAcc < 0 || unit.miningAcc >= TIME.start(CONFIG.economy.mineMs))
+                throw new Error('저장된 일꾼의 채굴 정보가 잘못되었습니다.');
+        }
         if (unit.villageId == null) {
             if (unit.buildingId != null) throw new Error('야전 유닛에 소속 시설이 지정되었습니다.');
             continue;
@@ -6480,7 +6932,7 @@ function validateSnapshot(snapshot) {
                 throw new Error('저장된 곡사탄 시간이 잘못되었습니다.');
         }
     }
-    for (const key of ['recallRemaining', 'aiAcc', 'powerAcc', 'repairAcc']) {
+    for (const key of ['recallRemaining', 'aiAcc', 'powerAcc']) {
         assertFinite(snapshot[key], key, 0, 1000000000);
         if (!Number.isInteger(snapshot[key]))
             throw new Error('저장된 시간 누적값이 잘못되었습니다.');
@@ -6550,7 +7002,7 @@ function restoreOpenCampaign(snapshot) {
         record.effects = [];
         const units = savedBoardUnits(record), byId = new Map(units.map(u=>[u.id,u]));
         const villages = savedBoardVillages(record), shots = savedBoardProjectiles(record);
-        validateSquads(villages, units, boardPlayerIds(state), shots);
+        validateSquads(villages, units, boardPlayerIds(state), shots, record, state);
         const owners = new Map(villages.map(v=>[v.id,v]));
         const dormantIds = new Set(ec.dormantVillages.map((entry) => entry.village.id));
         if (record.units.some((u) => dormantIds.has(u.villageId))) fail();

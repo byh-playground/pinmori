@@ -2631,6 +2631,36 @@ body.board-map.map-open #hud #minimap {
 body.board-map.map-open #hud .minimap-heading { font-size: 12px; }
 body.board-map.map-open #hud .minimap-wrap > p { font-size: 11px; margin: 4px 0; }
 body.board-map.map-open #hud [data-portal-to] { cursor: pointer; }
+body:not(.map-open) #map-radar,
+body.map-open #hud .minimap-wrap:has(#map-radar:not([hidden])) > p { display: none; }
+#map-radar {
+    margin: 6px 0;
+    padding: 8px;
+    border-radius: 9px;
+    color: #e8fffa;
+    background: #123c40;
+    font-variant-numeric: tabular-nums;
+}
+.radar-status, .radar-deposit {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+}
+.radar-status { color: #78f0d9; font-size: 11px; }
+#radar-threat { text-align: right; color: #ffd2b5; }
+.radar-deposit { margin-top: 5px; font-size: 12px; }
+#radar-bearing { display: block; margin-top: 2px; font-size: 11px; color: #c6e4df; }
+#radar-go {
+    min-width: 60px;
+    min-height: 44px;
+    background: #89ecd7;
+    color: #123c40;
+    padding: 5px 10px;
+    border-radius: 8px;
+    font-weight: 700;
+}
+#minimap [data-radar] { pointer-events: none; }
 .map-legend { display: flex; flex-wrap: wrap; gap: 5px 10px; font-size: 10px; color: var(--muted); margin: 6px 0 8px; }
 .map-legend > span { display: flex; align-items: center; gap: 4px; }
 .map-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #d8f8b6; border: 1px solid #627b52; }
@@ -2715,9 +2745,34 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     margin: 0;
     padding: 0;
 }
-#pattern-list[data-block='socket'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #pattern-list[data-block='socket'] svg { color: #9b651d; }
-#pattern-list[data-block='socket'] img { width: 27%; }
+#pattern-list[data-block='socket'] small {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    font-weight: 700;
+    color: var(--accent-ink);
+    font-variant-numeric: tabular-nums;
+}
+#pattern-list[data-block='socket'] small svg {
+    width: 11px;
+    height: 11px;
+    color: inherit;
+}
+#pattern-list[data-block='socket'] .owned small { color: #165740; }
+#pattern-list[data-block='socket'] li { min-width: 0; }
+#pattern-list[data-block='socket'] span { min-width: 0; }
+@media (orientation: landscape) and (max-height: 500px) {
+    #pattern-list[data-block='socket'] li { flex-wrap: nowrap; }
+    #pattern-list[data-block='socket'] span { flex: none; text-align: left; }
+    #pattern-list[data-block='socket'] > li > svg { width: 25%; }
+}
+
+#pattern-list[data-block='socket'] img { width: 24%; }
+#pattern-list .owned { background: #e1f5ed; }
+#pattern-list .owned.highlighted,
+#facility-status.invalid { color: var(--danger); }
+#pattern-list .owned.highlighted { box-shadow: inset 0 0 0 1.5px var(--danger); }
 #pattern-list li {
     display: flex;
     align-items: center;

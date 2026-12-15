@@ -30,7 +30,7 @@ function prepareScene({ scene, seed }) {
             stepGame(state, [{ type: 'expand-village', level }]);
             if (base.cols !== 6 + level * 2) throw Error('Expansion failed at level ' + level);
         }
-        // Alternate isolated generator pairs and complete four-cell cannons.
+        // Alternate isolated orbit pairs and complete four-cell salvos.
         // Construct through normal block commands, never by buying a derived facility.
         const commands = [];
         let groups = state.buildings.length;

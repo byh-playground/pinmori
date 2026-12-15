@@ -5,6 +5,8 @@ import {
     stepGame,
     applyCommand,
     getView,
+    hasFacility,
+    engineActive,
     getBuildPreview,
     getSquadStatus,
     getMovePreview,
@@ -207,20 +209,23 @@ const englishNames = {
     shieldHall: 'Shield barracks',
     range: 'Range',
     piercerHall: 'Piercer range',
-    socket: 'Socket',
+    socket: 'Diode',
     repairHall: 'Medics',
     artilleryHall: 'Mortars',
     electricHall: 'Shock hall',
     chargerHall: 'Chargers',
     bomberHall: 'Bombers',
-    repair: 'Repair hub',
-    rapidTurret: 'Diode gun',
-    capacitorTurret: 'Capacitor cannon',
-    coilTurret: 'Induction tower',
+    orbit: 'Orbital rotor',
+    capacitorTurret: 'Mortar',
+    missileTurret: 'Homing missiles',
+    coilTurret: 'Coil tower',
+    engine: 'Overclock engine',
+    radar: 'Radar',
+    magnet: 'Magnetic collector',
 };
 const englishDescriptions = {
-    socket: 'Add an adjacent socket to make a power station.',
-    worker: 'Brings parts back to your village.',
+    socket: 'Targets enemies with the least HP left.',
+    worker: 'Mines parts and brings them back to the village.',
     melee: 'Closes in to hold the frontline.',
     ranged: 'Supports the frontline with ranged pulses.',
     shield: 'Absorbs heavy hits on the frontline.',
@@ -230,10 +235,10 @@ const englishDescriptions = {
     bomber: 'Lights its fuse next to enemies and explodes. The blast pushes both sides.',
     electric: 'Chains a shock between nearby enemies.',
     repairUnit: 'Uses power to repair damaged allies and the core.',
-    repair: 'Uses power to repair the core and a limited number of nearby units.',
-    rapidTurret: 'Rapid single-target fire',
-    capacitorTurret: 'Long-range splash damage',
-    coilTurret: 'Chain lightning slows enemies',
+    orbit: 'Two orbs circle the village. Nearby enemies trigger powered rotation and knockback.',
+    capacitorTurret: 'Marks a crowd and fires at the ground. Moving enemies can dodge.',
+    missileTurret: 'Four missiles split among enemies. Spare shots focus on the same target.',
+    coilTurret: 'Chain lightning slows enemies.',
 };
 const tr = (ko, en) => (settings.language === 'en' ? en : ko);
 function unitName(type) {
@@ -482,7 +487,7 @@ let multiplayer = null;
 const multiplayerMode = () => state?.mode === 'multiplayer';
 const expeditionMode = () => state?.mode === 'campaign' || multiplayerMode();
 const usesBoardMinimap = () => Boolean(state?.openWorld);
-const minimapBoardId = () => expeditionMode() ? getCampaignBoard(state) : state.unlockedBoard;
+const minimapBoardId = () => expeditionMode() ? getCampaignBoard(state) : state.duel?.boardId ?? state.unlockedBoard;
 const displayedWorld = () => renderer?.displaySource === state ? renderer.displayState : null;
 const sees = point => state?.openWorld ? campaignVisible(state,point) :
     state?.mode !== 'campaign' || getCampaignBoard(state, point.x) === getCampaignBoard(state);
@@ -867,7 +872,7 @@ function setMapOpen(open) {
     document.body.classList.toggle('map-open', open);
     $('map-portal-controls').hidden = !open || !state?.openWorld;
     if (!open) $('map-scout-goal').hidden = true;
-    if (usesBoardMinimap() && minimap.source === state) updateMinimap();
+    if (minimap.source === state) updateMinimap();
     if (open && state?.openWorld) updateMapPortalControls();
     updateStrongholdControls();
     const button = $('minimap-toggle');
@@ -1241,6 +1246,7 @@ function playWorldCues(current, shown, frame) {
     cueStepPhase = phase;
 }
 function eventEnglish(event) {
+    if (event.code === 'unique') return 'Only one ' + socketLabel(event.buildingType) + ' per village.';
     if (event.type === 'move-recovery') return 'Making room to turn.';
     if (event.code === 'move-route-blocked' && event.turnRecoveryExhausted)
         return 'No way out. Choose a different destination.';
@@ -1365,13 +1371,17 @@ const device = createDOMInput({
             pinchCenter = null;
             audio.unlock();
         }
-        if (type === 'move') {
+        // GameKit cancels the tap after 500 ms. Touch-and-hold lets players
+        // inspect the exact cell price without committing the placement.
+        if (type === 'down' || type === 'move') {
             if (placingFacility() && renderer && state) {
                 const cell = renderer.screenToBuildCell(x, y, state);
                 hoverWorld = cell.inBounds ? cell : null;
                 if (cell.inBounds) previewCell(cell.col, cell.row);
                 else hoveredCell = null;
-            } else if (facilityMode !== 'manage') hoverWorld = renderer?.screenToWorld(x, y);
+            } else if (type === 'move' && facilityMode !== 'manage') hoverWorld = renderer?.screenToWorld(x, y);
+        }
+        if (type === 'move') {
             const old = points.get(pointerId);
             if (!old) return;
             const dx = x - old.x,
@@ -1651,6 +1661,18 @@ function powerRate(rate) {
     const text = value === 0 ? '<1' : Math.abs(magnitude - value) < 1e-9 ? String(value) : '≈' + value;
     return `${rate < 0 ? '−' : ''}${text}/${tr('분', 'min')}`;
 }
+function powerBySource({ turret, orbit, engine, magnet, radar, repair }) {
+    const breakdown = [
+        [tr('포탑', 'Turrets'), turret],
+        [tr('회전기', 'Rotor'), orbit],
+        [tr('엔진', 'Engine'), engine],
+        [tr('회수기', 'Magnet'), magnet],
+        [tr('레이더', 'Radar'), radar],
+        [tr('수리', 'Repair'), repair],
+    ];
+    return breakdown.filter(([, rate]) => rate > 0)
+        .map(([name, rate]) => name + ' ' + powerRate(rate)).join(' · ') || tr('소비 없음', 'No consumption');
+}
 function updateResourceUI(view) {
     const economy = view.economy;
     const full = state.resources.energy >= state.energyCap;
@@ -1683,11 +1705,17 @@ function updateResourceUI(view) {
     }
     if (resourceFocus === 'parts') {
         setText($('detail-parts-in-transit'), economy.partsInTransit);
+        const linked = hasFacility(state, 'magnet');
+        setText($('detail-hauling'), linked ? tr('전자석 회수', 'Magnet') : tr('일꾼 운반', 'Hauling'));
+        setText($('detail-mining'), linked
+            ? tr('회수 범위 안에서는 일꾼이 계속 채굴해요. 전류가 부족하거나 범위를 벗어나면 직접 운반해요.',
+                'Workers keep mining while the magnet collects. Out of power or out of range, workers haul the parts home.')
+            : tr('코어에서 일꾼을 ' + CORE_WORKER_CAPACITY + '명까지 충원해요. 일꾼은 광맥에서 부품을 캐고 마을에 가져와요.',
+                'The core provides up to ' + CORE_WORKER_CAPACITY + ' workers. They mine the deposits and haul parts home.'));
+
         setText($('detail-working-workers'), `${economy.workingWorkers} / ${economy.workersTotal}`);
     } else {
         const recent = economy.recentRates;
-        const repair = paused ? 0 : economy.repairDemandPerSecond;
-        const turrets = paused ? 0 : economy.turretDemandPerSecond;
         const windowSeconds = economy.recentEnergyWindowMs / 1000;
         setText($('detail-power-total'), powerRate(economy.powerPerSecond));
         setText($('detail-power-spent'), powerRate(economy.recentEnergySpentPerSecond));
@@ -1700,13 +1728,7 @@ function updateResourceUI(view) {
                 `Added ${powerRate(recent.generation)}`,
             ),
         );
-        setText(
-            $('detail-actual-sources'),
-            tr(
-                `수리 ${powerRate(recent.repair)} · 포탑 ${powerRate(recent.turret)}`,
-                `Repair ${powerRate(recent.repair)} · Turrets ${powerRate(recent.turret)}`,
-            ),
-        );
+        setText($('detail-actual-sources'), powerBySource(recent));
         setText($('detail-power-demand'), powerRate(paused ? 0 : economy.demandPerSecond));
         setText(
             $('detail-power-sources'),
@@ -1717,13 +1739,12 @@ function updateResourceUI(view) {
                     (economy.padPowerPerSecond ? ' · Pad +' + powerRate(economy.padPowerPerSecond) : ''),
             ),
         );
-        setText(
-            $('detail-demand-sources'),
-            tr(
-                `수리 ${powerRate(repair)} · 포탑 ${powerRate(turrets)}`,
-                `Repair ${powerRate(repair)} · Turrets ${powerRate(turrets)}`,
-            ),
-        );
+        setText($('detail-demand-sources'), paused ? tr('일시정지', 'Paused') : powerBySource({
+            ...recent,
+            turret: economy.turretDemandPerSecond,
+            orbit: economy.orbitDemandPerSecond,
+            engine: economy.engineDemandPerSecond,
+        }));
         const capacity = $('detail-turret-capacity');
         setText(
             capacity,
@@ -1740,7 +1761,7 @@ function buildResourceDetails(kind) {
     setText(
         $('resource-title'),
         parts
-            ? tr('부품은 일꾼이 가져와요', 'Workers bring parts home')
+            ? tr('부품 채굴과 회수', 'Mining and collection')
             : tr('전류 수급', 'Power balance'),
     );
     setText(
@@ -1751,15 +1772,15 @@ function buildResourceDetails(kind) {
     );
     $('resource-body').innerHTML = parts
         ? `
-        <div class="resource-flow"><span>${icon('parts')}<b>${tr('필드 부품', 'Salvage')}</b></span><i>›</i><span>${icon('swarm')}<b>${tr('일꾼 운반', 'Hauling')}</b></span><i>›</i><span>${icon('chip')}<b>${tr('마을 입고', 'Delivery')}</b></span></div>
+        <div class="resource-flow"><span>${icon('parts')}<b>${tr('채굴·전리품', 'Mine & loot')}</b></span><i>›</i><span>${icon('swarm')}<b id="detail-hauling"></b></span><i>›</i><span>${icon('chip')}<b>${tr('마을 입고', 'Delivery')}</b></span></div>
         <div class="resource-facts"><span>${tr('운반 중', 'In transit')}<b id="detail-parts-in-transit"></b></span><span>${tr('회수 중인 일꾼', 'Working workers')}<b id="detail-working-workers"></b></span></div>
-        <p class="resource-note">${tr('코어에서 일꾼을 ' + CORE_WORKER_CAPACITY + '명까지 충원해요. 청록 고리 광맥은 다시 차오르고 금빛 전리품은 마을에 도착하면 입고돼요.', 'Your core replenishes up to ' + CORE_WORKER_CAPACITY + ' workers. Teal deposits refill. Gold loot must reach the village.')}</p>`
+        <p id="detail-mining" class="resource-note"></p>`
         : `
         <dl class="power-breakdown">
             <div><dt>${tr('공급', 'Supply')}<small id="detail-power-sources"></small></dt><dd id="detail-power-total"></dd></div>
             <div><dt>${tr('실제 소비', 'Actual use')}<small id="detail-power-window"></small><small id="detail-actual-sources"></small></dt><dd id="detail-power-spent"></dd></div>
             <div><dt>${tr('순증감', 'Net change')}<small id="detail-power-generation"></small></dt><dd id="detail-power-net"></dd></div>
-            <div><dt>${tr('요청량', 'Requested')}<small id="detail-demand-sources"></small><small id="detail-turret-capacity" hidden></small></dt><dd id="detail-power-demand"></dd></div>
+            <div><dt>${tr('예상 소비', 'Est. use')}<small id="detail-demand-sources"></small><small id="detail-turret-capacity" hidden></small></dt><dd id="detail-power-demand"></dd></div>
         </dl>`;
 }
 function nearbySalvage() {
@@ -2403,7 +2424,19 @@ function buildMinimap(map) {
     }
     // World geometry transforms together. Point markers remain round and upright.
     map.innerHTML = `<g data-map-ground transform="matrix(${space.matrix.join(' ')})">${terrain}</g>
-        <g data-map-labels>${labels}</g><g data-map-resources></g><g data-map-enemies></g>
+        <g data-map-labels>${labels}</g>
+        <g data-radar visibility="hidden">
+            <g transform="matrix(${space.matrix.join(' ')})" fill="none" stroke="#70efd4">
+                <circle data-scan-range stroke-dasharray="3 3" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".45"/>
+                <circle data-scan-wave stroke-width="2" vector-effect="non-scaling-stroke"/>
+            </g>
+            <path data-scan-deposits fill="#7ff0d6"/>
+            <path data-scan-villages fill="#f0a279"/>
+            <path data-scan-alerts fill="#ff665e" stroke="#ffd6b1" stroke-width=".6"/>
+            <path data-scan-bosses fill="#fc6ea7" stroke="#fff" stroke-width=".9"/>
+            <circle data-scan-selected fill="none" stroke="#fff7ad" stroke-width="1.8" vector-effect="non-scaling-stroke"/>
+        </g>
+        <g data-map-resources></g><g data-map-enemies></g>
         <g data-map-village><circle r="${(state.openWorld ? 4.5 : 5) * markerScale}" fill="#d8f8b6" opacity=".28"/><circle r="${2.5 * markerScale}" fill="#e7f8c9" stroke="#4a725c" stroke-width=".8"/><path d="M0 -1 L1 0 L0 1Z" fill="#ffd477" data-map-heading/></g>
         <polygon data-map-camera fill="#ebeedb" fill-opacity=".08" stroke="#ebeedb" stroke-opacity=".95" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
         <g data-map-portals>${portalMarks}</g>
@@ -2421,6 +2454,165 @@ function buildMinimap(map) {
     minimap.village = map.querySelector('[data-map-village]');
     minimap.camera = map.querySelector('[data-map-camera]');
     minimap.stronghold = map.querySelector('[data-map-stronghold]');
+    minimap.radar = {
+        layer: map.querySelector('[data-radar]'),
+        range: map.querySelector('[data-scan-range]'),
+        wave: map.querySelector('[data-scan-wave]'),
+        selected: map.querySelector('[data-scan-selected]'),
+        selectedIndex: null,
+    };
+    $('map-radar').hidden = true;
+}
+// The map reads the last paid pulse only. Live actors and fog keep their normal
+// visibility rules. Markers are rebuilt on a new pulse or a map scale change.
+function currentRadar() {
+    if (!hasBoardEcology(state) || state.base.hp <= 0) return null;
+    return state.buildings.find(b => b.type === 'radar' && b.progress >= 1);
+}
+function radarReading(building = currentRadar()) {
+    return building?.scan?.boardId === minimapBoardId() ? building?.scan : null;
+}
+function drawRadarSignals(radar, reading, expanded) {
+    const { space, scale, markerScale } = minimap;
+    const size = markerScale * (expanded ? 1 : 0.4);
+    const radii = { vein: 1.7, village: 3, threat: 2.1, boss: 3.4 };
+    const symbol = ({ x, y }, marker) => {
+        const point = space.point(x, y);
+        const r = radii[marker] * size;
+        if (marker === 'vein')
+            return `M${point.x - r} ${point.y - r}h${2 * r}v${2 * r}h${-2 * r}Z`;
+        if (marker === 'village')
+            return `M${point.x} ${point.y - r}l${r} ${r}v${r}h${-2 * r}v${-r}Z`;
+        return `M${point.x} ${point.y - r}l${r} ${2 * r}h${-2 * r}Z`;
+    };
+    const path = (tag, points, marker) => setAttribute(
+        radar.layer.querySelector('[data-scan-' + tag + ']'),
+        'd', points.map(point => symbol(point, marker)).join(''),
+    );
+    path('deposits', reading.deposits, 'vein');
+    path('villages', reading.villages, 'village');
+    path('alerts', reading.threats.filter(t => !t.boss), 'threat');
+    path('bosses', reading.threats.filter(t => t.boss), 'boss');
+    for (const ring of [radar.range, radar.wave]) {
+        setAttribute(ring, 'cx', reading.x / scale);
+        setAttribute(ring, 'cy', reading.y / scale);
+    }
+    setAttribute(radar.range, 'r', CONFIG.buildings.radar.scanRadius / scale);
+    radar.reading = reading;
+    radar.expanded = expanded;
+}
+function updateRadar() {
+    const radar = minimap.radar;
+    const facility = currentRadar();
+    const reading = radarReading(facility);
+    const expanded = document.body.classList.contains('map-open');
+    $('map-radar').hidden = !expanded || !facility;
+    if (!reading) {
+        if (facility && expanded) {
+            setText($('radar-radius'), tr('레이더 · 탐지 대기', 'Radar · Waiting'));
+            setText($('radar-threat'), tr('필요 전류 ', 'Power needed ') + CONFIG.buildings.radar.energyPerScan);
+            $('radar-go').parentElement.hidden = true;
+        }
+        if (radar.reading) {
+            radar.reading = null;
+            radar.selectedIndex = null;
+            radar.destination = null;
+            setAttribute(radar.layer, 'visibility', 'hidden');
+        }
+        return;
+    }
+    if (radar.reading !== reading || radar.expanded !== expanded)
+        drawRadarSignals(radar, reading, expanded);
+    const { scanIntervalMs } = CONFIG.buildings.radar;
+    const stale = (state.tick - reading.tick) * CONFIG.timing.simulationStepMs >= scanIntervalMs;
+    setAttribute(radar.layer, 'visibility', 'visible');
+    setAttribute(radar.layer, 'opacity', stale ? 0.55 : 1);
+    setAttribute(radar.selected, 'visibility', expanded ? 'visible' : 'hidden');
+    if (!expanded) return;
+
+    const distance = target => Math.hypot(target.x - state.base.x, target.y - state.base.y);
+    const direction = target => {
+        const d = worldDirection(target);
+        return d.label + ' · ' + d.distance.toLocaleString();
+    };
+    const threat = reading.threats[0];
+    setText($('radar-radius'), stale
+        ? tr('전류 부족 · 지난 탐지', 'Low power · Last scan')
+        : tr('레이더 · 광맥 ', 'Radar · Deposits ') + reading.deposits.length);
+    setText($('radar-threat'), threat
+        ? (threat.boss ? tr('보스 ', 'Boss ') : tr('적 무리 ', 'Enemies ')) + direction(threat)
+        : tr('주변 위험 신호 없음', 'No nearby contacts'));
+
+    // A manually chosen vein remains selected across pulses (stable board ordering).
+    const selected = reading.deposits[radar.selectedIndex];
+    const vein = selected ?? reading.deposits.reduce((best, point) => {
+        if (point.parts === 0) return best;
+        return !best || distance(point) < distance(best) ? point : best;
+    }, null);
+    radar.destination = vein;
+    const go = $('radar-go');
+    go.parentElement.hidden = false;
+    go.disabled = !vein || scenePaused();
+    setText(go, tr('이동', 'Move'));
+    if (!vein) {
+        setAttribute(radar.selected, 'visibility', 'hidden');
+        setText($('radar-vein'), tr('광맥 충전 중', 'Deposits recharging'));
+        setText($('radar-bearing'), tr('지도에서 광맥을 선택하세요', 'Choose a deposit on the map'));
+        return;
+    }
+    const point = minimap.space.point(vein.x, vein.y);
+    setAttribute(radar.selected, 'cx', point.x);
+    setAttribute(radar.selected, 'cy', point.y);
+    setAttribute(radar.selected, 'r', 5 * minimap.markerScale);
+    setText($('radar-vein'), (selected ? tr('선택 광맥', 'Selected') : tr('가까운 광맥', 'Nearest')) +
+        (vein.parts == null ? '' : ' · ' + Math.floor(vein.parts).toLocaleString() + tr(' 부품', ' parts')));
+    setText($('radar-bearing'), direction(vein) + tr('  · 지도에서 선택', ' · Tap map'));
+}
+function drawRadarWave(shown) {
+    const radar = minimap.radar;
+    if (!radar?.reading) return;
+    const period = CONFIG.buildings.radar.scanIntervalMs;
+    const age = shown.elapsedMs - radar.reading.tick * CONFIG.timing.simulationStepMs;
+    const progress = age / (period / 2);
+    if (settings.reducedMotion || progress < 0 || progress >= 1) {
+        setAttribute(radar.wave, 'visibility', 'hidden');
+        return;
+    }
+    setAttribute(radar.wave, 'visibility', 'visible');
+    setAttribute(radar.wave, 'r', progress * CONFIG.buildings.radar.scanRadius / minimap.scale);
+    setAttribute(radar.wave, 'opacity', 1 - progress);
+}
+function selectRadarDeposit(event) {
+    const reading = radarReading();
+    if (!reading || !document.body.classList.contains('map-open')) return false;
+    const matrix = $('minimap').getScreenCTM();
+    if (!matrix) return false;
+    let closest = 12;
+    let selected = null;
+    reading.deposits.forEach((vein, index) => {
+        const pos = minimap.space.point(vein.x, vein.y);
+        const p = new DOMPoint(pos.x, pos.y).matrixTransform(matrix);
+        const gap = Math.hypot(p.x - event.clientX, p.y - event.clientY);
+        if (gap < closest) { closest = gap; selected = index; }
+    });
+    if (selected == null) return false;
+    minimap.radar.selectedIndex = selected;
+    updateRadar();
+    return true;
+}
+function moveToRadarDeposit() {
+    const radar = minimap.radar;
+    // The same fixed vein remains actionable when a new pulse arrives mid-tap.
+    if (!radar?.destination || !radarReading() || radar.reading.boardId !== minimapBoardId() || scenePaused()) return;
+    const vein = radar.destination;
+    const approach = getSalvageApproach(state, { ...vein, force: 1, parts: vein.parts ?? 1 });
+    if (approach && !approach.point)
+        return toast(tr('이미 채굴 범위 안이에요. 다른 광맥을 눌러보세요.', 'Already within reach. Tap another deposit.'));
+    const { x, y } = approach?.point ?? vein;
+    setMapOpen(false);
+    selectCommand('move');
+    follow = true;
+    issue({ type: 'move', x, y });
 }
 const RESOURCE_DISCOVERY_RADIUS = 850;
 function discoverMapResources(shown = displayedWorld()) {
@@ -2488,6 +2680,7 @@ function updateMinimap() {
     }
     discoverMapResources(shown);
     drawMinimapResources(shown);
+    updateRadar();
     const group = minimap.enemyGroup;
     const local = usesBoardMinimap() && !document.body.classList.contains('map-open');
     let index = 0;
@@ -2576,6 +2769,7 @@ function updateMinimapPose(shown, updateView = false) {
         if (!updateView) updateMinimap();
         return;
     }
+    drawRadarWave(shown);
     const space = minimap.space;
     const p = space.point(shown.base.x, shown.base.y);
     setAttribute(minimap.village, 'transform', `translate(${p.x.toFixed(4)} ${p.y.toFixed(4)})`);
@@ -2625,22 +2819,57 @@ function fillPictures() {
     });
 }
 const SOCKET_LABELS = {
-    socket: ['소켓', 'Socket'],
-    generator: ['발전소', 'Power station'],
-    rapidTurret: ['속사포', 'Rapid gun'],
-    repair: ['수리 허브', 'Repair hub'],
-    capacitorTurret: ['포격포', 'Cannon'],
-    coilTurret: ['코일탑', 'Coil tower'],
-};
-const SOCKET_ROLES = {
-    socket: ['효과 없음', 'Inactive'],
-    generator: ['전류 생성', 'Power'],
-    rapidTurret: ['단일 사격', 'Single target'],
-    repair: ['주변 수리', 'Area repair'],
-    capacitorTurret: ['범위 포격', 'Area damage'],
-    coilTurret: ['연쇄·감속', 'Chain + slow'],
+    socket: ['다이오드', 'Diode'],
+    orbit: ['회전기', 'Rotor'],
+    generator: ['발전소', 'Station'],
+    capacitorTurret: ['포격포', 'Mortar'],
+    missileTurret: ['미사일', 'Missiles'],
+    coilTurret: ['코일탑', 'Coil'],
+    radar: ['레이더', 'Radar'],
+    engine: ['엔진', 'Engine'],
+    magnet: ['회수기', 'Magnet'],
 };
 const socketLabel = type => tr(...SOCKET_LABELS[type]);
+const blockLabel = type => type === 'socket' ? tr('소켓', 'Socket') : nameFor(type, CONFIG.buildings[type]);
+
+function facilityEffect(type) {
+    const def = CONFIG.buildings[type];
+    if (type === 'radar')
+        return tr(
+            `${def.scanIntervalMs / 1000}초마다 전류 ${def.energyPerScan} · 기판의 광맥·마을과 반경 ${def.scanRadius.toLocaleString()}의 적 탐지`,
+            `${def.energyPerScan} power every ${def.scanIntervalMs / 1000}s · Deposits and villages on this board, enemies within ${def.scanRadius.toLocaleString()}`,
+        );
+    if (type === 'engine')
+        return tr(
+            `연속 이동 ${def.rampMs / 1000}초에 ×${def.speedMultiplier} · 최대 전류 ${def.energyPerSecond}/초`,
+            `Reach ×${def.speedMultiplier} in ${def.rampMs / 1000}s · Up to ${def.energyPerSecond} power/s while moving`,
+        );
+    if (type === 'magnet')
+        return tr(
+            `반경 ${def.pickupRange} · 초당 최대 ${1000 / def.pickupIntervalMs}개 · 회수당 전류 ${def.energyPerPickup}`,
+            `Range ${def.pickupRange} · Up to ${1000 / def.pickupIntervalMs}/s · ${def.energyPerPickup} power per pickup`,
+        );
+    return descFor(type, def);
+}
+
+function utilityStatus(building) {
+    if (paused) return tr('일시정지', 'Paused');
+    const def = CONFIG.buildings[building.type];
+    const low = tr('전류 부족', 'Low power');
+    if (building.type === 'radar') {
+        if (building.scan?.boardId !== minimapBoardId()) return tr('탐지 대기', 'Awaiting scan');
+        const ageMs = (state.tick - building.scan.tick) * CONFIG.timing.simulationStepMs;
+        return ageMs >= def.scanIntervalMs ? tr('탐지 지연', 'Scan delayed') : tr('탐지 중', 'Scanning');
+    }
+    if (building.type === 'engine') {
+        if (engineActive(state)) {
+            const boost = 1 + (def.speedMultiplier - 1) * state.base.overclock;
+            return tr('가속 중', 'Boosting') + ' ×' + boost.toFixed(2);
+        }
+        return state.base.moving ? low : tr('정지 중', 'Idle');
+    }
+    return state.resources.energy < def.energyPerPickup ? low : tr('자동 회수', 'Collecting');
+}
 
 function patternDiagram(cells) {
     const left = Math.min(...cells.map(c => c.col));
@@ -2667,24 +2896,26 @@ const SQUAD_ROLES = {
 };
 function powerLossNote() {
     const capacity = CONFIG.buildings.generator.storageCapacity;
-    return tr('발전소를 바꾸면 발전 중단 · 최대 전류 −' + capacity, 'Station conversion stops power · Storage −' + capacity);
+    return tr('발전소 전환 시 발전 중단 · 최대 전류 −' + capacity,
+        'Station conversion stops power · Storage −' + capacity);
 }
-function chainPreviewText({ chain, linked }) {
+function chainPreviewText({ chain, linked, cost }) {
     const group = state.buildings.find(b => b.id === chain.buildingId);
     const def = CONFIG.buildings[chain.type];
     if (!group) return isBarracks(chain.type)
         ? tr('새 근거리 부대 · 정원 +' + def.squad.capacity + '명', 'New melee squad · +' + def.squad.capacity + ' capacity')
-        : tr('새 소켓 · 한 칸은 효과가 없어요', 'New socket · No effect until linked');
+        : tr('다이오드 · 체력이 가장 낮은 적을 먼저 공격해요.', 'Diode · Targets enemies with the least HP.');
     const origin = '(' + (group.col + 1) + ', ' + (group.row + 1) + ') ';
     if (isBarracks(chain.type)) {
         const transition = origin + squadName(group.type) + ' → ' + squadName(chain.type);
         return transition + tr(' · 정원 ' + def.squad.capacity + '명 유지', ' · Still ' + def.squad.capacity);
     }
     const transition = origin + socketLabel(group.type) + ' → ' + socketLabel(chain.type);
-    const effect = group.type === 'generator' && group.progress >= 1
-        ? tr('발전 중단, 최대 전류 −', 'Power stops, storage −') + CONFIG.buildings.generator.storageCapacity
-        : tr(...SOCKET_ROLES[chain.type]);
-    return transition + ' · ' + effect + (linked ? ' · ' + powerLinkLabel() : '');
+    let note = tr('추가 부품 ', 'Extra parts ') + cost.parts;
+    if (group.type === 'generator' && group.progress >= 1)
+        note += tr(' · 발전 중단, 저장 −', ' · Power stops, storage −') + CONFIG.buildings.generator.storageCapacity;
+    if (linked) note += ' · ' + powerLinkLabel();
+    return transition + ' · ' + note;
 }
 
 let facilityLanguage = null;
@@ -2695,14 +2926,21 @@ function updatePatternList(blockType) {
     const group = BLOCKS[blockType];
     const barracks = blockType === 'barracks';
     setText($('pattern-title'), barracks ? tr('병영 연결 모양', 'Barracks shapes') : tr('소켓 연결 모양', 'Socket shapes'));
+    setText($('pattern-note'), barracks
+        ? tr('회전·뒤집기 가능', 'Rotations and flips count')
+        : tr('총비용 · ★ 마을당 한 곳', 'Full cost · ★ one each'));
     $('pattern-list').dataset.block = blockType;
     $('pattern-list').innerHTML = Object.entries(group.shapes).map(([type, cells]) => {
         const unit = barracks && CONFIG.buildings[type].squad.type;
         const label = barracks ? unitName(unit) : socketLabel(type);
-        const role = tr(...(barracks ? SQUAD_ROLES[unit] : SOCKET_ROLES[type]));
+        const def = CONFIG.buildings[type];
+        const role = barracks ? tr(...SQUAD_ROLES[unit]) : facilityEffect(type);
+        const caption = barracks ? role : icon('parts') + def.cost.parts + (def.unique ? ' ★' : '');
+        const details = label + ' · ' + cells.length + tr('칸', ' cells') +
+            (barracks ? '' : tr(' · 부품 ', ' · Parts ') + def.cost.parts) + ' · ' + role;
         const picture = barracks ? 'units:' + unit : 'buildings:' + type;
-        return `<li data-pattern="${type}" aria-label="${label} · ${cells.length}${tr('칸', ' cells')} · ${role}">
-            ${patternDiagram(cells)}<img data-art="${picture}" alt=""><span>${label}<small>${role}</small></span>
+        return `<li data-pattern="${type}" aria-label="${details}" title="${details}">
+            ${patternDiagram(cells)}<img data-art="${picture}" alt=""><span>${label}<small>${caption}</small></span>
         </li>`;
     }).join('');
     $('facility-picture').dataset.art = 'buildings:' + blockType;
@@ -2713,11 +2951,10 @@ function buildConstructionUI() {
     if (facilityLanguage === settings.language) return;
     facilityLanguage = settings.language;
     displayedPatterns = null;
-    setText($('pattern-note'), tr('회전·뒤집기 가능', 'Rotations and flips count'));
     $('quick-build').innerHTML = Object.keys(BLOCKS).map(type => {
         const def = CONFIG.buildings[type];
         return `<button type="button" data-quick-build="${type}" aria-pressed="false">
-            <img data-art="buildings:${type}" alt=""><span>${nameFor(type, def)}<small>${icon('parts')}${def.cost.parts}</small></span>
+            <img data-art="buildings:${type}" alt=""><span>${blockLabel(type)}<small>${icon('parts')}${def.cost.parts}${type === 'socket' ? '~' : ''}</small></span>
         </button>`;
     }).join('');
     fillPictures();
@@ -2757,30 +2994,38 @@ function updateFacilityBrowser() {
     updateFacilityMode();
     updateVillageExpansion();
     const def = CONFIG.buildings[selectedBuilding];
-    const partsShort = Math.max(0, Math.ceil(def.cost.parts - state.resources.parts));
+    const barracks = selectedBuilding === 'barracks';
     updatePatternList(selectedBuilding);
     const cell = selectedBuildCell;
     const check = cell && getBuildPreview(state, selectedBuilding, cell.col, cell.row);
+    const cost = check?.cost.parts ?? def.cost.parts;
+    const partsShort = Math.max(0, Math.ceil(cost - state.resources.parts));
     const status = $('facility-status');
-    for (const el of $('pattern-list').children)
-        el.classList.toggle('highlighted', el.dataset.pattern === check?.chain?.type);
-    const name = nameFor(selectedBuilding, def);
-    setText($('facility-name'), name + tr(' · 한 칸에 부품 ' + def.cost.parts, ' · ' + def.cost.parts + ' parts/cell'));
-    const barracks = selectedBuilding === 'barracks';
+    for (const el of $('pattern-list').children) {
+        const type = el.dataset.pattern;
+        el.classList.toggle('highlighted', type === check?.chain?.type);
+        if (!CONFIG.buildings[type].unique) continue;
+        const owned = state.buildings.some(b => b.type === type);
+        if (el.classList.contains('owned') === owned) continue;
+        el.classList.toggle('owned', owned);
+        el.querySelector('small').innerHTML = owned ? tr('보유 1/1', 'Owned 1/1') : icon('parts') + CONFIG.buildings[type].cost.parts + ' ★';
+        setAttribute(el, 'aria-label', el.title + (owned ? tr(' · 보유 중', ' · Owned') : ''));
+    }
+    const price = check?.chain
+        ? tr('부품 ' + cost, cost + ' parts')
+        : barracks ? tr('한 칸에 부품 ' + cost, cost + ' parts/cell')
+          : tr('첫 칸 부품 ' + cost, 'First cell ' + cost);
+    setText($('facility-name'), blockLabel(selectedBuilding) + ' · ' + price);
     setText($('facility-description'), barracks
         ? tr('상하좌우로 연결 · 부대당 최대 10명', 'Connect edges · 10 per squad')
-        : tr('소켓끼리 이어서 시설을 만드세요.', 'Link sockets to build facilities.'));
+        : tr('모양을 바꿀 때는 차액만 내요.', 'Pay only the difference to change shape.'));
     let reason = barracks
         ? tr('칸 수가 적은 쪽 우선 · 같으면 먼저 지은 쪽', 'Fewest cells first, then the oldest group.')
-        : tr('모양이 바뀌면 기존 기능을 대체해요.', 'New shapes replace the previous function.');
+        : tr('회전·뒤집기 가능 · 이전 기능은 사라져요.', 'Rotate or flip · Replaces the old effect.');
     if (check) reason = check.ok ? chainPreviewText(check) : buildCheckReason(check);
-    else if (partsShort) reason = tr(`부품 ${partsShort} 부족`, `Need ${partsShort} more parts`);
-    setText(
-        status,
-        cell
-            ? `${tr('선택 셀', 'Selected cell')} ${cell.col + 1}, ${cell.row + 1} · ${reason}`
-            : reason,
-    );
+    else if (partsShort) reason = tr('부품 ' + partsShort + ' 부족', 'Need ' + partsShort + ' more parts');
+    setText(status, reason);
+    status.classList.toggle('invalid', Boolean(check && !check.ok));
     status.hidden = !reason;
     const place = $('facility-place');
     place.disabled = cell ? !check.ok : partsShort > 0;
@@ -2828,14 +3073,21 @@ function updateFacilityMode() {
 }
 
 function turretStatsText(weapon) {
-    const range = weapon.minRange ? `${weapon.minRange}–${weapon.range}` : weapon.range;
     const damage = weapon.damage.toLocaleString(settings.language, { maximumFractionDigits: 2 });
+    if (weapon.kind === 'orbit')
+        return tr(
+            '구체 ' + weapon.count + '개 · 접촉 피해 ' + damage + ' · 고속 전류 ' + powerRate(weapon.energy * 1000 / weapon.intervalMs),
+            weapon.count + ' orbs · ' + damage + ' contact dmg · Boost ' + powerRate(weapon.energy * 1000 / weapon.intervalMs),
+        );
+    const range = weapon.minRange ? weapon.minRange + '–' + weapon.range : weapon.range;
     const interval = weapon.intervalMs % 1000 === 0
-        ? `${weapon.intervalMs / 1000}${tr('초', 's')}`
-        : `${weapon.intervalMs}ms`;
+        ? (weapon.intervalMs / 1000) + tr('초', 's')
+        : weapon.intervalMs + 'ms';
+    const volley = weapon.kind === 'swarm';
+    const hit = damage + (volley ? '×' + weapon.count : '');
     return tr(
-        `사거리 ${range} · 피해 ${damage} · ${interval} 간격 · 발당 전류 ${weapon.energy}`,
-        `Range ${range} · ${damage} dmg · ${interval} · ${weapon.energy} power/shot`,
+        '사거리 ' + range + ' · 피해 ' + hit + ' · ' + interval + ' 간격 · ' + (volley ? '일제' : '발당') + ' 전류 ' + weapon.energy,
+        'Range ' + range + ' · ' + hit + ' dmg · ' + interval + ' · ' + weapon.energy + ' power/' + (volley ? 'volley' : 'shot'),
     );
 }
 function powerLinkLabel() {
@@ -2855,7 +3107,12 @@ function updateTurretDetails(building) {
                     'no-power': tr('전류 부족', 'Low power'),
                     active: tr('교전 중', 'Engaged'),
                 }[code];
-    setText($('build-selection').children[1], status);
+    const orbit = weapon.kind === 'orbit' && !paused && code !== 'building';
+    setText($('build-selection').children[1], orbit
+        ? code === 'active' ? tr('고속 회전', 'Boosted')
+            : code === 'no-power' ? tr('전류 부족 · 저속', 'Low power · Idle') : tr('저속 회전', 'Slow spin')
+        : status);
+
     const description = descFor(building.type, CONFIG.buildings[building.type]);
     setText(
         $('build-reason'),
@@ -2953,6 +3210,10 @@ function updateFacilityPlanning() {
                     : descFor(type, def),
             );
         }
+        if (def.unique) {
+            if (inspected.progress >= 1) setText(selection.children[1], utilityStatus(inspected));
+            setText($('build-reason'), facilityEffect(type));
+        }
         if (grouped && !isBarracks(type))
             setText(selection.children[0], socketLabel(type) + tr(' · ' + inspected.cells.length + '칸', ' · ' + inspected.cells.length + ' cells'));
         if (isBarracks(type)) updateSquadDetails(inspected);
@@ -2966,11 +3227,13 @@ function updateFacilityPlanning() {
     }
     const block = BLOCKS[type];
     const groups = state.buildings.filter(block.canExtend);
-    const name = nameFor(type, def);
+    const name = blockLabel(type);
     setText(selection.children[0], groups.length
         ? name + tr(' · 연결 가능 ' + groups.length + '곳', ' · ' + groups.length + ' expandable')
         : tr('새 ' + name, 'New ' + name));
-    setText(selection.children[1], tr('한 칸에 부품 ' + def.cost.parts, def.cost.parts + ' parts/cell'));
+    setText(selection.children[1], type === 'socket'
+        ? tr('첫 칸 부품 ' + def.cost.parts, 'First cell ' + def.cost.parts)
+        : tr('한 칸에 부품 ' + def.cost.parts, def.cost.parts + ' parts/cell'));
     if (hoveredCell) return previewCell(hoveredCell.col, hoveredCell.row);
     const reason = $('build-reason');
     reason.classList.remove('invalid');
@@ -2978,8 +3241,8 @@ function updateFacilityPlanning() {
         setText(reason, groups.some(b => b.type === 'generator' && b.progress >= 1)
             ? powerLossNote()
             : groups.length
-                ? tr('모양이 바뀌면 기존 기능을 대체해요.', 'New shapes replace the previous function.')
-                : tr('빈 소켓 두 칸을 붙이면 발전소가 돼요.', 'Two adjacent sockets make a power station.'));
+                ? tr('꾹 눌러 차액 확인 · 짧게 눌러 배치', 'Hold to see cost · Tap to build')
+                : tr('한 칸은 다이오드, 두 칸은 회전기예요.', 'One cell for a diode, two for a rotor.'));
     } else {
         setText(reason, groups.length
             ? tr('붙이면 칸 수가 적은 쪽에 연결 · 띄우면 +10명', 'Link to the smallest group · Build apart for +10')
@@ -2987,14 +3250,22 @@ function updateFacilityPlanning() {
     }
 }
 function buildCheckReason(check) {
+    if (check.code === 'unique') {
+        const label = socketLabel(check.chain.type);
+        return tr(label + ' 보유 중 · 공사 중 포함 1개만 가능', 'Only one ' + label + ' per village, including construction.');
+    }
+    if (check.code === 'parts') {
+        const label = check.chain && !isBarracks(check.chain.type) ? socketLabel(check.chain.type) + ' · ' : '';
+        const short = Math.max(0, Math.ceil(check.cost.parts - state.resources.parts));
+        return label + tr('부품 ' + check.cost.parts + ' 필요 · ' + short + ' 부족',
+            'Costs ' + check.cost.parts + ' parts · Need ' + short + ' more');
+    }
     if (settings.language === 'ko') return check.reason;
     switch (check.code) {
         case 'bounds':
             return 'The entire facility needs to fit on the grid.';
         case 'occupied':
             return 'This space overlaps another facility.';
-        case 'parts':
-            return `Construction needs ${check.cost.parts} parts.`;
         case 'capacity': return 'Squad limit reached. Extend an existing group or remove a facility.';
         case 'connect': return 'Separate single cells from matching groups.';
         case 'target': return 'Choose a different cell.';
@@ -3007,6 +3278,11 @@ function previewCell(col, row) {
     hoveredCell = { col, row };
     const check = facilityMode === 'move' ? getMovePreview(state, inspectedBuildingId, col, row)
         : getBuildPreview(state, selectedBuilding, col, row);
+    if (selectedBuilding === 'socket' && facilityMode === 'place') {
+        const quote = check.chain && check.code !== 'unique'
+            ? tr('부품 ' + check.cost.parts, check.cost.parts + ' parts') : '';
+        setText($('build-selection').children[1], quote);
+    }
     $('build-reason').classList.toggle('invalid', !check.ok);
     setText(
         $('build-reason'),
@@ -3093,10 +3369,10 @@ function updateHelp() {
         ],
         [
             'parts',
-            tr('전리품은 집에 도착해야 우리 것', 'Loot is yours when it gets home.'),
+            tr('광맥을 캐고 전리품을 모아요', 'Mine deposits and collect loot'),
             tr(
-                '일꾼은 코어에서 최대 ' + CORE_WORKER_CAPACITY + '명까지 자동 충원되고 근처 부품을 회수해요. 건설에 쓸 자원이 없다면 마을을 부품 가까이 옮겨보세요.',
-                'Your core replenishes up to ' + CORE_WORKER_CAPACITY + ' workers who collect nearby parts. Move the village close to resources when you run low.',
+                '일꾼은 코어에서 최대 ' + CORE_WORKER_CAPACITY + '명까지 충원돼요. 광맥은 일꾼이 채굴해야 해요. 전자석은 가까운 전리품과 채굴한 부품을 자동으로 회수해요. 전류가 부족하면 일꾼이 직접 운반해요.',
+                'The core provides up to ' + CORE_WORKER_CAPACITY + ' workers. They mine deposits. The magnet collects loose loot and mined parts. Workers haul them home when power runs low.',
             ),
         ],
         [
@@ -3111,8 +3387,16 @@ function updateHelp() {
             'energy',
             tr('소켓은 모양에 따라 기능이 바뀌어요', 'Shape your facilities'),
             tr(
-                '소켓은 병영과 별도로 연결돼요. 두 칸은 발전소, 세 칸은 속사포나 수리 허브, 네 칸은 포격포나 코일탑이 돼요. 모양이 맞지 않으면 새 소켓을 시작해요. 모양이 바뀌면 기존 기능을 대체해요.',
-                'Sockets link only to sockets. Two make a power station, three a rapid gun or repair hub, and four a cannon or coil tower. Unmatched cells start a new socket. A new shape replaces the previous function.',
+                '첫 칸은 다이오드, 두 칸은 궤도 회전기예요. 세 칸을 일자로 이으면 포격포, 꺾으면 발전소가 돼요. 새 기능으로 바뀔 때 두 모양의 비용 차이만 내요. 배치할 칸을 길게 누르면 차액을 확인할 수 있어요.',
+                'One socket is a diode, two form an orbital rotor. Three in a line form a mortar, a corner makes a power station. A new shape replaces the old effect. Hold a cell to see the difference in cost.',
+            ),
+        ],
+        [
+            'chip',
+            tr('네 칸 시설과 전류', 'Four cells and power'),
+            tr(
+                '레이더·엔진·전자석은 마을당 하나씩만 지을 수 있어요. 엔진은 계속 움직일 때 가속하고 정지하면 초기화돼요. 시설은 작동할 때 전류를 써요. 회전기는 적이 접근할 때만 전류를 써서 빨라져요.',
+                'Each village can have one radar, one overclock engine and one magnet. The engine accelerates as you move and resets when you stop. Facilities draw power when active. Rotors accelerate only near enemies.',
             ),
         ],
         [
@@ -3599,6 +3883,7 @@ function bindButtons() {
         issue({ type: 'move', x: lane.station.x, y: lane.station.y });
         toast(laneHint(lane));
     };
+    $('radar-go').onclick = moveToRadarDeposit;
     $('map-home').onclick = () => focusVillage();
     $('map-portal-list').onclick = (event) => {
         const preview = event.target.closest('[data-portal-preview]');
@@ -3643,7 +3928,7 @@ function bindButtons() {
         const portal = event.target.closest('[data-portal-to]');
         if (state.openWorld && event.target.closest('[data-map-stronghold]')) previewStronghold();
         else if (state.openWorld && portal) previewMapPortal(Number(portal.dataset.portalTo));
-        else panMap(event);
+        else if (!selectRadarDeposit(event)) panMap(event);
     };
     mapElement.onpointerdown = (event) => {
         if (!usesBoardMinimap() || event.button !== 0 || event.target.closest('[data-portal-to], [data-map-stronghold]')) return;

@@ -71,7 +71,7 @@ try {
     await b.locator('[data-quick-build="socket"]').tap();
     await b.locator('[data-quick-build="socket"][aria-pressed="true"]').waitFor();
     await placeNext('socket');
-    await placeNext('generator');
+    await placeNext('orbit');
     assert.equal(await b.evaluate(()=>window.__pinVillage.diagnostics().facilities.includes('range')),true);
     const before=await a.evaluate(()=>window.__pinVillage.diagnostics().tick);
     if(await b.locator('#result-overlay').isVisible())await b.locator('#result-menu').click();
