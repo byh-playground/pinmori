@@ -23,8 +23,12 @@ export function surfaceDetailChunk(seed, boardId, cx, cy, reserved = [], landmar
     if (cx < 0 || cy < 0 || cx >= COLS || cy >= COLS) return [];
     const theme = BOARD_ART[boardId];
     const result = [];
-    const local = landmarks.filter(p=>p.x>=cx*SIZE-DETAIL_CELL && p.x<=(cx+1)*SIZE+DETAIL_CELL &&
-        p.y>=cy*SIZE-DETAIL_CELL && p.y<=(cy+1)*SIZE+DETAIL_CELL);
+    const local = landmarks.filter((p) => {
+        // Large capacitor bodies span chunks well beyond their center.
+        const margin = Math.max(DETAIL_CELL, (p.r ?? 50) + DETAIL_CELL / 2);
+        return p.x >= cx * SIZE - margin && p.x <= (cx + 1) * SIZE + margin &&
+            p.y >= cy * SIZE - margin && p.y <= (cy + 1) * SIZE + margin;
+    });
     for (let y=0;y<4;y++) for (let x=0;x<4;x++) {
         const id = keyOf(cx,cy)*16+y*4+x;
         const rng = statelessRandom(statelessRandom(seed,boardId+700),id);
