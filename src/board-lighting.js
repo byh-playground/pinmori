@@ -11,7 +11,7 @@ const FLASHES = {
     'turret-arc': [0.46, 0.48, 1],
     'shield-block': [0.17, 0.72, 1],
     'repair-beam': [0.17, 1, 0.64],
-    merge: [0.45, 1, 0.38],
+    evolve: [0.45, 1, 0.38],
     pulse: [1, 0.65, 0.26],
     kill: [1, 0.45, 0.12],
 };

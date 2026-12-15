@@ -294,7 +294,7 @@ export const FACILITY_HEIGHTS = {
     core: 64,
     generator: 28,
     ...Object.fromEntries(Object.entries(SQUAD_BUILDINGS).map(([id, spec]) => [
-        id, spec.mergeOnly ? 46 : 34,
+        id, spec.patternOnly ? 38 : 34,
     ])),
     repair: 32,
 };
@@ -495,11 +495,15 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
                 path('M-7 0H7v32l-7-3-7 3z', fill('banner'), 'stroke="#a1d9ff" stroke-width=".9"') +
                 chipIcon(0, 14, 0.55, '#fff8de'),
         );
+    } else if (state === 'link') {
+        // Secondary cells use the group's roof palette but have no second role badge.
+        result += box3(0, 0, h, 13, 13, 2, trim, wall, side);
+        result += topSurface(0, 0, h + 2.1, oval(0, 0, 4, 4, '#ffe19a'));
     } else if (spec.squad) {
         // Bake the same insignia as the squad's field marker. Billboard it so it stays
-        // legible when the chip rotates. The gold bezel denotes a merged facility.
+        // legible when the chip rotates. The gold bezel denotes a connected facility.
         const [accent, shape] = squadMarks[spec.squad.type];
-        const rim = spec.mergeOnly ? '#ffd263' : '#fff4d6';
+        const rim = spec.patternOnly ? '#ffd263' : '#fff4d6';
         result += box3(0, 0, h, 17, 17, 3, rim, trim, side);
         result += atWorld(0, 0, h + 13,
             box(-11, -11, 22, 22, 5, '#132a44', 'stroke="' + rim + '" stroke-width="2"') +
@@ -1114,7 +1118,11 @@ export async function createArt(device) {
 async function createFacilityFaces(device) {
     const { captureFacility, prepareFaceAtlas } = await import('./facility-face-probe.js');
     const models = {};
-    for (const type of Object.keys(CONFIG.buildings)) for (const state of type === 'pulseTurret' ? ['idle','charge','slam'] : ['idle']) {
+    const statesFor = (type) => {
+        if (type === 'pulseTurret') return ['idle', 'charge', 'slam'];
+        return CONFIG.buildings[type].patternOnly ? ['idle', 'link'] : ['idle'];
+    };
+    for (const type of Object.keys(CONFIG.buildings)) for (const state of statesFor(type)) {
         const key = type + (state === 'idle' ? '' : ':' + state);
         models[key] = captureFacility((capture) => {
             const primitives = {

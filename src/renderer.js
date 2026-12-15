@@ -14,6 +14,7 @@ import { SurfaceDetails } from '@game/world-scenery';
 import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
+import { nextBarracks, occupiesCell } from './barracks.js';
 import { DEPOSITS, PORTAL } from '@game/content';
 import { unitLevelOf, unitLevelSize } from '@game/unit-growth';
 import { villageCellSize, villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
@@ -38,6 +39,8 @@ import {
 
 const TAU = Math.PI * 2;
 const facilityScale = (base) => villageCellSize(base) / CELL.width;
+const FORWARD_EDGES = [[1, 0], [0, 1]];
+const CARDINAL_EDGES = [...FORWARD_EDGES, [-1, 0], [0, -1]];
 
 function buildCell(base, point) {
     const size = villageCellSize(base);
@@ -153,6 +156,8 @@ class BuildingPose extends RenderObject {
         row: this.STEP,
         w: this.STEP,
         h: this.STEP,
+        cells: this.STEP,
+        open: this.STEP,
         progress: this.LINEAR,
         level: this.STEP,
         'weapon.dir': this.ANGLE,
@@ -432,6 +437,7 @@ export class GameRenderer {
         this.renderList = [];
         this.beamTips = new Map();
         this.rolePins = [];
+        this.chainHints = [];
         this.overlayEffects = [];
         this.bossWarnings = [];
         this.fuseWaves = new Map();
@@ -2184,14 +2190,14 @@ export class GameRenderer {
         this.ctx.globalAlpha = 1;
     }
 
-    drawBuilding(building, wx, wy, height, now, opacity, heading, scale) {
+    drawBuilding(building, wx, wy, height, now, opacity, heading, scale, linked) {
         const pt = project(wx, wy, height);
         const done = building.progress >= 1;
         this.ctx.globalAlpha = opacity * (done ? 1 : 0.32 + building.progress * 0.53);
-        const stamp = building.weapon?.telegraph ? ':charge' : building.weapon?.slam ? ':slam' : '';
+        const stamp = linked ? ':link' : building.weapon?.telegraph ? ':charge' : building.weapon?.slam ? ':slam' : '';
         this.paintFacility(building.type + stamp, pt.x, pt.y, heading, scale);
         this.ctx.globalAlpha = 1;
-        if (!done) {
+        if (!done && !linked) {
             this.ctx.globalAlpha = 1;
             const w = 38 * scale;
             const top = FACILITY_BOUNDS[building.type][1] * scale;
@@ -2402,20 +2408,27 @@ export class GameRenderer {
         const gridTop = y - (base.rows * size) / 2;
         const planning = Boolean(options.planning || options.buildType);
         this.drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, axes);
-        let placement;
+        const placements = [];
         if (options.buildType && options.hoverWorld) {
             const h = options.hoverWorld;
             const { col, row } = h.col == null || h.row == null ? buildCell(base, h) : h;
             if (col >= 0 && row >= 0 && col < base.cols && row < base.rows) {
-                const preview = options.movingBuildingId != null
+                const moving = options.movingBuildingId != null;
+                const preview = moving
                     ? getMovePreview(this.displaySource, options.movingBuildingId, col, row)
                     : getBuildPreview(this.displaySource, options.buildType, col, row);
-                const left = gridLeft + col * size, top = gridTop + row * size;
-                const right = left + preview.w * size, bottom = top + preview.h * size;
-                placement = { left, top, right, bottom, ok: preview.ok };
-                rect(left, top, right, bottom, deck + 0.5,
-                    preview.linked ? 'rgba(255,210,72,.82)' :
-                        preview.ok ? 'rgba(124,255,211,.56)' : 'rgba(255,111,128,.58)');
+                const offsets = moving && preview.cells ? preview.cells : [{ col: 0, row: 0 }];
+                const color = preview.linked ? 'rgba(255,210,72,.82)' :
+                    preview.ok ? 'rgba(124,255,211,.56)' : 'rgba(255,111,128,.58)';
+                for (const offset of offsets) {
+                    const left = gridLeft + (col + offset.col) * size;
+                    const top = gridTop + (row + offset.row) * size;
+                    const right = left + preview.w * size, bottom = top + preview.h * size;
+                    const type = preview.chain?.type ?? options.buildType;
+                    const linked = preview.chain?.buildingId != null || offset.col !== 0 || offset.row !== 0;
+                    placements.push({ left, top, right, bottom, ok: preview.ok, type, linked });
+                    rect(left, top, right, bottom, deck + 0.5, color);
+                }
             }
         }
         this.drawPinRing(shape, nearSide, deck, now, base.moving, pose, axes, stationary);
@@ -2463,14 +2476,22 @@ export class GameRenderer {
         for (const building of state.buildings) {
             const { x: wx, y: wy } = getBuildingPosition(base, building, this.buildingPoint);
             facilities.push({ building, wx, wy, depth: project(wx, wy).depth });
+            for (let i = 1; i < (building.cells?.length ?? 0); i++) {
+                const offset = building.cells[i];
+                const point = localToWorld(base, (building.col + offset.col + .5 - base.cols / 2) * size,
+                    (building.row + offset.row + .5 - base.rows / 2) * size);
+                facilities.push({ building, wx: point.x, wy: point.y, offset, depth: project(point.x, point.y).depth });
+            }
         }
         facilities.sort((a, b) => a.depth - b.depth);
-        for (const { building, wx, wy } of facilities) {
+        for (const { building, wx, wy, offset } of facilities) {
             const inspected = planning && building.id === options.inspectedBuildingId;
-            this.drawBuilding(building, wx, wy, deck + 1, now, planning && !inspected ? 0.48 : 1, heading, scale);
-            if (inspected) {
-                const left = gridLeft + building.col * size;
-                const top = gridTop + building.row * size;
+            const extending = planning && building.open;
+            const opacity = planning && !inspected && !extending ? 0.48 : 1;
+            this.drawBuilding(building, wx, wy, deck + 1, now, opacity, heading, scale, Boolean(offset));
+            if (inspected || extending) {
+                const left = gridLeft + (building.col + (offset?.col ?? 0)) * size;
+                const top = gridTop + (building.row + (offset?.row ?? 0)) * size;
                 const right = left + building.w * size;
                 const bottom = top + building.h * size;
                 line(
@@ -2481,7 +2502,7 @@ export class GameRenderer {
                         [left, bottom, deck + 1],
                         [left, top, deck + 1],
                     ],
-                    TURRET_ART[building.type]?.hot ?? '#9bc7ff',
+                    extending ? '#ffe16c' : TURRET_ART[building.type]?.hot ?? '#9bc7ff',
                     2.4,
                 );
             }
@@ -2505,8 +2526,11 @@ export class GameRenderer {
                 }
             }
         }
-        if (placement) {
-            const { left, top, right, bottom, ok } = placement;
+        for (const building of state.buildings) {
+            if (!building.cells) continue;
+            this.drawChainRoof(building, pose, gridLeft, gridTop, size, deck, scale, planning, options);
+        }
+        for (const { left, top, right, bottom, ok, type, linked } of placements) {
             line(
                 [
                     [left, top, deck + 1],
@@ -2520,7 +2544,7 @@ export class GameRenderer {
             );
             const anchor = deckProject((left + right) / 2, (top + bottom) / 2, deck + 1);
             this.ctx.globalAlpha = ok ? 0.6 : 0.24;
-            this.paintFacility(options.buildType, anchor.x, anchor.y, heading, scale);
+            this.paintFacility(type + (linked ? ':link' : ''), anchor.x, anchor.y, heading, scale);
             this.ctx.globalAlpha = 1;
         }
         if (!planning) {
@@ -2546,6 +2570,80 @@ export class GameRenderer {
             this.bar(p.x, p.y - 100, 89, base.hp / base.maxHp, hostile ? trim : '#83e6a9', 6);
     }
 
+    // Connections use cells of one group only. Touching, independently closed
+    // barracks must remain visually separated even when they share a role.
+    drawChainRoof(building, pose, gridLeft, gridTop, size, deck, scale, planning, options) {
+        const { cells, open, type } = building;
+        const selected = building.id === options.inspectedBuildingId;
+        const highlight = planning && (selected || open);
+        if (cells.length === 1 && !highlight) return;
+        const x = gridLeft + (building.col + .5) * size;
+        const y = gridTop + (building.row + .5) * size;
+        const z = deck + 1 + (FACILITY_HEIGHTS[type] + 2) * scale;
+        const trim = CONFIG.buildings[type].color;
+        const accent = open ? '#ffda60' : '#d3fffc';
+        this.ctx.globalAlpha = (planning && !highlight ? .5 : 1) * (.45 + .55 * building.progress);
+        for (const { col, row } of cells) {
+            const cx = x + col * size, cy = y + row * size;
+            for (const [dx, dy] of FORWARD_EDGES) {
+                if (!cells.some(c => c.col === col + dx && c.row === row + dy)) continue;
+                // Leave the central badge unobstructed on the anchor roof.
+                const a = col === 0 && row === 0 ? .38 : .1;
+                const b = col + dx === 0 && row + dy === 0 ? .62 : .9;
+                const trace = [[cx + dx * size * a, cy + dy * size * a, z],
+                    [cx + dx * size * b, cy + dy * size * b, z]];
+                this.lineWorld(trace, '#27364d', 9 * scale, pose);
+                this.lineWorld(trace, trim, 7 * scale, pose);
+                this.lineWorld(trace, accent, 2.5 * scale, pose);
+            }
+            if (highlight && (col || row)) {
+                const r = size * .41;
+                this.lineWorld([[cx-r,cy-r,z],[cx+r,cy-r,z],[cx+r,cy+r,z],[cx-r,cy+r,z],[cx-r,cy-r,z]],
+                    open ? accent : '#a6dfff', 1.9 * scale, pose);
+            }
+        }
+        this.ctx.globalAlpha = 1;
+    }
+
+    // Enqueue at most the open group's immediate neighbors before the shared
+    // lighting pass, so touch players see their next unit without hovering.
+    queueChainHints(state) {
+        const group = state.buildings.find(b => b.open);
+        if (!group) return;
+        const { cols, rows } = state.base;
+        for (const cell of group.cells) {
+            for (const [dx, dy] of CARDINAL_EDGES) {
+                const col = group.col + cell.col + dx, row = group.row + cell.row + dy;
+                if (col < 0 || col >= cols || row < 0 || row >= rows ||
+                    this.chainHints.some(h => h.col === col && h.row === row) ||
+                    state.buildings.some(b => occupiesCell(b, col, row))) continue;
+                const next = nextBarracks(state.buildings, col, row);
+                if (next.buildingId !== group.id) continue;
+                const def = CONFIG.buildings[next.type];
+                const sprite = this.art.unitLighting.queue(UNIT_FRAME_KEYS[def.squad.type][0].idle[0], false);
+                this.chainHints.push({ col, row, sprite, color: def.color });
+            }
+        }
+    }
+
+    drawChainHints(state) {
+        const { base } = state;
+        const size = villageCellSize(base);
+        const pose = villageTransform(base);
+        const deck = this.getDeckHeight(state);
+        const r = size * .35;
+        for (const { col, row, sprite, color } of this.chainHints) {
+            const point = this.deckProject(pose, base.x + (col + .5 - base.cols / 2) * size,
+                base.y + (row + .5 - base.rows / 2) * size, deck + .4);
+            this.painter.circle(point.x, point.y, r + 1, '#ffe391');
+            this.painter.circle(point.x, point.y, r, color);
+            this.painter.circle(point.x, point.y, r * .86, '#172d44');
+            const scale = r * 1.65 / Math.max(sprite.w, sprite.h);
+            this.sprite(sprite, point.x - (sprite.left + sprite.w / 2) * scale,
+                point.y - (sprite.top + sprite.h / 2) * scale, scale);
+        }
+    }
+
     drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, axes) {
         const { base } = state;
         const size = villageCellSize(base);
@@ -2565,8 +2663,7 @@ export class GameRenderer {
         for (let row = 0; row < base.rows; row++) {
             for (let col = 0; col < base.cols; col++) {
                 const dx = col * ux + row * vx, dy = col * uy + row * vy;
-                const occupied = planning && state.buildings.some((b) =>
-                    col >= b.col && col < b.col + b.w && row >= b.row && row < b.row + b.h);
+                const occupied = planning && state.buildings.some((b) => occupiesCell(b, col, row));
                 const odd = (row + col) % 2;
                 const color = planning
                     ? (occupied ? '#48677b' : odd ? '#719d91' : '#7fa99a')
@@ -3204,7 +3301,7 @@ export class GameRenderer {
         const fades = 1 - t;
         this.ctx.globalAlpha = fades;
         if (
-            ['pierce', 'repair-beam', 'shield-block', 'merge'].includes(effect.type)
+            ['pierce', 'repair-beam', 'shield-block', 'evolve'].includes(effect.type)
         ) {
             this.drawUnitEffect(effect, t);
         } else if (effect.attackKind) {
@@ -3301,8 +3398,8 @@ export class GameRenderer {
     }
 
     drawUnitEffect(effect, t) {
-        if (effect.type === 'merge') {
-            this.drawMerge(effect, t);
+        if (effect.type === 'evolve') {
+            this.drawEvolution(effect, t);
             return;
         }
         const from = this.beamTips.get(effect.sourceId) ?? project(effect.x, effect.y, 15);
@@ -3341,8 +3438,8 @@ export class GameRenderer {
         }
     }
 
-    drawMerge(effect, t) {
-        // Follow the retained building even while the village turns during the merge.
+    drawEvolution(effect, t) {
+        // The effect follows the evolving group throughout a turn.
         const village = this.villageFrame(effect.villageId);
         const building = village?.buildings.find((item) => item.id === effect.buildingId);
         if (!building) return;
@@ -3353,9 +3450,13 @@ export class GameRenderer {
         this.ctx.globalAlpha = 1 - t;
         this.ring(point.x, point.y, radius, '#ffe59f', 3 - 2 * t, false, height);
         if (this.reducedMotion) return;
-        const tip = project(point.x, point.y, height + 13 * scale);
-        for (const side of [-1, 1]) {
-            this.fxFlash('glow', tip.x + side * radius * 0.75, tip.y - t * 20, 18 * (1 - t), '#fffde5');
+        const size = villageCellSize(village.base);
+        for (const { col, row } of building.cells) {
+            const position = localToWorld(village.base,
+                (building.col + col + .5 - village.base.cols / 2) * size,
+                (building.row + row + .5 - village.base.rows / 2) * size);
+            const tip = project(position.x, position.y, height + 3 * scale);
+            this.fxFlash('glow', tip.x, tip.y - t * size * .3, size * .6 * (1 - t), '#fffde5');
         }
     }
 
@@ -3604,6 +3705,9 @@ export class GameRenderer {
             list.push({ kind: 'unit', p, item: unit, pose });
         }
         const visibleUnits = list.length;
+        this.chainHints.length = 0;
+        if (options.buildType === 'barracks' && options.movingBuildingId == null)
+            this.queueChainHints(state);
         this.art.unitLighting.draw(now, this.reducedMotion);
         if (this.openBoard) this.drawBoardFloor(state);
         else this.drawShowcaseFloor(state);
@@ -3693,6 +3797,7 @@ export class GameRenderer {
             if (kind === 'unit') this.drawUnit(item, p, pose);
         }
         this.drawRolePins();
+        if (this.chainHints.length) this.drawChainHints(state);
         // Gameplay warnings always use one overlay pass.
         this.drawThreats(state);
         for (const projectile of state.projectiles) this.drawProjectile(projectile);

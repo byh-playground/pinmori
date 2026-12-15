@@ -1,12 +1,8 @@
-// First expedition follows built facilities. Actions taken before the guide count too.
-export const guideBarracks = state =>
-    state.buildings.findLast(b => b.type === 'barracks' && b.progress >= 1);
-
-const combined = state => state.buildings.some(b => b.type === 'shieldHall');
-const pairReady = state => state.buildings.filter(b => b.type === 'barracks' && b.progress >= 1).length >= 2;
+// Derive the lesson from actual groups, even when the player builds ahead of it.
+const locked = (b) => b.cells && !b.open;
 export const GUIDE_STEPS = [
-    { id: 'barracks', done: state => combined(state) || pairReady(state) },
-    { id: 'merge', done: combined },
+    { id: 'connect', done: state => state.buildings.some(b => locked(b) || b.cells?.length > 1) },
+    { id: 'lock', done: state => state.buildings.some(locked) },
     { id: 'hunt', done: state => state.stats.kills > 0 },
 ];
 

@@ -9,8 +9,8 @@ registerHooks({resolve(spec,context,next) {
     if (spec.startsWith('@gamekit/')) return {url:pathToFileURL(resolve(sdk,spec.slice(9)+'.js')).href,shortCircuit:true};
     return next(spec,context);
 }});
-const {createGame,createMultiplayerWorld,joinMultiplayer,leaveMultiplayer,multiplayerPlayer,stepGame,
-    snapshotMultiplayer,restoreMultiplayer,snapshotGame,CONFIG,getView,applyCommand}=await import('../src/sim.js');
+const {CONFIG,createGame,createMultiplayerWorld,joinMultiplayer,leaveMultiplayer,multiplayerPlayer,stepGame,
+    snapshotMultiplayer,restoreMultiplayer,snapshotGame,getView,applyCommand}=await import('../src/sim.js');
 const world=createMultiplayerWorld({seed:271828,playerId:'a'});
 joinMultiplayer(world,'b');joinMultiplayer(world,'c');
 const a=multiplayerPlayer(world,'a'),b=multiplayerPlayer(world,'b'),c=multiplayerPlayer(world,'c');
@@ -23,33 +23,44 @@ for(const v of [a,b,c]) {
     assert.equal(getView(v).cap,15);
 }
 assert.equal(new Set([a.factionId,b.factionId,c.factionId]).size,3);
-stepGame(world,[{playerId:'b',type:'build',buildingType:'barracks',col:4,row:1}]);
-const barracks = v => v.buildings.filter(building => building.type==='barracks');
-assert.equal(barracks(b).length,2);assert.equal(barracks(a).length,1);
+const build = (col, row) => ({playerId:'b', type:'build', buildingType:'barracks', col, row});
+const original = b.buildings.find(hall => hall.open);
+const roster = () => b.units.filter(unit => unit.buildingId === original.id);
+const soldiers = roster().map(unit => unit.id);
+stepGame(world,[build(4,1)]);
+assert.equal(original.type,'range');
+assert.equal(original.open,true);
+assert.equal(getView(b).cap,15);
+assert.deepEqual(roster().map(unit => unit.id),soldiers);
+assert.ok(roster().every(unit => unit.type === 'ranged'));
+assert.equal(a.buildings.find(x=>x.open).type,'barracks');
 let copy=restoreMultiplayer(snapshotMultiplayer(world));
 for(let i=0;i<12;i++) {
     stepGame(world);stepGame(copy);
     assert.deepEqual(snapshotMultiplayer(world),snapshotMultiplayer(copy),'replica diverged at '+world.tick);
 }
 console.log('3 players, shared deterministic inputs and checkpoint restore: PASS tick',world.tick);
-const [original, second] = barracks(b);
-const promotion = {playerId:'b', type:'mergeFacility', buildingId:original.id, otherId:second.id};
-const ticks = Math.ceil(CONFIG.buildings.barracks.buildMs * CONFIG.tickRate / 1000);
-for(let i=0;i<ticks;i++) stepGame(world);
-assert.equal(second.progress,1);
-assert.equal(getView(b).cap,25);
-stepGame(world,[{...promotion, otherId:barracks(a)[0].id}]);
-assert.equal(barracks(b).length,2,'Another player’s building cannot be merged');
-copy=restoreMultiplayer(snapshotMultiplayer(world));
-stepGame(world,[promotion]);stepGame(copy,[promotion]);
-assert.deepEqual(snapshotMultiplayer(world),snapshotMultiplayer(copy),'Facility merge checkpoint parity');
-assert.equal(barracks(b).length,0);
+const turn = build(4,2);
+stepGame(world,[turn]);stepGame(copy,[turn]);
+assert.deepEqual(snapshotMultiplayer(world),snapshotMultiplayer(copy),'Connected barracks checkpoint parity');
 assert.equal(getView(b).cap,15);
-const elite = b.buildings.find(x=>x.type==='shieldHall');
-assert.deepEqual([elite.col,elite.row],[5,1]);
-assert.ok(b.units.some(u=>u.villageId===b.id && u.buildingId===elite.id && u.type==='shield'));
-assert.equal(barracks(a).length,1);
-console.log('Per-player squad ownership, promotion and checkpoint parity: PASS');
+const shieldGroup = b.buildings.find(x=>x.type==='shieldHall');
+assert.equal(shieldGroup.id,original.id);
+assert.equal(shieldGroup.cells.length,3);
+assert.ok(roster().every(unit => unit.type === 'shield'));
+assert.equal(a.buildings.find(x=>x.open).type,'barracks');
+console.log('Per-player chain ownership, evolution and checkpoint parity: PASS');
+// The same four cells and the same spending can produce different squads.
+// Network batching must preserve each player's input order within a tick.
+const line = (playerId, rows) => rows.map(row => ({...build(5,row),playerId}));
+const orders = [...line('a',[0,2,3]),...line('c',[0,3,2])];
+stepGame(world,orders);stepGame(copy,orders);
+assert.deepEqual(snapshotMultiplayer(world),snapshotMultiplayer(copy),'Ordered placement checkpoint parity');
+assert.deepEqual(a.buildings.filter(hall=>hall.cells).map(hall=>[hall.type,hall.open]),
+    [['chargerHall',false]]);
+assert.deepEqual(c.buildings.filter(hall=>hall.cells).map(hall=>[hall.type,hall.open]),
+    [['range',false],['range',true]]);
+console.log('Four cells, distinct ordered groups, independent lock states: PASS');
 const respawns=[];
 for(let attempt=0;attempt<3;attempt++){
     const oldTick=world.tick, before={x:b.base.x,y:b.base.y}, boardId=b.boardId;
@@ -61,14 +72,15 @@ for(let attempt=0;attempt<3;attempt++){
     assert.equal(b.status,'playing');assert.ok(b.base.hp>0);assert.equal(world.tick,oldTick+2);
     assert.ok(Math.hypot(b.base.x-before.x,b.base.y-before.y)>=650);
     assert.equal(b.boardId,boardId);
+    assert.equal(b.buildings.find(x=>x.open)?.id,shieldGroup.id);
     const crew=b.units.filter(u=>u.villageId===b.id);
     assert.equal(crew.filter(u=>u.type==='worker').length,3);
-    assert.equal(crew.filter(u=>u.type==='shield' && u.buildingId===elite.id).length,5);
+    assert.equal(crew.filter(u=>u.type==='shield' && u.buildingId===shieldGroup.id).length,5);
     assert.deepEqual(multiplayerPlayer(recovering,'b').lastMultiplayerRebuild,b.lastMultiplayerRebuild);
     assert.deepEqual(snapshotMultiplayer(recovering),snapshotMultiplayer(world));
     respawns.push([b.base.x,b.base.y]);
 }
-console.log('Three multiplayer rebuilds, preserved elite squad and checkpoint parity: PASS',respawns);
+console.log('Three multiplayer rebuilds, preserved shield squad and checkpoint parity: PASS',respawns);
 leaveMultiplayer(world,'a');assert.equal(multiplayerPlayer(world,'a'),null);stepGame(world);
 assert.equal(world.multiplayer.players.length,2);
 assert.equal(multiplayerPlayer(world,'c').status,'playing');
@@ -78,3 +90,15 @@ single.base.hp=0;stepGame(single);
 applyCommand(single,{type:'rebuild'});
 assert.equal(single.status,'playing');assert.deepEqual({x:single.base.x,y:single.base.y},firstSingle);
 console.log('Independent defeat/rebuild, leave and campaign save isolation: PASS');
+
+// A utility occupies space without closing the chain. The next isolated tile does.
+const separated = createGame({ mode: 'campaign', seed: 271828 });
+const starter = separated.buildings.find(hall => hall.open);
+applyCommand(separated, { type: 'build', buildingType: 'rapidTurret', col: 5, row: 2 });
+assert.equal(starter.open, true);
+applyCommand(separated, { type: 'build', buildingType: 'barracks', col: 5, row: 3 });
+assert.equal(starter.open, false);
+for (let i = 0; i < 15 * CONFIG.tickRate; i++) stepGame(separated);
+assert.equal(getView(separated).counts.melee, 20);
+assert.equal(getView(separated).cap, 25);
+console.log('Barracks, turret, barracks: two independent melee squads PASS');

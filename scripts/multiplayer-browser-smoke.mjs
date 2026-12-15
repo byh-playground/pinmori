@@ -56,7 +56,6 @@ try {
     assert.equal(await a.locator('#multiplayer-hud').isVisible(),true);
     assert.equal(await b.locator('#pause-button').isVisible(),false);
     await b.locator('#growth-button').click();
-    await b.locator('[data-building="range"]').click();
     await b.locator('#facility-place').click();
     await wait(b,()=>Boolean(window.__pinVillage.diagnostics().freeBuildCell));
     const {x,y}=await b.evaluate(()=>window.__pinVillage.diagnostics().freeBuildCell);
@@ -72,7 +71,7 @@ try {
     await wait(b,()=>{const d=window.__pinVillage.diagnostics();return d.mode==='campaign'&&d.tick>=15;});
     assert.equal(await b.locator('.world-label.player-tag:visible').count(),0);
     assert.deepEqual(errors,[]);
-    console.log('Browser one-click multiplayer, independent squad construction, leave and campaign: PASS',relay.metrics);
+    console.log('Browser one-click multiplayer, independent barracks evolution, leave and campaign: PASS',relay.metrics);
 }finally{
     for(const context of contexts)await context.close();
     await browser.close();
