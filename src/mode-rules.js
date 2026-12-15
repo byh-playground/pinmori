@@ -122,6 +122,7 @@ export const BASE_RULES = Object.freeze({
     expedition: false,
     // 처치 칩 보상을 쓰는가.
     unitChips: false,
+    firstKillChip: null,
     // 일꾼이 없으면 정원 안에서 자동으로 다시 만드는가.
     workerRecovery: false,
     // 경기가 끝난 뒤에도 SDK 틱을 계속 진행하는가.
@@ -141,11 +142,13 @@ export const CAMPAIGN_RULES = extend(BASE_RULES, {
     fieldPressure: true,
     expedition: true,
     unitChips: true,
+    firstKillChip: 'shield',
     workerRecovery: true,
 });
 
 // A shared expedition never ends because one core is lost.
 export const MULTIPLAYER_RULES = extend(CAMPAIGN_RULES, {
+    firstKillChip: null,
     command: applyMultiplayerCommand,
     multiplayer: true,
     perPlayerState: true,

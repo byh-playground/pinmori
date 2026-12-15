@@ -263,6 +263,7 @@ class ShotPose extends RenderObject {
 class EffectPose extends RenderObject {
     static renderSchema = {
         sourceId: this.STEP,
+        origins: this.STEP,
         id: this.STEP,
         x: this.POSITION_X,
         y: this.POSITION_Y,
@@ -2442,13 +2443,15 @@ export class GameRenderer {
             this.paintFacility(options.buildType, anchor.x, anchor.y, heading, scale);
             this.ctx.globalAlpha = 1;
         }
-        for (const [ox, oy] of [
-            [-halfWidth + 21, halfHeight - 17],
-            [halfWidth - 22, -halfHeight + 18],
-        ]) {
-            const tree = localToWorld(base, ox, oy);
-            if (!facilities.some(({ wx, wy }) => Math.hypot(wx - tree.x, wy - tree.y) < 32)) {
-                this.drawDeckTree(x + ox, y + oy, deck + 1, pose, axes);
+        if (!planning) {
+            for (const [ox, oy] of [
+                [-halfWidth + 21, halfHeight - 17],
+                [halfWidth - 22, -halfHeight + 18],
+            ]) {
+                const tree = localToWorld(base, ox, oy);
+                if (!facilities.some(({ wx, wy }) => Math.hypot(wx - tree.x, wy - tree.y) < 32)) {
+                    this.drawDeckTree(x + ox, y + oy, deck + 1, pose, axes);
+                }
             }
         }
         drawDeckRail(nearSide);
@@ -2731,6 +2734,15 @@ export class GameRenderer {
                 2,
                 this.worldTransform,
             );
+        }
+        if (!unit.side && !unit.boss && unit.hp > 0 && unitLevelOf(unit) > 1) {
+            // A metallic pip above the health bar stays clear of the weapon and face.
+            const y = sy - (specialArt?.top ?? 46) * magnitude - 5;
+            const width = 7 * magnitude;
+            const gold = unitLevelOf(unit) > 2 ? '#fff6b9' : '#ffcc50';
+            this.painter.quad(sx - width, y, sx, y - 5, sx + width, y, sx, y + 4, '#23334c');
+            this.painter.tri(sx - width + 1, y, sx, y - 4, sx + width - 1, y, gold);
+            this.painter.tri(sx - width + 2, y, sx, y + 2, sx + width - 2, y, '#ca7924');
         }
     }
 
@@ -3139,6 +3151,10 @@ export class GameRenderer {
     }
 
     drawUnitEffect(effect, t) {
+        if (effect.type === 'merge') {
+            this.drawMerge(effect, t);
+            return;
+        }
         const from = this.beamTips.get(effect.sourceId) ?? project(effect.x, effect.y, 15);
         const glow = effect.side ? factionColor(effect.factionId ?? 1) : '#d9c2ff';
         if (effect.type === 'pierce') {
@@ -3171,19 +3187,42 @@ export class GameRenderer {
             this.fxGlow('mintGlow', center.x, center.y, 19, 0.7);
             this.lineWorld(points, '#36bccc', 6 * (1 - t) + 1);
             this.lineWorld(points, '#e3fff1', 2 * (1 - t) + 1);
-        } else {
-            this.ring(effect.x, effect.y, 9 + t * 38, '#d3f6c6', 3 * (1 - t) + 1);
-            this.fxFlash('mintGlow', from.x, from.y, 34, '#faffdf');
-            if (this.reducedMotion) return;
-            for (let i = 0; i < 4; i++) {
-                const a = (i * TAU) / 4 + t;
-                this.painter.circle(
-                    from.x + Math.cos(a) * 18 * (1 - t),
-                    from.y - t * 24 + Math.sin(a) * 9,
-                    2.7 * (1 - t),
-                    '#efffe1',
-                );
+        }
+    }
+
+    drawMerge(effect, t) {
+        const { origins, radius } = effect;
+        // Follow the newborn on the same interpolated frame, including when the village is moving.
+        const target = origins ? this.presentedFrame.sample('unit:' + effect.sourceId, 0) : effect;
+        if (!target) return;
+        const tip = project(target.x, target.y, (target.z ?? 0) + 20);
+        const gather = origins && !this.reducedMotion ? 0.55 : 0;
+        if (t < gather) {
+            const u = t / gather;
+            this.ctx.globalAlpha = 0.9;
+            for (let i = 0; i < origins.length; i += 2) {
+                const start = project(origins[i], origins[i + 1], 20);
+                const dx = tip.x - start.x, dy = tip.y - start.y;
+                const rise = 4 * (radius + (i % 6) * 4);
+                const x = start.x + dx * u, y = start.y + dy * u - rise * u * (1 - u);
+                const vy = dy - rise * (1 - 2 * u);
+                this.fxStreak(x, y, Math.atan2(vy, dx), Math.min(42, Math.hypot(dx, vy) * 0.13),
+                    3.5, '#66fcdc', '#fffbd7', 'mintGlow');
             }
+            this.ring(target.x, target.y, radius * (1 - 0.6 * u), '#9bffdb', 1.8);
+            return;
+        }
+        const burst = (t - gather) / (1 - gather);
+        this.ctx.globalAlpha = 1 - burst;
+        this.ring(target.x, target.y, radius * (this.reducedMotion ? 0.6 : 0.4 + burst),
+            '#fff3af', 3 - burst * 2);
+        if (this.reducedMotion) return;
+        this.fxFlash('glow', tip.x, tip.y - radius * burst, radius * (1 - burst), '#fffde5');
+        for (let i = 0; i < 4; i++) {
+            const angle = TAU * (i + 0.5) / 4;
+            const reach = radius * (0.25 + burst * 0.65);
+            this.fxFlash('mintGlow', tip.x + Math.cos(angle) * reach,
+                tip.y + Math.sin(angle) * reach, 12, '#faffdf');
         }
     }
 

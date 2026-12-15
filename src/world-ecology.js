@@ -25,7 +25,8 @@ export const OPEN_WORLD = Object.freeze({
     classSize: Object.freeze([[1, 1], [10, 25], [50, 100], [3, 5]]),
     starter: Object.freeze({ classId: 3, groups: 4, levelRange: Object.freeze([1, 1]),
         distance: Object.freeze([1300, 1800]), separation: 500, protectedRadius: 2000,
-        depositDistance: Object.freeze([300, 500]), harvestParts: 30 }),
+        depositDistance: Object.freeze([300, 500]), advance: 250, mineClearance: 200,
+        patrolClearance: 200 }),
     levelRanges: Object.freeze([[1, 1], [1, 1], [1, 2], [2, 2]]),
     respawnMs: Object.freeze([30000, 60000]),
     villageRespawnMs: Object.freeze([180000, 300000]),
@@ -609,10 +610,15 @@ function planNewGroup(def, group, adapter, bossCount, near, growthForce, templat
         if (!home) break;
         if (continuous && (!near(home) || !fieldGroupHomeAllowed(def, group, home, true))) continue;
         if (!away(home, starterHome ? def.ecologyAnchors : def.reserved, C.portalClearance + (continuous ? 0 : margin))) continue;
-        const points = formationPoints(home, types.length, slot.mirrorFormation, layout, starterOrigin);
-        if (points.every((p, index) => (growthForce == null || near(p)) && fieldSpawnAllowed(def, group, p) &&
-            adapter.canPlace(p, types[index], z, group, index < bossCount, levels[index])))
-            return { generation, home, levels, types, points, bossCount };
+        // Stage only the first patrol ahead of its fixed respawn home. Every
+        // formation, including this forward position, uses the same safety checks.
+        const front = adapter.openingPatrol?.id === group.id ? adapter.openingPatrol.point : null;
+        for (let center = front ?? home; center; center = center === home ? null : home) {
+            const points = formationPoints(center, types.length, slot.mirrorFormation, layout, starterOrigin);
+            if (points.every((p, index) => (growthForce == null || near(p)) && fieldSpawnAllowed(def, group, p) &&
+                adapter.canPlace(p, types[index], z, group, index < bossCount, levels[index])))
+                return { generation, home, levels, types, points, bossCount };
+        }
     }
     return null;
 }
