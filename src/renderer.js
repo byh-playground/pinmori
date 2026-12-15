@@ -1343,7 +1343,8 @@ export class GameRenderer {
         // Paint the world-projected surface parts before actors so units can cross them.
         let visibleDetails=0;
         for (const item of this.surfaceDetails.inBounds({loX,loY,hiX,hiY})) {
-            if (this.map.terrainWalls?.some((wall) => distanceToTerrainRect(item, wall) < 80)) continue;
+            if (this.map.terrainWalls?.some((wall) => distanceToTerrainRect(item, wall) < 80) ||
+                this.map.terrainBridges?.some((deck) => distanceToTerrainRect(item, deck) < 80)) continue;
             const light = this.boardSurfaceLight(state, item);
             if (!light) continue;
             const p=project(item.x,item.y);
