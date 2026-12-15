@@ -1,0 +1,110 @@
+import { CONFIG } from '@game/sim';
+import { UNIT_BASE, UNIT_STATS } from '@game/content';
+import { unitLevelOf, unitLevelPower } from './unit-growth.js';
+
+// This estimate compares deployed forces. It never feeds the spawn pressure
+// calculation. One healthy level-one melee fighter is the reference.
+const reference = UNIT_STATS.melee;
+const referenceRate = reference.damage / reference.attackIntervalMs;
+const estimate = Object.freeze({
+    areaTargets: 2,
+    maxReachBonus: 0.5,
+    shieldDurabilityBonus: 0.25,
+    repairUptime: 0.5,
+});
+
+function reachFactor(range) {
+    const span = UNIT_BASE.rangedRange - reference.range;
+    const reach = Math.min(1, Math.max(0, (range - reference.range) / span));
+    return 1 + estimate.maxReachBonus * reach;
+}
+
+function chainFactor(weapon) {
+    let hits = 1;
+    for (let i = 1; i <= (weapon.chainJumps ?? 0); i++) hits += weapon.chainDamageMultiplier ** i;
+    return hits;
+}
+
+function outputRate(type, unit) {
+    if (unit.heal) return (unit.heal.amount * estimate.repairUptime) / unit.attackIntervalMs;
+    const { special } = unit;
+    const normal = unit.damage / unit.attackIntervalMs;
+    if (type === 'electric') return normal * chainFactor(CONFIG.buildings.coilTurret.weapon);
+    if (!special) return normal;
+    // A fuse spends its bearer once. Other specials lock normal fire for
+    // their warning, dash and recovery, then allow attacks during cooldown.
+    const burst = special.damage * estimate.areaTargets;
+    if (special.kind === 'fuse') return burst / special.tellMs;
+    const cycle = special.tellMs + special.cooldownMs;
+    const firing = Math.max(0, special.cooldownMs - special.recoverMs - (special.chargeMs ?? 0));
+    return (burst + firing * normal) / cycle;
+}
+
+function fighterValue(type) {
+    const unit = CONFIG.units[type];
+    const durability = type === 'shield' ? 1 + estimate.shieldDurabilityBonus : 1;
+    const health = (unit.hp * durability) / reference.hp;
+    const output = outputRate(type, unit) / referenceRate;
+    return Math.sqrt(health * output) * reachFactor(unit.range);
+}
+
+function facilityValue(weapon) {
+    const area = weapon.splashRadius || weapon.blastRadius;
+    const hits = area ? estimate.areaTargets : (weapon.count ?? 1) * chainFactor(weapon);
+    return ((weapon.damage * hits) / weapon.intervalMs / referenceRate) * reachFactor(weapon.range);
+}
+
+// Units belong to this village, including any garrison stored with a dormant
+// village. Full strength counts the actual capacity of completed squads.
+export function combatPower(village, units) {
+    const squads = new Map();
+    let facilities = 0;
+    for (const building of village.buildings) {
+        if (building.progress < 1) continue;
+        const { squad, weapon } = CONFIG.buildings[building.type];
+        if (weapon) facilities += facilityValue(weapon);
+        if (!squad) continue;
+        const { type, capacity } = squad;
+        if (!squads.has(type)) {
+            squads.set(type, {
+                type,
+                count: 0,
+                currentCount: 0,
+                effective: 0,
+                value: fighterValue(type),
+            });
+        }
+        squads.get(type).count += capacity;
+    }
+    for (const unit of units) {
+        const role = squads.get(unit.type);
+        if (!role || unit.hp <= 0) continue;
+        role.currentCount++;
+        role.effective += unitLevelPower(unitLevelOf(unit)) * Math.sqrt(unit.hp / unit.maxHp);
+    }
+    const roster = [...squads.values()].sort(
+        (a, b) => b.value * b.count - a.value * a.count || b.count - a.count,
+    );
+    const levelFactor = unitLevelPower(village.ecologyLevel ?? 1);
+    let troops = 0;
+    let full = 0;
+    for (const role of roster) {
+        troops += role.value * role.effective;
+        full += role.value * (role.count * levelFactor);
+    }
+    return {
+        current: troops + facilities,
+        full: full + facilities,
+        roles: roster.map(({ type, count, currentCount }) => ({ type, count, currentCount })),
+        troops,
+        facilities,
+    };
+}
+
+export function riskBand(own, enemy) {
+    if (enemy <= 0) return own > 0 ? 'favored' : 'even';
+    if (enemy < own * 0.7) return 'favored';
+    if (enemy <= own * 1.2) return 'even';
+    if (enemy <= own * 1.7) return 'danger';
+    return 'extreme';
+}

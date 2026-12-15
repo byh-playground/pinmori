@@ -4,7 +4,8 @@ import { SeededPRNG, statelessRandom } from '@gamekit/deterministic';
 import { SOLO_ROUTES, STARTER_ROUTE, ENTRY_OFFSET, boardPoint } from '@game/content';
 import { BOARD_SIZE, ECOLOGY_ZONE_SIZE } from './multiplayer-grid.js';
 import { ObstacleField } from '@gamekit/geometry';
-import { CAMPAIGN_TERRAIN_GENERATION, campaignTerrain, distanceToTerrainRect, terrainRectPolygon } from './campaign-terrain.js';
+import { settlementProfile } from './settlement-profile.js';
+import { CAMPAIGN_TERRAIN_GENERATION, ROUTE_SETTLEMENTS, campaignTerrain, distanceToTerrainRect, terrainRectPolygon } from './campaign-terrain.js';
 import { UniformGrid } from '@gamekit/spatial';
 import { unitLevelPower } from '@game/unit-growth';
 import {
@@ -37,6 +38,7 @@ export const OPEN_WORLD = Object.freeze({
     portalClearance: 1600,
     pursuit: 1000,
     activeRadius: 2000,
+    radarRadius: 6000,
     retentionChunks: 1,
     villageCount: 16,
     depositsPerVillage: 3,
@@ -216,7 +218,7 @@ export function makeBoardTerrain(seed, boardId, boards, links, fixedSites, gener
     const reserved = [...ecologyAnchors, start];
     const noLandmarks = [...reserved, ...strongholds];
     if (route) {
-        noLandmarks.push(...route.mines);
+        noLandmarks.push(...route.mines, ...ROUTE_SETTLEMENTS[boardId]);
         if (route.station) noLandmarks.push(route.station);
         if (boardId === STARTER_ROUTE.board) noLandmarks.push(...portals);
     }
@@ -377,8 +379,12 @@ export function makeBoardDefinition(
             addStarterGroup(oppositePoint(home), { starterOrigin: otherStart, pairId, mirrorFormation: true });
         } else addStarterGroup(home);
     }
-    // The 16 clusters are spread among the four difficulty classes; reserves do not follow a moving village.
+    // Bind authored sites to their actual terrain zones. These are ordinary
+    // slots for generation, sleeping, loot and respawning, not extra villages.
+    const sites = route ? ROUTE_SETTLEMENTS[boardId] : [];
+    const vacancies = C.villageCount - sites.length;
     const forbiddenZones = new Set([...safeZones, ...strongholds.map(p => zoneAt(p.x,p.y))]);
+    for (const site of sites) forbiddenZones.add(zoneAt(site.x, site.y));
     const safeHomes = map.terrainWalls ? new Map(zones.flatMap((zone) => {
         const home = findTerrainVillageHome(zone, field, noLandmarks);
         return home ? [[zone.id, home]] : [];
@@ -387,11 +393,12 @@ export function makeBoardDefinition(
     const chosenZones = [];
     for (let tier = 0; tier < 4; tier++) {
         const candidates = shuffle(zones.filter(z => z.tier === tier && eligible(z)), rand(seed, boardId, 303, tier));
-        chosenZones.push(...candidates.slice(0, C.villageCount / 4));
+        const quota = Math.floor(vacancies / 4) + Number(tier < vacancies % 4);
+        chosenZones.push(...candidates.slice(0, quota));
     }
     const remaining = shuffle(zones.filter(z => !chosenZones.includes(z) && eligible(z)), rand(seed, boardId, 304));
-    while (chosenZones.length < C.villageCount && remaining.length) chosenZones.push(remaining.shift());
-    if (chosenZones.length !== C.villageCount) throw new Error('Not enough open terrain for campaign villages');
+    while (chosenZones.length < vacancies && remaining.length) chosenZones.push(remaining.shift());
+    if (chosenZones.length !== vacancies) throw new Error('Not enough open terrain for campaign villages');
     const villages = chosenZones.map((z, id) => {
         const rng = rand(seed, boardId, 305, id);
         let home = safeHomes?.get(z.id);
@@ -405,8 +412,12 @@ export function makeBoardDefinition(
                 throw new Error('World cluster has no safe placement');
             home = p;
         }
-        return { id, zoneId: z.id, home, tier: z.tier };
+        return { id, zoneId: z.id, home, tier: z.tier, ...(route && { rank: Math.min(z.tier, 2) }) };
     });
+    for (const { x, y, rank } of sites) {
+        const zoneId = zoneAt(x, y);
+        villages.push({ id: villages.length, zoneId, home: { x, y }, tier: zones[zoneId].tier, rank });
+    }
     const deposits = [];
     function addDeposit(p, tier, clusterId = null) {
         const profile = C.villageProfiles[tier];
@@ -826,14 +837,18 @@ export function serviceVillages(def, ecology, nowMs, adapter, eligible = () => t
         if (slot.regionAbsent || slot.entityId !== null || slot.dueMs > nowMs || !eligible(slot)) continue;
         const site = def.villages[slot.id], z = def.zones[site.zoneId];
         const rng = rand(def.seed, def.boardId, 502, slot.id, slot.sequence, slot.dueMs);
+        const regional = C.villageProfiles[site.tier];
+        const profile = site.rank === undefined
+            ? regional
+            : { ...regional, ...settlementProfile(def.boardId, site.rank) };
         let p;
         for (let i = 0; i < C.attempts; i++) {
             const point = i === 0 ? site.home : { x: site.home.x + int(rng, -400, 400), y: site.home.y + int(rng, -400, 400) };
-            if (adapter.canPlace(point, C.villageProfiles[site.tier], z)) { p = point; break; }
+            if (adapter.canPlace(point, profile, z)) { p = point; break; }
         }
         if (!p) { slot.dueMs = nowMs + C.retryMs; continue; }
-        const level = int(rng, ...C.levelRanges[site.tier]);
-        slot.entityId = adapter.create({ ...site, ...p, level, profile: C.villageProfiles[site.tier], sequence: slot.sequence });
+        const level = profile.level ?? int(rng, ...C.levelRanges[site.tier]);
+        slot.entityId = adapter.create({ ...site, ...p, level, profile, sequence: slot.sequence });
         slot.sequence++;
         slot.dueMs = 0;
     }

@@ -147,6 +147,17 @@
                     </div>
                 </div>
                 <button
+                    id="combat-info"
+                    class="resource resource-combat"
+                    type="button"
+                    aria-label="마을 전투력 보기"
+                    aria-controls="resource-details"
+                    aria-expanded="false"
+                    hidden
+                >
+                    <i data-icon="sword"></i><strong id="combat-value"></strong>
+                </button>
+                <button
                     id="parts-info"
                     class="resource resource-parts"
                     aria-label="부품 획득 경로 보기"
@@ -268,6 +279,7 @@
                 <p data-t="mapHint">지도를 눌러 둘러보기</p>
                 <section id="map-radar" hidden>
                     <div class="radar-status"><b id="radar-radius"></b><span id="radar-threat"></span></div>
+                    <div id="radar-comparison" hidden></div>
                     <div id="contact-list"></div>
                     <button id="contact-more" type="button" aria-expanded="false" aria-controls="contact-list" hidden></button>
                 </section>

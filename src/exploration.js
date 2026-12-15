@@ -1,7 +1,8 @@
 import {
-    SALVAGE, getCampaignBoard, getChargingPad, getRegionalStronghold, getWorldPortals,
+    SALVAGE, getCampaignBoard, getChargingPad, getRegionalStronghold, getWorldPortals, villageLoot,
 } from '@game/sim';
-import { boardDefinition, simulationChunks } from '@game/board-runtime';
+import { combatPower, riskBand } from './combat-power.js';
+import { boardDefinition, boardRecord, savedBoardVillages, simulationChunks } from '@game/board-runtime';
 import { chunkAt } from '@game/world-ecology';
 import { SOLO_ROUTES, STARTER_ROUTE } from '@game/content';
 import { rulesOf } from './mode-rules.js';
@@ -29,6 +30,31 @@ function recommendMine(state, boardId, deposits) {
     const best = forward.sort((a, b) => remaining(a) - remaining(b))[0] ??
         choices.sort((a, b) => distance(state.base, a) - distance(state.base, b))[0];
     if (best) best.recommended = true;
+}
+
+// Only the last pulse can identify a field IC. Its roster stays fixed for the
+// lifetime of its ID, even while asleep. Never follow a hidden moving target.
+function surveyedVillages(state, reading, own, visible) {
+    if (!reading?.villages.length) return [];
+    const villages = new Map(savedBoardVillages(boardRecord(state)).map(v => [v.id, v]));
+    const activeRoles = own.roles.filter(role => role.currentCount > 0);
+    const onlyRanged = activeRoles.length === 1 && activeRoles[0].type === 'ranged';
+    const sites = boardDefinition(state).villages;
+    const result = [];
+    for (const signal of reading.villages) {
+        const v = villages.get(signal.id);
+        if (v?.villageSlot == null || v.base.hp <= 0) continue;
+        const seen = visible(v.base);
+        const { x, y } = seen ? v.base : signal;
+        const power = combatPower(v, []);
+        result.push({
+            id: v.id, x, y, visible: seen, power, loot: villageLoot(state, v),
+            rank: sites[v.villageSlot].rank,
+            artilleryWarning: onlyRanged && power.roles.some(role => role.type === 'artillery'),
+            risk: riskBand(own.current, power.full),
+        });
+    }
+    return result;
 }
 
 // The map, mission, tutorial and click handlers share a view of the same tick.
@@ -67,7 +93,9 @@ export function exploration(state) {
         const key = keyOf(signal);
         if (!threats.get(key)?.boss) threats.set(key, signal);
     }
+    const power = combatPower(state, state.units.filter(u => u.villageId === 0 && u.hp > 0));
     const result = {
+        power, villages: surveyedVillages(state, reading, power, visible),
         tick: state.tick, revision: state.revision, boardId, reading, chunks,
         deposits: Array.from(deposits, ([key, point]) => ({ ...point, large: large.has(key) }))
             .filter(point => point.parts > 0),
