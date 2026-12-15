@@ -201,7 +201,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.38.3',
+    version: '0.38.4',
     units: {
         worker: {
             name: '일꾼',
@@ -222,7 +222,7 @@ export const CONFIG = {
             color: '#409aca',
         },
         ranged: {
-            name: '펄스봇',
+            name: '원거리',
             description: '전선 뒤에서 에너지 탄을 발사합니다.',
             ...UNIT_STATS.ranged,
             radius: 8,
@@ -393,7 +393,7 @@ export const CONFIG = {
     techs: {
         ranged: {
             name: '펄스 사격',
-            description: '펄스봇 생산 해금. 먼 거리에서 전선을 지원합니다.',
+            description: '원거리 생산 해금. 먼 거리에서 전선을 지원합니다.',
             cost: { parts: 60, energy: 0 },
             requires: [],
             building: 'lab',
@@ -452,7 +452,7 @@ export const CONFIG = {
             combatBonus: { damage: 0.25 },
         },
         expansion: {
-            name: '집적회로 확장',
+            name: '정원 확장',
             description: '기본 병력 정원 100 · 코어 체력 +1000',
             cost: { parts: 100, energy: 0 },
             requires: [],
@@ -1308,9 +1308,7 @@ function fuseRankBatch(state, type, rank, targets) {
         const exit = exits[i];
         const unit = addUnit(state, type, 0, exit.x, exit.y, { level: rank + 1 });
         unit.hp = unit.maxHp * hp / maxHp;
-        effect(state, 'merge', exit.x, exit.y, {
-            side: unit.side, unitType: type, radius: 45 * unitLevelSize(rank + 1), durationMs: 500,
-        });
+        mergeEffect(state, unit, group, 0, 1, rank + 1);
     }
     event(state, 'merge', CONFIG.units[type].name + ' ' + p.count + '기 · 등급 ' + (rank + 1) + ' 합성 완료', {
         unitType: type, count: p.count, unitLevel: rank + 1, freed: p.freed, x: exits[0].x, y: exits[0].y,
@@ -1377,6 +1375,25 @@ function birthPosition(state, type, consumed = null, reserved = [], rank = recru
     }
     return null;
 }
+function mergeEffect(state, unit, materials, index, count, rank = 1) {
+    if (PREPARING.has(state)) return;
+    // Only local expedition effects carry the consumed positions. Copy coordinates, not actors.
+    const local = !rulesOf(state).perPlayerState && playerOwned(state);
+    const origins = local ? [] : null;
+    if (local) {
+        // Split the input squad across exits. Expanding recipes share an origin between results.
+        for (let i = index % materials.length; i < materials.length; i += count) {
+            origins.push(materials[i].x, materials[i].y);
+        }
+    }
+    effect(state, 'merge', unit.x, unit.y, {
+        side: unit.side,
+        unitType: unit.type,
+        radius: 45 * unitLevelSize(rank),
+        durationMs: local ? 1000 : 500,
+        ...(local && { origins, sourceId: unit.id }),
+    });
+}
 function mergeBatch(state, type, quiet = false) {
     if (!Object.hasOwn(RECIPES, type)) return false;
     const p = mergePlan(state, type);
@@ -1404,15 +1421,10 @@ function mergeBatch(state, type, quiet = false) {
     }
     const world = worldOf(state);
     world.units = world.units.filter((unit) => !consumed.has(unit));
-    for (const exit of exits) {
+    for (const [index, exit] of exits.entries()) {
         const unit = addUnit(state, type, 0, exit.x, exit.y);
         unit.hp = (unit.maxHp * hp) / maxHp;
-        effect(state, 'merge', exit.x, exit.y, {
-            side: unit.side,
-            unitType: type,
-            radius: 45,
-            durationMs: 500,
-        });
+        mergeEffect(state, unit, p.chosen, index, exits.length);
     }
     event(state, 'merge', p.name + ' ' + p.count + '기 합성 완료', {
         unitType: type, count: p.count, x: exits[0].x, y: exits[0].y,
@@ -1697,7 +1709,12 @@ function awardUnitChip(state, type, x, y) {
     effect(state, 'ring', x, y, { radius: 45, durationMs: 500 });
 }
 function rollUnitChip(state, unit) {
-    if (!rulesOf(state).unitChips) return;
+    const { unitChips, firstKillChip } = rulesOf(state);
+    if (!unitChips) return;
+    if (firstKillChip && state.stats.kills === 1) {
+        awardUnitChip(state, firstKillChip, unit.x, unit.y);
+        return;
+    }
     const world = worldOf(state);
     const owner = world.multiplayer ? state : world;
     const rng = new SeededPRNG(owner.rngState);
@@ -1988,7 +2005,7 @@ export function getCampaignGrowthScore(state) {
     });
 }
 
-function serviceOpenBoard(state, initial = false, chunks = simulationChunks(state)) {
+function serviceOpenBoard(state, initial = false, chunks = simulationChunks(state), openingPatrol = null) {
     const record = boardRecord(state), ecology = record.ecology, now = state.elapsedMs;
     const def = boardDefinition(state);
     const width = OPEN_WORLD.boardSize / OPEN_WORLD.simulationChunk;
@@ -2011,6 +2028,7 @@ function serviceOpenBoard(state, initial = false, chunks = simulationChunks(stat
     const villageDue = hasDueVillages(ecology, now, villageEligible);
     if (!fieldDue && !villageDue) return;
     const adapter = boardSpawnAdapter(state, def);
+    if (openingPatrol) adapter.openingPatrol = openingPatrol;
     if (villageDue) serviceVillages(def, ecology, now, adapter.village, villageEligible);
     adapter.refreshChunks();
     if (fieldDue) {
@@ -2087,7 +2105,7 @@ function initializeOpenBoard(state, id, player = null, army = null, preferred = 
             state.openWorld.legacyPending[id] = null;
             if (state.openWorld.legacyPending.every(x => !x)) delete state.openWorld.legacyPending;
         }
-        serviceOpenBoard(state, true);
+        serviceOpenBoard(state, true, simulationChunks(state), preferred?.openingPatrol);
         activateNeighborhood(state);
         settleNeighborhood(state, (u) => assignWorkerNode(state, u), true);
     });
@@ -2124,8 +2142,28 @@ function initializeOpenCampaign(state, rng, generation) {
     state.rngState = rng.state;
     if (generation === CAMPAIGN_TERRAIN_GENERATION) player.base.compactGrid = true;
     startCampaignWorld(state, CONFIG, 0, generation);
-    initializeOpenBoard(state, 0, player);
+    const def = boardDefinition(state, 0);
+    initializeOpenBoard(state, 0, player, null, campaignOpening(def));
     return state;
+}
+
+// The deposit and patrol homes are seed-owned save data. Stage the village
+// and the patrol's first formation on the same side as the nearby mine.
+function campaignOpening({ start, deposits, groups, starter }) {
+    if (!starter) return start;
+    const mine = deposits.reduce((a, b) => DISTANCE(a, start) <= DISTANCE(b, start) ? a : b);
+    const { id, starterHome: patrol } = groups.filter(g => g.starterHome)
+        .reduce((a, b) => DISTANCE(a.starterHome, mine) <= DISTANCE(b.starterHome, mine) ? a : b);
+    const opening = OPEN_WORLD.starter;
+    const advance = clamp(DISTANCE(start, mine) - opening.mineClearance, 0, opening.advance);
+    const distance = DISTANCE(start, patrol);
+    const along = radius => ({
+        x: Math.round(start.x + (patrol.x - start.x) * radius / distance),
+        y: Math.round(start.y + (patrol.y - start.y) * radius / distance),
+    });
+    const front = Math.max(opening.distance[0] + OPEN_WORLD.formationSpacing * 2,
+        advance + OPEN_WORLD.exclusion + opening.patrolClearance);
+    return { ...along(advance), openingPatrol: { id, point: along(front) } };
 }
 
 function initialGameState(mode, seed) {
@@ -6826,7 +6864,7 @@ export function getView(state) {
     else if (state.stats.kills === 0)
         objective = '앞쪽 적 병사를 공격하세요. 일꾼이 전리품을 회수합니다.';
     else if (!state.research.expansion)
-        objective = '부품 100으로 집적회로 확장 연구를 해 병력 상한을 늘리세요.';
+        objective = '부품 100으로 정원 확장을 연구해 병력 상한을 늘리세요.';
     else if (centralCamp && !state.clearedRegions.includes(0))
         objective = '중앙 방어대를 정찰하세요. 부품으로 병력과 연구를 키운 뒤 다시 공격하세요.';
     else objective = '원거리 병사를 생산하고 기초 원정을 완료하세요.';

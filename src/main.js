@@ -231,7 +231,7 @@ const englishNames = {
     durability: 'Light alloy',
     reinforcedArmor: 'Composite armor',
     focusedFire: 'Focused fire',
-    expansion: 'IC expansion',
+    expansion: 'Capacity',
     industry: 'Parallel production',
     logistics: 'High-speed bus',
     supportWeapons: 'Support weapons',
@@ -265,7 +265,7 @@ const englishDescriptions = {
     logistics: '+50% worker speed · double carrying capacity',
     megacity: `${MAX_VILLAGE_UNITS} base population · +2,000 core HP`,
     shields: 'Unlock the shield unit recipe.',
-    rangedTech: 'Improve ranged combat and open combat research.',
+    rangedTech: 'Unlock Ranged production to support the frontline from a distance.',
     attackTuning: `Base damage +${Math.round(TUNING_STEP * 100)}%.`,
     hullTuning: `Base durability +${Math.round(TUNING_STEP * 100)}%.`,
     gridTuning: `Power generation +${Math.round(TUNING_STEP * 100)}%.`,
@@ -273,7 +273,7 @@ const englishDescriptions = {
 };
 const tr = (ko, en) => (settings.language === 'en' ? en : ko);
 function unitName(type) {
-    const names = { melee: '근거리', ranged: '원거리' };
+    const names = { melee: '근거리' };
     return tr(
         names[type] ?? CONFIG.units[type].name,
         englishNames[type === 'repair' ? 'repairUnit' : type],
@@ -548,7 +548,7 @@ let paused = false,
     hoveredCell = null,
     resultShown = false;
 const facilityUpgrade = { level: null, group: null, individual: null };
-let armyMode = 'production', selectedMerge = 'shield';
+let armyMode = 'production', selectedMerge = null;
 const fusionUI = { rank: null, plan: null, locked: false };
 const rankLabel = (rank) => 'Lv.' + rank;
 let resourceFocus = null,
@@ -640,14 +640,12 @@ const TECH_ICONS = {
 };
 const TECH_SHORT_NAMES = {
     ko: {
-        ranged: '펄스 사격',
         supportWeapons: '지원 화기',
         shields: '방패병',
         overclock: '오버클록',
         durability: '경량 합금',
         reinforcedArmor: '복합 장갑',
         focusedFire: '집중 사격',
-        expansion: '정원 확장',
         industry: '병렬 생산',
         logistics: '연결 버스',
         megacity: '고밀도',
@@ -663,14 +661,12 @@ const TECH_SHORT_NAMES = {
         serviceTuning: '정밀 공구',
     },
     en: {
-        ranged: 'Ranged',
         supportWeapons: 'Turrets',
         shields: 'Shields',
         overclock: 'Boost',
         durability: 'Alloy',
         reinforcedArmor: 'Armor',
         focusedFire: 'Focus',
-        expansion: 'Capacity',
         industry: 'Parallel',
         logistics: 'Haul',
         megacity: 'Density',
@@ -985,7 +981,7 @@ const navigation = createNavigation({
             return { screen: 'main' };
         if (screen === 'build' && !placeable(item)) item = 'generator';
         if (screen === 'tech' && !Object.hasOwn(CONFIG.techs, item)) item = undefined;
-        if (screen === 'army' && query.get('mode') === 'merge' && !Object.hasOwn(RECIPES, item)) item = 'shield';
+        if (screen === 'army' && query.get('mode') === 'merge' && !Object.hasOwn(RECIPES, item)) item = undefined;
         return { screen, item, query };
     },
 });
@@ -1040,8 +1036,12 @@ function setRoute(route) {
     activeScreen = route.screen;
     if (activeScreen === 'main' && multiplayer) closeMultiplayer();
     armyMode = activeScreen === 'army' && route.query.get('mode') === 'merge' ? 'merge' : 'production';
-    if (armyMode === 'merge') selectedMerge = Object.hasOwn(RECIPES, route.item) ? route.item : 'shield';
-    if (old !== 'army' || previousArmyMode !== armyMode || previousMerge !== selectedMerge) fusionUI.rank = null;
+    if (armyMode === 'merge' && !settings.guideOff && GUIDE_STEPS[guide.step]?.id === 'fusion') {
+        // Use the exposed part of the battlefield for the birth animation.
+        if (guide.overview?.zoom === renderer.camera.zoom) renderer.camera.zoom = guide.overview.previous;
+        guide.overview = null;
+        follow = true;
+    }
     const stage = route.query.get('stage');
     facilityMode = activeScreen !== 'build'
         ? null
@@ -1086,6 +1086,8 @@ function setRoute(route) {
     } else if (!state || (activeScreen === 'main' && preview?.playable !== false)) {
         beginPreview(false);
     }
+    if (armyMode === 'merge') selectedMerge = route.item || preferredFusion();
+    if (old !== 'army' || previousArmyMode !== armyMode || previousMerge !== selectedMerge) fusionUI.rank = null;
     if (facilityMode === 'manage' && route.query.has('building')) {
         const id = Number(route.query.get('building'));
         inspectedBuildingId = state.buildings.find((building) => building.id === id)?.id ?? null;
@@ -1326,7 +1328,11 @@ function handleEvents(current, { confirmedResearch = true } = {}) {
             hoverWorld = null;
             scheduleVillageFrame();
         }
-        if (event.type === 'merge' && event.unitType === selectedMerge) fusionUI.rank = null;
+        if (event.type === 'merge') {
+            if (event.unitType === selectedMerge) fusionUI.rank = null;
+            if (current === guideState) guide.fused = true;
+            lastHUDMs = 0;
+        }
         if (event.type === 'build' && event.upgrade) {
             facilityUpgrade.level = null;
             pulseResource('parts');
@@ -1460,6 +1466,7 @@ function selectCommand(command) {
         selectedCommand = DEFAULT_COMMAND;
     } else selectedCommand = command;
     updateCommandBar();
+    if (command === 'move' && !multiplayerMode()) focusGuideHunt();
 }
 function updateCommandBar() {
     document.querySelectorAll('[data-command]').forEach((el) => {
@@ -1707,7 +1714,7 @@ function updateMission(view) {
     const stronghold = getRegionalStronghold(state);
     const early = state.openWorld && stage === 0 && !state.research.expansion;
     const heading =
-        early ? tr('공격타워와 파밍으로 성장하세요', 'Grow through turret farming') :
+        early ? tr('마을을 움직여 사냥하고 병력을 합성하세요', 'Move, hunt and fuse units') :
         state.mode === 'showcase'
             ? tr(`100기와 ${MAX_VILLAGE_UNITS}기의 대규모 전투`, `Large battles with 100 or ${MAX_VILLAGE_UNITS} units`)
             : expeditionMode() && state.unlockedBoard > 0
@@ -1840,7 +1847,9 @@ function updateResearch() {
         });
         if (changed) {
             research.view = view;
+            const scrollLeft = $('tech-root').querySelector('.tt-ready-list').scrollLeft;
             tree.refresh();
+            positionResearchChoices(scrollLeft);
         }
         updateResearchDetail();
     } else anyAvailable = techIds.some((id) => canResearch(state, id).ok);
@@ -1851,7 +1860,7 @@ function updateResearch() {
 pinmoriMultiplayer.mountBadge($('multiplayer-hud'));
 const badgeGuide = document.querySelector('.guide-pill');
 const badgeGuideObserver = new ResizeObserver(() => {
-    $('multiplayer-hud').style.setProperty('--badge-guide-edge', Math.ceil(badgeGuide.getBoundingClientRect().bottom + 8) + 'px');
+    document.body.style.setProperty('--badge-guide-edge', Math.ceil(badgeGuide.getBoundingClientRect().bottom + 8) + 'px');
 });
 badgeGuideObserver.observe(badgeGuide);
 
@@ -1866,6 +1875,8 @@ function updateHUD() {
     const view = getView(state);
     if (diagnosticsEnabled) updateDiagnostics(view);
     if (activeScreen === 'main') return;
+    syncGuide(state);
+    guide.view = view;
     document.body.classList.toggle('board-map', usesBoardMinimap() && activeScreen === 'play');
     updateMapPortalControls();
     updateStrongholdControls();
@@ -2124,7 +2135,9 @@ function syncGuide(current) {
 
 function openGuidedGrowth() {
     const id = GUIDE_STEPS[guide.step]?.id;
-    const item = guidedGrowthRoute === 'build' ? ({ turret: 'rapidTurret', lab: 'lab', ranged: 'housing' })[id] : undefined;
+    if (guidedGrowthRoute === 'fusion') return openFusion('shield');
+    const item = guidedGrowthRoute === 'build' ? ({ turret: 'rapidTurret', lab: 'lab', ranged: 'housing', fusion: 'housing' })[id] : undefined;
+    if (item === 'rapidTurret' && !multiplayerMode()) return enterPlacement(item);
     navigate(guidedGrowthRoute ?? 'army', item);
 }
 
@@ -2135,6 +2148,7 @@ function updateGrowthAction(route) {
         tech: tr('연구', 'Research'),
         build: tr('건설', 'Build'),
         army: tr('유닛', 'Units'),
+        fusion: tr('합성', 'Fusion'),
     };
     const label = labels[route] ?? tr('성장', 'Growth');
     setAttribute(button, 'data-guide-route', guidedGrowthRoute ?? '');
@@ -2155,6 +2169,7 @@ const visibleElement = (selector) => {
 function panelTarget(tab, inside) {
     if (!growthRoutes.includes(activeScreen)) return { target: '#growth-button', growthRoute: tab };
     if (activeScreen !== tab) return { target: `[data-tab="${tab}"]` };
+    if (tab === 'army' && armyMode !== 'production') return { target: '#army-mode-production' };
     return { target: inside };
 }
 function researchTarget(id) {
@@ -2205,10 +2220,15 @@ function guideHuntTarget() {
     guide.huntUnitId = camp?.id ?? null;
     if (!camp) return null;
     const range = CONFIG.buildings.rapidTurret.weapon.range;
-    const approach = distance > range * .65 ? {
-        x: camp.x + (base.x - camp.x) * range * .55 / distance,
-        y: camp.y + (base.y - camp.y) * range * .55 / distance,
-    } : null;
+    // Pick exposed ground along the approach, without treating decoration as collision.
+    let approach = null;
+    if (distance > range * .65) {
+        for (const fraction of [.55, .4, .65]) {
+            const offset = range * fraction / distance;
+            approach = { x: camp.x + (base.x - camp.x) * offset, y: camp.y + (base.y - camp.y) * offset };
+            if (!renderer.surfaceDetails?.visibleItems?.some(p => Math.hypot(p.x - approach.x, p.y - approach.y) < 90)) break;
+        }
+    }
     return { camp, approach };
 }
 function focusGuideHunt() {
@@ -2223,10 +2243,12 @@ function frameGuidePoints(targets) {
     follow = false;
     const top = Math.max(130, $('guide').getBoundingClientRect().bottom + 8);
     const area = { left: 28, top, width: innerWidth - 56, height: innerHeight - 90 - top };
+    const previous = guide.overview?.zoom === renderer.camera.zoom ? guide.overview.previous : renderer.camera.zoom;
     renderer.focusVillage(state, {
         area: area.width > 40 && area.height > 40 ? area : undefined,
         targets,
     });
+    guide.overview = { previous, zoom: renderer.camera.zoom };
     renderGuide();
 }
 function focusGuideParts() {
@@ -2296,7 +2318,7 @@ function showGuideScout() {
     setMapOpen(true);
     previewMapPortal(portal.to);
     const goal = $('map-scout-goal');
-    setText(goal, tr('원거리 병력과 함께 입구의 방어대를 정찰해요.', 'Scout the defenders near the entrance with your ranged units.'));
+    setText(goal, tr('추천은 ◆ 거점 격파예요. 포털 정찰은 선택이에요.', 'Recommended: defeat the ◆ stronghold. Portal scouting is optional.'));
     goal.hidden = false;
 }
 function setGuidedBuildComplete(kind) {
@@ -2308,6 +2330,51 @@ function setGuidedBuildComplete(kind) {
     $('guided-build-complete').hidden = !complete;
     if (complete) setText($('guided-build-return'), tr('전장으로', 'Return to battlefield'));
     scheduleVillageFrame();
+}
+function firstFusionGuide(buildingGuide) {
+    const view = guide.view;
+    const plan = view?.merges.find(p => p.type === 'shield');
+    const gained = Math.max(0, state.stats.partsCollected - guide.harvestStart);
+    const victory = gained > 0
+        ? tr(`방패병 칩 발견 · 부품 회수 +${gained}`, `Shield chip · +${gained} parts collected`)
+        : tr('첫 처치! 방패병 칩 발견', 'First kill! Shield chip found');
+    if (!plan?.unlocked) return { title: victory, detail: tr('일꾼이 부품을 회수해요', 'Workers are collecting parts') };
+    const needed = plan.recipe.melee;
+    const progress = tr(`근거리 ${plan.ready.melee}/${needed} → 방패병 ${plan.count}기`,
+        `Melee ${plan.ready.melee}/${needed} → ${plan.count} shields`);
+    if (plan.ok) {
+        const target = !growthRoutes.includes(activeScreen) ? panelTarget('fusion')
+            : activeScreen !== 'army' ? { target: '[data-tab="army"]' }
+            : armyMode !== 'merge' ? { target: '#army-mode-merge' }
+            : selectedMerge !== plan.type ? { target: '#merge-shield' }
+            : { target: '#merge-purchase' };
+        return { title: tr('방패병을 합성하세요', 'Fuse shield units'),
+            detail: armyMode === 'merge' ? progress : victory,
+            ...target };
+    }
+    if (plan.ownedMaterials.melee >= needed) return {
+        title: tr('전투가 끝나면 합성할 수 있어요', 'Fuse when combat ends'),
+        detail: progress, target: growthRoutes.includes(activeScreen) ? '#close-growth' : '#cmd-recall',
+    };
+    const { economy } = view;
+    if (state.productionPaused) return {
+        title: tr('자동 생산을 재개하세요', 'Resume auto-production'), detail: progress,
+        ...panelTarget('army', '#production-toggle'),
+    };
+    if (economy.waitingCode === 'full') {
+        const cost = CONFIG.buildings.housing.cost.parts;
+        if (state.buildings.some(b => b.type === 'housing' && b.progress < 1))
+            return { title: tr('주거동을 짓는 중이에요', 'Building housing'), detail: progress };
+        if (state.resources.parts < cost) return gatheringGuide(progress, cost);
+        return buildingGuide('housing', tr('주거동으로 정원을 늘리세요', 'Build housing to raise capacity'), progress);
+    }
+    if (view.targets.find(t => t.type === 'melee')?.count < needed) return {
+        title: tr('근거리 생산 비율을 올리세요', 'Raise the melee share'), detail: progress,
+        ...panelTarget('army', '#share-melee'),
+    };
+    if (economy.partsShort > 0 && !view.queue.length && !economy.partsInTransit)
+        return gatheringGuide(progress, Math.ceil(state.resources.parts + economy.partsShort));
+    return { title: victory, detail: progress };
 }
 function guideContent(id) {
     if (guidedBuildComplete === 'rapidTurret') return {
@@ -2372,22 +2439,24 @@ function guideContent(id) {
             focusHunt: Boolean(hunt?.approach && !point),
         };
     }
-    if (id === 'harvest') {
-        const gained = Math.max(0, state.stats.partsCollected - (guide.harvestStart ?? state.stats.partsCollected));
-        return {
-            title: tr('일꾼이 부품을 회수해요', 'Workers recover parts'),
-            detail: tr(`전리품과 광맥 · 추가 부품 ${gained}/${OPEN_WORLD.starter.harvestParts}`, `Loot and deposits · ${gained}/${OPEN_WORLD.starter.harvestParts} more parts`),
-            target: growthRoutes.includes(activeScreen) ? '#close-growth' : null,
-        };
-    }
+    if (id === 'fusion') return firstFusionGuide(buildingGuide);
     if (id === 'expand') {
         const cost = CONFIG.techs.expansion.cost.parts;
         if (parts < cost) return gathering(cost, tr('정원 확장 연구에 부품이 필요해요', 'Gather parts for population research'));
         const { cap, nextCap } = getExpansionCapacity(state);
         return {
-            title: tr('병력 정원 확장을 연구하세요', 'Research population expansion'),
+            title: tr('정원 확장을 연구하세요', 'Research population expansion'),
             detail: tr(`병력 상한 ${cap} → ${nextCap} · 부품 ${cost}`, `Unit cap ${cap} → ${nextCap} · ${cost} parts`),
             ...researchTarget('expansion'),
+        };
+    }
+    if (id === 'pulse') {
+        const cost = CONFIG.techs.ranged.cost.parts;
+        if (parts < cost) return gathering(cost, tr('펄스 사격 연구에 부품이 필요해요', 'Gather parts for Pulse Fire'));
+        return {
+            title: tr('펄스 사격을 연구하세요', 'Research Pulse Fire'),
+            detail: tr(`원거리 생산 해금 · 부품 ${cost}`, `Unlock ranged units · ${cost} parts`),
+            ...researchTarget('ranged'),
         };
     }
     if (id === 'ranged') {
@@ -2421,15 +2490,6 @@ function guideContent(id) {
                 tr('주거동을 지으세요', 'Build housing'),
                 tr(`정원 ${occupied}/${housing.cap} → ${housing.nextCap} · 부품 ${housing.cost}`,
                     `Capacity ${occupied}/${housing.cap} → ${housing.nextCap} · ${housing.cost} parts`));
-        }
-        const cost = CONFIG.techs.ranged.cost.parts;
-        if (!state.research.ranged) {
-            if (parts < cost) return gathering(cost, tr('원거리 연구에 부품이 필요해요', 'Gather parts for ranged research'));
-            return {
-                title: tr('원거리 병사를 연구하세요', 'Research ranged units'),
-                detail: tr(`부품 ${cost}`, `${cost} parts`),
-                ...researchTarget('ranged'),
-            };
         }
         if (housing.rangedQueued)
             return { title: tr('원거리 병사를 생산 중이에요', 'Producing your first ranged unit'), detail: '' };
@@ -2467,14 +2527,15 @@ function renderGuide() {
     if (finishedBuild && id && id !== previous && placingFacility() && selectedBuilding === finishedBuild)
         setGuidedBuildComplete(finishedBuild);
     if (guidedBuildComplete && settings.guideOff) setGuidedBuildComplete(null);
-    const scout = active && (id === 'expand' || step === GUIDE_STEPS.length) ? guideScoutPortal() : null;
+    const scout = active && step === GUIDE_STEPS.length && guide.stronghold && !guide.stronghold.cleared
+        ? guideScoutPortal() : null;
     const shown = step < GUIDE_STEPS.length || Boolean(scout);
     const huntFocus = $('guide-hunt-focus');
     const scoutButton = $('guide-scout');
-    scoutButton.hidden = !scout;
+    scoutButton.hidden = !scout || activeScreen !== 'play';
     if (scout) {
         const name = boardName(CONFIG.boards[scout.to]);
-        setText(scoutButton, tr(name + ' 정찰', 'Scout ' + name));
+        setText(scoutButton, tr('선택 · ' + name + ' 정찰', 'Optional · Scout ' + name));
     }
     if (root.hidden === shown) root.hidden = !shown;
     document.body.classList.toggle('guiding', shown);
@@ -2485,8 +2546,13 @@ function renderGuide() {
         return;
     }
     const { title, detail, target, point, enemyPoint, growthRoute, focusHunt, focusParts } = id ? guideContent(id) : {
-        title: tr('다음 원정을 골라요', 'Choose your next expedition'),
-        detail: tr('원거리 병력과 새 기판 입구를 살펴봐요', 'Scout the next board with your ranged units'),
+        title: growthRoutes.includes(activeScreen)
+            ? tr('전장으로 돌아가세요', 'Return to the battlefield')
+            : tr(`추천 · ${strongholdLabel(guide.stronghold)} 격파`, 'Recommended · Defeat the gate village'),
+        detail: growthRoutes.includes(activeScreen)
+            ? tr('전장으로 돌아가 ◆ 거점을 확인하세요', 'Return to the field and tap ◆ Goal')
+            : tr('◆ 거점을 눌러 위치를 확인하세요', 'Tap ◆ Goal to locate the stronghold'),
+        target: growthRoutes.includes(activeScreen) ? '#close-growth' : '#stronghold-direction',
     };
     guideFocus = focusHunt ? focusGuideHunt : focusParts ? focusGuideParts : null;
     huntFocus.hidden = !guideFocus;
@@ -2606,8 +2672,8 @@ function pulseResource(kind) {
     const el = $(kind === 'parts' ? 'parts-info' : 'energy-info');
     el.animate?.(
         [
-            { backgroundColor: kind === 'parts' ? '#ffd46a66' : '#8fe9d259' },
-            { backgroundColor: 'transparent' },
+              { backgroundColor: kind === 'parts' ? '#ffedbb' : '#ccf6eb' },
+              { backgroundColor: 'var(--surface)' },
         ],
         {
             duration: 650,
@@ -2639,6 +2705,7 @@ function strongholdLabel(target) {
 }
 function updateStrongholdControls() {
     const target = state && getRegionalStronghold(state);
+    guide.stronghold = target;
     const compass = $('stronghold-direction');
     const button = $('map-stronghold');
     const campaignPlay = activeScreen === 'play' && Boolean(target);
@@ -3116,6 +3183,28 @@ function unitProgressText(type) {
     const p = getUnitProgress(state, type);
     return p.unlocked ? 'Lv.' + p.level + ' ' + p.xp + '/' + p.next : tr('미발견', 'Undiscovered');
 }
+function canPromote(group) {
+    return group.ready >= UNIT_LEVEL.fusionMaterials && group.rank < UNIT_LEVEL.maxLevel;
+}
+// Choose only on entry. Live production must never switch a recipe under the pointer.
+function preferredFusion() {
+    const { merges } = getView(state);
+    const discovered = merges.filter(merge => merge.unlocked);
+    const ready = discovered.find(merge => merge.ok || getFusionGroups(state, merge.type).some(canPromote));
+    return (ready ?? discovered[0] ?? merges[0]).type;
+}
+function openFusion(type = preferredFusion()) {
+    navigation.navigate({ screen: 'army', item: type, query: { mode: 'merge' } });
+}
+const fusionRoles = {
+    shield: ['전면 피해 감소', 'Front guard'],
+    artillery: ['범위 밀쳐내기', 'Area knockback'],
+    piercer: ['일직선 관통', 'Pierces lines'],
+    charger: ['돌진 밀쳐내기', 'Charge knockback'],
+    electric: ['연쇄 전격', 'Chain lightning'],
+    repair: ['아군·코어 수리', 'Unit and core repair'],
+    bomber: ['연쇄 폭발', 'Chain explosions'],
+};
 function mergeMaterials(merge) {
     return Object.entries(merge.recipe).map(([type, required]) => {
         const ready = merge.ready[type] ?? 0;
@@ -3132,7 +3221,7 @@ function updateMergeCards(merges, distribution) {
     for (const merge of merges) {
         const { type, unlocked, owned, ok } = merge;
         const tile = $('merge-' + type);
-        const ready = distribution.get(type).some(g => g.ready >= UNIT_LEVEL.fusionMaterials && g.rank < UNIT_LEVEL.maxLevel);
+        const ready = distribution.get(type).some(canPromote);
         tile.classList.toggle('locked', !unlocked);
         tile.classList.toggle('ready', unlocked && (ok || ready));
         setAttribute(tile, 'aria-pressed', type === selectedMerge);
@@ -3149,9 +3238,9 @@ function updateFusionPanel(merges) {
     if (!merge) return;
     const groups = distribution.get(selectedMerge);
     const { unlocked, owned } = merge;
-    const eligible = groups.filter(g => g.ready >= UNIT_LEVEL.fusionMaterials && g.rank < UNIT_LEVEL.maxLevel);
+    const eligible = groups.find(canPromote);
     if (fusionUI.rank === null || (fusionUI.rank > 0 && !groups.some(g => g.rank === fusionUI.rank)))
-        fusionUI.rank = merge.ok ? 0 : eligible[0]?.rank ?? 0;
+        fusionUI.rank = merge.ok ? 0 : eligible?.rank ?? 0;
     const rank = fusionUI.rank;
     const plan = rank > 0 ? getFusionPlan(state, selectedMerge, rank) : null;
     fusionUI.plan = plan;
@@ -3159,7 +3248,8 @@ function updateFusionPanel(merges) {
     setText($('merge-name'), unitName(selectedMerge) + ' · ' +
         (unlocked ? tr('칩 ', 'Chip ') : '') + unitProgressText(selectedMerge) + ' · ' + tr('보유 ', 'Owned ') + owned);
     // Lv.0 represents complete recipe batches, not an owned unit rank.
-    const levels = [{ level: 0, count: merge.possible, quantity: tr(merge.possible + '회', merge.possible + ' batches') },
+    const batches = tr(merge.possible + '회', merge.possible === 1 ? '1 batch' : merge.possible + ' batches');
+    const levels = [{ level: 0, count: merge.possible, quantity: batches },
         ...groups.map(g => ({ level: g.rank, count: g.count, quantity: tr(g.count + '기', '×' + g.count) }))];
     refreshLevelDistribution(levels, rank, 'merge-level-bar', rankLabel, selectedMerge);
     const pendingMerge = pending.some(command => command.type === 'merge');
@@ -3172,30 +3262,31 @@ function updateFusionPanel(merges) {
         buy.disabled = false;
     } else if (rank === 0) {
         const materials = Object.values(merge.recipe).reduce((n, v) => n + v, 0);
-        effect = mergeMaterials(merge);
+        effect = mergeMaterials(merge) + ' · ' + tr(...fusionRoles[selectedMerge]);
         note = merge.populationBlocked
             ? tr('정원 초과 · 인구 증가 합성 불가', 'Population limit · increasing fusion unavailable')
             : merge.ok ? populationChange(materials - merge.count) + ' · ' +
-                tr('합성 가능 ' + merge.possible + '회', merge.possible + ' batches available')
+                tr('합성 가능 ' + batches, batches + ' available')
             : tr('재료 부족 · 전투·운반 중인 병력 및 필수 일꾼 제외',
                 'Materials short · busy units and required workers excluded');
         action = tr(merge.count + '기 합성', 'Fuse ' + merge.count);
-        result = rankLabel(0) + ' → ' + rankLabel(1) + ' ×' + merge.count;
+        result = tr(materials + '기 소모', 'Use ' + materials) + ' → ' + rankLabel(1) + ' ×' + merge.count;
         buy.disabled = pendingMerge || !merge.ok;
     } else {
         const stat = selectedMerge === 'repair' ? tr('수리', 'Heal') : CONFIG.units[selectedMerge].special
             ? tr('주력 피해', 'Main damage') : tr('공격력', 'Damage');
         const n = v => v.toLocaleString(settings.language, { maximumFractionDigits: 2 });
         if (plan.before && plan.after)
-            effect = 'HP ' + n(plan.before.hp) + '→' + n(plan.after.hp) + ' · ' + stat + ' ' +
-                n(plan.before.value) + '→' + n(plan.after.value) + ' · ' +
-                tr('크기 ', 'Size ') + '×' + plan.before.size + '→×' + plan.after.size;
-        note = plan.ok ? populationChange(plan.freed) + ' · ' + tr('준비 ', 'Ready ') + plan.ready
+            effect = tr('기당 HP ', 'Per unit HP ') + n(plan.before.hp) + '→' + n(plan.after.hp) +
+                ' · ' + stat + ' ' + n(plan.before.value) + '→' + n(plan.after.value) +
+                tr(' · 크기 ×', ' · Size ×') + plan.before.size + '→×' + plan.after.size;
+        note = plan.ok ? populationChange(plan.freed) + ' · ' + tr('합성 부대 최대 HP 합계 ', 'Total max HP ') +
+                n(plan.before.hp * plan.consumed) + '→' + n(plan.after.hp * plan.count)
             : plan.code === 'limit' ? tr('수치 안전 상한', 'Rank limit')
             : tr('합성 가능 ', 'Ready ') + plan.ready + '/' + UNIT_LEVEL.fusionMaterials + ' · ' +
                 tr('보유 ', 'Owned ') + (groups.find(g => g.rank === rank)?.count ?? 0) + ' · ' +
                 tr('전투·작업 중 제외', 'Busy units excluded');
-        action = plan.ok ? tr(plan.count + '기 일괄 합성', 'Fuse all ' + plan.count) : tr('합성 불가', 'Unavailable');
+        action = plan.ok ? tr(plan.count + '기로 합성', 'Fuse into ' + plan.count) : tr('합성 불가', 'Unavailable');
         result = plan.ok ? rankLabel(rank) + ' ×' + plan.consumed + ' → ' + rankLabel(rank + 1) + ' ×' + plan.count : rankLabel(rank) + ' → ' + rankLabel(rank + 1);
         buy.disabled = pendingMerge || !plan.ok;
     }
@@ -3447,8 +3538,8 @@ function openConstructionCell(x, y) {
     });
     return true;
 }
-function enterPlacement() {
-    navigation.navigate({ screen: 'build', item: selectedBuilding, query: 'stage=place' });
+function enterPlacement(item = selectedBuilding) {
+    navigation.navigate({ screen: 'build', item, query: 'stage=place' });
 }
 function inspectBuilding(building) {
     if (facilityMode === 'place') return;
@@ -3733,6 +3824,12 @@ function updateFacilityPlanning() {
             `${def.cost.parts} parts · ${def.w}×${def.h}`,
         ),
     );
+    if (!settings.guideOff && placingFacility() && ['turret', 'lab', 'ranged'].includes(GUIDE_STEPS[guide.step]?.id) &&
+        state.buildings.some(b => b.type === type && b.progress < 1)) {
+        $('build-reason').classList.remove('invalid');
+        setText($('build-reason'), tr('건설 중이에요. 완성되면 자동으로 작동해요.', 'Building · activates when complete.'));
+        return;
+    }
     if (hoveredCell) {
         previewCell(hoveredCell.col, hoveredCell.row);
         return;
@@ -3855,6 +3952,26 @@ function researchName(node) {
         return tr(unitName(node.unitTraining) + ' 특화', unitName(node.unitTraining) + ' training');
     return nameFor(node.id, node, true);
 }
+// Each parts threshold adds or removes a suffix. An affordable choice never
+// takes the place of another one when automatic production spends parts.
+function positionResearchChoices(scrollLeft = 0) {
+    const list = $('tech-root').querySelector('.tt-ready-list');
+    let last = null;
+    for (const button of list.querySelectorAll('.tt-ready-item')) {
+        const { cost } = research.view.get(button.dataset.id).check;
+        // Keep the tutorial's capacity shortcut first among equally priced choices.
+        const order = cost.parts * 2 + Number(button.dataset.id !== 'expansion');
+        button.style.order = order;
+        button.style.marginInlineEnd = '';
+        if (!last || order >= Number(last.style.order)) last = button;
+    }
+    // A shrinking scroll area otherwise snaps every remaining shortcut to the right.
+    if (!last || !scrollLeft) return;
+    const end = last.getBoundingClientRect().right - list.getBoundingClientRect().right;
+    const lost = scrollLeft - list.scrollLeft - end;
+    if (lost > 0) last.style.marginInlineEnd = `${lost}px`;
+    list.scrollLeft = scrollLeft;
+}
 function rebuildTree() {
     if (!state) return;
     const owner = multiplayer ?? state;
@@ -3950,6 +4067,7 @@ function rebuildTree() {
             map: () => tr('기술 연구 지도', 'Research map'),
         },
     });
+    positionResearchChoices();
 }
 function researchPrice(check) {
     const parts = check.cost.parts.toLocaleString(settings.language);
@@ -4459,7 +4577,6 @@ function bindButtons() {
     $('ratio-rows').oninput = ({ target }) => {
         if (target.dataset.unit) changeUnitShare(target.dataset.unit, Number(target.value));
     };
-    const openFusion = (type = selectedMerge) => navigation.navigate({ screen: 'army', item: type, query: { mode: 'merge' } });
     $('army-mode-production').onclick = () => navigate('army');
     $('army-mode-merge').onclick = () => openFusion();
     $('merge-cards').onclick = (event) => {

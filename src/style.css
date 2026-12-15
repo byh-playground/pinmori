@@ -1593,6 +1593,13 @@ input[type='range']::-moz-range-thumb {
     --tt-ready-price: #825613;
     --tt-icon-ink: #31516a;
 }
+#tech-root .tt-ready-title {
+    min-width: 9em;
+    font-variant-numeric: tabular-nums;
+}
+:lang(en) #tech-root .tt-ready-title {
+    min-width: 17em;
+}
 #tech-root .tt-view {
     background-color: var(--tt-bg);
     background-image: radial-gradient(#7896b525 1px, transparent 1px);
@@ -2707,10 +2714,14 @@ body.guiding .mission-card {
     border: 1px solid var(--line);
     border-left: 4px solid var(--primary);
 }
-/* 연구 화면은 패널이 위까지 올라오므로 한 줄로 줄여 탭 위에 둔다. */
+/* Leave the resource bar visible above the guide, including when the tree is open. */
 body:has(#growth-panel[data-screen='tech']:not([hidden])) .guide-pill {
-    top: max(4px, env(safe-area-inset-top));
     padding-block: 0;
+}
+@media (max-width: 1180px) {
+    body.guiding #growth-panel[data-screen='tech'] {
+        top: var(--badge-guide-edge, 112px);
+    }
 }
 body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
     display: none;
