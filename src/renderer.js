@@ -6,6 +6,8 @@ import { PresentationRuntime, RenderObject } from '@gamekit/multiplayer';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { CONFIG, FP, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, getRegionalStronghold, duelVisible, getPresentationEnds, campaignVisible, campaignDiscovered } from '@game/sim';
 import { OPEN_WORLD } from '@game/world-ecology';
+import { getCircuitLane, getVillagePath, getCombatAlert } from '@game/sim';
+import { hullRayDistance } from '@game/village-footprint';
 import { boardDefinition, hasBoardEcology } from '@game/board-runtime';
 import { BoardLighting } from './board-lighting.js';
 import { SurfaceDetails } from '@game/world-scenery';
@@ -23,6 +25,7 @@ import {
     CELL,
     FACILITY_HEIGHTS,
     SPECIAL_ART,
+    ROLE_MARKS,
     TURRET_ART,
     createArt,
     project,
@@ -107,7 +110,7 @@ function strokeBossPath(ctx, { dark, accent }, width) {
 }
 
 function effectDuration(effect) {
-    if (effect.type === 'hit') return Math.min(effect.durationMs, HIT_SPARK_MS);
+    if (effect.type === 'hit' && !Number.isFinite(effect.dir)) return Math.min(effect.durationMs, HIT_SPARK_MS);
     if (effect.type === 'kill') return Math.min(effect.durationMs, KILL_SPARK_MS);
     if (effect.attackKind === 'fuse') return Math.min(effect.durationMs, FUSE_WAVE_MS);
     return effect.durationMs;
@@ -130,6 +133,7 @@ class VillagePose extends RenderObject {
         x: this.POSITION_X,
         y: this.POSITION_Y,
         hp: this.STEP,
+        hitMs: this.DECAY,
         maxHp: this.STEP,
         stage: this.STEP,
         cols: this.STEP,
@@ -426,6 +430,7 @@ export class GameRenderer {
         this.focusTarget = { ...initialCenter };
         this.renderList = [];
         this.beamTips = new Map();
+        this.rolePins = [];
         this.overlayEffects = [];
         this.bossWarnings = [];
         this.fuseWaves = new Map();
@@ -1506,6 +1511,49 @@ export class GameRenderer {
         return campaignDiscovered(state, point.x, point.y) ? 0.5 : 0;
     }
 
+    drawCircuitLane(state, now) {
+        const lane = getCircuitLane(this.displaySource);
+        if (!lane) return;
+        const { start, end, station, radius } = lane;
+        const step = 100;
+        const angle = Math.atan2(-YAW_SIN * PITCH_SIN, YAW_COS);
+        const glow = this.reducedMotion ? 0.8 : 0.8 + 0.2 * Math.cos(now / 350);
+        // Copper dots mark the real edges. Two opposing chevrons show that return trips count.
+        for (let x = start.x + step / 2; x < end.x; x += step) {
+            const point = project(x, start.y);
+            if (!this.visible(point.x, point.y, radius)) continue;
+            for (const sign of [-1, 1]) {
+                const y = start.y + sign * radius;
+                const edge = project(x, y);
+                const light = this.boardSurfaceLight(state, { x, y });
+                if (!light || !this.visible(edge.x, edge.y, 20)) continue;
+                this.ctx.globalAlpha = light * 0.85;
+                this.sprite('laneTrace', edge.x, edge.y, 1.5, 0.85, false, angle);
+            }
+            if (Math.abs(x - station.x) < station.radius || !this.visible(point.x, point.y, 24)) continue;
+            const light = this.boardSurfaceLight(state, { x, y: start.y });
+            if (!light) continue;
+            this.ctx.globalAlpha = light * glow;
+            this.sprite('laneBoost', point.x, point.y, 1, 1, false, angle);
+        }
+        const { x, y, radius: r } = station;
+        const center = project(x, y);
+        const light = this.boardSurfaceLight(state, station);
+        if (light && this.visible(center.x, center.y, r)) {
+            this.ctx.globalAlpha = light;
+            this.ring(x, y, r, '#124452', 8);
+            this.ring(x, y, r, cyan, 3);
+            this.ring(x, y, r - 10, '#70eadd', 3, true);
+            this.fxGlow('mintGlow', center.x, center.y, r, glow * 0.55, PITCH_SIN);
+            this.sprite('energyMark', center.x, center.y, 2);
+            for (const sign of [-1, 1]) {
+                const light = project(x, y + sign * r);
+                this.sprite('energyMark', light.x, light.y, 1.2);
+            }
+        }
+        this.ctx.globalAlpha = 1;
+    }
+
     drawCampaignPortal(portal) {
         const p=project(portal.x,portal.y);
         if(!this.visible(p.x,p.y,PORTAL.radius*2))return;
@@ -2069,8 +2117,34 @@ export class GameRenderer {
         }
     }
 
+    drawTravelPath(base, dot) {
+        const path = getVillagePath(this.displaySource);
+        const spacing = 22 / this.camera.zoom;
+        let start = project(base.x, base.y);
+        const camera = this.viewport.camera;
+        const reach = Math.hypot(this.viewport.width, this.viewport.height) / (2 * this.camera.zoom);
+        for (const waypoint of path) {
+            const end = project(waypoint.x, waypoint.y);
+            const dx = end.x - start.x, dy = end.y - start.y;
+            const length = Math.hypot(dx, dy);
+            if (length && this.visibleSegment(start, end)) {
+                // Clip to the screen's bounding circle before subdividing a long cross-board order.
+                const along = ((camera.x - start.x) * dx + (camera.y - start.y) * dy) / length;
+                const first = Math.max(1, Math.ceil((along - reach) / spacing));
+                const last = Math.min(length - spacing / 2, along + reach);
+                for (let d = first * spacing; d <= last; d += spacing) {
+                    const x = start.x + dx * d / length, y = start.y + dy * d / length;
+                    this.sprite(dot, x, y, 1 / this.camera.zoom);
+                }
+            }
+            start = end;
+        }
+    }
+
     drawOrder(state, selectedCommand, hoverWorld, now) {
         const order = state.order;
+        if (this.openCampaign && state.base.target && !this.planning)
+            this.drawTravelPath(state.base, order?.type === 'attack' ? 'routeAdvance' : 'routeMove');
         if (order?.type === 'attack') {
             const target = order.targetId
                 ? state.units.find((item) => item.id === order.targetId && item.hp > 0)
@@ -2315,7 +2389,9 @@ export class GameRenderer {
             );
         }
         poly(top, '#27344f');
-        line([...top, top[0]], hostile ? trim : '#abbbd0', hostile ? 3 : 1.6);
+        const evolved = !hostile && base.stage > 0;
+        const edge = hostile ? trim : evolved ? (base.stage === 2 ? sunlight : cyan) : '#abbbd0';
+        line([...top, top[0]], edge, hostile || evolved ? 3 : 1.6);
         rect(left + 6, back + 6, right - 6, front - 6, deck + 0.1, '#c8a575');
         rect(left + 8, back + 8, right - 8, front - 8, deck + 0.15, '#101d34');
         rect(left + 12, back + 10, right - 12, front - 10, deck + 0.2, '#354259');
@@ -2335,7 +2411,8 @@ export class GameRenderer {
                 const right = left + preview.w * size, bottom = top + preview.h * size;
                 placement = { left, top, right, bottom, ok: preview.ok };
                 rect(left, top, right, bottom, deck + 0.5,
-                    preview.ok ? 'rgba(124,255,211,.56)' : 'rgba(255,111,128,.58)');
+                    preview.linked ? 'rgba(255,210,72,.82)' :
+                        preview.ok ? 'rgba(124,255,211,.56)' : 'rgba(255,111,128,.58)');
             }
         }
         this.drawPinRing(shape, nearSide, deck, now, base.moving, pose, axes, stationary);
@@ -2462,7 +2539,7 @@ export class GameRenderer {
         }
         // Local +X is the village front; the mark follows the physical deck.
         poly([[right-4,y,deck+.6],[right-17,y-7,deck+.6],[right-17,y+7,deck+.6]],hostile?trim:'#ffd477');
-        if (hostile || base.hp < base.maxHp)
+        if (hostile || (!this.openCampaign && base.hp < base.maxHp))
             this.bar(p.x, p.y - 100, 89, base.hp / base.maxHp, hostile ? trim : '#83e6a9', 6);
     }
 
@@ -2744,6 +2821,67 @@ export class GameRenderer {
             this.painter.tri(sx - width + 1, y, sx, y - 4, sx + width - 1, y, gold);
             this.painter.tri(sx - width + 2, y, sx, y + 2, sx + width - 2, y, '#ca7924');
         }
+    }
+
+    // Pin the first visible representative of each local squad, never every head in a crowd.
+    queueRolePin(unit, pose) {
+        const icon = ROLE_MARKS[unit.type];
+        const pins = this.rolePins;
+        if (!icon || unit.side || unit.hp <= 0 || pins.length >= 16) return;
+        const zoom = this.camera.zoom;
+        const x = pose.sx;
+        const y = pose.sy - ((SPECIAL_ART[unit.type]?.top ?? 46) + 6) * pose.magnitude - 11 / zoom;
+        for (const pin of pins) {
+            const dx = x - pin.x, dy = y - pin.y;
+            const distance = icon === pin.icon ? 220 : 30;
+            if ((dx * dx + dy * dy) * zoom * zoom < distance * distance) return;
+        }
+        pins.push({ x, y, icon, id: unit.id });
+    }
+
+    drawRolePins() {
+        const scale = clamp(0.65 / this.camera.zoom, 0.52, 1.4);
+        for (const pin of this.rolePins) {
+            if (this.overlayEffects.some((fx) => fx.type === 'merge' && fx.sourceId === pin.id)) continue;
+            this.sprite(pin.icon, pin.x, pin.y, scale);
+        }
+    }
+
+    drawCorePressure(state, threat) {
+        const { base } = state;
+        if (base.hp <= 0 || this.planning) return;
+        const hit = base.hitMs > 0;
+        const point = project(base.x, base.y, this.getDeckHeight(state));
+        const invZoom = 1 / this.camera.zoom;
+        const { halfWidth, halfHeight } = villageShape(base);
+        const radius = Math.hypot(halfWidth, halfHeight);
+        if (!this.visible(point.x, point.y, radius + 50 * invZoom)) return;
+        if (base.hp < base.maxHp) {
+            const hp = base.hp / base.maxHp;
+            const color = hp < 0.35 ? danger : hp < 0.6 ? sunlight : '#83e6a9';
+            const y = point.y - radius * PITCH_SIN - 15 * invZoom;
+            this.bar(point.x, y, 75 * invZoom, hp, color, 5 * invZoom, this.worldTransform);
+        }
+        if (!hit && !threat?.danger) return;
+        // Only a hit on the local core carries its source angle. Radar tracks proximity instead.
+        const strike = hit && state.effects.findLast((fx) => fx.type === 'hit' && Number.isFinite(fx.dir));
+        if (!strike && !threat?.danger) return;
+        const dx = strike ? Math.cos(strike.dir) : threat.x - base.x;
+        const dy = strike ? Math.sin(strike.dir) : threat.y - base.y;
+        const distance = Math.hypot(dx, dy);
+        if (!distance) return;
+        const offset = (hullRayDistance(base, dx, dy) + 22 * invZoom) / distance;
+        const edge = project(dx * offset, dy * offset);
+        const x = point.x + edge.x, y = point.y + edge.y;
+        const angle = Math.atan2(edge.y, edge.x);
+        const scale = 12 * invZoom;
+        const ux = Math.cos(angle) * scale, uy = Math.sin(angle) * scale;
+        const hue = strike ? '#ff5660' : '#ffb752';
+        if (strike && !this.reducedMotion) this.fxGlow('dangerGlow', x, y, scale * 4, 0.86);
+        this.painter.tri(x - ux, y - uy, x + ux + uy, y + uy - ux, x + ux - uy, y + uy + ux, '#571b35');
+        this.painter.tri(x - ux * 0.65, y - uy * 0.65, x + ux * 0.8 + uy * 0.7, y + uy * 0.8 - ux * 0.7,
+            x + ux * 0.8 - uy * 0.7, y + uy * 0.8 + ux * 0.7, hue);
+        this.line(x + ux * 0.6, y + uy * 0.6, x - ux * 0.1, y - uy * 0.1, '#fff6ca', 3 * invZoom);
     }
 
     drawBossHealth(x, y, fraction) {
@@ -3048,9 +3186,10 @@ export class GameRenderer {
         const p = project(effect.x, effect.y, height);
         const turret =
             TURRET_ART[effect.turret] ??
-            (effect.type === 'turret-arc' ? TURRET_ART.coilTurret : null);
+            (effect.type === 'turret-arc' ? SPECIAL_ART.electric : null);
         const bossPattern = effect.attackKind === BOSS_PATTERN_EFFECT && bossPatternSpec(effect.patternId);
-        const margin = bossPattern ? effect.radius + (bossPattern.width ?? 0) + 40 : turret ? 320 : 190;
+        const margin = bossPattern ? effect.radius + (bossPattern.width ?? 0) + 40 :
+            effect.type === 'discharge' ? effect.radius : turret ? 320 : 190;
         if (!this.visible(p.x, p.y, margin)) {
             const beam = ['turret-arc', 'pierce', 'repair-beam'].includes(effect.type);
             const groundWave = effect.attackKind === 'fuse' && height > 0 &&
@@ -3076,6 +3215,12 @@ export class GameRenderer {
             if (village) this.ctx.translate(0, -this.getDeckHeight(village) * PITCH_COS);
             this.drawShockwave(effect, t);
             this.ctx.restore();
+        } else if (effect.type === 'discharge') {
+            const radius = effect.radius * (this.reducedMotion ? 1 : 1 - fades ** 3);
+            this.ring(effect.x, effect.y, radius, '#123959', 9);
+            this.ring(effect.x, effect.y, radius, '#99fff5', 5);
+            this.ring(effect.x, effect.y, radius * 0.94, '#feffd5', 2, true);
+            if (!this.reducedMotion) this.fxGlow('mintGlow', p.x, p.y, radius, 0.5 * fades, PITCH_SIN);
         } else if (effect.type === 'ring') {
             const max = effect.radius || 38;
             const radius = max * (this.reducedMotion ? 1 : Math.max(0.09, t));
@@ -3185,8 +3330,9 @@ export class GameRenderer {
             });
             const center = project(...points[3]);
             this.fxGlow('mintGlow', center.x, center.y, 19, 0.7);
-            this.lineWorld(points, '#36bccc', 6 * (1 - t) + 1);
-            this.lineWorld(points, '#e3fff1', 2 * (1 - t) + 1);
+            this.lineWorld(points, '#155768', 9 * (1 - t) + 2);
+            this.lineWorld(points, '#94ffce', 5 * (1 - t) + 1);
+            this.sprite(ROLE_MARKS.shield, center.x, center.y, 0.64 / this.camera.zoom);
         }
     }
 
@@ -3196,6 +3342,12 @@ export class GameRenderer {
         const target = origins ? this.presentedFrame.sample('unit:' + effect.sourceId, 0) : effect;
         if (!target) return;
         const tip = project(target.x, target.y, (target.z ?? 0) + 20);
+        if (origins && !target.side && ROLE_MARKS[target.type]) {
+            const lift = this.reducedMotion ? 0 : Math.sin(t * Math.PI) * 12;
+            const scale = clamp(0.96 / this.camera.zoom, 0.75, 1.6);
+            this.ctx.globalAlpha = 1;
+            this.sprite(ROLE_MARKS[target.type], tip.x, tip.y - 36 - lift, scale);
+        }
         const gather = origins && !this.reducedMotion ? 0.55 : 0;
         if (t < gather) {
             const u = t / gather;
@@ -3459,18 +3611,22 @@ export class GameRenderer {
         this.beamTips.clear();
         const list = this.renderList;
         list.length = 0;
+        this.rolePins.length = 0;
         for (const unit of state.units) {
             if (!presentUnit(unit)) continue;
             const height = unit.z ?? 0;
             const p = project(unit.x, unit.y);
             const margin = (unit.boss ? 58 : 44) * unitBodyScale(unitLevelOf(unit), unit.boss);
             if (!this.visible(p.x, p.y, margin) && !(height > 0 && this.visible(p.x, p.y - height * PITCH_COS, margin))) continue;
-            list.push({kind:'unit',p,item:unit,pose:this.prepareUnit(unit,p,now)});
+            const pose = this.prepareUnit(unit, p, now);
+            if (this.openCampaign && !this.planning) this.queueRolePin(unit, pose);
+            list.push({ kind: 'unit', p, item: unit, pose });
         }
         const visibleUnits = list.length;
         this.art.unitLighting.draw(now, this.reducedMotion);
         if (this.openBoard) this.drawBoardFloor(state);
         else this.drawShowcaseFloor(state);
+        if (this.openCampaign) this.drawCircuitLane(state, now);
         if (this.duelMode) this.drawDuelZone(now);
         else if (this.campaignBoard === null) CONFIG.bridges.forEach((bridge, i) => this.drawBridge(bridge, state.unlockedBoard > i));
         else for (const portal of getWorldPortals(state)) {
@@ -3555,10 +3711,12 @@ export class GameRenderer {
             if (kind === 'village') this.drawBase(item, {}, now);
             if (kind === 'unit') this.drawUnit(item, p, pose);
         }
+        this.drawRolePins();
         // Gameplay warnings always use one overlay pass.
         this.drawThreats(state);
         for (const projectile of state.projectiles) this.drawProjectile(projectile);
         for (const effect of this.overlayEffects) this.drawEffect(effect);
+        if (this.openCampaign) this.drawCorePressure(state, getCombatAlert(this.displaySource));
         const deviceStats = this.ctx.endFrame();
         this.worldTransform = null;
         // Input can arrive after a pan or a fixed tick, before that change is painted.

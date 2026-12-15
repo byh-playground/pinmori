@@ -1,5 +1,6 @@
 // Fixed board, faction and formation data. All production and ability execution lives in sim.
 import { UNIT_GROWTH, unitTrainingId, trainingDescription } from '@game/unit-growth';
+import { BOARD_SIZE } from './multiplayer-grid.js';
 export const BASIC_TYPES = ['worker', 'melee', 'ranged'];
 
 // AI-008: one combat reference scale; role factors are authored here, not scattered in behavior.
@@ -45,8 +46,8 @@ export const TUNING_STEP = 0.1;
 
 // 양방향 포털. 끝점은 각 기판의 왼쪽 위를 기준으로 한 좌표다.
 export const WORLD_LINKS = [
-    // Travel positions are shared across expedition modes. Seed anchors preserve existing terrain,
-    // initial locations and deposit IDs; they are never usable portal endpoints.
+    // Seed anchors preserve existing terrain, initial locations and deposit IDs.
+    // The first travel endpoint in the solo campaign is given by STARTER_ROUTE.
     [0, 1, [990, 600], [360, 750], { seedAnchors: [[480, 330], [450, 750]], arrival: 'distributed' }],
     [1, 2, [1250, 270], [430, 750]],
     [1, 3, [1390, 1200], [300, 1190]],
@@ -54,6 +55,26 @@ export const WORLD_LINKS = [
     [3, 4, [1510, 1260], [420, 1150]],
     [4, 5, [1500, 210], [430, 300]],
 ];
+// The compact solo campaign has a short first leg. World generation still uses the
+// original anchors so a saved seed keeps identical deposit IDs and field slots.
+export const boardPoint = ([x, y]) => ({
+    x: Math.round(x / 1800 * BOARD_SIZE),
+    y: Math.round(y / 1500 * BOARD_SIZE),
+});
+export const ENTRY_OFFSET = 1200;
+const [firstBoard, nextBoard, , , { seedAnchors }] = WORLD_LINKS[0];
+const anchor = boardPoint(seedAnchors[0]);
+const firstStart = Object.freeze({ x: anchor.x + ENTRY_OFFSET, y: anchor.y });
+export const STARTER_ROUTE = Object.freeze({
+    board: firstBoard,
+    destination: nextBoard,
+    start: firstStart,
+    gate: Object.freeze({ x: firstStart.x + 2 * ENTRY_OFFSET, y: firstStart.y + 500 }),
+    portal: Object.freeze({ x: firstStart.x + 3 * ENTRY_OFFSET, y: firstStart.y }),
+    guardian: Object.freeze({ hp: UNIT_BASE.hp * 15, parts: BASIC_PRODUCTION.parts * 5 }),
+    mineParts: 500,
+    patrolForce: 10,
+});
 export const PORTAL = Object.freeze({
     radius: 86,
     arrivalRadius: 28,

@@ -570,6 +570,35 @@ body:has(#home[hidden]) #pwa-install {
     text-align: center;
     width: 460px;
 }
+.result-dialog #result-kicker {
+    font-size: 12px;
+    letter-spacing: 0;
+}
+#result-report {
+    margin-top: 14px;
+    border-radius: 12px;
+    padding: 12px;
+    background: var(--success-soft);
+    color: var(--success-ink);
+    font-size: 13px;
+    line-height: 1.6;
+    word-break: keep-all;
+}
+#result-highlights:not(:empty) {
+    margin-top: 6px;
+    font-size: 12px;
+}
+.result-options {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+}
+.result-options button {
+    flex: 1;
+    min-height: 44px;
+    padding: 6px;
+    font-size: 13px;
+}
 .result-symbol {
     width: 75px;
     height: 75px;
@@ -579,7 +608,7 @@ body:has(#home[hidden]) #pwa-install {
     border-radius: 50%;
     background: var(--success-soft);
     color: var(--success-ink);
-    margin: 0 auto 22px;
+    margin: 0 auto 12px;
 }
 .result-symbol svg {
     width: 35px;
@@ -589,7 +618,7 @@ body:has(#home[hidden]) #pwa-install {
     display: flex;
     justify-content: center;
     gap: 30px;
-    margin: 24px 0 30px;
+    margin: 14px 0 18px;
 }
 .result-stats strong {
     display: block;
@@ -666,6 +695,16 @@ body:has(#home[hidden]) #pwa-install {
     background: #fff2d1;
     color: var(--accent-ink);
     border-color: var(--accent-edge);
+}
+.toast.milestone {
+    white-space: pre-line;
+    line-height: 1.6;
+    color: var(--success-ink);
+    border-bottom: 4px solid var(--success-ink);
+}
+.toast.milestone::first-line {
+    font-size: 16px;
+    font-weight: 800;
 }
 .toast.leaving {
     opacity: 0;
@@ -2291,6 +2330,16 @@ body:has(#hud:not([hidden])) #demo-badge {
     width: 15px;
     height: 15px;
 }
+@media (max-width: 430px), (orientation: landscape) and (max-height: 500px) {
+    :lang(en) .panel-tabs button[data-tab] {
+        flex: 1 1 auto;
+        padding-inline: 2px;
+        font-size: 12px;
+    }
+    :lang(en) .panel-tabs button[data-tab] i {
+        display: none;
+    }
+}
 .panel-tabs button[data-tab].active {
     background: var(--primary);
     color: #fff;
@@ -2878,11 +2927,28 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
     overflow: auto;
     overscroll-behavior: contain;
     padding: 16px 18px;
-    border: 1px solid var(--line);
+    border: 2px solid #f0ca79;
     border-radius: 20px;
-    background: var(--surface);
-    box-shadow: 0 4px 0 #213b5930;
+    background:
+        repeating-linear-gradient(90deg, #d3a94f 0 6px, transparent 6px 18px) center bottom / calc(100% - 48px) 5px no-repeat,
+        linear-gradient(140deg, #143e46f7, #0c2534fa);
+    box-shadow: inset 0 0 0 4px #172d38, 0 5px 0 #071924aa, 0 10px 26px #061b2790;
+    --muted: #b6d8db;
+    --ink: #f4ffff;
 }
+.home-copy .home-actions .primary {
+    background: #ffcf68;
+    color: #2b261b;
+    box-shadow: 0 3px 0 #b48034;
+}
+.home-copy .home-actions .primary:hover { background: #ffe199; }
+.home-copy .home-actions #multiplayer-button {
+    color: #dcfafa;
+    background: #215461;
+    box-shadow: 0 3px 0 #0a2028;
+}
+.home-copy .home-actions #multiplayer-button:hover { background: #286c77; }
+.home-copy .home-actions .secondary { color: #1f394d; }
 .hero-description {
     color: var(--ink);
     font-size: 14px;
@@ -3589,6 +3655,25 @@ body.board-map:not(.map-open) #stronghold-direction:not([hidden]) {
     font-size: 12px;
 }
 .map-stronghold small { font-size: 10px; line-height: 1.3; }
+.gate-row, #field-actions {
+    display: flex;
+    gap: 5px;
+}
+#field-actions { flex-wrap: wrap; }
+#field-actions button, #map-advance, #guide-advance {
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+    min-height: 44px;
+    background: #175961;
+    color: white;
+    font-weight: 700;
+}
+#map-advance {
+    flex: none;
+    min-width: 60px;
+    margin-bottom: 6px;
+}
 .map-stronghold[data-cleared='true'] {
     background: var(--success-soft);
     color: var(--success-ink);
@@ -3621,6 +3706,42 @@ body.board-map.map-open #minimap [data-map-stronghold] { cursor: pointer; }
     border-color: #f4c34c;
     z-index: 2;
 }
+#production-note {
+    color: #46617a;
+    font-size: 11px;
+    line-height: 1.15;
+    text-align: right;
+}
+.budget-actions {
+    display: flex;
+    gap: 6px;
+}
+#resource-body #reserve-summary {
+    margin-block: 8px 4px;
+    font-size: 12px;
+    line-height: 1.35;
+    color: var(--ink);
+}
+@media (max-height: 680px) {
+    #resource-body:has(.budget-actions) .resource-flow { display: none; }
+}
+.budget-actions button,
+#tech-reserve {
+    flex: 1;
+    padding: 4px 8px;
+    min-height: 44px;
+    font-size: 12px;
+    font-weight: 700;
+    border-radius: 9px;
+    background: var(--surface-soft);
+    color: var(--ink);
+}
+.budget-actions [aria-pressed="true"],
+#tech-reserve[aria-pressed="true"] {
+    background: #d7f5e6;
+    color: #14503a;
+}
+#tech-reserve { width: 100%; }
 #tech-stronghold-guide {
     min-height: 44px;
     width: 100%;
@@ -3653,8 +3774,22 @@ body.board-map.map-open #minimap [data-map-stronghold] { cursor: pointer; }
 #army-merge .merge-tile small { display: none; }
 #army-merge .merge-tile[aria-pressed='true'] { border: 2px solid var(--primary); background: var(--surface); }
 #army-merge .merge-owned { right: 4px; font-size: 10px; }
-#army-merge .merge-level { left: 3px; font-size: 8px; max-width: calc(100% - 22px); }
+#army-merge .merge-level { left: 3px; font-size: 9px; max-width: calc(50% - 12px); }
+#merge-contribution {
+    text-align: center;
+    white-space: pre-line;
+    align-content: center;
+    color: var(--success-ink);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
 #merge-panel { gap: 4px; padding: 6px; }
+#merge-panel .facility-upgrade-actions { display: flex; gap: 4px; }
+#merge-panel #merge-rally { width: auto; min-width: 44px; padding-inline: 8px; }
+#merge-panel #merge-purchase { min-width: 0; padding-inline: 8px; gap: 4px; }
+#merge-panel #merge-result { white-space: normal; text-align: right; font-size: 11px; }
 #merge-panel #merge-hint { margin: 0; min-height: 1.4em; font-size: 11px; }
 #merge-panel #merge-effect { font-size: 11px; }
 @media (orientation: landscape) and (max-height: 500px) {

@@ -788,6 +788,20 @@ const partsMark = `<circle r="11" fill="#fff6cf" stroke="#583f26" stroke-width="
     <path d="m-6-4 6 3 6-3M0-1v8M-3-5.5l6 3" fill="none" stroke="#fff6d5" stroke-width="1.6"/>`;
 const energyMark = `<circle r="11" fill="#155657" stroke="#d3fff0" stroke-width="1.7"/>
     <path d="M1-8-6 2h5l-1 6L7-3H2l2-5Z" fill="#a8ffe7"/>`;
+
+// High-contrast silhouettes, baked into the same startup atlas as the unit effects.
+const roleMarks = {
+    shield: ['#94ffce', 'M0-8 7-5V0Q6 5 0 8Q-6 5-7 0V-5Z'],
+    artillery: ['#ffce8e', 'M-8 5Q0-17 8 5H4Q0-9-4 5ZM-8 6H8V8H-8Z'],
+    piercer: ['#afceff', 'M8-8 3 5 1 2-5 8-8 5-2-1-5-3Z'],
+    charger: ['#ffb490', 'M-8-7-1 0-8 7H-3L4 0-3-7ZM1-7 8 0 1 7V2L3 0 1-2Z'],
+    electric: ['#e5c0ff', 'M-2-8H6L2-2H7L-5 9-2 2H-7Z'],
+    repair: ['#a9ffc3', 'M-3-8H3V-3H8V3H3V8H-3V3H-8V-3H-3Z'],
+    bomber: ['#ffe27a', 'M0-9 3-3 9-4 5 1 8 7 1 5-3 9-4 3-9 1-4-3Z'],
+};
+export const ROLE_MARKS = Object.fromEntries(
+    Object.keys(roleMarks).map((type) => [type, 'role:' + type]),
+);
 const SPRITES = {
     // Surface mounts use their own world height with the full board projection.
     'surface:fixedChip': [-61, -65, 132, 112, fixedChip(true)],
@@ -828,6 +842,17 @@ const SPRITES = {
     crate: [-27, -45, 58, 70, crate()],
     heavyCrate: [-27, -45, 58, 70, crate(true)],
     spool: [-37, -42, 74, 68, spool()],
+    routeMove: [-4, -4, 8, 8, oval(0, 0, 2.7, 2.7, '#99fbec', 'stroke="#123747" stroke-width="1.1"')],
+    routeAdvance: [-4, -4, 8, 8, oval(0, 0, 2.7, 2.7, '#ffda8b', 'stroke="#123747" stroke-width="1.1"')],
+    laneTrace: [-26, -6, 52, 12,
+        line('M-24 0H24', '#d5a350', 2.5) + oval(0, 0, 4, 4, '#74552f', 'stroke="#ffd483" stroke-width="2"') + oval(0, 0, 2, 2, '#fff3a2')],
+    laneBoost: [-22, -11, 44, 22,
+        line('M8-7 17 0 8 7M-8-7-17 0-8 7', '#554228', 7) +
+        line('M8-7 17 0 8 7M-8-7-17 0-8 7', '#ffe795', 4)],
+    ...Object.fromEntries(Object.entries(roleMarks).map(([type, [color, shape]]) => [
+        ROLE_MARKS[type],
+        [-14, -14, 28, 30, path('M0 15-5 10H-10Q-12 10-12 8V-9Q-12-12-9-12H9Q12-12 12-9V8Q12 10 10 10H5Z', '#132a44', `stroke="${color}" stroke-width="1.6"`) + path(shape, color)],
+    ])),
 };
 
 function svg(w, h, viewBox, defs, content) {
