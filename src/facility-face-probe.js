@@ -17,6 +17,27 @@ export function visibleSides(axes) {
     ];
 }
 
+// The artist's two wall colors are the skylight and sunlight endpoints.
+// Bake their ramp once per palette instead of parsing CSS during a turn.
+const WALL_STEPS = 48;
+const wallRamps = new Map();
+function wallRamp(shade, sun) {
+    const key = shade + sun;
+    if (wallRamps.has(key)) return wallRamps.get(key);
+    const start = parseInt(shade.slice(1), 16);
+    const end = parseInt(sun.slice(1), 16);
+    const ramp = Array.from({ length: WALL_STEPS + 1 }, (_, i) => {
+        const t = i / WALL_STEPS;
+        const rgb = [16, 8, 0].map((shift) => {
+            const a = (start >> shift) & 255, b = (end >> shift) & 255;
+            return Math.round(a + (b - a) * t).toString(16).padStart(2, '0');
+        });
+        return '#' + rgb.join('');
+    });
+    wallRamps.set(key, ramp);
+    return ramp;
+}
+
 export function captureFacility(build) {
     let commands = [];
     const push = (command) => { commands.push(command); return ''; };
@@ -24,7 +45,7 @@ export function captureFacility(build) {
         push({ kind, x, y, z, markup, ...extra });
     const capture = {
         box3: (x, y, z, w, d, h, top, front, side) =>
-            push({ kind: 'box', x, y, z, w, d, h, top, front, side }),
+            push({ kind: 'box', x, y, z, w, d, h, top, walls: wallRamp(side, front) }),
         topSurface: (x, y, z, markup) => surface('roof', x, y, z, markup),
         wallSurface: (axis, x, y, z, markup, mirror = false) => {
             const normal = axis === 'x' ? Math.sign(y) : Math.sign(x);
@@ -127,6 +148,12 @@ export function createFacePainter(ctx, art, project) {
         alpha: 1,
     };
     let ax, ox, oy, flags, previousHeading, modelScale;
+    let xShade, yShade;
+    // World-fixed light from screen left. The visible signed normal follows
+    // the deck heading, independently of the camera zoom and grid density.
+    const shadeIndex = (screenX, depth) => Math.round(
+        WALL_STEPS * Math.max(0, Math.min(1, 0.5 - 0.65 * screenX - 0.1 * depth)),
+    );
     function at(x, y, z, out) {
         out[0] = ox + ax.ux * x + ax.vx * y;
         out[1] = oy + ax.uy * x + ax.vy * y + ax.zy * z;
@@ -140,10 +167,10 @@ export function createFacePainter(ctx, art, project) {
         const x0 = b.x - b.w / 2, x1 = b.x + b.w / 2;
         const y0 = b.y - b.d / 2, y1 = b.y + b.d / 2;
         const z0 = b.z, z1 = b.z + b.h;
-        if (flags[0]) quad(x0,y0,z0,x0,y1,z0,x0,y1,z1,x0,y0,z1,b.side);
-        if (flags[1]) quad(x0,y1,z0,x1,y1,z0,x1,y1,z1,x0,y1,z1,b.front);
-        if (flags[2]) quad(x1,y1,z0,x1,y0,z0,x1,y0,z1,x1,y1,z1,b.side);
-        if (flags[3]) quad(x1,y0,z0,x0,y0,z0,x0,y0,z1,x1,y0,z1,b.front);
+        if (flags[0]) quad(x0,y0,z0,x0,y1,z0,x0,y1,z1,x0,y0,z1,b.walls[xShade]);
+        if (flags[1]) quad(x0,y1,z0,x1,y1,z0,x1,y1,z1,x0,y1,z1,b.walls[yShade]);
+        if (flags[2]) quad(x1,y1,z0,x1,y0,z0,x1,y0,z1,x1,y1,z1,b.walls[xShade]);
+        if (flags[3]) quad(x1,y0,z0,x0,y0,z0,x0,y0,z1,x1,y0,z1,b.walls[yShade]);
         quad(x0,y0,z1,x1,y0,z1,x1,y1,z1,x0,y1,z1,b.top);
     }
     function texture(command) {
@@ -207,13 +234,15 @@ export function createFacePainter(ctx, art, project) {
             // Models and their texture coordinates are authored on the initial deck.
             // Scale the projected basis together so faces and local offsets stay aligned.
             ax = projectedAxes(heading, project);
+            flags = visibleSides(ax);
+            xShade = shadeIndex(flags[0] ? -ax.ux : ax.ux, Math.abs(ax.du));
+            yShade = shadeIndex(flags[3] ? -ax.vx : ax.vx, Math.abs(ax.dv));
             ax.ux *= scale;
             ax.uy *= scale;
             ax.vx *= scale;
             ax.vy *= scale;
             ax.zy *= scale;
             modelScale = scale;
-            flags = visibleSides(ax);
             previousHeading = heading;
         }
         const commands = art.models[type];

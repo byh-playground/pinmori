@@ -2828,7 +2828,18 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
     font-weight: 900;
     line-height: 1.05;
     letter-spacing: -0.06em;
-    text-shadow: 0 4px 0 #174c40, 0 2px 10px #142e47a0;
+    text-shadow: 0 4px 0 #123a40, 0 2px 10px #091e35;
+    -webkit-text-stroke: 0.045em #132f42;
+    paint-order: stroke fill;
+}
+/* Hold contrast over the running battle without dimming the whole field. */
+.home-title::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -30% -36%;
+    background: radial-gradient(ellipse, #0b2437db 5%, #0b24379c 40%, transparent 72%);
+    pointer-events: none;
 }
 .home-title small {
     display: block;

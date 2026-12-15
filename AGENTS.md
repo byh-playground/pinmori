@@ -2,7 +2,7 @@
 
 작업 전에 [BLOOM 공통 개발 규칙](https://github.com/byh-playground/bloom-reference/blob/main/AGENTS.md)을 전체 읽고, [GameKit 모듈 색인](https://github.com/byh-playground/bloom-gamekit#하려는-일--모듈)을 확인한다. 이 문서는 핀모리 고유 사항만 기록한다.
 
-- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.38.1`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
+- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.38.2`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
 - 권위 상태와 게임 규칙은 `src/sim.js`, 콘텐츠 수치 및 병종 기준/역할 배율(`UNIT_BASE`/`UNIT_STATS`)은 `src/content.js`, 마을 외곽 계산은 `src/village-footprint.js`가 각각 소유한다. AI-008에 따라 확정된 수치와 내부 물리 정밀도를 보존하고, 사용자 표시 반올림을 시뮬레이션에 적용하지 않는다. 입력과 렌더는 판정을 중복하지 않는다.
 - 실행 원본은 루트 `index.html`, `src/`, `assets/`다. GitHub Pages의 게시 소스는 GitHub Actions다. [Pages 워크플로](.github/workflows/pages.yml)가 `main` 루트의 정적 원본을 그대로 게시한다. 게임 번들·HTML 재생성·배포용 빌드는 없다. [PWA.md](PWA.md)의 `npm run pwa:build` 및 `npm run pwa:check`는 PWA 메타·아이콘·worker만 생성·대조한다.
 - 외부 GameKit은 루트 `index.html` import map의 **고정 배포 SHA**를 사용한다. CDN 의존성을 임의로 최신 브랜치 주소로 바꾸지 않는다.
@@ -13,7 +13,7 @@
 - 전투 화면은 지형을 가리지 않는 것을 우선한다. 상자·테두리 대신 작은 알약과 버튼을 쓰되, 판단에 필요한 정보(자원·목표·코어 체력·부품 수치)는 숨기지 않는다. 배속·정지처럼 급히 누르는 것은 엄지가 닿는 아래쪽에 두고 누르는 영역은 44px 이상으로 한다.
 - 성장 패널은 휴대폰 세로에서 아래 절반만 쓰고 유닛·건설 탭은 스크롤 없이 담는다. 병사와 시설은 글 설명 전에 게임 속 그림과 효과 기호로 알아볼 수 있어야 한다.
 - 첫 원정 안내는 `src/guide.js`의 단계 선언이 원본이다. 진격·집결 연습은 승인된 시뮬레이션 명령 이벤트로, 이후 단계는 게임 상태로 판단한다. 안내는 입력을 막지 않고 건너뛸 수 있으며 저장 형식을 바꾸지 않는다.
-- 병종 10종 그림의 원본은 `assets/units/<병종>/<파츠>.png`, 배치와 동작은 `src/unit-rig.js`다. `art.js`가 시작할 때 동작 장면을 아틀라스에 굽는다. 병사는 마을 건물과 같은 평면 단색 블록 그림이며, 한 방향(사이드 뷰) 그림을 좌우로 뒤집어 모든 방향에 쓴다. 쿼터뷰로 그리지 않고 병사에만 외곽선을 두르지 않는다. 파츠 원본은 이미지 생성 도구가 만든 파츠 시트라 SVG 대신 투명 PNG를 쓴다.
+- 병종 10종 그림의 원본은 `assets/units/<병종>/<파츠>.png`, 배치와 동작은 `src/unit-rig.js`다. `art.js`가 시작할 때 동작 장면을 아틀라스에 굽는다. 병사는 사이드 뷰 원본을 사용한다. unit-materials.js에서 파츠별 재질을 만들고 unit-lighting.js에서 양 방향의 자세별 PBR 결과를 공유한다. 기판은 board-materials.js와 board-lighting.js가 담당한다. 쿼터뷰로 그리지 않고 병사에만 외곽선을 두르지 않는다. 파츠 원본은 이미지 생성 도구가 만든 파츠 시트라 SVG 대신 투명 PNG를 쓴다.
 - 작업 브랜치 → PR → 검증 → `main` 머지 순서를 적용한다. 기존 CI는 정적·문법 검사만 실행한다. Pages 워크플로 변경 PR에서는 게시 파일을 패키징하고, 실제 게시는 main에서만 수행한다. 릴리즈 태그는 공통 규칙의 불변 태그 정책을 따른다.
 - 전장 렌더링·시뮬레이션·카메라 변경은 같은 환경에서 기준본과 변경본의 성능 메트릭을 측정해 보고한다. 싱글 원정은 [원정 성능 측정](docs/campaign-metrics.md)의 `npm run metrics:campaign`을 사용하고, 변경한 장면이 빠졌다면 해당 장면도 비교한다. 시간 측정은 정합성 CI와 분리한다.
 - 공개 반영 전에 `npm run smoke:startup`으로 일반 타이틀 시연이 첫 공격을 지난 뒤 새 원정이 계속 실행되는지 Chromium에서 확인한다.

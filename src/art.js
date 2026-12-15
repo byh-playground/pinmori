@@ -1,3 +1,5 @@
+import { UnitLighting } from './unit-lighting.js';
+import { unitMaterials } from './unit-materials.js';
 import { CONFIG } from '@game/sim';
 import { drawUnitPose, frameTimes, MOTIONS, RIG_WORLD, UNIT_RIGS } from '@game/unit-rig';
 import { VILLAGE_CELL } from '@game/village-footprint';
@@ -57,12 +59,20 @@ const sheetDefs = [
     lg('glass-pink', ['#fff1f0', '#ff9da0', '#ec537e', '#672b66'], 'x2="92%" y2="95%"'),
     lg('glass-amber', ['#ffffd0', '#ffd061', '#ff9b39', '#a64c24'], 'x2="92%" y2="95%"'),
     lg('coil-metal', ['#635286', '#e4d9fc', '#bfa0e7', '#7461aa'], 'x2="100%" y2="0"'),
-    lg('cobalt', ['#91c6fa', '#3b76cd', '#173f8f', '#253d70'], 'x2="100%" y2="0"'),
-    lg('turquoise', ['#8be2ce', '#3ba9a5', '#1f727c', '#244d76'], 'x2="100%" y2="0"'),
-    lg('salmon', ['#ffa38e', '#f36579', '#ab4464', '#693957'], 'x2="100%" y2="0"'),
+    lg('cobalt', ['#1c4088', '#618ce8', '#315bbb', '#15326c', '#23305e'], 'x2="100%" y2="0"'),
+    lg('turquoise', ['#217d83', '#80f2eb', '#21adbf', '#16516f', '#204265'], 'x2="100%" y2="0"'),
+    lg('salmon', ['#b75052', '#ffb38e', '#ef5170', '#a02c61', '#682a5c'], 'x2="100%" y2="0"'),
     lg('brass', ['#fff4b1', '#ffdc64', '#d3903a', '#8a5031']),
     lg('part-top', ['#f1d085', '#c99855']),
-    lg('window', ['#ffffc5', '#ffed8c', '#ffb25c']),
+    lg('window', ['#ff9c21', '#ffdf60', '#fffab4', '#fff8de']),
+    lg('enamel', ['#fdfaff', '#fffaf0', '#edf0f5', '#bbc8de'], 'x2="75%" y2="100%"'),
+    lg('solder', ['#fffff4', '#bbcddb', '#7486a2', '#253857'], 'x2="90%" y2="100%"'),
+    lg('indigo-chip', ['#686b8d', '#444969', '#2b314c'], 'x2="58%" y2="100%"'),
+    lg('banner', ['#55b8ff', '#2982ec', '#2954b8', '#1753be'], 'x2="80%" y2="100%"'),
+    lg('copper', ['#873e27', '#ffd690', '#f3803e', '#763430', '#fac573'], 'x2="100%" y2="0"'),
+    lg('contact', ['#404563', '#151f32', '#313d53']),
+    rg('lamp-halo', '#ffb429', 0.82),
+    rg('soft-occlusion', '#10142c', 0.7),
     rg('shadow', '#022328', 0.66),
     rg('amber-glow', '#ffd673', 0.75),
     rg('mint-glow', '#7ffff2', 0.65),
@@ -208,7 +218,8 @@ function shadow3(w, d, strength = 0.42, primitives = SVG_PRIMITIVES) {
         3,
         5,
         0.1,
-        box(-w / 2 - 3, -d / 2 - 3, w + 6, d + 6, 5, '#092f36', `opacity="${strength}"`),
+        oval(2, 1, w * 0.72, d * 0.77, fill('soft-occlusion')) +
+            box(-w / 2 - 3, -d / 2 - 3, w + 6, d + 6, 5, '#121b38', `opacity="${strength}"`),
     );
 }
 
@@ -219,12 +230,40 @@ function windowRow(length, z, count, tall = false) {
     return range(count, (i) => {
         const x = -length / 2 + gap * (i + 1) - width / 2;
         return (
-            box(x - 1.6, z - 1.6, width + 3.2, height + 3.2, 1.1, '#536373') +
-            box(x, z, width, height, 0.5, fill('window')) +
-            line(`M${x + width / 2} ${z + 1}v${height - 2}`, '#a47c51', 0.8) +
-            line(`M${x + 1} ${z + 2}h${width - 2}`, '#fffbe5', 1.2)
+            box(x - 1.5, z - 1, width + 3, height + 3, 2, '#ffe3b4') +
+            box(x - 1.5, z - 2, width + 3, height + 3, 2, fill('contact')) +
+            oval(x + width / 2, z + height / 2, width + 4, height + 5, fill('lamp-halo')) +
+            box(x, z, width, height, 1.2, fill('window')) +
+            path(`M${x} ${z + height * 0.6}l${width} ${-height * 0.34}v2.3l${-width} ${height * 0.34}z`, '#fff', 'opacity=".42"') +
+            line(`M${x + 1} ${z + height - 1}h${width - 2}`, '#ffffed', 1.3)
         );
     });
+}
+
+// These details are composited once into the same roof and window sprites.
+function facade(length, height, panes, tall) {
+    const x = -length / 2;
+    return box(x, 2, length, 4, 0, '#141834', 'opacity=".32"') +
+        box(x, height - 10, length, 6, 0, '#181a36', 'opacity=".28"') +
+        box(x, 3, 1.6, height - 7, 0, '#fff5e2', 'opacity=".58"') +
+        box(-x - 2, 3, 2, height - 7, 0, '#172341', 'opacity=".26"') +
+        (tall ? box(x, height / 2 - 1, length, 2.5, 0, '#4a5874') : '') +
+        windowRow(length - 8, height < 50 ? 8 : 11, panes, height >= 56) +
+        (tall ? windowRow(length - 8, height / 2 + 4, panes) : '');
+}
+
+function ceramicCover(w, d, roof) {
+    return box(-w / 2, -d / 2, w, d, 3, fill('enamel')) +
+        box(1 - w / 2, 1 - d / 2, w - 2, d - 2, 2, roof, 'opacity=".65"') +
+        box(3 - w / 2, 3 - d / 2, w - 6, d - 6, 1.5, 'none',
+            'stroke="#7887a2" stroke-width=".8" opacity=".5"') +
+        range(4, (i) => {
+            const x = (i & 1 ? 1 : -1) * (w / 2 - 5);
+            const y = (i & 2 ? 1 : -1) * (d / 2 - 5);
+            return oval(x, y + 0.9, 2, 2, '#a9a4ab') +
+                oval(x, y, 1.9, 1.9, fill('brass')) +
+                oval(x - 0.6, y - 0.6, 0.9, 0.7, '#fffadc');
+        });
 }
 
 function dish(x, y, z, scale = 1, primitives = SVG_PRIMITIVES) {
@@ -391,8 +430,8 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
     if (spec.weapon)
         return `<g data-asset="${type}" data-footprint="${footprint}">${turretArt(type, w, d, state, primitives)}</g>`;
     const [roof, wall, side, trim] = {
-        core: ['#fff2dc', '#c8bdb0', '#91a4b0', '#397ac6'],
-        factory: ['#f3eadf', '#b8c2c7', '#829bb3', '#4784b6'],
+        core: ['#fff2dc', '#9d8490', '#3e4867', '#2a65ae'],
+        factory: ['#f3eadf', '#d7cba8', '#596e92', '#2b71c7'],
         generator: ['#fff0c8', '#d8b675', '#ae8558', '#f3b53e'],
         housing: ['#f1f6d7', '#bdcba9', '#829f91', '#6aa775'],
         lab: ['#e5f7f4', '#b0d4d5', '#6a9eab', '#51bccc'],
@@ -406,34 +445,12 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
         shadow3(w, d, 0.28) +
         box3(0, 0, 0, w, d, 4, '#d1c2a5', '#756d70', '#606575') +
         box3(0, 0, 4, bodyW, bodyD, h - 4, roof, wall, side);
-    const upperWindow = h < 50 ? 8 : 11;
-    const lowerWindow = h / 2 + 4;
-    const windows =
-        windowRow(bodyW - 8, upperWindow, spec.w * 2 - 1, h >= 56) +
-        (tall ? windowRow(bodyW - 8, lowerWindow, spec.w * 2 - 1) : '');
-    const sideWindows =
-        windowRow(bodyD - 8, upperWindow, spec.h * 2 - 1, h >= 56) +
-        (tall ? windowRow(bodyD - 8, lowerWindow, spec.h * 2 - 1) : '');
-    result += wallSurface('x', 0, bodyD / 2 + 0.1, h, windows, true);
-    result += wallSurface('y', -bodyW / 2 - 0.1, 0, h, sideWindows, true);
-    // Cornices follow both visible building faces and remain parallel to deck edges.
+    result += wallSurface('x', 0, bodyD / 2 + 0.1, h,
+        facade(bodyW, h, spec.w * 2 - 1, tall), true);
+    result += wallSurface('y', -bodyW / 2 - 0.1, 0, h,
+        facade(bodyD, h, spec.h * 2 - 1, tall), true);
     result += box3(0, 0, h - 3, bodyW + 2, bodyD + 2, 3, roof, trim, trim);
-    if (tall) {
-        result += wallSurface(
-            'x',
-            0,
-            bodyD / 2 + 0.2,
-            h,
-            box(-bodyW / 2, h / 2 - 1, bodyW, 2.5, 0, '#66717a'), true,
-        );
-        result += wallSurface(
-            'y',
-            -bodyW / 2 - 0.2,
-            0,
-            h,
-            box(-bodyD / 2, h / 2 - 1, bodyD, 2.5, 0, '#66717a'), true,
-        );
-    }
+    result += topSurface(0, 0, h + 0.05, ceramicCover(bodyW + 2, bodyD + 2, roof));
     result += line3(
         [
             [-bodyW / 2, bodyD / 2, 5],
@@ -451,8 +468,8 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
         1.3,
     );
     if (type === 'core') {
-        result += box3(-5, -4, h, 28, 27, 3, '#e3d7be', '#beb7a8', '#9ea9a9');
-        result += topSurface(-5, -4, h + 3.1, chipIcon(0, 0, 0.9, '#41617b'));
+        result += box3(-5, -4, h, 28, 27, 3, '#fff8ed', '#867484', '#525567');
+        result += topSurface(-5, -4, h + 3.1, chipIcon(0, 0, 1.1, '#344059'));
         result += dish(17, -17, h + 1, 0.8);
         result += line3(
             [
@@ -466,7 +483,8 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
             -22,
             -16,
             h + 21,
-            oval(0, 0, 3, 3, '#ffe8a0') + oval(0, 0, 9, 9, fill('amber-glow')),
+            oval(0, 0, 13, 13, fill('lamp-halo')) +
+                oval(0, 0, 4.3, 4.3, '#ffbd39') + oval(-0.25, -0.5, 3.2, 3.2, '#fffbe1'),
         );
         result += wallSurface(
             'x',
@@ -474,8 +492,8 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
             bodyD / 2 + 1,
             h - 8,
             line('M-8 -2h16', '#ba995a', 2.4) +
-                path('M-6 0h12v31l-6-3-6 3z', '#3b81c6', 'stroke="#aed9e6" stroke-width=".7"') +
-                chipIcon(0, 12, 0.4, '#ffefb7'),
+                path('M-7 0H7v32l-7-3-7 3z', fill('banner'), 'stroke="#a1d9ff" stroke-width=".9"') +
+                chipIcon(0, 14, 0.55, '#fff8de'),
         );
     } else if (type === 'factory') {
         result += box3(-13, -1, h, 17, 14, 5, '#8596a2', '#50728c', '#43657c');
@@ -486,9 +504,9 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
             [17, -1, h + 18],
             [17, -1, h + 11],
         ];
-        result += line3(crane, '#a77940', 5) + line3(crane, '#ffdc83', 2.1);
+        result += line3(crane, '#ad5924', 6) + line3(crane, '#ffbd2e', 4.4);
         for (const [x, y, z] of crane.slice(1, 4))
-            result += atWorld(x, y, z, oval(0, 0, 2.5, 2.5, '#617684'));
+            result += atWorld(x, y, z, oval(0, 0, 3.7, 3.7, fill('brass')) + oval(0, 0, 2.3, 2.3, fill('contact')));
         result += line3(
             [
                 [13, -1, h + 10],
@@ -549,13 +567,16 @@ function capacitor(color, surface = false) {
     const shadow = surface ? project(0, 3) : { x: 2, y: 2 };
     const ry = radius * PITCH_SIN;
     const rimHeight = 4 * heightScale;
-    return `${oval(shadow.x, shadow.y, 24, 24 * PITCH_SIN, fill('shadow'))}
-        ${oval(0, 0, 19, 19 * PITCH_SIN, '#b1a584')}
+    return `${oval(shadow.x + 4, shadow.y + 3, 24, 24 * PITCH_SIN, fill('soft-occlusion'))}
+        ${oval(0, 1, 19, 19 * PITCH_SIN, fill('contact'))}
+        ${oval(0, 0, 19, 19 * PITCH_SIN, fill('brass'))}
         ${oval(0, bottom, 18, 18 * PITCH_SIN, '#b5c6c6')}
         ${path(`M${-radius} ${top}H${radius}V${bottom}a${radius} ${ry} 0 0 1 ${-radius * 2} 0Z`, fill(color))}
         ${path(`M${-radius} ${bottom - rimHeight}a${radius} ${ry} 0 0 0 ${radius * 2} 0v${rimHeight}a${radius} ${ry} 0 0 1 ${-radius * 2} 0z`, fill('chrome'))}
-        ${oval(0, top, radius, ry, fill('chrome'))}${oval(0, top - 1, 13, 13 * PITCH_SIN, '#cfdee0')}
-        ${topSurface(0, 0, 58 * heightScale, line('M-7 0H7M0 -7V7', '#738794', 1.1))}
+        ${oval(0, top, radius, ry, fill('chrome'))}
+        ${oval(0, top - 0.5, 14, 14 * PITCH_SIN, '#394368')}
+        ${oval(0, top - 1, 13, 13 * PITCH_SIN, fill('satin'))}
+        ${topSurface(0, 0, 58 * heightScale, line('M-7 1H7M1 -7V7', '#fff4da', 1.7) + line('M-7 0H7M0 -7V7', '#626e90', 1.4))}
         ${line(`M-9 ${top + 10 * heightScale}v${20 * heightScale}`, '#b0e4ee', 2.3, 'opacity=".75"')}
         ${path(`M8 ${top + 12 * heightScale}l5 ${-3 * heightScale}v${29 * heightScale}l-5 ${3 * heightScale}z`, '#edf6db', 'opacity=".65"')}`;
 }
@@ -574,7 +595,9 @@ function led(color, glow, surface = false) {
             `M-11 ${bottom}V${capCurve}C-11 ${capRise} 11 ${capRise} 11 ${capCurve}V${bottom}Q0 ${bottom + 12 * heightScale} -11 ${bottom}Z`,
             fill(color),
         ) +
-        oval(0, bottom - 4 * heightScale, 23, surface ? 23 * PITCH_SIN : 20, fill(glow)) +
+        oval(0, bottom - 4 * heightScale, 27, surface ? 27 * PITCH_SIN : 23, fill(glow)) +
+        oval(0, bottom + 1, 10, 5 * heightScale, fill(glow)) +
+        line(`M-9 ${bottom}q8 ${9 * heightScale} 18 0`, '#f3ffff', 1, 'opacity=".65"') +
         line(`M-5 ${top + 4 * heightScale}v${12 * heightScale}`, '#ffffec', 2.7, 'opacity=".8"') +
         oval(-3, top + 2 * heightScale, 2.3, 2.3 * heightScale, '#fffbe4') +
         line(
@@ -611,19 +634,21 @@ function resistor(surface = false) {
             [side * 22, 0, centerZ * heightScale],
         ];
         const leads = line3(wire, '#687e8c', 4) + line3(wire, '#e6efdf', 2.1);
-        const pad = topSurface(side * 48, 0, 0, oval(0, 0, 8, 8, '#d1aa61'));
+        const pad = topSurface(side * 48, 0, 0,
+            oval(0, 0, 8, 8, fill('brass')) + oval(0, 0, 5, 5, fill('solder')));
         art += surface ? pad + leads : leads + pad;
     }
     for (const { p, q, light } of segments) {
         const drawFace = (left, right, fill) =>
             polygon3([[left, ...p], [right, ...p], [right, ...q], [left, ...q]], fill);
-        const color = light > 4 ? '#efd29b' : light > 0 ? '#d6ac71' : '#a87d53';
+        const color = light > 4 ? '#fff1ce' : light > 0 ? '#d7ac88' : '#775462';
         art += drawFace(-27, 27, color);
         for (const [x, color] of [
-            [-17, '#9c6258'],
-            [-6, '#587a70'],
-            [5, '#94604e'],
-            [20, '#f5d87c'],
+            [-26, '#b99364'],
+            [-17, '#b55055'],
+            [-6, '#485481'],
+            [5, '#297b7b'],
+            [20, '#c58a35'],
         ]) {
             art += drawFace(x, x + 4, color);
         }
@@ -685,12 +710,16 @@ function fixedChip(surface = false) {
         });
     }
     art += pins(-1);
-    art += box3(0, 0, 5 * heightScale, 73, 36, 15 * heightScale, '#505f72', '#29364a', '#334354');
+    art += box3(0, 0, 5 * heightScale, 73, 36, 15 * heightScale, fill('indigo-chip'), '#1d243c', '#353951');
     art += topSurface(
         0,
         0,
         20.1 * heightScale,
-        chipIcon(0, 0, 1.1, '#d7d6bc') + oval(-28, 0, 3, 3, '#96a3a7'),
+        box(-34, -15.5, 68, 31, 3, 'none', 'stroke="#a9b7d0" opacity=".42"') +
+            chipIcon(0, 0, 1.1, '#ffd798') +
+            oval(-28, 0, 3.2, 3.2, fill('contact')) +
+            oval(-28, 0, 1.8, 1.8, fill('brass')) +
+            range(3, (i) => box(18, i * 4 - 5, i === 2 ? 8 : 12, 1.2, 0.5, '#9ba2ba')),
     );
     art += pins(1);
     return art;
@@ -717,19 +746,20 @@ function spool(surface = false) {
     const shadow = surface ? project(0, 3) : { x: 2, y: 2 };
     const ry = radius * PITCH_SIN;
     return (
-        oval(shadow.x, shadow.y, 29, 29 * PITCH_SIN, fill('shadow')) +
+        oval(shadow.x + 4, shadow.y + 2, 29, 29 * PITCH_SIN, fill('soft-occlusion')) +
         oval(0, 0, 22, 22 * PITCH_SIN, '#a1a995') +
         oval(0, bottom, 22, 22 * PITCH_SIN, '#697c80') +
-        path(`M-17 ${top}H17V${bottom}a17 ${17 * PITCH_SIN} 0 0 1 -34 0Z`, fill('brass')) +
+        path(`M-17 ${top}H17V${bottom}a17 ${17 * PITCH_SIN} 0 0 1 -34 0Z`, fill('copper')) +
         range(4, (i) =>
             path(
                 `M-17 ${top + (3 + i * 4) * heightScale}a17 ${17 * PITCH_SIN} 0 0 0 34 0`,
                 'none',
-                'stroke="#927443" stroke-width="1"',
+                'stroke="#6e3e34" stroke-width="1"',
             ),
         ) +
         oval(0, top, radius, ry, fill('chrome')) +
-        oval(0, top, 10, 10 * PITCH_SIN, '#3e5962') +
+        oval(0, top - 1, 16, 16 * PITCH_SIN, fill('satin')) +
+        oval(0, top, 10, 10 * PITCH_SIN, fill('solder')) +
         oval(0, top, 6, 6 * PITCH_SIN, '#1c383e')
     );
 }
@@ -852,9 +882,9 @@ async function createSpriteSheet(device) {
 }
 
 // 아군 병종은 파츠를 매 프레임 조립하지 않는다. 시작할 때 동작 장면을 한 장에 구워
-// 게임에서는 병사 한 명이 아틀라스 조각 하나를 그리게 한다.
-// 휴대폰에서 병사가 화면에 그려지는 크기에 가깝게 굽는다. 크게 구워 줄이면 mipmap이 없어 지글거린다.
-const UNIT_DENSITY = 1.25;
+// 게임에서는 조명 처리를 마친 방향별 동작을 공유하고 병사마다 한 조각을 그린다.
+// 확대 선명도와 양쪽 방향의 출력이 기존 세 레이어에 들어가는 한도를 함께 고려한 배율이다.
+const UNIT_DENSITY = 1.55;
 
 // 색상환의 한 구간을 다른 색상으로 옮긴다. 밝기와 채도는 유지하고, 구간 가장자리는 섞어 테두리가 남지 않게 한다.
 function shiftHue(canvas, top, height, weigh, target) {
@@ -965,9 +995,16 @@ async function createUnitFrames(device) {
             ctx.clip();
             ctx.translate(frame.x - cell[0] * scale, top - cell[1] * scale);
             ctx.scale(scale, scale);
-            drawUnitPose(ctx, type, motion, ms, image);
+            let tip;
+            drawUnitPose(ctx, type, motion, ms, image, (p) => {
+                tip = {
+                    x: cell[0] * RIG_WORLD + (p.x - frame.x) / UNIT_DENSITY,
+                    y: cell[1] * RIG_WORLD + (p.y - top) / UNIT_DENSITY,
+                };
+            });
             ctx.restore();
             sprites[`unit:${type}:${motion}:${index}${suffix}`] = {
+                tip,
                 left: cell[0] * RIG_WORLD,
                 top: cell[1] * RIG_WORLD,
                 w: frame.w / UNIT_DENSITY,
@@ -976,14 +1013,11 @@ async function createUnitFrames(device) {
             };
         }
     shiftHue(canvas, half, half, teamBlue, ENEMY_RED);
-    const region = device.textureAtlas.allocate(canvas.width, canvas.height);
-    device.textureAtlas.upload(region, canvas);
-    for (const sprite of Object.values(sprites)) sprite.region = region;
-    return sprites;
+    return new UnitLighting(device, unitMaterials(canvas, placed, half, part, scale), sprites, UNIT_DENSITY);
 }
 
 const boardPaints = [
-    ['#4f9e77', '#28755e', '#1e6b59', '#19504b', '#13363e'],
+    ['#57a375', '#1f755e', '#12384b', '#183347', '#0e2439'],
     ['#48958a', '#26736e', '#235e63', '#1a4a52', '#163947'],
     ['#b7b4a7', '#89877d', '#706e67', '#514f4b', '#353531'],
 ];
@@ -1024,6 +1058,8 @@ function floorDesign(index, width, height) {
         lg('board-wall', paint.slice(2)),
         lg('land', ['#f6dc99', '#ba8f52', '#dbc084']),
         rg('territory', '#e48d62', 0.26),
+        rg('work-light', '#ffdc91', 0.25),
+        rg('blue-rim', '#629bec', 0.24),
         `<pattern id="grain" width="31" height="27" patternUnits="userSpaceOnUse">
             <path d="M2 8h1m8 13h1m10-8h1m-18 5h.8m21 7h.7" stroke="#e6e5aa" stroke-width=".8" opacity=".22"/>
             <path d="M14 5h1.3m4 16h1m-13-8h1m19 3h.9" stroke="#113c3a" stroke-width=".85" opacity=".25"/>
@@ -1217,6 +1253,8 @@ function floorDesign(index, width, height) {
         [0, height - 30],
         [0, 25],
     ];
+    art.push(oval(520, 730, 620, 625, fill('work-light')),
+        oval(1160, 1000, 480, 450, fill('blue-rim')));
     const shadow = `<g transform="translate(10 17)"><g transform="${FLOOR_MATRIX}">${path(outline, '#031d27', 'opacity=".66"')}</g></g>`;
     const walls = [3, 4, 5, 6, 7]
         .map((i) => {
@@ -1370,7 +1408,7 @@ export async function createArt(device, boards) {
     });
     // Load the shared face sheet after the existing sheets; all use the same fixed three-layer atlas.
     const facilityFaces = await createFacilityFaces(device);
-    return { ...sheet, sprites: { ...sheet.sprites, ...units }, boards: drawnBoards, facilityFaces };
+    return { ...sheet, unitLighting: units, boards: drawnBoards, facilityFaces };
 }
 
 
