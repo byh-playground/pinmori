@@ -41,7 +41,6 @@ const BASIC_COST = 50;
 const squadFacilities = {
     barracks: ['병영', 'melee', '#3973be'],
     range: ['사격장', 'ranged', '#705bb4'],
-    workshop: ['작업장', 'worker', '#cf7925', SQUAD_SIZE / 2],
     repairHall: ['수리대', 'repair', '#389865'],
     artilleryHall: ['곡사포병소', 'artillery', '#bd5a33'],
     chargerHall: ['돌파병영', 'charger', '#c3455a'],
@@ -50,7 +49,7 @@ const squadFacilities = {
     electricHall: ['전격병영', 'electric', '#8742a5'],
     bomberHall: ['자폭병영', 'bomber', '#b34d31'],
 };
-function squadBuilding([id, [name, type, color, capacity = SQUAD_SIZE]]) {
+function squadBuilding([id, [name, type, color]]) {
     const definition = Object.freeze({
         name,
         w: 1,
@@ -58,7 +57,7 @@ function squadBuilding([id, [name, type, color, capacity = SQUAD_SIZE]]) {
         cost: Object.freeze({ parts: BASIC_COST, energy: 0 }),
         buildMs: 4000,
         color,
-        squad: Object.freeze({ type, capacity }),
+        squad: Object.freeze({ type, capacity: SQUAD_SIZE }),
         ...(BARRACKS_SHAPES[id]?.length > 1 && { patternOnly: true }),
     });
     return [id, definition];

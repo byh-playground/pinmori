@@ -42,12 +42,31 @@ try {
     const a=connect();await until(()=>a.connected&&a.world.tick>=4,'First admission');
     const b=connect();await until(()=>b.connected&&a.world.multiplayer.players.length===2&&a.world.tick===b.world.tick,'Late admission');
     assert.deepEqual(snapshotMultiplayer(a.world),snapshotMultiplayer(b.world));
+    // Join partway through a socket chain. The newcomer must receive its owner,
+    // current shape and investment, then observe the same conversion as both peers.
+    const socket = col => ({type:'build',buildingType:'socket',col,row:0});
+    const hasFacility = (client, type) => client.player.buildings.some(hall => hall.type === type);
+    assert.equal(b.command({ ...socket(0), buildingType:'rapidTurret' }), false);
+    assert.ok(b.command(socket(0)));
+    assert.ok(b.command(socket(1)));
+    await until(()=>hasFacility(b,'generator')&&a.world.tick===b.world.tick,'Connected generator');
+    assert.equal(hasFacility(a,'generator'),false);
+    const generator = b.player.buildings.find(hall=>hall.type==='generator');
+    const mountId = generator.id;
+    assert.equal(generator.invested.parts,50);
     const c=connect();await until(()=>c.connected&&a.world.multiplayer.players.length===3&&clients.every(x=>x.world.tick===a.world.tick),'Third admission');
     assert.equal((await metrics()).checkpointTransfers,2);
     const build={type:'build',buildingType:'barracks',col:4,row:1};
     const hasRange=client=>client.player.buildings.some(x=>x.type==='range');
+    assert.ok(b.command(socket(2)));
     assert.ok(b.command(build));
-    await until(()=>clients.every(x=>x.world.tick===a.world.tick&&x.world.multiplayer.players.length===3)&&hasRange(b),'Command');
+    await until(()=>clients.every(x=>x.world.tick===a.world.tick&&x.world.multiplayer.players.length===3)&&hasRange(b)&&hasFacility(b,'rapidTurret'),'Barracks and socket commands');
+    assert.equal(hasFacility(b,'generator'),false);
+    assert.equal(hasFacility(a,'rapidTurret') || hasFacility(c,'rapidTurret'),false);
+    const turret = b.player.buildings.find(hall=>hall.type==='rapidTurret');
+    assert.equal(turret.id,mountId);
+    assert.equal(turret.invested.parts,75);
+    assert.equal(turret.cells.length,3);
     for(const x of [b,c])assert.deepEqual(snapshotMultiplayer(a.world),snapshotMultiplayer(x.world));
     const checkpoints=(await metrics()).checkpointTransfers,target=a.world.tick+8;
     await until(()=>a.world.tick>=target,'Continued input-only play');

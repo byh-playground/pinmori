@@ -11,14 +11,16 @@ registerHooks({resolve(spec,context,next) {
 }});
 const {CONFIG,createGame,createMultiplayerWorld,joinMultiplayer,leaveMultiplayer,multiplayerPlayer,stepGame,
     snapshotMultiplayer,restoreMultiplayer,snapshotGame,getView,getMovePreview,applyCommand}=await import('../src/sim.js');
-const squads = player => player.buildings.filter(hall => hall.cells);
+const squads = player => player.buildings.filter(hall => hall.cells && CONFIG.buildings[hall.type].squad);
 const world=createMultiplayerWorld({seed:271828,playerId:'a'});
 joinMultiplayer(world,'b');joinMultiplayer(world,'c');
 const a=multiplayerPlayer(world,'a'),b=multiplayerPlayer(world,'b'),c=multiplayerPlayer(world,'c');
 assert.equal(world.multiplayer.players.length,3);
 for(const v of [a,b,c]) {
-    assert.deepEqual(v.buildings.map(b=>b.type).sort(),['barracks','core','workshop']);
+    assert.deepEqual(v.buildings.map(b=>b.type).sort(),['barracks','core']);
     assert.deepEqual(v.units.filter(u=>u.villageId===v.id).map(u=>u.type).sort(),[...Array(5).fill('melee'),...Array(3).fill('worker')]);
+    const core = v.buildings.find(hall => hall.type === 'core');
+    assert.ok(v.units.filter(u=>u.villageId===v.id && u.type==='worker').every(u=>u.buildingId===core.id));
     assert.equal(v.resources.parts,a.resources.parts);
     assert.equal(getView(v).population,8);
     assert.equal(getView(v).cap,15);
@@ -76,7 +78,7 @@ for(let attempt=0;attempt<3;attempt++){
     assert.equal(b.boardId,boardId);
     assert.equal(squads(b)[0].id,shieldGroup.id);
     const crew=b.units.filter(u=>u.villageId===b.id);
-    assert.equal(crew.filter(u=>u.type==='worker').length,3);
+    assert.equal(crew.filter(u=>u.type==='worker' && u.buildingId===b.buildings.find(hall=>hall.type==='core').id).length,3);
     assert.equal(crew.filter(u=>u.type==='shield' && u.buildingId===shieldGroup.id).length,5);
     assert.deepEqual(multiplayerPlayer(recovering,'b').lastMultiplayerRebuild,b.lastMultiplayerRebuild);
     assert.deepEqual(snapshotMultiplayer(recovering),snapshotMultiplayer(world));
@@ -93,26 +95,27 @@ applyCommand(single,{type:'rebuild'});
 assert.equal(single.status,'playing');assert.deepEqual({x:single.base.x,y:single.base.y},firstSingle);
 console.log('Independent defeat/rebuild, leave and campaign save isolation: PASS');
 
-// The turret separates two squads. Removing it does not change existing squads.
+// An empty socket separates two squads. Removing it does not change existing squads.
 const separated = createGame({ mode: 'campaign', seed: 271828 });
 const [starter] = squads(separated);
-applyCommand(separated, { type: 'build', buildingType: 'rapidTurret', col: 5, row: 2 });
-const turret = separated.buildings.find(b => b.type === 'rapidTurret');
+applyCommand(separated, { type: 'build', buildingType: 'socket', col: 5, row: 2 });
+const spacer = separated.buildings.find(b => b.type === 'socket');
+assert.equal(spacer.cells.length, 1);
 applyCommand(separated, { type: 'build', buildingType: 'barracks', col: 5, row: 3 });
 assert.equal(squads(separated).length, 2);
 for (let i = 0; i < 15 * CONFIG.tickRate; i++) stepGame(separated);
 assert.equal(getView(separated).counts.melee, 20);
 assert.equal(getView(separated).cap, 25);
-console.log('Barracks, turret, barracks: two independent melee squads PASS');
+console.log('Barracks, socket, barracks: two independent melee squads PASS');
 
 const move = {type:'moveFacility', buildingId:starter.id, col:4, row:3};
 assert.equal(getMovePreview(separated, starter.id, move.col, move.row).code, 'connect');
 applyCommand(separated, move);
 assert.deepEqual([starter.col, starter.row], [5,1], 'Repositioning cannot bypass adjacency');
-applyCommand(separated, {type:'demolish',buildingId:turret.id});
+applyCommand(separated, {type:'demolish',buildingId:spacer.id});
 assert.equal(squads(separated).length, 2);
 applyCommand(separated, {type:'build', buildingType:'barracks', col:5, row:2});
 assert.deepEqual(squads(separated).map(hall=>hall.type), ['range','barracks']);
 assert.equal(starter.type, 'range', 'Tied neighbors choose the older squad');
 assert.equal(getView(separated).cap, 25);
-console.log('Blocked adjacent singles and deterministic tie after turret removal: PASS');
+console.log('Blocked adjacent singles and deterministic tie after socket removal: PASS');

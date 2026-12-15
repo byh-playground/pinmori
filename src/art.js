@@ -2,6 +2,7 @@ import { UnitLighting } from './unit-lighting.js';
 import { unitMaterials } from './unit-materials.js';
 import { CONFIG } from '@game/sim';
 import { SQUAD_BUILDINGS } from '@game/content';
+import { SOCKET_SHAPES } from './sockets.js';
 import { drawUnitPose, frameTimes, MOTIONS, RIG_WORLD, UNIT_RIGS } from '@game/unit-rig';
 import { VILLAGE_CELL } from '@game/village-footprint';
 
@@ -292,6 +293,7 @@ function dish(x, y, z, scale = 1, primitives = SVG_PRIMITIVES) {
 
 export const FACILITY_HEIGHTS = {
     core: 64,
+    socket: 9,
     generator: 28,
     ...Object.fromEntries(Object.entries(SQUAD_BUILDINGS).map(([id, spec]) => [
         id, spec.patternOnly ? 38 : 34,
@@ -384,19 +386,20 @@ function turretArt(type, w, d, state = 'idle', primitives = SVG_PRIMITIVES) {
             });
         }
     } else if (type === 'capacitorTurret') {
-        result += box3(0, 0, 8, w - 17, 18, 10, '#ae8565', '#78523e', '#634638');
+        result += box3(0, 0, 8, w - 4, 18, 10, '#ae8565', '#78523e', '#634638');
         const top = project(0, 0, muzzleHeight).y;
         const bottom = project(0, 0, 14).y;
-        const radius = 13;
+        const radius = w * .36;
         const rim = radius * PITCH_SIN;
-        result += group(21,0,()=>atWorld(21, 0, 13, box(-3, -10, 6, 13, 2, fill('brass'))));
+        const post = w * .39;
+        result += group(post,0,()=>atWorld(post, 0, 13, box(-2, -10, 4, 13, 2, fill('brass'))));
         result += group(0,0,()=>atWorld(0,0,0,
             path(`M-${radius} ${top}H${radius}V${bottom}a${radius} ${rim} 0 0 1 -${radius * 2} 0Z`,fill('glass-amber')) +
             oval(0, top, radius + 1, rim, fill('brass')) +
             oval(0, top, radius - 3, rim - 2, '#9b572e') +
             oval(0, top, radius - 6, rim - 4, accent) +
             line(`M-8 ${top + 6}v6`, hot, 1.6)));
-        result += group(-21,0,()=>atWorld(-21, 0, 13, box(-3, -10, 6, 13, 2, fill('brass'))));
+        result += group(-post,0,()=>atWorld(-post, 0, 13, box(-2, -10, 4, 13, 2, fill('brass'))));
     } else {
         result += box3(0, 0, 8, 18, d - 18, 6, '#a095bc', '#655372', '#514663');
         result += topSurface(0, 0, 14.1, line(`M0 ${-d / 2 + 10}V${d / 2 - 10}`, accent, 2));
@@ -422,12 +425,34 @@ function turretArt(type, w, d, state = 'idle', primitives = SVG_PRIMITIVES) {
     return result;
 }
 
+// The first pad has a recessed brass contact. Only the anchor cell carries
+// a functional building; connected satellite pads light up in its color.
+function socketPad(w, d, accent, primitives) {
+    const { box3, topSurface, shadow3 } = primitives;
+    const h = FACILITY_HEIGHTS.socket;
+    const face = box(-12, -12, 24, 24, 3, fill('indigo-chip')) +
+        range(4, i => `<g transform="rotate(${90 * i})">` +
+            line('M-2 -12V-8M2 -12V-8', '#ffd986', 1.6) +
+            oval(9.5, -9.5, 1.35, 1.35, fill('brass')) + '</g>') +
+        oval(0, 0, 9, 9, fill('brass')) +
+        oval(0, 0, 6.7, 6.7, fill('contact')) +
+        line('M-7 0A7 7 0 0 1 4 -5.7', '#fff4c8', 1.1) +
+        (accent ? oval(0, 0, 6, 6, accent) + oval(-1, -1, 2.7, 2.7, '#fff9dc')
+            : oval(0, 0, 4.5, 4.5, '#152136'));
+    return shadow3(w, d, .27) +
+        box3(0, 0, 0, w, d, 4, '#dbd4b8', '#78758a', '#4b546e') +
+        box3(0, 0, 4, w - 2, d - 2, h - 4, '#ffde8c', '#b47f45', '#865239') +
+        topSurface(0, 0, h + .1, face);
+}
+
 function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
     const { box3, topSurface, wallSurface, line3, atWorld, shadow3, dish, group } = primitives;
     const spec = CONFIG.buildings[type];
     const w = spec.w * CELL.width - 6;
     const d = spec.h * CELL.height - 6;
     const footprint = `${spec.w * CELL.width} ${spec.h * CELL.height}`;
+    if (type === 'socket' || (state === 'link' && !spec.squad))
+        return socketPad(w, d, state === 'link' ? spec.color : null, primitives);
     if (spec.weapon)
         return `<g data-asset="${type}" data-footprint="${footprint}">${turretArt(type, w, d, state, primitives)}</g>`;
     const [roof, wall, side, trim] = spec.squad
@@ -509,8 +534,8 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
             box(-11, -11, 22, 22, 5, '#132a44', 'stroke="' + rim + '" stroke-width="2"') +
             path(shape, accent));
     } else if (type === 'generator') {
-        result += group(0,-16,()=>atWorld(0, -16, h, capacitor('cobalt'), 0.44));
-        result += group(0,13,()=>atWorld(0, 13, h, capacitor('turquoise'), 0.38));
+        result += group(6,-5,()=>atWorld(6, -5, h, capacitor('cobalt'), 0.37));
+        result += group(-6,5,()=>atWorld(-6, 5, h, capacitor('turquoise'), 0.31));
         result += wallSurface(
             'y',
             -bodyW / 2 - 0.2,
@@ -770,7 +795,6 @@ const roleMarks = {
 };
 const squadMarks = {
     ...roleMarks,
-    worker: ['#ffd671', 'M-7-6 0-9 7-6 0-3ZM-8-4-1-1V8L-8 4ZM1-1 8-4V4L1 8Z'],
     melee: ['#a7d8ff', 'M7-8 8-3-1 5-4 2ZM-8 1-6-1 1 6-1 8ZM-5 3-3 5-6 8-8 6Z'],
     ranged: ['#e3c3ff', 'M0-9 8-1 6 1 0-5-6 1-8-1ZM0-2 8 6 6 8 0 2-6 8-8 6Z'],
 };
@@ -816,6 +840,13 @@ const SPRITES = {
         ROLE_MARKS[type],
         [-14, -14, 28, 30, path('M0 15-5 10H-10Q-12 10-12 8V-9Q-12-12-9-12H9Q12-12 12-9V8Q12 10 10 10H5Z', '#132a44', `stroke="${color}" stroke-width="1.6"`) + path(shape, color)],
     ])),
+    // Bake compact socket previews into the existing sprite batch before play.
+    // Like their menu counterparts, they use the actual anchor artwork.
+    ...Object.fromEntries(Object.keys(SOCKET_SHAPES).filter(type => type !== 'socket').map(type => {
+        const h = TURRET_ART[type]?.muzzleHeight ?? FACILITY_HEIGHTS[type];
+        const top = Math.ceil((h + (type === 'generator' ? 20 : 0)) * PITCH_COS) + 10;
+        return ['hint:' + type, [-21, -top, 42, top + 17, facilityArt(type)]];
+    })),
 };
 
 function svg(w, h, viewBox, defs, content) {

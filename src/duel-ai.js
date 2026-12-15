@@ -1,4 +1,5 @@
-import { BARRACKS_SHAPES, canExtendBarracks, nextBarracks } from './barracks.js';
+import { BARRACKS_SHAPES, nextBarracks } from './barracks.js';
+import { SOCKET_SHAPES, nextSocket } from './sockets.js';
 import {
     duelPlayer, duelVisible, getBuildPreview, getBuildingAtCell,
     getWorldMap, getVillageExpansion, getVillageLevel,
@@ -40,8 +41,8 @@ function findBuildSite(player, buildingType, front, accepts = () => true) {
 
 // A clear footprint alone is insufficient: a smaller neighboring squad can
 // claim a later tile. Check the full plan with the same resolver as placement.
-function nextPatternCell(player, group, shape) {
-    if (!canExtendBarracks(group) || group.cells.length >= shape.length) return null;
+function nextPatternCell(player, group, shape, nextGroup) {
+    if (group.cells.length >= shape.length) return null;
     const candidate = { ...group };
     const buildings = player.buildings.filter(b => b.id !== group.id);
     buildings.push(candidate);
@@ -57,7 +58,7 @@ function nextPatternCell(player, group, shape) {
             const row = group.row + sy * shape[i].row;
             if (col < 0 || row < 0 || col >= player.base.cols || row >= player.base.rows ||
                 getBuildingAtCell(player, col, row)) break;
-            const next = nextBarracks(buildings, col, row);
+            const next = nextGroup(buildings, col, row);
             if (next.buildingId !== candidate.id) break;
             first ??= { col, row };
             candidate.type = next.type;
@@ -68,7 +69,8 @@ function nextPatternCell(player, group, shape) {
     return null;
 }
 
-const squadPlan = ['range', 'shieldHall', 'piercerHall', 'barracks', 'repairHall'];
+// A socket chain and a barracks chain each take one place in this build order.
+const buildPlan = ['range', 'rapidTurret', 'shieldHall', 'piercerHall', 'barracks', 'repairHall'];
 function economyCommand(player) {
     const groups = player.buildings.filter((building) => building.cells);
     const current = groups.at(-1);
@@ -76,26 +78,27 @@ function economyCommand(player) {
     if (groups.length === 1 && current.type === 'barracks') {
         return findBuildSite(player, 'barracks', true, (chain) => chain.type === 'range');
     }
-    if (!player.buildings.some((building) => building.type === 'rapidTurret'))
-        return findBuildSite(player, 'rapidTurret', false);
 
-    const complete = current.type === squadPlan[groups.length - 1];
-    const goal = squadPlan[complete ? groups.length : groups.length - 1];
+    const complete = current.type === buildPlan[groups.length - 1];
+    const goal = buildPlan[complete ? groups.length : groups.length - 1];
     if (goal && (goal !== 'repairHall' || !complete || player.base.hp < player.base.maxHp)) {
-        const shape = BARRACKS_SHAPES[goal];
+        const socket = Object.hasOwn(SOCKET_SHAPES, goal);
+        const buildingType = socket ? 'socket' : 'barracks';
+        const shape = socket ? SOCKET_SHAPES[goal] : BARRACKS_SHAPES[goal];
+        const nextGroup = socket ? nextSocket : nextBarracks;
         if (!complete) {
-            const next = nextPatternCell(player, current, shape);
+            const next = nextPatternCell(player, current, shape, nextGroup);
             if (!next) return null;
-            const preview = getBuildPreview(player, 'barracks', next.col, next.row);
+            const preview = getBuildPreview(player, buildingType, next.col, next.row);
             if (preview.ok && preview.chain.buildingId === current.id)
-                return { type: 'build', buildingType: 'barracks', ...next };
+                return { type: 'build', buildingType, ...next };
             return null;
         }
-        const site = findBuildSite(player, 'barracks', goal === 'shieldHall', (chain, col, row) => {
+        const site = findBuildSite(player, buildingType, goal === 'shieldHall', (chain, col, row) => {
             if (chain.buildingId !== null) return false;
             // A future building loses all ties to existing IDs.
             const first = { id: Number.MAX_SAFE_INTEGER, col, row, type: chain.type, cells: chain.cells };
-            return shape.length === 1 || nextPatternCell(player, first, shape);
+            return shape.length === 1 || nextPatternCell(player, first, shape, nextGroup);
         });
         if (site) return site;
     }

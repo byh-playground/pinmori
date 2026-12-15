@@ -66,7 +66,8 @@ import {
 import { PathGrid, RouteFinder, UNREACHED } from '@gamekit/pathfield';
 import { terrainNavigation } from './terrain-navigation.js';
 import { createUnitImpact } from './unit-impact.js';
-import { canExtendBarracks, barracksType, nextBarracks } from './barracks.js';
+import { BARRACKS_SHAPES, canExtendBarracks, barracksType, nextBarracks } from './barracks.js';
+import { SOCKET_SHAPES, canExtendSocket, nextSocket, socketType } from './sockets.js';
 import { occupiesCell, touchesCell } from './grid-patterns.js';
 import { buildRallySlots } from './rally-formation.js';
 import {
@@ -183,11 +184,20 @@ const TIMING = Object.freeze({
 
 export const MAX_VILLAGE_UNITS = 300;
 
+const SOCKET_COST = 25;
+const socketDefinition = (type) => ({
+    w: 1,
+    h: 1,
+    cost: { parts: SOCKET_COST * SOCKET_SHAPES[type].length, energy: 0 },
+    buildMs: 4000,
+    patternOnly: type !== 'socket',
+});
+
 export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.41.0',
+    version: '0.42.0',
     units: {
         worker: {
             name: '일꾼',
@@ -225,6 +235,7 @@ export const CONFIG = {
     buildings: {
         core: {
             name: '코어',
+            workers: Object.freeze({ type: 'worker', capacity: 5 }),
             description: '마을의 중심. 파괴되면 안전한 곳에서 재건할 수 있습니다.',
             w: 2,
             h: 2,
@@ -234,14 +245,17 @@ export const CONFIG = {
             powerPerSecond: 5,
             color: '#f1c46a',
         },
+        socket: {
+            ...socketDefinition('socket'),
+            name: '소켓',
+            description: '빈 소켓 · 상하좌우로 이어 시설을 만드세요.',
+            color: '#df9944',
+        },
         generator: {
             upgrade: 'power',
             name: '축전 발전소',
             description: '전류 +5/초 · 최대 전류 +100',
-            w: 1,
-            h: 2,
-            cost: { parts: 50, energy: 0 },
-            buildMs: 4000,
+            ...socketDefinition('generator'),
             storageCapacity: 100,
             levels: [
                 { powerPerSecond: 5 },
@@ -255,20 +269,14 @@ export const CONFIG = {
             upgrade: 'repair',
             name: '수리 허브',
             description: '전류 1/초로 마을 근처 코어와 병력의 체력을 합계 25/초까지 수리합니다.',
-            w: 1,
-            h: 1,
-            cost: { parts: 60, energy: 0 },
-            buildMs: 4000,
+            ...socketDefinition('repair'),
             color: '#95bd83',
         },
         rapidTurret: {
             upgrade: 'damage',
             name: '다이오드 속사포',
             description: '빠른 단일 표적 사격',
-            w: 1,
-            h: 1,
-            cost: { parts: 100, energy: 0 },
-            buildMs: 4000,
+            ...socketDefinition('rapidTurret'),
             color: '#f3aa68',
             weapon: { kind: 'rapid', range: 800, damage: UNIT_BASE.damage, intervalMs: 500, energy: 1 },
         },
@@ -276,10 +284,7 @@ export const CONFIG = {
             upgrade: 'damage',
             name: '축전 포격포',
             description: '장거리 범위 포격',
-            w: 2,
-            h: 1,
-            cost: { parts: 150, energy: 0 },
-            buildMs: 5000,
+            ...socketDefinition('capacitorTurret'),
             color: '#e58d95',
             weapon: {
                 kind: 'capacitor',
@@ -295,10 +300,7 @@ export const CONFIG = {
             upgrade: 'damage',
             name: '유도 코일탑',
             description: '연쇄 전격 · 적 이동 감속',
-            w: 1,
-            h: 2,
-            cost: { parts: 125, energy: 0 },
-            buildMs: 5000,
+            ...socketDefinition('coilTurret'),
             color: '#91c8f1',
             weapon: {
                 kind: 'coil',
@@ -469,8 +471,8 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const DUEL_FORMAT = 11;
-export const MULTIPLAYER_FORMAT = 15;
+export const DUEL_FORMAT = 12;
+export const MULTIPLAYER_FORMAT = 16;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -532,8 +534,6 @@ const RUNTIMES = new WeakMap();
 const ENERGY_SPENDING = new WeakMap();
 const DISTANCE = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const clamp = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
-const countBuilt = (state, type) =>
-    state.buildings.reduce((n, b) => n + (b.type === type && b.progress >= 1 ? 1 : 0), 0);
 export function getBuildingPosition(base, building, output = {}) {
     const cell = villageCellSize(base);
     return localToWorld(base,
@@ -688,7 +688,10 @@ function expandVillage(state, expectedLevel) {
 
 export const SQUAD_REFILL_MS = 2000;
 const initialSquadSize = (squad) => Math.ceil(squad.capacity / 2);
-const squadOf = (building) => CONFIG.buildings[building.type].squad;
+function squadOf(building) {
+    const def = CONFIG.buildings[building.type];
+    return def.workers && building.replenishMs != null ? def.workers : def.squad;
+}
 
 // Only completed buildings field a squad. Construction also reserves the safety limit.
 export function capacity(state, includePending = false) {
@@ -885,7 +888,7 @@ function makeSettlement(state, site) {
         stats: { kills: 0, losses: 0, partsCollected: 0, produced: 0 },
     });
     const mounts = site.mounts ?? [
-        ['core', 2, 1], ['workshop', 0, 0], ['barracks', 2, 0], ['generator', 4, 0],
+        ['core', 2, 1], ['barracks', 2, 0], ['generator', 4, 0],
         [formationData.turret, 5, 2], ['repair', 0, 3],
         ...formationData.units.map((unit, index) => [squadFacility(unit), index, 4]),
         ...(site.giant ? [['range', 6, 0], ['generator', 8, 0], [formationData.turret, 6, 4],
@@ -901,6 +904,7 @@ function makeSettlement(state, site) {
 const facilityByUnit = new Map(Object.entries(CONFIG.buildings)
     .filter(([, def]) => def.squad).map(([type, def]) => [def.squad.type, type]));
 function squadFacility(unit) {
+    if (unit === CONFIG.buildings.core.workers.type) return 'core';
     const facility = facilityByUnit.get(unit);
     if (!facility) throw new Error('부대 시설이 없습니다. ' + unit);
     return facility;
@@ -1009,6 +1013,24 @@ function replenishSquads(state, dtMs) {
     }
 }
 
+function syncStorage(state) {
+    state.energyCap = energyCapacity(powerSources(state));
+    state.resources.energy = Math.min(state.energyCap, state.resources.energy);
+}
+
+// A transformed or dismantled mount no longer owns a valid firing profile.
+function clearTurret(state, id) {
+    const world = worldOf(state);
+    world.projectiles = world.projectiles.filter(shot => shot.buildingId !== id);
+    if (hasBoardEcology(state)) {
+        const ecology = boardRecord(state).ecology;
+        ecology.dormantProjectiles = ecology.dormantProjectiles.filter(shot => shot.buildingId !== id);
+    }
+    const rt = RUNTIMES.get(boardRuntimeKey(world));
+    rt?.turretTargets.delete(id);
+    rt?.firedTurrets.delete(id);
+}
+
 function disbandSquad(state, buildingId) {
     const world = worldOf(state);
     world.units = world.units.filter(unit => {
@@ -1019,13 +1041,29 @@ function disbandSquad(state, buildingId) {
 }
 
 // Placement order is authoritative. Never reconstruct groups from adjacent occupied cells.
-function extendBarracks(state, chain, cost) {
+function extendGroup(state, chain, cost) {
     const building = state.buildings.find(b => b.id === chain.buildingId);
+    const previousType = building.type;
     const def = CONFIG.buildings[chain.type];
     building.type = chain.type;
     building.cells = chain.cells;
     building.invested.parts += cost.parts;
     building.invested.energy += cost.energy;
+    if (!def.squad) {
+        if (CONFIG.buildings[previousType].weapon) clearTurret(state, building.id);
+        if (def.weapon) building.weapon = { fireAcc: 0, dir: 0 };
+        else delete building.weapon;
+        building.level ??= 1;
+        syncStorage(state);
+        const { x, y } = getBuildingPosition(state.base, building);
+        const details = {
+            buildingId: building.id, buildingType: chain.type, previousType, x, y,
+            complete: !canExtendSocket(building),
+        };
+        effect(state, 'transform', x, y, { ...details, villageId: ownerId(state), durationMs: 800 });
+        event(state, 'transform', def.name + (building.progress >= 1 ? ' 전환' : ' 건설 중'), details);
+        return;
+    }
     const type = def.squad.type;
     for (const unit of state.units) {
         if (unit.buildingId !== building.id || !owned(state, unit)) continue;
@@ -1141,7 +1179,7 @@ function rebuild(state) {
     setBaseDestination(state.base);
     state.order = { type: 'follow', x: start.x, y: start.y, targetId: null };
     state.recallRemaining = 0;
-    for (const b of state.buildings) if (CONFIG.buildings[b.type].squad) b.replenishMs = 0;
+    for (const b of state.buildings) if (squadOf(b)) b.replenishMs = 0;
     if (plan) placeRoster(state, halfRoster(state.buildings), plan.positions);
     else seedSquads(state);
     if (plan) state.lastMultiplayerRebuild = {...start,boardId:state.boardId};
@@ -1333,7 +1371,7 @@ function makeBuilding(state, type, col, row, complete = true) {
         progress: complete ? 1 : 0,
         buildRemaining: complete ? 0 : TIME.start(def.buildMs),
         invested: complete ? { parts: 0, energy: 0 } : { ...def.cost },
-        ...(def.squad && { replenishMs: 0 }),
+        ...((def.squad || (def.workers && state.gate === undefined)) && { replenishMs: 0 }),
         ...(def.upgrade && { level: 1 }),
         ...(def.weapon && { weapon: { fireAcc: 0, dir: 0 } }),
     };
@@ -1443,7 +1481,7 @@ function boardSpawnAdapter(state, definition) {
             create(site) {
                 const { profile } = site;
                 const formation = (site.id + definition.boardId) % FORMATIONS.length;
-                const mounts = [['core',2,1], ['workshop',0,0], ['generator',4,0], ['barracks',0,2]];
+                const mounts = [['core',2,1], ['generator',4,0], ['barracks',0,2]];
                 for (let i = 1; i < profile.squadCount; i++) {
                     mounts.push([squadFacility(FORMATIONS[formation].units[i - 1]), i, 0]);
                 }
@@ -1458,11 +1496,11 @@ function boardSpawnAdapter(state, definition) {
                     mounts, prepare: false,
                 });
                 villages.push(v);
-                const workshop = v.buildings.find(b => b.type === 'workshop');
-                for (let i = 0; i < initialSquadSize(squadOf(workshop)); i++) {
+                const core = v.buildings.find(b => b.type === 'core');
+                for (let i = 0; i < initialSquadSize(squadOf(core)); i++) {
                     const exit = birthPosition(v, 'worker');
                     if (exit) {
-                        const u = addUnit(v, 'worker', 0, exit.x, exit.y, { buildingId: workshop.id });
+                        const u = addUnit(v, 'worker', 0, exit.x, exit.y, { buildingId: core.id });
                         if (grid) grid.insert(u, u.x, u.y);
                     }
                 }
@@ -1691,7 +1729,7 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
     return state;
 }
 
-const STARTING_BUILDINGS = [['core', 2, 1], ['workshop', 0, 0], ['barracks', 5, 1]];
+const STARTING_BUILDINGS = [['core', 2, 1], ['barracks', 5, 1]];
 function installStartingBuildings(v) {
     for (const [type, col, row] of STARTING_BUILDINGS) {
         const building = makeBuilding(v, type, col, row);
@@ -1703,7 +1741,8 @@ function installStartingBuildings(v) {
 // Reserve space before joining a shared board. Only allocate permanent IDs after placement succeeds.
 function halfRoster(buildings) {
     return buildings.flatMap((b) => {
-        const squad = CONFIG.buildings[b.type].squad;
+        const def = CONFIG.buildings[b.type];
+        const squad = def.workers ?? def.squad;
         if (!squad || b.progress < 1) return [];
         return Array.from({ length: initialSquadSize(squad) }, () => ({
             buildingId: b.id, type: squad.type, radius: CONFIG.units[squad.type].radius,
@@ -1883,7 +1922,7 @@ export function restoreMultiplayer(snapshot) {
     attachCampaignRuntime(world,CONFIG);
     for (const board of world.openWorld.boards) if (board) {
         const villages = savedBoardVillages(board);
-        validateSquads(villages, savedBoardUnits(board), boardPlayerIds(world));
+        validateSquads(villages, savedBoardUnits(board), boardPlayerIds(world), savedBoardProjectiles(board), Boolean(world.multiplayer.region));
         for (const v of villages) attachVillage(world, v);
     }
     for(const record of world.openWorld.boards)if(record)stampRegionBoard(world,record,boardDefinition(world,record.boardId));
@@ -2098,7 +2137,6 @@ export function restoreDuel(snapshot) {
             || u.boss !== undefined || u.bossAction !== undefined || u.bossCooldowns !== undefined)
         || state.units.some(u => u.villageId != null && !activeOwners.has(u.villageId))
         || ecology.dormantVillages.some(({ village, units }) => units.some(u => u.villageId !== village.id))
-        || savedBoardProjectiles(state).some((p) => p.turret && !validLaunchDeck(p.launchDeck))
         || villages.some((v) => v.boardId !== definition.boardId || !FACTIONS[v.factionId]
             || !validVillageGrid(v.base, true)
             || !Array.isArray(v.buildings) || v.buildings.length > v.base.cols * v.base.rows
@@ -2112,7 +2150,7 @@ export function restoreDuel(snapshot) {
         validateUnitAltitude(unit);
         unit.z ??= 0;
     }
-    validateSquads(villages, units, state.duel.playerIds);
+    validateSquads(villages, units, state.duel.playerIds, savedBoardProjectiles(state));
     validateCombatAlerts(state);
     state.combatAlerts ??= {};
     for (const v of villages) attachVillage(state, v);
@@ -2622,15 +2660,14 @@ export function getBuildingAtCell(state, col, row) {
 // Only shared edges carry power. The link follows the grid, independent of deck rotation.
 const LINK_SAVING = 0.25;
 function sharedEdge(a, b) {
-    const dx = Math.min(a.col + a.w, b.col + b.w) - Math.max(a.col, b.col);
-    const dy = Math.min(a.row + a.h, b.row + b.h) - Math.max(a.row, b.row);
-    return (dx === 0 && dy > 0) || (dy === 0 && dx > 0);
+    return a.cells.some(cell => touchesCell(b, a.col + cell.col, a.row + cell.row));
 }
 function powerLink(state, building) {
     if (!rulesOf(state).soloExpedition || !playerOwned(state)) return false;
     const def = CONFIG.buildings[building.type];
     if (!def.weapon && !def.storageCapacity) return false;
     return state.buildings.some((other) => {
+        if (building.id === other.id) return false;
         const candidate = CONFIG.buildings[other.type];
         return other.progress >= 1 && (def.weapon ? candidate.storageCapacity : candidate.weapon) &&
             sharedEdge(building, other);
@@ -2642,17 +2679,26 @@ function turretEnergy(state, building, weapon) {
 
 // Moving an existing group must not bypass the rule for placing a single block.
 function touchesSingleton(buildings, moving, col, row) {
-    return buildings.some(other => other !== moving && canExtendBarracks(other) &&
-        (moving.cells.length === 1 || other.cells.length === 1) &&
-        moving.cells.some(cell => touchesCell(other, col + cell.col, row + cell.row)));
+    const barracks = canExtendBarracks(moving);
+    const eligible = barracks ? canExtendBarracks : canExtendSocket;
+    if (!eligible(moving)) return false;
+    const next = barracks ? nextBarracks : nextSocket;
+    const destination = { ...moving, col, row };
+    // A single beside an unrecognized shape is legal if placing it there would
+    // also have started a separate group. Apply the same rule in both directions.
+    return buildings.some(other => {
+        if (other === moving || !eligible(other)) return false;
+        if (moving.cells.length === 1) return next([other], col, row).buildingId != null;
+        return other.cells.length === 1 && next([destination], other.col, other.row).buildingId != null;
+    });
 }
 
 export function getMovePreview(state, buildingId, col, row) {
     const building = state.buildings.find(b => b.id === buildingId);
     const result = { ok: false, w: 1, h: 1, cost: { parts: 0, energy: 0 } };
-    if (!building || !squadOf(building) || building.progress < 1 || state.status !== 'playing')
-        return { ...result, code: 'missing', reason: '완성된 부대 시설만 이동할 수 있습니다.' };
-    result.cells = building.cells ?? [{ col: 0, row: 0 }];
+    if (!building?.cells || building.progress < 1 || state.status !== 'playing')
+        return { ...result, code: 'missing', reason: '완공된 병영이나 소켓 시설만 옮길 수 있습니다.' };
+    result.cells = building.cells;
     if (!Number.isInteger(col) || !Number.isInteger(row) || (col === building.col && row === building.row))
         return { ...result, code: 'target', reason: '다른 칸을 선택하세요.' };
     for (const cell of result.cells) {
@@ -2663,14 +2709,14 @@ export function getMovePreview(state, buildingId, col, row) {
         if (other && other !== building)
             return { ...result, code: 'occupied', reason: '다른 시설과 겹칩니다.' };
     }
-    if (canExtendBarracks(building) && touchesSingleton(state.buildings, building, col, row))
-        return { ...result, code: 'connect', reason: '한 칸 병영과 바로 붙지 않도록 간격을 두세요.' };
+    if (touchesSingleton(state.buildings, building, col, row))
+        return { ...result, code: 'connect', reason: '같은 종류의 한 칸 블록과 간격을 두세요.' };
     return { ...result, ok: true, code: 'ready', reason: '이 칸으로 이동' };
 }
 
 export function getBuildPreview(state, type, col, row) {
     const def = CONFIG.buildings[type];
-    if (!Object.hasOwn(CONFIG.buildings, type) || type === 'core' || def.enemyOnly || def.patternOnly)
+    if (type !== 'barracks' && type !== 'socket')
         return {
             ok: false,
             code: 'missing',
@@ -2691,8 +2737,10 @@ export function getBuildPreview(state, type, col, row) {
         return { ...result, code: 'bounds', reason: '격자 안에 시설 전체가 들어가야 합니다.' };
     if (findBuildingOverlap(state, col, row, def.w, def.h))
         return { ...result, code: 'occupied', reason: '다른 시설과 겹칩니다.' };
-    if (type === 'barracks') result.chain = nextBarracks(state.buildings, col, row);
-    if (def.squad && result.chain?.buildingId == null && capacity(state, true) + def.squad.capacity > MAX_VILLAGE_UNITS)
+    result.chain = type === 'barracks'
+        ? nextBarracks(state.buildings, col, row)
+        : nextSocket(state.buildings, col, row);
+    if (def.squad && result.chain.buildingId == null && capacity(state, true) + def.squad.capacity > MAX_VILLAGE_UNITS)
         return { ...result, code: 'capacity', reason: '마을 병력은 최대 ' + MAX_VILLAGE_UNITS + '명입니다.' };
     if (!costAvailable(state, def.cost))
         return {
@@ -2700,16 +2748,16 @@ export function getBuildPreview(state, type, col, row) {
             code: 'parts',
             reason: `건설에 부품 ${def.cost.parts}개가 필요합니다.`,
         };
-    return { ...result, ok: true, code: 'ready', reason: '클릭하여 건설',
-        linked: powerLink(state, { type, col, row, w: def.w, h: def.h }) };
+    const anchor = result.chain.buildingId == null ? { col, row }
+        : state.buildings.find(b => b.id === result.chain.buildingId);
+    const planned = { ...anchor, type: result.chain.type, cells: result.chain.cells };
+    return { ...result, ok: true, code: 'ready', reason: '클릭하여 건설', linked: powerLink(state, planned) };
 }
 export function getDemolitionPreview(state, buildingId) {
     const building = state.buildings.find((item) => item.id === buildingId);
     const result = { ok: false, refund: { parts: 0, energy: 0 } };
     if (!building)
         return { ...result, code: 'missing', reason: '철거할 시설이 없습니다.' };
-    if (building.type === 'workshop' && building.progress >= 1 && countBuilt(state, 'workshop') <= 1)
-        return { ...result, code: 'last-workshop', reason: '마지막 작업장은 철거할 수 없습니다.' };
     if (building.type === 'core')
         return { ...result, code: 'core', reason: '마을 코어는 철거할 수 없습니다.' };
     if (state.status !== 'playing')
@@ -3281,12 +3329,12 @@ export function applyCommand(state, command) {
             return;
         }
         spend(state, preview.cost);
-        if (preview.chain?.buildingId != null) {
-            extendBarracks(state, preview.chain, preview.cost);
+        if (preview.chain.buildingId != null) {
+            extendGroup(state, preview.chain, preview.cost);
             return;
         }
         const building = makeBuilding(state, command.buildingType, command.col, command.row, false);
-        if (preview.chain) building.cells = preview.chain.cells;
+        building.cells = preview.chain.cells;
         state.buildings.push(building);
         event(state, 'build', `${CONFIG.buildings[command.buildingType].name} 건설 시작`);
     } else if (command.type === 'expand-village') {
@@ -3303,12 +3351,8 @@ export function applyCommand(state, command) {
         const id = command.buildingId;
         if (CONFIG.buildings[type].squad) disbandSquad(state, id);
         state.buildings = state.buildings.filter((building) => building.id !== id);
-        // 제거된 포탑의 탄은 더 이상 저장 가능한 발사체가 아니다.
-        world.projectiles = world.projectiles.filter((shot) => shot.buildingId !== id);
-        const rt = RUNTIMES.get(boardRuntimeKey(world));
-        rt?.turretTargets.delete(id);
-        rt?.firedTurrets.delete(id);
-        if (type === 'generator') state.energyCap = energyCapacity(powerSources(state));
+        if (CONFIG.buildings[type].weapon) clearTurret(state, id);
+        if (CONFIG.buildings[type].storageCapacity) syncStorage(state);
         state.resources.parts += refund.parts;
         state.resources.energy = Math.min(state.energyCap, state.resources.energy + refund.energy);
         event(state, 'demolish', CONFIG.buildings[type].name + ' 철거 · 부품 +' + refund.parts, {
@@ -3342,6 +3386,7 @@ function updateEconomy(state) {
             1 - TIME.remainingMs(building.buildRemaining) / CONFIG.buildings[building.type].buildMs;
         if (TIME.done(building.buildRemaining)) {
             building.progress = 1;
+            if (CONFIG.buildings[building.type].storageCapacity) syncStorage(state);
             const squad = squadOf(building);
             if (squad) state.stats.produced += staffFacility(state, building, initialSquadSize(squad));
             event(state, 'build', `${CONFIG.buildings[building.type].name} 완성`);
@@ -6125,7 +6170,7 @@ export function getView(state) {
     let objective = rulesOf(state).objective;
     if (!objective) {
         if (isOpenCampaign(state) && getCampaignBoard(state) === 0 && !state.stats.kills) {
-            objective = state.buildings.filter(b => b.cells).length > 1 || state.buildings.some(b => b.cells?.length > 1)
+            objective = state.buildings.reduce((count, b) => count + (b.cells && squadOf(b) ? b.cells.length : 0), 0) > 1
                 ? '부대를 진격시켜 작은 적 무리를 사냥하세요.'
                 : '병영을 붙여 병종을 바꾸거나, 띄워서 부대를 늘리세요.';
         } else objective = '부품을 모아 부대를 늘리고 적 거점을 공략하세요.';
@@ -6311,6 +6356,7 @@ function validateFacilityLayout(village, player) {
         throw new Error('저장된 시설 목록이 잘못되었습니다.');
     const occupied = new Set();
     const singles = [];
+    let coreCount = 0;
     function claim(col, row) {
         if (col < 0 || row < 0 || col >= base.cols || row >= base.rows)
             throw new Error('저장된 시설이 마을 밖에 있습니다.');
@@ -6326,47 +6372,105 @@ function validateFacilityLayout(village, player) {
         if (Object.hasOwn(building, 'open')) throw new Error('사용하지 않는 건물 연결 상태입니다.');
         if (!Number.isSafeInteger(col) || !Number.isSafeInteger(row) || w !== def.w || h !== def.h)
             throw new Error('저장된 시설 배치가 잘못되었습니다.');
-        if (player && (building.type === 'barracks' || def.patternOnly)) {
-            if (barracksType(cells) !== building.type || cells[0].col !== 0 || cells[0].row !== 0)
-                throw new Error('저장된 병영 모양이나 연결 상태가 잘못되었습니다.');
-            // Construction order is significant. Each intermediate shape must be reachable.
+        if (building.type === 'core') {
+            coreCount++;
+            if (building.progress !== 1 || ((player || village.gate === undefined) !== !!squadOf(building)))
+                throw new Error('저장된 코어의 일꾼 정보가 잘못되었습니다.');
+        }
+        if (player && building.type !== 'core') {
+            const classify = Object.hasOwn(BARRACKS_SHAPES, building.type) ? barracksType
+                : Object.hasOwn(SOCKET_SHAPES, building.type) ? socketType : null;
+            if (!classify || classify(cells) !== building.type || cells[0].col !== 0 || cells[0].row !== 0)
+                throw new Error('저장된 시설 모양이 잘못되었습니다.');
+            // The ordered prefixes must each be reachable within the same pattern family.
             for (let n = 2; n < cells.length; n++)
-                if (!barracksType(cells.slice(0, n))) throw new Error('병영 연결 순서가 잘못되었습니다.');
+                if (!classify(cells.slice(0, n))) throw new Error('시설 연결 순서가 잘못되었습니다.');
             for (const cell of cells) claim(col + cell.col, row + cell.row);
             if (cells.length === 1) singles.push(building);
         } else {
             if (cells !== undefined)
-                throw new Error('연결할 수 없는 시설에 병영 정보가 있습니다.');
+                throw new Error('연결할 수 없는 시설에 블록 정보가 있습니다.');
             for (let dx = 0; dx < w; dx++)
                 for (let dy = 0; dy < h; dy++) claim(col + dx, row + dy);
         }
     }
+    if (coreCount !== 1) throw new Error('마을마다 코어가 하나 필요합니다.');
     if (singles.some(b => touchesSingleton(singles, b, b.col, b.row)))
-        throw new Error('한 칸 병영 두 곳이 서로 붙어 있습니다.');
+        throw new Error('같은 종류의 한 칸 시설 두 곳이 서로 붙어 있습니다.');
+}
+
+function validateFacilityState(building) {
+    const def = CONFIG.buildings[building.type];
+    assertRemaining(building.buildRemaining, 'building.buildRemaining', def.buildMs);
+    const progress = TIME.done(building.buildRemaining)
+        ? 1 : 1 - TIME.remainingMs(building.buildRemaining) / def.buildMs;
+    if (building.progress !== progress) throw new Error('저장된 건설 진행률이 잘못되었습니다.');
+    if (!['parts', 'energy'].every(key =>
+        Number.isSafeInteger(building.invested?.[key]) && building.invested[key] >= 0))
+        throw new Error('저장된 시설 투자 비용이 잘못되었습니다.');
+    const { level, weapon } = building;
+    if (def.upgrade ? !Number.isInteger(level) || level < 1 || level > MAX_FACILITY_LEVEL ||
+        (progress < 1 && level !== 1) : level !== undefined)
+        throw new Error('저장된 시설 단계가 잘못되었습니다.');
+    if (!def.weapon) {
+        if (weapon !== undefined) throw new Error('포탑이 아닌 시설에 발사 정보가 있습니다.');
+        return;
+    }
+    if (!Number.isInteger(weapon?.fireAcc) || (progress < 1 && weapon.fireAcc !== 0))
+        throw new Error('저장된 포탑 정보가 잘못되었습니다.');
+    assertFinite(weapon.fireAcc, 'building.weapon.fireAcc', 0,
+        TIME.start(def.weapon.intervalMs) + TIME.start(1000) / CONFIG.tickRate - 1);
+    assertFinite(weapon.dir, 'building.weapon.dir', -Math.PI, Math.PI);
+    const { telegraph, slam } = weapon;
+    if ((telegraph || slam !== undefined) && def.weapon.kind !== 'pulse')
+        throw new Error('저장된 포탑 정보가 잘못되었습니다.');
+    if (slam !== undefined) assertRemaining(slam, 'weapon.slam', def.weapon.slamMs);
+    if (telegraph) {
+        assertFinite(telegraph.x, 'telegraph.x', 0, OPEN_WORLD.boardSize);
+        assertFinite(telegraph.y, 'telegraph.y', 0, OPEN_WORLD.boardSize);
+        assertRemaining(telegraph.remaining, 'telegraph.remaining', def.weapon.tellMs, 1);
+        if (telegraph.radius !== def.weapon.blastRadius ||
+            telegraph.durationMs !== def.weapon.tellMs ||
+            telegraph.remainingMs !== TIME.remainingMs(telegraph.remaining))
+            throw new Error('저장된 충격 예고가 잘못되었습니다.');
+    }
 }
 
 // Active and sleeping residents share a single roster per facility.
-function validateSquads(villages, units, playerIds) {
+function validateSquads(villages, units, playerIds, shots, partialBoard = false) {
     const facilities = new Map();
     for (const village of villages) {
         validateFacilityLayout(village, playerIds.includes(village.id));
         for (const building of village.buildings) {
             if (!Number.isSafeInteger(building.id) || building.id <= 0 || facilities.has(building.id))
                 throw new Error('저장된 시설 정보가 잘못되었습니다.');
-            assertFinite(building.progress, 'building.progress', 0, 1);
-            if (!['parts', 'energy'].every(key =>
-                Number.isSafeInteger(building.invested?.[key]) && building.invested[key] >= 0))
-                throw new Error('저장된 시설 투자 비용이 잘못되었습니다.');
+            validateFacilityState(building);
             const squad = squadOf(building);
             facilities.set(building.id, { village, building, squad, count: 0 });
-            if (!squad) continue;
+            if (!squad) {
+                if (building.replenishMs !== undefined)
+                    throw new Error('부대가 없는 시설에 충원 정보가 있습니다.');
+                continue;
+            }
             assertFinite(building.replenishMs, 'building.replenishMs', 0, SQUAD_REFILL_MS);
             if (building.progress !== 1 && building.replenishMs !== 0)
                 throw new Error('공사 중인 시설의 충원 시간이 잘못되었습니다.');
         }
-        if (capacity(village, true) > MAX_VILLAGE_UNITS ||
-            (playerIds.includes(village.id) && !countBuilt(village, 'workshop')))
+        if (capacity(village, true) > MAX_VILLAGE_UNITS)
             throw new Error('저장된 부대 편성이 잘못되었습니다.');
+    }
+    // A turret transformed after firing must not retain the old type's projectiles.
+    for (const shot of shots) {
+        if (shot.turret === undefined) continue;
+        const weapon = CONFIG.buildings[shot.turret]?.weapon;
+        const owner = facilities.get(shot.buildingId);
+        if (!weapon || weapon.chainJumps || weapon.kind === 'pulse' ||
+            (!owner && (!partialBoard || villages.some(v => v.id === shot.sourceId))) ||
+            (owner && (owner.building.type !== shot.turret || owner.building.progress !== 1 ||
+                owner.village.id !== shot.sourceId || owner.village.factionId !== shot.factionId)))
+            throw new Error('저장된 포탑 발사체가 잘못되었습니다.');
+        assertFinite(shot.startDistance, 'projectile.startDistance', 0, weapon.range + 1 / FP);
+        if (!validLaunchDeck(shot.launchDeck)) throw new Error('저장된 포탑 발사 자세가 잘못되었습니다.');
     }
     for (const unit of units) {
         if (unit.villageId == null) {
@@ -6520,45 +6624,6 @@ function validateSnapshot(snapshot) {
                 throw new Error('저장된 광맥 정보가 잘못되었습니다.');
         }
     }
-    for (const building of snapshot.buildings) {
-        const def = CONFIG.buildings[building.type];
-        assertFinite(building.buildRemaining, 'building.buildRemaining', 0, 100000000);
-        if (
-            building.level !== undefined &&
-            (!def.upgrade ||
-                !Number.isInteger(building.level) ||
-                building.level < 1 ||
-                building.level > MAX_FACILITY_LEVEL ||
-                (building.progress < 1 && building.level !== 1))
-        )
-            throw new Error('저장된 시설 단계가 잘못되었습니다.');
-        if (building.weapon !== undefined) {
-            if (!def.weapon || !building.weapon || !Number.isInteger(building.weapon.fireAcc))
-                throw new Error('저장된 포탑 정보가 잘못되었습니다.');
-            assertFinite(
-                building.weapon.fireAcc,
-                'building.weapon.fireAcc',
-                0,
-                TIME.start(def.weapon.intervalMs) + TIME.start(1000) / CONFIG.tickRate - 1,
-            );
-            assertFinite(building.weapon.dir, 'building.weapon.dir', -Math.PI, Math.PI);
-            const { telegraph, slam } = building.weapon;
-            if ((telegraph || slam !== undefined) && def.weapon.kind !== 'pulse')
-                throw new Error('저장된 포탑 정보가 잘못되었습니다.');
-            if (slam !== undefined) assertRemaining(slam, 'weapon.slam', def.weapon.slamMs);
-            if (telegraph) {
-                assertFinite(telegraph.x, 'telegraph.x', 0, maxX);
-                assertFinite(telegraph.y, 'telegraph.y', 0, maxY);
-                assertRemaining(telegraph.remaining, 'telegraph.remaining', def.weapon.tellMs, 1);
-                if (
-                    telegraph.radius !== def.weapon.blastRadius ||
-                    telegraph.durationMs !== def.weapon.tellMs ||
-                    telegraph.remainingMs !== TIME.remainingMs(telegraph.remaining)
-                )
-                    throw new Error('저장된 충격 예고가 잘못되었습니다.');
-            }
-        }
-    }
     if (snapshot.base.target) {
         assertFinite(snapshot.base.target.x, 'base.target.x', 0, maxX);
         assertFinite(snapshot.base.target.y, 'base.target.y', 0, maxY);
@@ -6590,17 +6655,6 @@ function validateSnapshot(snapshot) {
             assertFinite(projectile[key], `projectile.${key}`, 0, Number.MAX_SAFE_INTEGER);
         if (![0, 1].includes(projectile.side))
             throw new Error('저장된 투사체 진영이 잘못되었습니다.');
-        if (projectile.turret !== undefined) {
-            const weapon = CONFIG.buildings[projectile.turret]?.weapon;
-            const mount = (snapshot.allBuildings ?? snapshot.buildings).find(
-                (building) => building.id === projectile.buildingId,
-            );
-            if (!weapon || weapon.chainJumps || mount?.type !== projectile.turret)
-                throw new Error('저장된 포탑 발사체가 잘못되었습니다.');
-            assertFinite(projectile.startDistance, 'projectile.startDistance', 0, weapon.range + 1 / FP);
-            if (!validLaunchDeck(projectile.launchDeck))
-                throw new Error('저장된 포탑 발사 자세가 잘못되었습니다.');
-        }
         if (projectile.special !== undefined) {
             if (
                 projectile.special !== 'artillery' ||
@@ -6695,7 +6749,7 @@ function restoreOpenCampaign(snapshot) {
         record.effects = [];
         const units = savedBoardUnits(record), byId = new Map(units.map(u=>[u.id,u]));
         const villages = savedBoardVillages(record), shots = savedBoardProjectiles(record);
-        validateSquads(villages, units, boardPlayerIds(state));
+        validateSquads(villages, units, boardPlayerIds(state), shots);
         const owners = new Map(villages.map(v=>[v.id,v]));
         const dormantIds = new Set(ec.dormantVillages.map((entry) => entry.village.id));
         if (record.units.some((u) => dormantIds.has(u.villageId))) fail();
@@ -6714,7 +6768,7 @@ function restoreOpenCampaign(snapshot) {
                 slots.add(v.villageSlot);
             }
             for (const building of v.buildings) register(building.id);
-            validateSnapshot({...state,...v,openWorld:data,aiAcc:record.aiAcc,units:[],nodes:[],projectiles:[],allBuildings:v.buildings,boardDepositDefs:def.deposits});
+            validateSnapshot({...state,...v,openWorld:data,aiAcc:record.aiAcc,units:[],nodes:[],projectiles:[],boardDepositDefs:def.deposits});
             attachVillage(state,v);
         }
         for (const u of units) {
@@ -6784,7 +6838,7 @@ function restoreOpenCampaign(snapshot) {
         if (deposits.size!==def.deposits.length) fail();
         for (const shot of shots) { register(shot.id); if(shot.boardId!==id) fail(); }
         validateSnapshot({...state,...player,openWorld:data,buildings:[],units,nodes:record.nodes,projectiles:shots,
-            aiAcc:record.aiAcc,allBuildings:villages.flatMap(v=>v.buildings),boardDepositDefs:def.deposits});
+            aiAcc:record.aiAcc,boardDepositDefs:def.deposits});
         for (const unit of units) unit.z ??= 0;
         validateCombatAlerts(state);
         restoreWorkerAssignments(state);
