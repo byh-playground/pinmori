@@ -132,7 +132,7 @@ export const BASE_RULES = Object.freeze({
     schema: (state) => (isOpenCampaign(state) ? OPEN_WORLD.schema : SAVE_FORMAT),
     // 새 기판 시작 직후의 자동 생산 예약을 쓰는가.
     startsOnFreshBoard: (world) =>
-        world.openWorld?.generationVersion === OPEN_WORLD.generationVersion,
+        world.openWorld?.generationVersion >= OPEN_WORLD.generationVersion,
 });
 
 const extend = (base, additions) => Object.freeze({ ...base, ...additions });

@@ -1,3 +1,4 @@
+import { CAMPAIGN_TERRAIN_GENERATION } from './campaign-terrain.js';
 import {
     BASIC_TYPES,
     BASIC_PRODUCTION,
@@ -199,7 +200,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.36.6',
+    version: '0.37.0',
     units: {
         worker: {
             name: '일꾼',
@@ -2112,10 +2113,10 @@ function restoreLegacyStronghold(state, site, saved) {
         state.units.push(u);
     });
 }
-function initializeOpenCampaign(state, rng) {
+function initializeOpenCampaign(state, rng, generation) {
     const player = state.villages[0];
     state.rngState = rng.state;
-    startCampaignWorld(state, CONFIG);
+    startCampaignWorld(state, CONFIG, 0, generation);
     initializeOpenBoard(state, 0, player);
     return state;
 }
@@ -2170,7 +2171,7 @@ function initialGameState(mode, seed) {
     };
 }
 
-export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 100, idBase = 0 } = {}) {
+export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 100, idBase = 0, campaignGeneration = CAMPAIGN_TERRAIN_GENERATION } = {}) {
     const state = initialGameState(mode, seed);
     state.nextId=idBase;
     initializeWorld(state);
@@ -2178,7 +2179,7 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
     if (mode === 'duel') return initializeDuel(state);
     state.buildings.push(makeBuilding(state, 'core', 2, 1), makeBuilding(state, 'factory', 0, 0));
     const rng = new SeededPRNG(state.seed);
-    if (mode === 'campaign') return initializeOpenCampaign(state, rng);
+    if (mode === 'campaign') return initializeOpenCampaign(state, rng, campaignGeneration);
     if (mode === 'showcase') {
         state.base.x = 560;
         state.base.y = 880;
@@ -2247,7 +2248,7 @@ export function multiplayerPlayer(world, playerId) {
 }
 export function createMultiplayerWorld({ seed = CONFIG.seed, playerId, idBase = 0 } = {}) {
     if (typeof playerId !== 'string' || !playerId) throw new Error('Player ID required');
-    const world = createGame({ mode: 'campaign', seed, idBase });
+    const world = createGame({ mode: 'campaign', seed, idBase, campaignGeneration: OPEN_WORLD.generationVersion });
     const first = world.villages[0];
     first.unitExperience = world.unitExperience;
     first.rngState = world.rngState;
@@ -2669,7 +2670,7 @@ function runtime(state) {
     let rt = RUNTIMES.get(key);
     if (rt && rt.unlockedBoard === state.unlockedBoard) return rt;
     const map = getWorldMap(state);
-    const blockedRects = [];
+    const blockedRects = [...(map.terrainWalls ?? [])];
     for (const bridge of map.bridges) {
         if (rulesOf(state).expedition || bridge.id >= state.unlockedBoard)
             blockedRects.push({ x: bridge.x, y: 0, w: bridge.w, h: map.height });
@@ -7859,7 +7860,7 @@ function restoreOpenCampaign(snapshot) {
     const migrateGroups = migrateLevels || state.schema === 8;
     if (migrateGroups || state.schema === 9) state.schema = OPEN_WORLD.schema;
     const fail = () => { throw new Error('대형 원정 저장 데이터 오류'); };
-    if (state.mode !== 'campaign' || ![1, OPEN_WORLD.generationVersion].includes(data?.generationVersion) ||
+    if (state.mode !== 'campaign' || data?.generationVersion !== CAMPAIGN_TERRAIN_GENERATION ||
         !Array.isArray(data.boards) || data.boards.length !== CONFIG.boards.length ||
         !Number.isInteger(data.currentBoardId) || !data.boards[data.currentBoardId] ||
         !['playing','defeat'].includes(state.status) ||
@@ -8022,7 +8023,12 @@ function restoreOpenCampaign(snapshot) {
     }
     return state;
 }
+export function isOutdatedCampaignSave(snapshot) {
+    return !!snapshot && (snapshot.schema === 1 || snapshot.schema === 2 ||
+        (snapshot.mode === 'campaign' && snapshot.openWorld?.generationVersion !== CAMPAIGN_TERRAIN_GENERATION));
+}
 export function restoreGame(snapshot) {
+    if (isOutdatedCampaignSave(snapshot)) throw new Error(OUTDATED_SAVE);
     if ([6, 7, 8, 9, OPEN_WORLD.schema].includes(snapshot?.schema)) return restoreOpenCampaign(snapshot);
     if (![3, 4, SAVE_FORMAT].includes(snapshot?.schema)) throw new Error(OUTDATED_SAVE);
     const state = JSON.parse(JSON.stringify(snapshot));

@@ -3,6 +3,7 @@
 import { SeededPRNG, statelessRandom } from '@gamekit/deterministic';
 import { BOARD_SIZE, ECOLOGY_ZONE_SIZE } from './multiplayer-grid.js';
 import { ObstacleField } from '@gamekit/geometry';
+import { CAMPAIGN_TERRAIN_GENERATION, campaignTerrain, distanceToTerrainRect, terrainRectPolygon } from './campaign-terrain.js';
 import { UniformGrid } from '@gamekit/spatial';
 import { unitLevelPower } from '@game/unit-growth';
 import {
@@ -198,7 +199,7 @@ function starterHomes(seed, boardId, start, portals, strongholds, field, otherSt
     return homes;
 }
 
-export function makeBoardTerrain(seed, boardId, boards, links, fixedSites) {
+export function makeBoardTerrain(seed, boardId, boards, links, fixedSites, generation = C.generationVersion) {
     if (!Number.isInteger(boardId) || !boards[boardId]) throw new RangeError('Invalid board ID');
     const portals = localPortals(boardId, links);
     const ecologyAnchors = ecologyPortalAnchors(boardId, links);
@@ -228,18 +229,62 @@ export function makeBoardTerrain(seed, boardId, boards, links, fixedSites) {
         if (!away(p, noLandmarks, C.portalClearance) || !away(p, fixed, C.simulationChunk)) continue;
         landmarks.push({ ...p, asset: assets[rng.nextInt(assets.length)], r: C.landmarkRadius, scale: 1.5 });
     }
+    const authored = generation === CAMPAIGN_TERRAIN_GENERATION
+        ? campaignTerrain(boardId, C.boardSize, { start, portals, ecologyAnchors, strongholds }) : null;
+    if (authored) {
+        // Existing decorative obstacles do not overlap the authored collision surfaces.
+        for (let i = landmarks.length - 1; i >= 0; i--) {
+            const p = landmarks[i];
+            if (authored.walls.some((wall) => distanceToTerrainRect(p, wall) < p.r) ||
+                authored.rounds.some((round) => distance2(p, round) < (p.r + round.r) ** 2)) landmarks.splice(i, 1);
+        }
+        landmarks.push(...authored.rounds);
+    }
     landmarks.forEach((p, id) => { p.id = id; p.boardId = boardId; });
     const map = {
         width: C.boardSize, height: C.boardSize,
         boards: [{ ...boards[boardId], x: 0, y: 0, w: C.boardSize, h: C.boardSize }],
         bridges: [], landmarks,
+        ...(authored && { terrainWalls: authored.walls, terrainBridges: authored.bridges }),
     };
     return { map, portals, ecologyAnchors, start, strongholds, reserved, noLandmarks };
 }
 
+function cellSpan(lo, hi, origin) {
+    const first = Math.max(0, Math.ceil((lo - origin) / C.pathCell - 0.5));
+    const end = Math.min(C.zoneSize / C.pathCell, Math.floor((hi - origin) / C.pathCell - 0.5) + 1);
+    return Math.max(0, end - first);
+}
+
+function terrainWallCells(zone, walls) {
+    return walls.reduce((sum, { x, y, w, h }) => sum +
+        cellSpan(x, x + w, zone.x) * cellSpan(y, y + h, zone.y), 0);
+}
+
+function terrainCircleCells(zone, circle) {
+    let cells = 0;
+    const radius = circle.r;
+    for (let y = zone.y + C.pathCell / 2; y < zone.y + C.zoneSize; y += C.pathCell) {
+        const dy = Math.abs(y - circle.y);
+        if (dy > radius) continue;
+        const half = Math.sqrt(radius ** 2 - dy ** 2);
+        cells += cellSpan(circle.x - half, circle.x + half, zone.x);
+    }
+    return cells;
+}
+
+function findTerrainVillageHome(zone, field, anchors) {
+    const offsets = [0.5, 0.3, 0.7];
+    for (const ox of offsets) for (const oy of offsets) {
+        const p = { x: zone.x + ox * C.zoneSize, y: zone.y + oy * C.zoneSize };
+        if (away(p, anchors, C.portalClearance + 1000) && field.pointClear(p.x, p.y, 960)) return p;
+    }
+    return null;
+}
+
 export function makeBoardDefinition(
     seed, boardId, boards, links, rosters, fixedSites = [], generationVersion = C.generationVersion,
-    { terrain = makeBoardTerrain(seed, boardId, boards, links, fixedSites), openings } = {},
+    { terrain = makeBoardTerrain(seed, boardId, boards, links, fixedSites, generationVersion), openings } = {},
 ) {
     const { map } = terrain;
     const { landmarks } = map;
@@ -272,13 +317,21 @@ export function makeBoardDefinition(
     order.forEach((id, i) => { tiers[id] = Math.floor(i / (Z * Z / C.levelRanges.length)); });
     const pool = rosters[boardId].filter(type => type !== 'worker' && type !== 'repair');
     const zones = Array.from({ length: Z * Z }, (_, id) => ({ ...zoneBounds(id), tier: tiers[id], pool }));
-    const field = new ObstacleField({ width: C.boardSize, height: C.boardSize, fixedPoint: 100, circles: landmarks });
+    const walls = map.terrainWalls ?? [];
+    const field = new ObstacleField({
+        width: C.boardSize, height: C.boardSize, fixedPoint: 100, circles: landmarks,
+        polygons: walls.map(terrainRectPolygon),
+    });
     // For circular obstacles only cells in their expanded bounds can be blocked.
     const cells = C.boardSize / C.pathCell;
     const perZone = (C.zoneSize / C.pathCell) ** 2;
-    const passableCells = zones.map(() => perZone);
+    const passableCells = zones.map((zone) => perZone - terrainWallCells(zone, walls));
     const checked = new Set();
     for (const p of landmarks) {
+        if (p.terrainKind) {
+            for (const zone of zones) passableCells[zone.id] -= terrainCircleCells(zone, p);
+            continue;
+        }
         const reach = p.r + C.fieldRadius;
         for (let y = Math.max(0, Math.floor((p.y - reach) / C.pathCell)); y <= Math.min(cells - 1, Math.floor((p.y + reach) / C.pathCell)); y++)
             for (let x = Math.max(0, Math.floor((p.x - reach) / C.pathCell)); x <= Math.min(cells - 1, Math.floor((p.x + reach) / C.pathCell)); x++) {
@@ -286,7 +339,10 @@ export function makeBoardDefinition(
                 if (checked.has(key)) continue;
                 checked.add(key);
                 const px = (x + 0.5) * C.pathCell, py = (y + 0.5) * C.pathCell;
-                if (!field.pointClear(px, py, C.fieldRadius)) passableCells[zoneAt(px, py)]--;
+                if (!field.pointClear(px, py, C.fieldRadius) &&
+                    !walls.some((wall) => distanceToTerrainRect({ x: px, y: py }, wall) <= C.fieldRadius) &&
+                    !landmarks.some((p) => p.terrainKind && distance2(p, { x: px, y: py }) <= (p.r + C.fieldRadius) ** 2))
+                    passableCells[zoneAt(px, py)]--;
             }
     }
     const allocation = allocateGroups(passableCells);
@@ -313,17 +369,23 @@ export function makeBoardDefinition(
     }
     // The 16 clusters are spread among the four difficulty classes; reserves do not follow a moving village.
     const forbiddenZones = new Set([...safeZones, ...strongholds.map(p => zoneAt(p.x,p.y))]);
+    const safeHomes = map.terrainWalls ? new Map(zones.flatMap((zone) => {
+        const home = findTerrainVillageHome(zone, field, noLandmarks);
+        return home ? [[zone.id, home]] : [];
+    })) : null;
+    const eligible = (zone) => !forbiddenZones.has(zone.id) && (!safeHomes || safeHomes.has(zone.id));
     const chosenZones = [];
     for (let tier = 0; tier < 4; tier++) {
-        const candidates = shuffle(zones.filter(z => z.tier === tier && !forbiddenZones.has(z.id)), rand(seed, boardId, 303, tier));
+        const candidates = shuffle(zones.filter(z => z.tier === tier && eligible(z)), rand(seed, boardId, 303, tier));
         chosenZones.push(...candidates.slice(0, C.villageCount / 4));
     }
-    const remaining = shuffle(zones.filter(z => !chosenZones.includes(z) && !forbiddenZones.has(z.id)), rand(seed, boardId, 304));
-    while (chosenZones.length < C.villageCount) chosenZones.push(remaining.shift());
+    const remaining = shuffle(zones.filter(z => !chosenZones.includes(z) && eligible(z)), rand(seed, boardId, 304));
+    while (chosenZones.length < C.villageCount && remaining.length) chosenZones.push(remaining.shift());
+    if (chosenZones.length !== C.villageCount) throw new Error('Not enough open terrain for campaign villages');
     const villages = chosenZones.map((z, id) => {
         const rng = rand(seed, boardId, 305, id);
-        let home;
-        for (let attempt = 0; attempt < C.attempts; attempt++) {
+        let home = safeHomes?.get(z.id);
+        for (let attempt = 0; !home && attempt < C.attempts; attempt++) {
             const p = spawnPoint(z, rng, 1400);
             if (away(p, noLandmarks, C.portalClearance + 1000) && field.pointClear(p.x, p.y, 250)) { home = p; break; }
         }
@@ -371,6 +433,9 @@ export function makeBoardDefinition(
             } : spawnPoint(zoneBounds(rng.nextInt(Z * Z)), rng, 100);
             if (field.pointClear(p.x, p.y, 25) && away(p, deposits, 150)) { point = p; break; }
         }
+        if (!point && safeHomes) point = [...safeHomes.values()].find(
+            (p) => away(p, deposits, 150) && field.pointClear(p.x, p.y, 25),
+        );
         if (!point) throw new Error('World neutral deposit has no safe placement');
         addDeposit(point, zones[zoneAt(point.x, point.y)].tier);
     }

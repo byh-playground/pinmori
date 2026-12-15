@@ -26,6 +26,7 @@ import {
     snapshotGame,
     restoreGame,
     OUTDATED_SAVE,
+    isOutdatedCampaignSave,
     getWorldMap,
     getCampaignBoard,
     getWorldPortals,
@@ -685,13 +686,12 @@ const TECH_SHORT_NAMES = {
         serviceTuning: 'Tools',
     },
 };
-const isOutdatedCampaign = (campaign) => campaign?.schema === 1 || campaign?.schema === 2;
 function validateRecord(record) {
     if (!record || typeof record !== 'object') throw new Error('Invalid save record');
     if (record.savedAt != null && (!Number.isFinite(record.savedAt) || record.savedAt < 0))
         throw new Error('Invalid save timestamp');
     // 이전 형식의 원정은 읽지 않고 새 원정을 안내한다. 설정은 그대로 쓴다.
-    if (record.campaign !== null && !isOutdatedCampaign(record.campaign)) {
+    if (record.campaign !== null && !isOutdatedCampaignSave(record.campaign)) {
         const restored = restoreGame(record.campaign);
         if (restored.mode !== 'campaign') throw new Error('Campaign data only');
     }
@@ -800,7 +800,7 @@ async function saveGame() {
             }
             draft.settings = currentSettings;
         });
-        savedCampaign = isOutdatedCampaign(storage.data.campaign) ? null : storage.data.campaign;
+        savedCampaign = isOutdatedCampaignSave(storage.data.campaign) ? null : storage.data.campaign;
         savedAt = savedCampaign ? storage.data.savedAt : null;
         if (snapshot) outdatedSave = false;
         syncSaveNotice();
@@ -2804,7 +2804,18 @@ function buildMinimap(map) {
     for (const bridge of local ? [] : worldMap.bridges) {
         terrain += `<rect x="${bridge.x / scale}" y="${bridge.y / scale}" width="${bridge.w / scale}" height="${bridge.h / scale}" fill="${bridge.id < state.unlockedBoard ? '#d6b465' : '#68775a'}"/>`;
     }
-    if (state.openWorld) terrain += '<path data-map-discovered fill="' + (local.palette ?? '#416b50') + '"/>';
+    if (state.openWorld) {
+        terrain += '<path id="minimap-discovered-ground" data-map-discovered fill="' + (local.palette ?? '#416b50') + '"/>';
+        if (worldMap.terrainWalls?.length || worldMap.landmarks.some((item) => item.terrainKind)) {
+            const walls = worldMap.terrainWalls.map(({ x, y, w, h }) =>
+                `<rect x="${x / scale}" y="${y / scale}" width="${w / scale}" height="${h / scale}"/>`);
+            const rounds = worldMap.landmarks.filter((item) => item.terrainKind).map(({ x, y, r }) =>
+                `<circle cx="${x / scale}" cy="${y / scale}" r="${r / scale}"/>`);
+            terrain += '<clipPath id="minimap-terrain-fog"><use href="#minimap-discovered-ground"/></clipPath>' +
+                '<g clip-path="url(#minimap-terrain-fog)" fill="#253640" stroke="#a3b4bb" stroke-width=".35">' +
+                walls.join('') + rounds.join('') + '</g>';
+        }
+    }
     let portalMarks = '';
     for (const portal of getWorldPortals(state)) {
         const p = space.point(portal.x, portal.y);
@@ -4835,7 +4846,7 @@ async function boot() {
     hydrateIcons();
     try {
         await storage.load();
-        outdatedSave = isOutdatedCampaign(storage.data.campaign);
+        outdatedSave = isOutdatedCampaignSave(storage.data.campaign);
         savedCampaign = outdatedSave ? null : storage.data.campaign;
         savedAt = outdatedSave ? null : storage.data.savedAt;
         settings = { ...settings, ...storage.data.settings };

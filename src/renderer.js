@@ -1,3 +1,5 @@
+import { makeTerrainPresentation, terrainTile } from './campaign-terrain-render.js';
+import { distanceToTerrainRect } from './campaign-terrain.js';
 import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
 import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering';
 import { PresentationRuntime, RenderObject } from '@gamekit/multiplayer';
@@ -504,7 +506,8 @@ export class GameRenderer {
         }
         if (this.openBoard && this.sceneryMap !== this.map) {
             this.sceneryMap = this.map;
-            this.boardScenery = this.map.landmarks.map((item) => ({
+            this.terrainPresentation = makeTerrainPresentation(this.map);
+            this.boardScenery = this.map.landmarks.filter((item) => !item.terrainKind).map((item) => ({
                 kind: 'scenery', item, p: project(item.x, item.y),
             }));
             const definition = boardDefinition(state);
@@ -1328,9 +1331,23 @@ export class GameRenderer {
             this.drawProjectedLine(tile.traces[1], theme.trace, 2);
             this.ctx.fillTriangleFan(tile.pad, theme.pad);
         }
+        for (const tile of geometry.tiles) {
+            if (!tile.terrain.length) continue;
+            const light = this.boardSurfaceLight(state, tile.center);
+            if (!light) continue;
+            this.ctx.globalAlpha = light;
+            for (const terrain of tile.terrain) {
+                this.ctx.fillTriangleFan(terrain.face, terrain.color);
+                for (const edge of terrain.edges) {
+                    if (edge.face) this.ctx.fillTriangleFan(edge.face, '#283645');
+                    this.drawProjectedLine(edge.line, edge.trim, edge.thickness);
+                }
+            }
+        }
         // Paint the world-projected surface parts before actors so units can cross them.
         let visibleDetails=0;
         for (const item of this.surfaceDetails.inBounds({loX,loY,hiX,hiY})) {
+            if (this.map.terrainWalls?.some((wall) => distanceToTerrainRect(item, wall) < 80)) continue;
             const light = this.boardSurfaceLight(state, item);
             if (!light) continue;
             const p=project(item.x,item.y);
@@ -1375,6 +1392,7 @@ export class GameRenderer {
             tiles.push({
                 center: { x: x + step / 2, y: y + step / 2 },
                 panel: this.projectRect(x, y, x + step, y + step, 0),
+                terrain: terrainTile(this.terrainPresentation, x, y, step, (points) => this.projectGeometry(points)),
                 traces: traces.map((points) => this.projectGeometry(points)),
                 pad: this.projectRect(x + step * 0.5 - 5, y + step * 0.3 - 5,
                     x + step * 0.5 + 5, y + step * 0.3 + 5, 0),
