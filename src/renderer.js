@@ -14,7 +14,8 @@ import { SurfaceDetails } from '@game/world-scenery';
 import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
-import { nextBarracks, occupiesCell } from './barracks.js';
+import { canExtendBarracks, nextBarracks } from './barracks.js';
+import { occupiesCell } from './grid-patterns.js';
 import { DEPOSITS, PORTAL } from '@game/content';
 import { unitLevelOf, unitLevelSize } from '@game/unit-growth';
 import { villageCellSize, villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
@@ -157,7 +158,6 @@ class BuildingPose extends RenderObject {
         w: this.STEP,
         h: this.STEP,
         cells: this.STEP,
-        open: this.STEP,
         progress: this.LINEAR,
         level: this.STEP,
         'weapon.dir': this.ANGLE,
@@ -438,6 +438,7 @@ export class GameRenderer {
         this.beamTips = new Map();
         this.rolePins = [];
         this.chainHints = [];
+        this.chainHintCells = new Set();
         this.overlayEffects = [];
         this.bossWarnings = [];
         this.fuseWaves = new Map();
@@ -2409,6 +2410,7 @@ export class GameRenderer {
         const planning = Boolean(options.planning || options.buildType);
         this.drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, axes);
         const placements = [];
+        let focusId = options.inspectedBuildingId ?? options.movingBuildingId;
         if (options.buildType && options.hoverWorld) {
             const h = options.hoverWorld;
             const { col, row } = h.col == null || h.row == null ? buildCell(base, h) : h;
@@ -2417,6 +2419,7 @@ export class GameRenderer {
                 const preview = moving
                     ? getMovePreview(this.displaySource, options.movingBuildingId, col, row)
                     : getBuildPreview(this.displaySource, options.buildType, col, row);
+                if (preview.chain) focusId = preview.chain.buildingId;
                 const offsets = moving && preview.cells ? preview.cells : [{ col: 0, row: 0 }];
                 const color = preview.linked ? 'rgba(255,210,72,.82)' :
                     preview.ok ? 'rgba(124,255,211,.56)' : 'rgba(255,111,128,.58)';
@@ -2485,8 +2488,8 @@ export class GameRenderer {
         }
         facilities.sort((a, b) => a.depth - b.depth);
         for (const { building, wx, wy, offset } of facilities) {
-            const inspected = planning && building.id === options.inspectedBuildingId;
-            const extending = planning && building.open;
+            const inspected = planning && building.id === focusId;
+            const extending = planning && canExtendBarracks(building) && (focusId == null || inspected);
             const opacity = planning && !inspected && !extending ? 0.48 : 1;
             this.drawBuilding(building, wx, wy, deck + 1, now, opacity, heading, scale, Boolean(offset));
             if (inspected || extending) {
@@ -2528,7 +2531,7 @@ export class GameRenderer {
         }
         for (const building of state.buildings) {
             if (!building.cells) continue;
-            this.drawChainRoof(building, pose, gridLeft, gridTop, size, deck, scale, planning, options);
+            this.drawChainRoof(building, pose, gridLeft, gridTop, size, deck, scale, planning, focusId);
         }
         for (const { left, top, right, bottom, ok, type, linked } of placements) {
             line(
@@ -2570,18 +2573,17 @@ export class GameRenderer {
             this.bar(p.x, p.y - 100, 89, base.hp / base.maxHp, hostile ? trim : '#83e6a9', 6);
     }
 
-    // Connections use cells of one group only. Touching, independently closed
-    // barracks must remain visually separated even when they share a role.
-    drawChainRoof(building, pose, gridLeft, gridTop, size, deck, scale, planning, options) {
-        const { cells, open, type } = building;
-        const selected = building.id === options.inspectedBuildingId;
-        const highlight = planning && (selected || open);
+    // Trace only the group's own cells, even if two neighboring groups share a role.
+    drawChainRoof(building, pose, gridLeft, gridTop, size, deck, scale, planning, focusId) {
+        const { cells, type } = building;
+        const extendable = canExtendBarracks(building);
+        const highlight = planning && (focusId == null ? extendable : building.id === focusId);
         if (cells.length === 1 && !highlight) return;
         const x = gridLeft + (building.col + .5) * size;
         const y = gridTop + (building.row + .5) * size;
         const z = deck + 1 + (FACILITY_HEIGHTS[type] + 2) * scale;
         const trim = CONFIG.buildings[type].color;
-        const accent = open ? '#ffda60' : '#d3fffc';
+        const accent = extendable && highlight ? '#ffda60' : '#d3fffc';
         this.ctx.globalAlpha = (planning && !highlight ? .5 : 1) * (.45 + .55 * building.progress);
         for (const { col, row } of cells) {
             const cx = x + col * size, cy = y + row * size;
@@ -2599,29 +2601,36 @@ export class GameRenderer {
             if (highlight && (col || row)) {
                 const r = size * .41;
                 this.lineWorld([[cx-r,cy-r,z],[cx+r,cy-r,z],[cx+r,cy+r,z],[cx-r,cy+r,z],[cx-r,cy-r,z]],
-                    open ? accent : '#a6dfff', 1.9 * scale, pose);
+                    extendable ? accent : '#a6dfff', 1.9 * scale, pose);
             }
         }
         this.ctx.globalAlpha = 1;
     }
 
-    // Enqueue at most the open group's immediate neighbors before the shared
-    // lighting pass, so touch players see their next unit without hovering.
+    // Discover shared neighbors once. The game rule selects which group will grow,
+    // regardless of the order in which the renderer encounters the candidate tile.
     queueChainHints(state) {
-        const group = state.buildings.find(b => b.open);
-        if (!group) return;
         const { cols, rows } = state.base;
-        for (const cell of group.cells) {
-            for (const [dx, dy] of CARDINAL_EDGES) {
-                const col = group.col + cell.col + dx, row = group.row + cell.row + dy;
-                if (col < 0 || col >= cols || row < 0 || row >= rows ||
-                    this.chainHints.some(h => h.col === col && h.row === row) ||
-                    state.buildings.some(b => occupiesCell(b, col, row))) continue;
-                const next = nextBarracks(state.buildings, col, row);
-                if (next.buildingId !== group.id) continue;
-                const def = CONFIG.buildings[next.type];
-                const sprite = this.art.unitLighting.queue(UNIT_FRAME_KEYS[def.squad.type][0].idle[0], false);
-                this.chainHints.push({ col, row, sprite, color: def.color });
+        const visited = this.chainHintCells;
+        visited.clear();
+        for (const group of state.buildings) {
+            if (!canExtendBarracks(group)) continue;
+            for (const cell of group.cells) {
+                for (const [dx, dy] of CARDINAL_EDGES) {
+                    const col = group.col + cell.col + dx;
+                    const row = group.row + cell.row + dy;
+                    if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
+                    const key = row * cols + col;
+                    if (visited.has(key)) continue;
+                    visited.add(key);
+                    if (state.buildings.some(b => occupiesCell(b, col, row))) continue;
+                    const next = nextBarracks(state.buildings, col, row);
+                    if (next.buildingId == null) continue;
+                    const def = CONFIG.buildings[next.type];
+                    const frame = UNIT_FRAME_KEYS[def.squad.type][0].idle[0];
+                    const sprite = this.art.unitLighting.queue(frame, false);
+                    this.chainHints.push({ col, row, sprite, color: def.color });
+                }
             }
         }
     }

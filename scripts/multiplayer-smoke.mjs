@@ -10,7 +10,8 @@ registerHooks({resolve(spec,context,next) {
     return next(spec,context);
 }});
 const {CONFIG,createGame,createMultiplayerWorld,joinMultiplayer,leaveMultiplayer,multiplayerPlayer,stepGame,
-    snapshotMultiplayer,restoreMultiplayer,snapshotGame,getView,applyCommand}=await import('../src/sim.js');
+    snapshotMultiplayer,restoreMultiplayer,snapshotGame,getView,getMovePreview,applyCommand}=await import('../src/sim.js');
+const squads = player => player.buildings.filter(hall => hall.cells);
 const world=createMultiplayerWorld({seed:271828,playerId:'a'});
 joinMultiplayer(world,'b');joinMultiplayer(world,'c');
 const a=multiplayerPlayer(world,'a'),b=multiplayerPlayer(world,'b'),c=multiplayerPlayer(world,'c');
@@ -24,16 +25,16 @@ for(const v of [a,b,c]) {
 }
 assert.equal(new Set([a.factionId,b.factionId,c.factionId]).size,3);
 const build = (col, row) => ({playerId:'b', type:'build', buildingType:'barracks', col, row});
-const original = b.buildings.find(hall => hall.open);
+const [original] = squads(b);
 const roster = () => b.units.filter(unit => unit.buildingId === original.id);
 const soldiers = roster().map(unit => unit.id);
 stepGame(world,[build(4,1)]);
 assert.equal(original.type,'range');
-assert.equal(original.open,true);
+assert.equal(original.cells.length,2);
 assert.equal(getView(b).cap,15);
 assert.deepEqual(roster().map(unit => unit.id),soldiers);
 assert.ok(roster().every(unit => unit.type === 'ranged'));
-assert.equal(a.buildings.find(x=>x.open).type,'barracks');
+assert.equal(squads(a)[0].type,'barracks');
 let copy=restoreMultiplayer(snapshotMultiplayer(world));
 for(let i=0;i<12;i++) {
     stepGame(world);stepGame(copy);
@@ -48,19 +49,20 @@ const shieldGroup = b.buildings.find(x=>x.type==='shieldHall');
 assert.equal(shieldGroup.id,original.id);
 assert.equal(shieldGroup.cells.length,3);
 assert.ok(roster().every(unit => unit.type === 'shield'));
-assert.equal(a.buildings.find(x=>x.open).type,'barracks');
+assert.equal(squads(a)[0].type,'barracks');
 console.log('Per-player chain ownership, evolution and checkpoint parity: PASS');
 // The same four cells and the same spending can produce different squads.
 // Network batching must preserve each player's input order within a tick.
 const line = (playerId, rows) => rows.map(row => ({...build(5,row),playerId}));
-const orders = [...line('a',[0,2,3]),...line('c',[0,3,2])];
+const orders = [...line('a',[0,2,3]),...line('c',[3,0,2])];
 stepGame(world,orders);stepGame(copy,orders);
 assert.deepEqual(snapshotMultiplayer(world),snapshotMultiplayer(copy),'Ordered placement checkpoint parity');
-assert.deepEqual(a.buildings.filter(hall=>hall.cells).map(hall=>[hall.type,hall.open]),
-    [['chargerHall',false]]);
-assert.deepEqual(c.buildings.filter(hall=>hall.cells).map(hall=>[hall.type,hall.open]),
-    [['range',false],['range',true]]);
-console.log('Four cells, distinct ordered groups, independent lock states: PASS');
+assert.deepEqual(squads(a).map(hall=>hall.type), ['chargerHall']);
+// C starts at row 1, builds a separate group at 3, then returns to 0 beside the
+// first group. Row 2 touches both groups, so it must join the smaller one.
+assert.deepEqual(squads(c).map(hall=>[hall.type,hall.row,hall.cells[1].row]),
+    [['range',1,-1],['range',3,-1]]);
+console.log('Detached group, return to older barracks and prefer the smaller neighbor: PASS');
 const respawns=[];
 for(let attempt=0;attempt<3;attempt++){
     const oldTick=world.tick, before={x:b.base.x,y:b.base.y}, boardId=b.boardId;
@@ -72,7 +74,7 @@ for(let attempt=0;attempt<3;attempt++){
     assert.equal(b.status,'playing');assert.ok(b.base.hp>0);assert.equal(world.tick,oldTick+2);
     assert.ok(Math.hypot(b.base.x-before.x,b.base.y-before.y)>=650);
     assert.equal(b.boardId,boardId);
-    assert.equal(b.buildings.find(x=>x.open)?.id,shieldGroup.id);
+    assert.equal(squads(b)[0].id,shieldGroup.id);
     const crew=b.units.filter(u=>u.villageId===b.id);
     assert.equal(crew.filter(u=>u.type==='worker').length,3);
     assert.equal(crew.filter(u=>u.type==='shield' && u.buildingId===shieldGroup.id).length,5);
@@ -91,14 +93,26 @@ applyCommand(single,{type:'rebuild'});
 assert.equal(single.status,'playing');assert.deepEqual({x:single.base.x,y:single.base.y},firstSingle);
 console.log('Independent defeat/rebuild, leave and campaign save isolation: PASS');
 
-// A utility occupies space without closing the chain. The next isolated tile does.
+// The turret separates two squads. Removing it does not change existing squads.
 const separated = createGame({ mode: 'campaign', seed: 271828 });
-const starter = separated.buildings.find(hall => hall.open);
+const [starter] = squads(separated);
 applyCommand(separated, { type: 'build', buildingType: 'rapidTurret', col: 5, row: 2 });
-assert.equal(starter.open, true);
+const turret = separated.buildings.find(b => b.type === 'rapidTurret');
 applyCommand(separated, { type: 'build', buildingType: 'barracks', col: 5, row: 3 });
-assert.equal(starter.open, false);
+assert.equal(squads(separated).length, 2);
 for (let i = 0; i < 15 * CONFIG.tickRate; i++) stepGame(separated);
 assert.equal(getView(separated).counts.melee, 20);
 assert.equal(getView(separated).cap, 25);
 console.log('Barracks, turret, barracks: two independent melee squads PASS');
+
+const move = {type:'moveFacility', buildingId:starter.id, col:4, row:3};
+assert.equal(getMovePreview(separated, starter.id, move.col, move.row).code, 'connect');
+applyCommand(separated, move);
+assert.deepEqual([starter.col, starter.row], [5,1], 'Repositioning cannot bypass adjacency');
+applyCommand(separated, {type:'demolish',buildingId:turret.id});
+assert.equal(squads(separated).length, 2);
+applyCommand(separated, {type:'build', buildingType:'barracks', col:5, row:2});
+assert.deepEqual(squads(separated).map(hall=>hall.type), ['range','barracks']);
+assert.equal(starter.type, 'range', 'Tied neighbors choose the older squad');
+assert.equal(getView(separated).cap, 25);
+console.log('Blocked adjacent singles and deterministic tie after turret removal: PASS');
