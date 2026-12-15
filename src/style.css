@@ -1383,14 +1383,12 @@ input[type='range']::-moz-range-thumb {
     font-weight: 600;
 }
 #build-reason,
-#build-turret-stats,
-#build-upgrade-note {
+#build-turret-stats {
     margin: 4px 0;
     font-size: 12px;
     line-height: 1.45;
 }
 #build-reason.invalid,
-#build-upgrade-note,
 #build-selection.power-shortage > span {
     color: var(--danger);
     font-weight: 700;
@@ -1995,40 +1993,6 @@ body:has(#hud:not([hidden])) #demo-badge {
 }
 #facility-browser[hidden] {
     display: none;
-}
-#building-options {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
-}
-.building-option {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 2px;
-    min-width: 0;
-    height: 108px;
-    padding: 2px 1px 4px;
-    border-radius: 10px;
-    background: var(--surface-soft);
-    color: var(--ink);
-    border: 1px solid var(--line);
-}
-.building-option[aria-pressed='true'] {
-    background: #d8e8ff;
-    box-shadow: inset 0 0 0 2px var(--primary);
-    border-color: var(--primary);
-}
-.building-option img {
-    width: 92%;
-    height: 56px;
-    object-fit: contain;
-}
-.building-option b {
-    font-size: 11px;
-    white-space: nowrap;
 }
 .facility-detail {
     display: flex;
@@ -2715,37 +2679,25 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
 .facility-mode button {
     flex: 1;
     min-height: 44px;
-    padding: 4px;
+    padding: 4px 2px;
     white-space: nowrap;
     font-weight: 700;
+    min-width: 0;
+    font-size: 12px;
 }
 .facility-mode button[aria-pressed='true'] {
     background: var(--surface);
     color: var(--primary);
     box-shadow: 0 1px 4px #213b5920;
 }
-.facility-owned {
-    position: absolute;
-    top: 4px;
-    right: 5px;
-    color: var(--primary);
-    font-weight: 800;
-    font-size: 11px;
-}
-.facility-mode button {
-    min-width: 0;
-    font-size: 12px;
-    padding-inline: 2px;
-}
 #field-actions { margin-top: 6px; }
 #field-actions button { flex: 1; }
 .group-actions .build-actions {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .group-actions #move-facility { grid-column: 1; }
-.group-actions #facility-purchase { grid-column: 2; }
-.group-actions #demolish-building { grid-column: 3; }
+.group-actions #demolish-building { grid-column: 2; }
 .pattern-header {
     display: flex;
     align-items: center;
@@ -2819,142 +2771,6 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     #pattern-list img { height: 24px; width: 38%; }
     #pattern-list svg { width: 40%; }
 }
-#facility-browser[data-mode='upgrade'] .building-option {
-    height: 54px;
-    justify-content: center;
-    padding: 3px;
-}
-#facility-browser[data-mode='upgrade'] .building-option img {
-    height: 24px;
-}
-#facility-browser[data-mode='upgrade'] .building-option b {
-    max-width: 100%;
-    font-size: 10px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-#facility-browser[data-mode='upgrade'] .facility-owned {
-    position: absolute;
-    top: 3px;
-    right: 4px;
-    display: block;
-    font-size: 10px;
-    font-weight: 700;
-    color: var(--primary);
-}
-.facility-upgrade-panel {
-    display: flex;
-    flex-direction: column;
-    flex: none;
-    gap: 5px;
-    padding: 8px;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--surface-soft);
-}
-.facility-upgrade-heading {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 4px;
-    font-size: 13px;
-}
-#facility-upgrade-stock {
-    font-size: 11px;
-    color: var(--accent-ink);
-}
-.level-distribution {
-    flex: none;
-    display: flex;
-    align-items: stretch;
-    gap: 0;
-    overflow-x: auto;
-    scrollbar-width: thin;
-    min-height: 44px;
-    border: 1px solid #8baaa0;
-    border-radius: 999px;
-    background: #c0d4cf;
-}
-.level-distribution button {
-    display: flex;
-    flex: 1 1 0;
-    justify-content: center;
-    align-items: center;
-    gap: 4px;
-    min-width: max-content;
-    min-height: 44px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 0;
-    background: #c0d4cf;
-    color: #244d46;
-    white-space: nowrap;
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
-}
-.level-distribution button + button {
-    box-shadow: inset 1px 0 #8baaa0;
-}
-.level-distribution button span {
-    font-size: 10px;
-}
-.level-distribution button[aria-pressed='true'] {
-    background: var(--accent);
-    color: var(--accent-ink);
-}
-.level-distribution button:active:not(:disabled) {
-    transform: none;
-}
-.level-distribution button:focus-visible {
-    outline-offset: -3px;
-    z-index: 1;
-}
-.level-distribution button:disabled {
-    opacity: 0.5;
-}
-.facility-level-empty {
-    display: flex;
-    flex: 1;
-    align-items: center;
-    justify-content: center;
-    color: var(--muted);
-    font-size: 11px;
-}
-.facility-upgrade-preview {
-    flex: none;
-    font-size: 12px;
-    line-height: 1.4;
-}
-.facility-upgrade-preview p {
-    margin: 0;
-}
-#facility-upgrade-note {
-    color: var(--muted);
-    font-size: 11px;
-    min-height: 1.4em;
-}
-.facility-upgrade-actions {
-    flex: none;
-}
-.facility-upgrade-actions button {
-    width: 100%;
-    min-height: 44px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 12px;
-    font-size: 13px;
-    white-space: nowrap;
-}
-.facility-upgrade-actions button span {
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-}
-.facility-upgrade-actions button:disabled {
-    opacity: 0.5;
-}
 /* Facility workflows share one compact panel; only the chosen submode is rendered. */
 #growth-panel[data-screen='build'] {
     top: 62px;
@@ -2986,10 +2802,6 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     body.growth-open:not(.placement-mode):has(#growth-panel[data-screen='build']) .village-status {
         bottom: calc(var(--facility-panel-height, var(--sheet-height)) + 8px);
     }
-    .facility-upgrade-panel {
-        gap: 5px;
-        padding: 6px;
-    }
 }
 @media (orientation: landscape) and (max-height: 500px) {
     #growth-panel[data-screen='build'] {
@@ -3004,28 +2816,11 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         align-items: start;
     }
-    #facility-browser #building-options {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 3px;
-    }
-    #facility-browser .building-option {
-        height: 40px;
-        min-height: 40px;
-        padding: 2px;
-    }
-    #facility-browser[data-mode='upgrade'] .building-option img {
-        height: 20px;
-    }
     #facility-browser .facility-detail {
         flex-wrap: wrap;
     }
     #facility-browser .facility-actions {
         width: 100%;
-    }
-    .facility-upgrade-panel {
-        gap: 4px;
-        padding: 5px;
-        min-width: 0;
     }
     .placement-mode #growth-panel[data-screen='build'] {
         top: auto;
@@ -3045,7 +2840,7 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     #facility-browser .facility-detail { padding-block: 3px; }
 }
 
-/* Grid growth lives under Build, not in the individual facility upgrade action. */
+/* Village expansion */
 #village-expansion {
     display: flex;
     align-items: center;

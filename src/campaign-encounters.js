@@ -42,7 +42,7 @@ export function campaignGrowthScore({
 }) {
     const w = GROWTH_WEIGHTS;
     const facilities = buildings.reduce((sum, b) =>
-        sum + (b.progress >= 1 ? (Object.hasOwn(w.facility, b.type) ? w.facility[b.type] : 0) * (b.level ?? 1) : 0), 0);
+        sum + (b.progress >= 1 ? (Object.hasOwn(w.facility, b.type) ? w.facility[b.type] : 0) : 0), 0);
     // Squad facilities contribute through their surviving members, never twice.
     return armyPower * w.army + supportCount * w.support + facilities +
         Math.max(0, villageLevel - 1) * w.villageLevel;

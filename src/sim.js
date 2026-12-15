@@ -197,7 +197,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.42.0',
+    version: '0.43.0',
     units: {
         worker: {
             name: '일꾼',
@@ -252,28 +252,21 @@ export const CONFIG = {
             color: '#df9944',
         },
         generator: {
-            upgrade: 'power',
             name: '축전 발전소',
             description: '전류 +5/초 · 최대 전류 +100',
             ...socketDefinition('generator'),
             storageCapacity: 100,
-            levels: [
-                { powerPerSecond: 5 },
-                { powerPerSecond: 10 },
-                { powerPerSecond: 20 },
-            ],
+            powerPerSecond: 5,
             color: '#64c8b2',
         },
         ...SQUAD_BUILDINGS,
         repair: {
-            upgrade: 'repair',
             name: '수리 허브',
             description: '전류 1/초로 마을 근처 코어와 병력의 체력을 합계 25/초까지 수리합니다.',
             ...socketDefinition('repair'),
             color: '#95bd83',
         },
         rapidTurret: {
-            upgrade: 'damage',
             name: '다이오드 속사포',
             description: '빠른 단일 표적 사격',
             ...socketDefinition('rapidTurret'),
@@ -281,7 +274,6 @@ export const CONFIG = {
             weapon: { kind: 'rapid', range: 800, damage: UNIT_BASE.damage, intervalMs: 500, energy: 1 },
         },
         capacitorTurret: {
-            upgrade: 'damage',
             name: '축전 포격포',
             description: '장거리 범위 포격',
             ...socketDefinition('capacitorTurret'),
@@ -297,7 +289,6 @@ export const CONFIG = {
             },
         },
         coilTurret: {
-            upgrade: 'damage',
             name: '유도 코일탑',
             description: '연쇄 전격 · 적 이동 감속',
             ...socketDefinition('coilTurret'),
@@ -471,8 +462,8 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const DUEL_FORMAT = 12;
-export const MULTIPLAYER_FORMAT = 16;
+export const DUEL_FORMAT = 13;
+export const MULTIPLAYER_FORMAT = 17;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -541,35 +532,15 @@ export function getBuildingPosition(base, building, output = {}) {
         (building.row + building.h / 2 - base.rows / 2) * cell, output);
 }
 
-// Technical integer bound, not a progression tier. All effects derive from the facility's own level.
-const MAX_FACILITY_LEVEL = 1000000;
-const FACILITY_GROWTH = Object.freeze({
-    damageStep: 0.5,
-    upgradePremiumPercent: 125,
-    upgradePremiumStepPercent: 10,
-    costQuantum: 5,
+const VILLAGE_GROWTH = Object.freeze({
     coreHpGains: [1000, 2000],
     firstExpansionCellCost: 25,
     expansionCellCostStep: 6.25,
 });
-const facilityLevel = (building) => building.level ?? 1;
-const sumBuiltLevels = (state, type) =>
-    state.buildings.reduce(
-        (sum, b) => sum + (b.type === type && b.progress >= 1 ? facilityLevel(b) : 0),
-        0,
-    );
-
 export function getBuildingPowerPerSecond(building) {
-    if (!(building?.progress >= 1)) return 0;
-    const def = CONFIG.buildings[building.type];
-    if (!def?.levels) return def?.powerPerSecond ?? 0;
-    const level = facilityLevel(building);
-    const last = def.levels.length;
-    // Preserve the existing 5 / 10 / 20 output and extend the last increment linearly.
-    const step = def.levels[last - 1].powerPerSecond - def.levels[last - 2].powerPerSecond;
-    return def.levels[level - 1]?.powerPerSecond ??
-        def.levels[last - 1].powerPerSecond + (level - last) * step;
+    return building?.progress >= 1 ? CONFIG.buildings[building.type].powerPerSecond ?? 0 : 0;
 }
+
 const powerSources = (state) => {
     let corePowerPerSecond = 0;
     let generatorCount = 0;
@@ -603,8 +574,8 @@ const villageExpansionCost = (level) => {
     const current = gridDimensions(level);
     const next = gridDimensions(level + 1);
     const addedCells = next.cols * next.rows - current.cols * current.rows;
-    const cellCost = FACILITY_GROWTH.firstExpansionCellCost +
-        FACILITY_GROWTH.expansionCellCostStep * (level - 1);
+    const cellCost = VILLAGE_GROWTH.firstExpansionCellCost +
+        VILLAGE_GROWTH.expansionCellCostStep * (level - 1);
     return { parts: addedCells * cellCost, energy: 0 };
 };
 const gridRadiusLimit = (large) => large ? OPEN_WORLD.portalClearance / 2 : 1500 / 3;
@@ -632,7 +603,7 @@ export function getVillageExpansion(state) {
         level,
         cols: base.cols,
         rows: base.rows,
-        coreHpGain: FACILITY_GROWTH.coreHpGains[level - 1] ?? 0,
+        coreHpGain: VILLAGE_GROWTH.coreHpGains[level - 1] ?? 0,
         nextCols: next.cols,
         nextRows: next.rows,
         used,
@@ -671,7 +642,7 @@ function expandVillage(state, expectedLevel) {
     }
     state.base.maxHp += plan.coreHpGain;
     state.base.hp += plan.coreHpGain;
-    state.base.stage = Math.min(plan.level, FACILITY_GROWTH.coreHpGains.length);
+    state.base.stage = Math.min(plan.level, VILLAGE_GROWTH.coreHpGains.length);
     Object.assign(state.base, { cols: plan.nextCols, rows: plan.nextRows, route: null });
     state.base.radius = villageShape(state.base).halfWidth;
     recoverVillagePosition(state, runtime(state));
@@ -1053,7 +1024,6 @@ function extendGroup(state, chain, cost) {
         if (CONFIG.buildings[previousType].weapon) clearTurret(state, building.id);
         if (def.weapon) building.weapon = { fireAcc: 0, dir: 0 };
         else delete building.weapon;
-        building.level ??= 1;
         syncStorage(state);
         const { x, y } = getBuildingPosition(state.base, building);
         const details = {
@@ -1218,17 +1188,6 @@ function settlementPolicy(v) {
         applyCommand(v, { type: 'move', ...v.home });
         return;
     }
-    if (v.resources.parts > 250 && v.resources.energy < 50) {
-        const generator = v.buildings.find(
-            (b) => b.type === 'generator' && facilityLevel(b) < CONFIG.buildings.generator.levels.length &&
-                getFacilityUpgradePlan(v, { buildingId: b.id }).count > 0,
-        );
-        if (generator) applyCommand(v, {
-            type: 'upgrade-facilities',
-            buildingId: generator.id,
-            targets: [{ id: generator.id, level: facilityLevel(generator) }],
-        });
-    }
     const near = !!danger && DISTANCE(v.base, danger.base) < 850;
     const patrol = {
         x: v.home.x + Math.cos(v.policyPhase * 0.25) * 230,
@@ -1372,7 +1331,6 @@ function makeBuilding(state, type, col, row, complete = true) {
         buildRemaining: complete ? 0 : TIME.start(def.buildMs),
         invested: complete ? { parts: 0, energy: 0 } : { ...def.cost },
         ...((def.squad || (def.workers && state.gate === undefined)) && { replenishMs: 0 }),
-        ...(def.upgrade && { level: 1 }),
         ...(def.weapon && { weapon: { fireAcc: 0, dir: 0 } }),
     };
 }
@@ -1521,12 +1479,7 @@ export function getCampaignGrowthScore(state) {
         else armyPower += fighterPower(CONFIG.units[unit.type], unit.maxHp, unitDamageMultiplier(unit));
     }
     return campaignGrowthScore({
-        armyPower, supportCount, buildings: state.buildings.map(b => ({
-            type: b.type, progress: b.progress,
-            level: CONFIG.buildings[b.type]?.upgrade === 'damage'
-                ? turretDamage(b.type, facilityLevel(b)) / CONFIG.buildings[b.type].weapon.damage
-                : facilityLevel(b),
-        })),
+        armyPower, supportCount, buildings: state.buildings,
         villageLevel: getVillageLevel(state.base),
     });
 }
@@ -2773,154 +2726,6 @@ export function getDemolitionPreview(state, buildingId) {
     };
 }
 
-// Base level performance is shared by upgrade quotes and actual facility effects.
-export function getFacilityLevelValue(type, level) {
-    const def = Object.hasOwn(CONFIG.buildings, type) && CONFIG.buildings[type];
-    switch (def?.upgrade) {
-        case 'power':
-            return getBuildingPowerPerSecond({ type, level, progress: 1 });
-        case 'repair':
-            return CONFIG.repair.hpPerHub * level;
-        case 'damage':
-            return def.weapon.damage * (1 + FACILITY_GROWTH.damageStep * (level - 1));
-        default:
-            return null;
-    }
-}
-
-function facilityUpgradeCost(type, level) {
-    const def = Object.hasOwn(CONFIG.buildings, type) && CONFIG.buildings[type];
-    if (!def?.upgrade || !Number.isInteger(level) || level < 1 || level >= MAX_FACILITY_LEVEL)
-        return null;
-    const base = getFacilityLevelValue(type, 1);
-    const gain = getFacilityLevelValue(type, level + 1) - getFacilityLevelValue(type, level);
-    const { upgradePremiumPercent, upgradePremiumStepPercent, costQuantum } = FACILITY_GROWTH;
-    const premiumPercent = upgradePremiumPercent + upgradePremiumStepPercent * (level - 1);
-    const parts = Math.ceil(def.cost.parts * gain * premiumPercent /
-        (base * 100 * costQuantum)) * costQuantum;
-    return { parts, energy: 0 };
-}
-
-function turretDamage(type, level) {
-    const def = CONFIG.buildings[type];
-    return def.upgrade === 'damage' ? getFacilityLevelValue(type, level) : def.weapon.damage;
-}
-
-export function getFacilityUpgradeGroups(state, type) {
-    const levels = new Map();
-    let constructing = 0;
-    const def = Object.hasOwn(CONFIG.buildings, type) && CONFIG.buildings[type];
-    if (!def?.upgrade) return { groups: [], constructing };
-    for (const building of state.buildings) {
-        if (building.type !== type) continue;
-        if (building.progress < 1) {
-            constructing++;
-            continue;
-        }
-        const level = facilityLevel(building);
-        levels.set(level, (levels.get(level) ?? 0) + 1);
-    }
-    return {
-        groups: [...levels].sort(([a], [b]) => a - b).map(([level, count]) => ({ level, count })),
-        constructing,
-    };
-}
-
-// A batch is exactly one facility type and level, or one explicitly inspected facility.
-// The command carries the displayed ID/level set. If anything changes, reject the
-// entire transaction rather than silently adding or upgrading a subset of facilities.
-export function getFacilityUpgradePlan(state, selection = {}) {
-    const result = {
-        count: 0,
-        eligibleCount: 0,
-        cost: { parts: 0, energy: 0 },
-        requiredCost: { parts: 0, energy: 0 },
-        targets: [],
-        code: 'unavailable',
-        selection: null,
-    };
-    if (state.status !== 'playing') return result;
-    const { buildingType, level, buildingId, targets } = selection;
-    const individual = Number.isSafeInteger(buildingId) && buildingType === undefined && level === undefined;
-    const group = buildingId === undefined && Object.hasOwn(CONFIG.buildings, buildingType) &&
-        Number.isInteger(level) && level >= 1;
-    if (!individual && !group) return result;
-    result.selection = individual ? { buildingId } : { buildingType, level };
-    const candidates = state.buildings.filter((building) =>
-        building.progress >= 1 && (individual
-            ? building.id === buildingId
-            : building.type === buildingType && facilityLevel(building) === level),
-    ).sort((a, b) => a.id - b.id);
-    if (!candidates.length) return result;
-    const planned = [];
-    for (const building of candidates) {
-        const rank = facilityLevel(building);
-        const cost = facilityUpgradeCost(building.type, rank);
-        if (!cost || !Number.isSafeInteger(building.invested.parts + cost.parts) ||
-            !Number.isSafeInteger(building.invested.energy + cost.energy)) {
-            result.code = 'limit';
-            return result;
-        }
-        planned.push({ id: building.id, level: rank });
-        result.requiredCost.parts += cost.parts;
-        result.requiredCost.energy += cost.energy;
-    }
-    result.eligibleCount = planned.length;
-    if (targets !== undefined) {
-        if (!Array.isArray(targets) || targets.length !== planned.length) {
-            result.code = 'stale';
-            return result;
-        }
-        const expected = new Map();
-        for (const target of targets) {
-            if (!target || !Number.isSafeInteger(target.id) || !Number.isInteger(target.level) ||
-                expected.has(target.id)) {
-                result.code = 'stale';
-                return result;
-            }
-            expected.set(target.id, target.level);
-        }
-        if (planned.some((target) => expected.get(target.id) !== target.level)) {
-            result.code = 'stale';
-            return result;
-        }
-    }
-    if (!costAvailable(state, result.requiredCost)) {
-        result.code = 'short';
-        return result;
-    }
-    result.count = planned.length;
-    result.targets = planned;
-    result.cost = { ...result.requiredCost };
-    result.code = 'ready';
-    return result;
-}
-
-function upgradeFacilities(state, command) {
-    if (!Array.isArray(command.targets) || !command.targets.length) return;
-    const plan = getFacilityUpgradePlan(state, command);
-    if (!plan.count) {
-        event(state, 'warning', '강화 조건이 변경되었습니다. 다시 확인하세요.');
-        return;
-    }
-    spend(state, plan.cost);
-    const byId = new Map(state.buildings.map((building) => [building.id, building]));
-    for (const target of plan.targets) {
-        const building = byId.get(target.id);
-        const cost = facilityUpgradeCost(building.type, target.level);
-        building.level = target.level + 1;
-        building.invested.parts += cost.parts;
-        building.invested.energy += cost.energy;
-        const pos = getBuildingPosition(state.base, building);
-        effect(state, 'ring', pos.x, pos.y, { radius: 30, durationMs: 650 });
-    }
-    event(state, 'build', `시설 ${plan.count}개 강화 · 부품 -${plan.cost.parts}`, {
-        upgrade: true,
-        count: plan.count,
-        parts: plan.cost.parts,
-    });
-}
-
 function assignWorkerNode(state, worker, node = null) {
     if (worker.nodeId === (node?.id ?? null)) return;
     if (worker.nodeId != null) {
@@ -3339,8 +3144,6 @@ export function applyCommand(state, command) {
         event(state, 'build', `${CONFIG.buildings[command.buildingType].name} 건설 시작`);
     } else if (command.type === 'expand-village') {
         expandVillage(state, command.level);
-    } else if (command.type === 'upgrade-facilities') {
-        upgradeFacilities(state, command);
     } else if (command.type === 'demolish') {
         const preview = getDemolitionPreview(state, command.buildingId);
         if (!preview.ok) {
@@ -3427,7 +3230,9 @@ function needsLocalRepair(state, unit) {
 }
 
 function requestedRepairHubs(state) {
-    const hubs = sumBuiltLevels(state, 'repair');
+    let hubs = 0;
+    for (const building of state.buildings)
+        if (building.type === 'repair' && building.progress >= 1) hubs++;
     if (!hubs) return 0;
     const { hpPerHub } = CONFIG.repair;
     let missingHp = Math.max(0, state.base.maxHp - state.base.hp);
@@ -3602,7 +3407,7 @@ function scanEscort(state, rt) {
     }
     for (const building of state.buildings)
         if (building.progress >= 1 && CONFIG.buildings[building.type].weapon)
-            defense += facilityLevel(building) * GROWTH_WEIGHTS.facility[building.type];
+            defense += GROWTH_WEIGHTS.facility[building.type];
     const danger = power >= Math.max(ESCORT.dangerFloor, defense);
     COMBAT_RADAR.set(state, { x: nearest.x, y: nearest.y, count, nearby, danger });
     // Holding suspends the existing path, not the battle. A second press commits
@@ -5190,7 +4995,6 @@ function fireTurret(state, rt, building, origin, target, weapon) {
         factionId: origin.factionId,
         launchDeck: launchDeckPose(state),
     };
-    weapon = { ...weapon, damage: turretDamage(building.type, facilityLevel(building)) };
     recordCombatAlert(state, target, origin);
     effect(state, 'turret-fire', origin.x, origin.y, {
         ...details,
@@ -6148,8 +5952,7 @@ export function getTurretStatus(state, buildingId) {
     const building = state.buildings.find((item) => item.id === buildingId);
     const baseWeapon = CONFIG.buildings[building?.type]?.weapon;
     if (!baseWeapon) return { code: 'missing', reason: '포탑을 선택하세요.' };
-    const weapon = { ...baseWeapon, energy: turretEnergy(state, building, baseWeapon), damage: baseWeapon.kind === 'pulse' ? baseWeapon.damage :
-        turretDamage(building.type, facilityLevel(building)) };
+    const weapon = { ...baseWeapon, energy: turretEnergy(state, building, baseWeapon) };
     const position = getBuildingPosition(state.base, building);
     const energyPerSecond = (weapon.energy * 1000) / weapon.intervalMs;
     const result = { weapon, position, energyPerSecond };
@@ -6408,10 +6211,8 @@ function validateFacilityState(building) {
     if (!['parts', 'energy'].every(key =>
         Number.isSafeInteger(building.invested?.[key]) && building.invested[key] >= 0))
         throw new Error('저장된 시설 투자 비용이 잘못되었습니다.');
-    const { level, weapon } = building;
-    if (def.upgrade ? !Number.isInteger(level) || level < 1 || level > MAX_FACILITY_LEVEL ||
-        (progress < 1 && level !== 1) : level !== undefined)
-        throw new Error('저장된 시설 단계가 잘못되었습니다.');
+    if (Object.hasOwn(building, 'level')) throw new Error('저장된 시설 형식이 잘못되었습니다.');
+    const { weapon } = building;
     if (!def.weapon) {
         if (weapon !== undefined) throw new Error('포탑이 아닌 시설에 발사 정보가 있습니다.');
         return;
