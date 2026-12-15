@@ -506,7 +506,7 @@ export class GameRenderer {
         }
         if (this.openBoard && this.sceneryMap !== this.map) {
             this.sceneryMap = this.map;
-            this.terrainPresentation = makeTerrainPresentation(this.map);
+            this.terrainPresentation = makeTerrainPresentation(this.map, this.viewport.projection);
             this.boardScenery = this.map.landmarks.filter((item) => !item.terrainKind).map((item) => ({
                 kind: 'scenery', item, p: project(item.x, item.y),
             }));
@@ -1338,10 +1338,6 @@ export class GameRenderer {
             this.ctx.globalAlpha = light;
             for (const terrain of tile.terrain) {
                 this.ctx.fillTriangleFan(terrain.face, terrain.color);
-                for (const edge of terrain.edges) {
-                    if (edge.face) this.ctx.fillTriangleFan(edge.face, '#283645');
-                    this.drawProjectedLine(edge.line, edge.trim, edge.thickness);
-                }
             }
         }
         // Paint the world-projected surface parts before actors so units can cross them.
@@ -1392,7 +1388,7 @@ export class GameRenderer {
             tiles.push({
                 center: { x: x + step / 2, y: y + step / 2 },
                 panel: this.projectRect(x, y, x + step, y + step, 0),
-                terrain: terrainTile(this.terrainPresentation, x, y, step, (points) => this.projectGeometry(points)),
+                terrain: terrainTile(this.terrainPresentation, x, y, step, (points) => this.projectPolygon(points)),
                 traces: traces.map((points) => this.projectGeometry(points)),
                 pad: this.projectRect(x + step * 0.5 - 5, y + step * 0.3 - 5,
                     x + step * 0.5 + 5, y + step * 0.3 + 5, 0),
