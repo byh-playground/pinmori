@@ -2117,6 +2117,11 @@ body:has(#hud:not([hidden])) #demo-badge {
 }
 
 /* 첫 원정 안내: 알약 하나와 눌러야 할 곳의 고리. 고리는 입력을 막지 않는다. */
+@media (max-width: 760px) {
+    body.guiding #toasts {
+        top: max(calc(var(--hud-edge) + 128px), var(--badge-guide-edge, 0px));
+    }
+}
 body.guiding .mission-card {
     display: none;
 }
@@ -2596,18 +2601,6 @@ body.board-map:not(.map-open) .time-controls {
     bottom: calc(var(--hud-floor) + 190px);
     flex-direction: row;
 }
-#map-direction { display: none; }
-body.board-map:not(.map-open) #map-direction:not([hidden]) {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    gap: 0;
-    margin-top: 6px;
-    line-height: 1;
-}
-#map-direction-arrow { font-size: 22px; display: block; color: #26778b; }
-#map-direction-number { font: 700 10px 'Outfit', sans-serif; }
 body.board-map.map-open #hud .minimap-wrap {
     width: min(306px, calc(100vw - 16px));
     /* Leave the entire resource/settings row and the bottom command bar clear. */
@@ -2641,25 +2634,45 @@ body.map-open #hud .minimap-wrap:has(#map-radar:not([hidden])) > p { display: no
     background: #123c40;
     font-variant-numeric: tabular-nums;
 }
-.radar-status, .radar-deposit {
+.radar-status {
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 6px;
+    color: #78f0d9;
+    font-size: 12px;
 }
-.radar-status { color: #78f0d9; font-size: 11px; }
-#radar-threat { text-align: right; color: #ffd2b5; }
-.radar-deposit { margin-top: 5px; font-size: 12px; }
-#radar-bearing { display: block; margin-top: 2px; font-size: 11px; color: #c6e4df; }
-#radar-go {
-    min-width: 60px;
+#radar-threat { text-align: right; color: #d0eeeb; font-size: 11px; }
+.map-contact {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px;
+    margin-top: 5px;
+    --signal: #89ecd7;
+}
+.map-contact[data-kind="threat"] { --signal: #ffa794; }
+.map-contact[data-kind="pad"] { --signal: #ffe185; }
+.map-contact button, #contact-more {
     min-height: 44px;
-    background: #89ecd7;
-    color: #123c40;
-    padding: 5px 10px;
-    border-radius: 8px;
+    padding: 5px 8px;
+    border-radius: 7px;
+    font-size: 12px;
     font-weight: 700;
 }
+.map-contact button:first-child, #contact-more {
+    text-align: left;
+    color: #e8fffa;
+    background: #205257;
+}
+.map-contact button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--signal); }
+.map-contact b { color: var(--signal); }
+.map-contact small { display: block; margin-top: 1px; color: #d0eeeb; font-size: 11px; }
+.map-contact [data-contact-go] { min-width: 60px; background: var(--signal); color: #123c40; }
+.guide-survey #contact-list .map-contact:first-child [data-contact-go="deposit"]:not(:disabled) {
+    outline: 3px solid #ffd95a;
+    outline-offset: 1px;
+}
+#contact-more { margin-top: 5px; width: 100%; text-align: center; }
 #minimap [data-radar] { pointer-events: none; }
 .map-legend { display: flex; flex-wrap: wrap; gap: 5px 10px; font-size: 10px; color: var(--muted); margin: 6px 0 8px; }
 .map-legend > span { display: flex; align-items: center; gap: 4px; }
@@ -2720,8 +2733,6 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     color: var(--primary);
     box-shadow: 0 1px 4px #213b5920;
 }
-#field-actions { margin-top: 6px; }
-#field-actions button { flex: 1; }
 .group-actions .build-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2933,20 +2944,6 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     #village-expansion { grid-column: 1 / -1; }
 }
 /* A persistent objective symbol, distinct from ordinary village dots and portals. */
-#stronghold-direction { display: none; }
-body.board-map:not(.map-open) #stronghold-direction:not([hidden]) {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    line-height: 1;
-    gap: 1px;
-    margin-top: 4px;
-    background: #ffedc7;
-    color: #875011;
-}
-#stronghold-direction-arrow { font-size: 22px; display: block; color: #a76514; }
-#stronghold-direction-label { font-size: 10px; font-weight: 700; }
 .map-stronghold {
     width: 100%;
     min-height: 44px;
@@ -2962,12 +2959,11 @@ body.board-map:not(.map-open) #stronghold-direction:not([hidden]) {
     font-size: 12px;
 }
 .map-stronghold small { font-size: 10px; line-height: 1.3; }
-.gate-row, #field-actions {
+.gate-row {
     display: flex;
     gap: 5px;
 }
-#field-actions { flex-wrap: wrap; }
-#field-actions button, #map-advance, #guide-advance {
+#map-advance, #guide-advance {
     border-radius: 8px;
     padding: 6px 10px;
     font-size: 12px;
@@ -3012,18 +3008,4 @@ body.board-map.map-open #minimap [data-map-stronghold] { cursor: pointer; }
     color: #fff2d2;
     border-color: #f4c34c;
     z-index: 2;
-}
-
-/* In a short viewport the three camera actions must not extend into the map's
-   independently interactive hit area. Keep all targets at least 44px. */
-@media (max-height: 480px) {
-    body.board-map:not(.map-open) .camera-actions {
-        display: flex;
-        align-items: center;
-        gap: 4px;
-    }
-    body.board-map:not(.map-open) #map-direction:not([hidden]),
-    body.board-map:not(.map-open) #stronghold-direction:not([hidden]) {
-        margin-top: 0;
-    }
 }

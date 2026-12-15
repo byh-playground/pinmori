@@ -68,8 +68,8 @@ export const SQUAD_BUILDINGS = Object.freeze(
 
 // 양방향 포털. 끝점은 각 기판의 왼쪽 위를 기준으로 한 좌표다.
 export const WORLD_LINKS = [
-    // Seed anchors preserve existing terrain, initial locations and deposit IDs.
-    // The first travel endpoint in the solo campaign is given by STARTER_ROUTE.
+    // Shared expeditions use the original endpoints. Solo uses the same links
+    // with local stops from SOLO_ROUTES.
     [0, 1, [990, 600], [360, 750], { seedAnchors: [[480, 330], [450, 750]], arrival: 'distributed' }],
     [1, 2, [1250, 270], [430, 750]],
     [1, 3, [1390, 1200], [300, 1190]],
@@ -77,8 +77,6 @@ export const WORLD_LINKS = [
     [3, 4, [1510, 1260], [420, 1150]],
     [4, 5, [1500, 210], [430, 300]],
 ];
-// The compact solo campaign has a short first leg. World generation still uses the
-// original anchors so a saved seed keeps identical deposit IDs and field slots.
 export const boardPoint = ([x, y]) => ({
     x: Math.round(x / 1800 * BOARD_SIZE),
     y: Math.round(y / 1500 * BOARD_SIZE),
@@ -91,12 +89,56 @@ export const STARTER_ROUTE = Object.freeze({
     board: firstBoard,
     destination: nextBoard,
     start: firstStart,
-    gate: Object.freeze({ x: firstStart.x + 2 * ENTRY_OFFSET, y: firstStart.y + 500 }),
-    portal: Object.freeze({ x: firstStart.x + 3 * ENTRY_OFFSET, y: firstStart.y }),
+    gate: Object.freeze({ x: firstStart.x + 3.5 * ENTRY_OFFSET, y: firstStart.y + 500 }),
+    portal: Object.freeze({ x: firstStart.x + 4.25 * ENTRY_OFFSET, y: firstStart.y }),
+    mine: Object.freeze({ x: firstStart.x + ENTRY_OFFSET / 3, y: firstStart.y }),
+    surveyMine: Object.freeze({ x: firstStart.x + 1.5 * ENTRY_OFFSET, y: firstStart.y + 2 * ENTRY_OFFSET }),
     guardian: Object.freeze({ hp: UNIT_BASE.hp * 15, parts: 50 }),
     mineParts: 500,
     patrolForce: 10,
 });
+// Author the stops in world units. Each branch stays within successive radar
+// pulses while leaving the rest of the 40,000-square board open for exploration.
+const stop = (x, y) => Object.freeze({ x, y });
+export const SOLO_ROUTES = Object.freeze([
+    {
+        gate: STARTER_ROUTE.gate,
+        portals: { [STARTER_ROUTE.destination]: STARTER_ROUTE.portal },
+        mines: [STARTER_ROUTE.surveyMine],
+    },
+    {
+        gate: stop(25000, 20000),
+        portals: { 0: stop(13000, 20000), 2: stop(28000, 15000), 3: stop(28000, 24500) },
+        station: stop(17000, 19000),
+        mines: [stop(17000, 22250), stop(21000, 21000), stop(21000, 19000),
+            stop(27500, 17500), stop(27500, 22500)],
+    },
+    {
+        gate: stop(24000, 30500),
+        portals: { 1: stop(12500, 30000), 4: stop(29500, 32750) },
+        station: stop(16500, 30000),
+        mines: [stop(16250, 33000), stop(20000, 31500), stop(20000, 29000), stop(27000, 32000)],
+    },
+    {
+        gate: stop(27000, 28000),
+        portals: { 1: stop(12000, 30000), 4: stop(32000, 34000) },
+        station: stop(16500, 28250),
+        mines: [stop(16000, 32500), stop(20500, 29800), stop(24000, 31500), stop(29000, 31000)],
+    },
+    {
+        gate: stop(24000, 20500),
+        portals: { 2: stop(12000, 15000), 3: stop(12500, 26000), 5: stop(31500, 23000) },
+        station: stop(20000, 20500),
+        mines: [stop(16000, 17000), stop(16000, 24500), stop(20000, 16000),
+            stop(20000, 25000), stop(28000, 21500)],
+    },
+    {
+        gate: stop(22500, 8500),
+        portals: { 4: stop(12000, 7500) },
+        station: stop(15500, 9000),
+        mines: [stop(15500, 5500), stop(19000, 7750), stop(19250, 10500)],
+    },
+]);
 export const PORTAL = Object.freeze({
     radius: 86,
     arrivalRadius: 28,

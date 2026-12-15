@@ -1,3 +1,4 @@
+import { rulesOf } from './mode-rules.js';
 import { CONFIG, hostile } from '@game/sim';
 import {
     boardDefinition,
@@ -13,6 +14,15 @@ import { regionZone } from './multiplayer-grid.js';
 export const RADAR_LIMITS = Object.freeze({ threats: 16, villages: 32 });
 const CELL = OPEN_WORLD.simulationChunk / 4;
 
+export function inScanRange(scan, point) {
+    return (point.x - scan.x) ** 2 + (point.y - scan.y) ** 2 <= CONFIG.buildings.radar.scanRadius ** 2;
+}
+
+export function surveyedDeposits(world, boardId, center) {
+    const spots = boardDefinition(world, boardId).deposits;
+    return rulesOf(world).soloExpedition ? spots.filter(p => inScanRange(center, p)) : spots;
+}
+
 // Only the paid pulse calls this query. Snapshot values, never references to mutable
 // entities. Scanning reads sleeping groups without waking them or changing fog.
 export function sampleRadar(state) {
@@ -21,7 +31,7 @@ export function sampleRadar(state) {
     const { x, y } = state.base;
     const radius = CONFIG.buildings.radar.scanRadius;
     const local = (p) => ownsRegion(state, regionZone(boardId, p.x, p.y));
-    const distanceSq = (p) => (p.x - x) ** 2 + (p.y - y) ** 2;
+    const solo = rulesOf(state.world ?? state).soloExpedition;
 
     // Deposit locations are generated for the whole board. A distant shard's
     // remaining stock is unknown, even though its fixed position is available.
@@ -29,7 +39,7 @@ export function sampleRadar(state) {
     for (const node of board.nodes) {
         if (node.deposit != null && local(node)) stocks.set(node.deposit, node.parts);
     }
-    const deposits = boardDefinition(state, boardId).deposits.map((point) => ({
+    const deposits = surveyedDeposits(state.world ?? state, boardId, state.base).map((point) => ({
         x: point.x,
         y: point.y,
         parts: stocks.get(point.id) ?? null,
@@ -40,17 +50,24 @@ export function sampleRadar(state) {
     const players = boardPlayerIds(state);
     const villages = savedBoardVillages(board)
         .filter(
-            (v) => !players.includes(v.id) && v.base.hp > 0 && hostile(state.base, v.base) && local(v.base),
+            (v) => !players.includes(v.id) && v.base.hp > 0 && hostile(state.base, v.base) && local(v.base) &&
+                (!solo || inScanRange(state.base, v.base)),
         )
         .sort((a, b) => a.id - b.id)
         .slice(0, RADAR_LIMITS.villages)
         .map(({ base }) => ({ x: base.x, y: base.y }));
 
+    const threats = groupSignals(state, board.units, p => inScanRange(state.base, p) && local(p),
+        sleepingNear(board.ecology, state.base, radius));
+    return { x, y, deposits, villages, threats };
+}
+
+export function groupSignals(state, units, contains, sleeping = []) {
     const groups = new Map();
     function observe(unit) {
         if (unit.hp <= 0 || unit.type === 'worker' || !hostile(state.base, unit)) return;
-        const distance = distanceSq(unit);
-        if (distance > radius ** 2 || !local(unit)) return;
+        if (!contains(unit)) return;
+        const distance = (unit.x - state.base.x) ** 2 + (unit.y - state.base.y) ** 2;
         if (unit.villageId == null && !unit.spawnOrigin) return;
         const key = unit.villageId ?? -(unit.spawnOrigin.groupId + 1);
         const candidate = groups.get(key);
@@ -66,12 +83,11 @@ export function sampleRadar(state) {
         }
         groups.set(key, { distance, id: unit.id, boss, unit });
     }
-    board.units.forEach(observe);
-    sleepingNear(board.ecology, state.base, radius).forEach(observe);
+    units.forEach(observe);
+    sleeping.forEach(observe);
     const center = (value) => (Math.floor(value / CELL) + 0.5) * CELL;
-    const threats = Array.from(groups.values())
+    return Array.from(groups.values())
         .sort((a, b) => Number(b.boss) - Number(a.boss) || a.distance - b.distance || a.id - b.id)
         .slice(0, RADAR_LIMITS.threats)
         .map(({ unit, boss }) => ({ x: center(unit.x), y: center(unit.y), boss }));
-    return { x, y, deposits, villages, threats };
 }
