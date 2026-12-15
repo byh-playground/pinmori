@@ -44,8 +44,10 @@ try {
     assert.deepEqual(snapshotMultiplayer(a.world),snapshotMultiplayer(b.world));
     const c=connect();await until(()=>c.connected&&a.world.multiplayer.players.length===3&&clients.every(x=>x.world.tick===a.world.tick),'Third admission');
     assert.equal((await metrics()).checkpointTransfers,2);
-    assert.ok(b.command({type:'production',paused:true}));
-    await until(()=>clients.every(x=>x.world.tick===a.world.tick&&x.world.multiplayer.players.length===3)&&b.player.productionPaused,'Command');
+    const build={type:'build',buildingType:'range',col:0,row:1};
+    const hasRange=client=>client.player.buildings.some(x=>x.type==='range');
+    assert.ok(b.command(build));
+    await until(()=>clients.every(x=>x.world.tick===a.world.tick&&x.world.multiplayer.players.length===3)&&hasRange(b),'Command');
     for(const x of [b,c])assert.deepEqual(snapshotMultiplayer(a.world),snapshotMultiplayer(x.world));
     const checkpoints=(await metrics()).checkpointTransfers,target=a.world.tick+8;
     await until(()=>a.world.tick>=target,'Continued input-only play');
@@ -54,11 +56,11 @@ try {
     c.close();
     let commandTick=-1;
     await until(()=>{
-        if(a.world.multiplayer.players.length===2&&a.world.tick===b.world.tick&&a.player.productionPaused)return true;
+        if(a.world.multiplayer.players.length===2&&a.world.tick===b.world.tick&&hasRange(a))return true;
         assert.equal(a.transitioning,false,'Survivor stays playable during departure');
         if(commandTick!==a.world.tick){
             commandTick=a.world.tick;
-            assert.ok(a.command({type:'production',paused:true}),'Survivor can submit input during departure');
+            assert.ok(a.command(build),'Survivor can submit input during departure');
         }
         return false;
     },'Departure with ongoing input');

@@ -1,6 +1,7 @@
 import { UnitLighting } from './unit-lighting.js';
 import { unitMaterials } from './unit-materials.js';
 import { CONFIG } from '@game/sim';
+import { SQUAD_BUILDINGS } from '@game/content';
 import { drawUnitPose, frameTimes, MOTIONS, RIG_WORLD, UNIT_RIGS } from '@game/unit-rig';
 import { VILLAGE_CELL } from '@game/village-footprint';
 
@@ -291,10 +292,10 @@ function dish(x, y, z, scale = 1, primitives = SVG_PRIMITIVES) {
 
 export const FACILITY_HEIGHTS = {
     core: 64,
-    factory: 46,
     generator: 28,
-    housing: 56,
-    lab: 38,
+    ...Object.fromEntries(Object.entries(SQUAD_BUILDINGS).map(([id, spec]) => [
+        id, spec.mergeOnly ? 46 : 34,
+    ])),
     repair: 32,
 };
 
@@ -429,14 +430,13 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
     const footprint = `${spec.w * CELL.width} ${spec.h * CELL.height}`;
     if (spec.weapon)
         return `<g data-asset="${type}" data-footprint="${footprint}">${turretArt(type, w, d, state, primitives)}</g>`;
-    const [roof, wall, side, trim] = {
-        core: ['#fff2dc', '#9d8490', '#3e4867', '#2a65ae'],
-        factory: ['#f3eadf', '#d7cba8', '#596e92', '#2b71c7'],
-        generator: ['#fff0c8', '#d8b675', '#ae8558', '#f3b53e'],
-        housing: ['#f1f6d7', '#bdcba9', '#829f91', '#6aa775'],
-        lab: ['#e5f7f4', '#b0d4d5', '#6a9eab', '#51bccc'],
-        repair: ['#e9e6fa', '#c5bbdc', '#9486ae', '#9d78d3'],
-    }[type];
+    const [roof, wall, side, trim] = spec.squad
+        ? ['#f3eadf', '#d7cba8', '#596e92', spec.color]
+        : {
+              core: ['#fff2dc', '#9d8490', '#3e4867', '#2a65ae'],
+              generator: ['#fff0c8', '#d8b675', '#ae8558', '#f3b53e'],
+              repair: ['#e9e6fa', '#c5bbdc', '#9486ae', '#9d78d3'],
+          }[type];
     const bodyW = w - 6,
         bodyD = d - 6;
     const h = FACILITY_HEIGHTS[type];
@@ -495,33 +495,15 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
                 path('M-7 0H7v32l-7-3-7 3z', fill('banner'), 'stroke="#a1d9ff" stroke-width=".9"') +
                 chipIcon(0, 14, 0.55, '#fff8de'),
         );
-    } else if (type === 'factory') {
-        result += box3(-13, -1, h, 17, 14, 5, '#8596a2', '#50728c', '#43657c');
-        const crane = [
-            [-13, -1, h + 5],
-            [-13, -1, h + 24],
-            [6, -1, h + 27],
-            [17, -1, h + 18],
-            [17, -1, h + 11],
-        ];
-        result += line3(crane, '#ad5924', 6) + line3(crane, '#ffbd2e', 4.4);
-        for (const [x, y, z] of crane.slice(1, 4))
-            result += atWorld(x, y, z, oval(0, 0, 3.7, 3.7, fill('brass')) + oval(0, 0, 2.3, 2.3, fill('contact')));
-        result += line3(
-            [
-                [13, -1, h + 10],
-                [17, -1, h + 7],
-                [21, -1, h + 10],
-            ],
-            '#647385',
-            1.6,
-        );
-        result += topSurface(
-            12,
-            5,
-            h + 0.1,
-            range(3, (i) => box(-7 + i * 5, -4, 3, 8, 0.6, '#738b95')),
-        );
+    } else if (spec.squad) {
+        // Bake the same insignia as the squad's field marker. Billboard it so it stays
+        // legible when the chip rotates. The gold bezel denotes a merged facility.
+        const [accent, shape] = squadMarks[spec.squad.type];
+        const rim = spec.mergeOnly ? '#ffd263' : '#fff4d6';
+        result += box3(0, 0, h, 17, 17, 3, rim, trim, side);
+        result += atWorld(0, 0, h + 13,
+            box(-11, -11, 22, 22, 5, '#132a44', 'stroke="' + rim + '" stroke-width="2"') +
+            path(shape, accent));
     } else if (type === 'generator') {
         result += group(0,-16,()=>atWorld(0, -16, h, capacitor('cobalt'), 0.44));
         result += group(0,13,()=>atWorld(0, 13, h, capacitor('turquoise'), 0.38));
@@ -532,26 +514,6 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
             h - 9,
             path('M1 -1l-7 10h6l-2 9L8 5H2l4-7z', '#fff7ba'),
         );
-    } else if (type === 'housing') {
-        result += box3(0, 0, h, bodyW - 7, bodyD - 12, 3, '#abc394', '#658b6c', '#567a6a');
-        result += topSurface(
-            0,
-            0,
-            h + 3.1,
-            range(4, (i) =>
-                box(-bodyW / 2 + 5, -bodyD / 2 + 8 + i * 10, bodyW - 10, 6, 1, '#dae8b4'),
-            ),
-        );
-        result += box3(0, -bodyD / 2 + 8, h + 3, 7, 8, 8, '#e8f0be', '#93af7f', '#6c8b75');
-    } else if (type === 'lab') {
-        result += topSurface(
-            12,
-            0,
-            h + 0.1,
-            box(-10, -9, 20, 18, 2, '#7eaeb7') +
-                range(3, (i) => line(`M${-6 + i * 6} -7v14`, '#c9eeec', 1)),
-        );
-        result += dish(-15, 0, h, 0.72);
     } else {
         result += box3(0, 0, h, bodyW - 5, bodyD - 5, 3, '#9d8bc3', '#78689e', '#6c5e90');
         result += topSurface(0, 0, h + 3.1, line('M-6 0h12M0 -6v12', '#fff2d8', 3.1));
@@ -764,11 +726,10 @@ function spool(surface = false) {
     );
 }
 
-function facilitySprite(type, state) {
+function facilityBounds(type) {
     const spec = CONFIG.buildings[type];
     const width = (spec.w * CELL.width + spec.h * CELL.height) * YAW_COS;
-    const floorHalfHeight =
-        (spec.w * CELL.width + spec.h * CELL.height) * 0.5 * YAW_COS * PITCH_SIN;
+    const floorHalfHeight = width * 0.5 * PITCH_SIN;
     const artHeight = TURRET_ART[type]?.muzzleHeight ?? FACILITY_HEIGHTS[type] + 38;
     const top = -floorHalfHeight - artHeight * PITCH_COS - 8;
     const bottom = floorHalfHeight + 8;
@@ -779,9 +740,13 @@ function facilitySprite(type, state) {
         above,
         Math.ceil(width / 2 + 8) - left,
         Math.ceil(bottom) - above,
-        facilityArt(type, state),
     ];
 }
+
+// World facilities already use the projected face atlas. Only the menu needs flat images.
+export const FACILITY_BOUNDS = Object.fromEntries(
+    Object.keys(CONFIG.buildings).map((type) => [type, facilityBounds(type)]),
+);
 
 const partsMark = `<circle r="11" fill="#fff6cf" stroke="#583f26" stroke-width="2"/>
     <path d="M-6-4 0-7 6-4v8L0 7-6 4Z" fill="#e8a438" stroke="#a06b28" stroke-width="1.2"/>
@@ -798,6 +763,12 @@ const roleMarks = {
     electric: ['#e5c0ff', 'M-2-8H6L2-2H7L-5 9-2 2H-7Z'],
     repair: ['#a9ffc3', 'M-3-8H3V-3H8V3H3V8H-3V3H-8V-3H-3Z'],
     bomber: ['#ffe27a', 'M0-9 3-3 9-4 5 1 8 7 1 5-3 9-4 3-9 1-4-3Z'],
+};
+const squadMarks = {
+    ...roleMarks,
+    worker: ['#ffd671', 'M-7-6 0-9 7-6 0-3ZM-8-4-1-1V8L-8 4ZM1-1 8-4V4L1 8Z'],
+    melee: ['#a7d8ff', 'M7-8 8-3-1 5-4 2ZM-8 1-6-1 1 6-1 8ZM-5 3-3 5-6 8-8 6Z'],
+    ranged: ['#e3c3ff', 'M0-9 8-1 6 1 0-5-6 1-8-1ZM0-2 8 6 6 8 0 2-6 8-8 6Z'],
 };
 export const ROLE_MARKS = Object.fromEntries(
     Object.keys(roleMarks).map((type) => [type, 'role:' + type]),
@@ -819,18 +790,6 @@ const SPRITES = {
     glow: [-24, -24, 48, 48, oval(0, 0, 24, 24, fill('amber-glow'))],
     mintGlow: [-24, -24, 48, 48, oval(0, 0, 24, 24, fill('mint-glow'))],
     dangerGlow: [-24, -24, 48, 48, oval(0, 0, 24, 24, fill('red-glow'))],
-    core: facilitySprite('core'),
-    factory: facilitySprite('factory'),
-    generator: facilitySprite('generator'),
-    housing: facilitySprite('housing'),
-    lab: facilitySprite('lab'),
-    repair: facilitySprite('repair'),
-    rapidTurret: facilitySprite('rapidTurret'),
-    capacitorTurret: facilitySprite('capacitorTurret'),
-    coilTurret: facilitySprite('coilTurret'),
-    pulseTurret: facilitySprite('pulseTurret'),
-    'pulseTurret:charge': facilitySprite('pulseTurret', 'charge'),
-    'pulseTurret:slam': facilitySprite('pulseTurret', 'slam'),
     capBlue: [-29, -59, 58, 80, capacitor('cobalt')],
     capTeal: [-29, -59, 58, 80, capacitor('turquoise')],
     capPink: [-29, -59, 58, 80, capacitor('salmon')],
@@ -1126,7 +1085,8 @@ export async function menuPictures() {
     const buildings = {};
     for (const type of Object.keys(CONFIG.buildings)) {
         if (type === 'core' || CONFIG.buildings[type].enemyOnly) continue;
-        const [left, top, w, h, markup] = facilitySprite(type);
+        const [left, top, w, h] = FACILITY_BOUNDS[type];
+        const markup = facilityArt(type);
         const image = await decoded(
             'data:image/svg+xml;charset=utf-8,' +
                 encodeURIComponent(svg(w * 3, h * 3, `${left} ${top} ${w} ${h}`, sheetDefs, markup)),

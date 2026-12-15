@@ -1,4 +1,4 @@
-import { canResearch, duelPlayer, duelVisible, getBuildPreview, getWorldMap, getVillageExpansion, getVillageLevel } from '@game/sim';
+import { getSquadStatus, duelPlayer, duelVisible, getBuildPreview, getWorldMap, getVillageExpansion, getVillageLevel } from '@game/sim';
 import { duelZone } from '@game/duel-rules';
 import { hasSalvage } from '@game/salvage';
 import { hullFarthestDistance } from '@game/village-footprint';
@@ -20,12 +20,12 @@ const TACTICS = {
     neutralBypass: 2000,
     neutralStandOff: 500,
 };
-const RANGED_RATIOS = { worker: 25, melee: 50, ranged: 25 };
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-function findBuildSite(player, buildingType) {
+function findBuildSite(player, buildingType, front = false) {
     for (let row = 0; row < player.base.rows; row++) {
-        for (let col = 0; col < player.base.cols; col++) {
+        for (let i = 0; i < player.base.cols; i++) {
+            const col = front ? player.base.cols - 1 - i : i;
             if (getBuildPreview(player, buildingType, col, row).ok)
                 return { type: 'build', buildingType, col, row };
         }
@@ -35,22 +35,27 @@ function findBuildSite(player, buildingType) {
 
 function economyCommand(player) {
     const buildings = new Set(player.buildings.map(({ type }) => type));
-    if (!buildings.has('rapidTurret')) return findBuildSite(player, 'rapidTurret');
-    if (!buildings.has('housing')) return findBuildSite(player, 'housing');
-    if (!buildings.has('lab')) return findBuildSite(player, 'lab');
-    if (!player.research.ranged)
-        return canResearch(player, 'ranged').ok ? { type: 'research', id: 'ranged' } : null;
-    if (!player.ratios.ranged) return { type: 'ratios', values: RANGED_RATIOS };
-    if (!buildings.has('repair') && player.base.hp < player.base.maxHp)
-        return findBuildSite(player, 'repair');
-    if (player.research.expansion && getVillageLevel(player.base) < 2) {
+    if (!buildings.has('range')) return findBuildSite(player, 'range');
+    if (!buildings.has('rapidTurret')) return findBuildSite(player, 'rapidTurret', true);
+    if (!buildings.has('repairHall') && player.base.hp < player.base.maxHp)
+        return findBuildSite(player, 'repairHall');
+
+    // Keep a basic squad in each lane after its first pair becomes an elite squad.
+    for (const type of ['barracks', 'range']) {
+        const halls = player.buildings.filter((building) => building.type === type);
+        if (!halls.length) return findBuildSite(player, type, type === 'barracks');
+        const first = halls[0];
+        const squad = getSquadStatus(player, first.id);
+        if (!squad?.mergeType || buildings.has(squad.mergeType)) continue;
+        if (squad.otherId != null)
+            return { type: 'mergeFacility', buildingId: first.id, otherId: squad.otherId };
+        if (halls.length === 1) return findBuildSite(player, type, type === 'barracks');
+    }
+    if (getVillageLevel(player.base) < 2) {
         const plan = getVillageExpansion(player);
         if (plan.ok) return { type: 'expand-village', level: plan.level };
     }
-    const research = ['expansion', 'durability', 'overclock'].find(
-        (id) => canResearch(player, id).ok,
-    );
-    return research ? { type: 'research', id: research } : null;
+    return null;
 }
 
 function attackTarget(world, player) {
@@ -184,10 +189,6 @@ export function createDuelAI() {
             world.nodes.some(
                 (node) => hasSalvage(node) && distance(node, player.base) <= TACTICS.openingSupplyRadius,
             );
-        // Save the first few deliveries for the opening facilities and ranged research.
-        const reserveParts = gathering && !player.research.ranged && !target;
-        if (player.productionPaused !== reserveParts)
-            commands.push({ type: 'production', paused: reserveParts });
         if (target) {
             movement = null;
             if (player.order.type !== 'attack' || player.order.targetId !== target.id)

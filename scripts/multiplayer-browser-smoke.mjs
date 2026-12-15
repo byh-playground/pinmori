@@ -56,11 +56,13 @@ try {
     assert.equal(await a.locator('#multiplayer-hud').isVisible(),true);
     assert.equal(await b.locator('#pause-button').isVisible(),false);
     await b.locator('#growth-button').click();
-    await b.locator('[data-tab="army"]').click();
-    await b.locator('#army-mode-production').click();
-    await b.locator('#production-toggle').click();
-    await wait(b,()=>window.__pinVillage.diagnostics().productionPaused===true);
-    assert.equal(await a.evaluate(()=>window.__pinVillage.diagnostics().productionPaused),false);
+    await b.locator('[data-building="range"]').click();
+    await b.locator('#facility-place').click();
+    await wait(b,()=>Boolean(window.__pinVillage.diagnostics().freeBuildCell));
+    const {x,y}=await b.evaluate(()=>window.__pinVillage.diagnostics().freeBuildCell);
+    await b.touchscreen.tap(x,y);
+    await wait(b,()=>window.__pinVillage.diagnostics().facilities.includes('range'));
+    assert.equal(await a.evaluate(()=>window.__pinVillage.diagnostics().facilities.includes('range')),false);
     const before=await a.evaluate(()=>window.__pinVillage.diagnostics().tick);
     if(await b.locator('#result-overlay').isVisible())await b.locator('#result-menu').click();
     else {await b.locator('#settings-button').click();await b.locator('#menu-button').click();}
@@ -70,7 +72,7 @@ try {
     await wait(b,()=>{const d=window.__pinVillage.diagnostics();return d.mode==='campaign'&&d.tick>=15;});
     assert.equal(await b.locator('.world-label.player-tag:visible').count(),0);
     assert.deepEqual(errors,[]);
-    console.log('Browser one-click multiplayer, independent production, leave and campaign: PASS',relay.metrics);
+    console.log('Browser one-click multiplayer, independent squad construction, leave and campaign: PASS',relay.metrics);
 }finally{
     for(const context of contexts)await context.close();
     await browser.close();

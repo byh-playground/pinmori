@@ -808,31 +808,20 @@ body:has(#home[hidden]) #pwa-install {
     }
 }
 @media (min-width: 1500px) {
-    
-    
-    
+
     .minimap-wrap {
         bottom: 84px;
     }
     
 }
 @media (max-width: 1150px) {
-    
-    
-    
-    
-    
-    
-    
-    
-    
+
     .minimap-wrap {
         width: 185px;
         right: 20px;
         bottom: 105px;
     }
-    
-    
+
 }
 @media (max-height: 650px) and (min-width: 761px) {
     
@@ -1029,12 +1018,6 @@ body:has(#home[hidden]) #pwa-install {
     color: var(--primary);
     white-space: nowrap;
 }
-#detail-power-status {
-    margin-top: 8px;
-    font-size: 13px;
-    line-height: 1.4;
-    font-weight: 600;
-}
 .resource-detail-actions {
     display: flex;
     align-items: center;
@@ -1042,17 +1025,9 @@ body:has(#home[hidden]) #pwa-install {
     gap: 8px;
     margin-top: 16px;
 }
-.bare-link {
-    background: transparent;
-    font-size: 12px;
-    text-decoration: underline;
-    padding: 8px 0;
-    color: var(--primary);
-}
 
 @media (max-width: 1150px) {
-    
-    
+
     .resource-details {
         left: auto;
         right: 138px;
@@ -1154,44 +1129,7 @@ input[type='range']::-moz-range-thumb {
         padding: 8px;
         min-height: 44px;
     }
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
+
     .minimap-wrap {
         right: 12px;
         bottom: calc(max(8px, env(safe-area-inset-bottom)) + 68px);
@@ -1234,10 +1172,7 @@ input[type='range']::-moz-range-thumb {
         display: block;
         font-size: 12px;
     }
-    
-    
-    
-    
+
     .growth-open .commandbar,
 .growth-open .village-status,
 .growth-open .minimap-wrap {
@@ -1351,14 +1286,7 @@ input[type='range']::-moz-range-thumb {
         left: 8px;
         right: 8px;
     }
-    
-    
-    
-    
-    
-    
-    
-    
+
     .growth-open .mission-card {
         max-width: 200px;
     }
@@ -1423,15 +1351,6 @@ input[type='range']::-moz-range-thumb {
     box-shadow: 0 18px 70px #213b5938;
     background: var(--surface);
 }
-#growth-panel[data-screen='tech'] {
-    --panel-width: min(790px, 70vw);
-}
-
-#growth-panel h2 {
-    font-size: 20px;
-    line-height: 1.2;
-}
-
 #growth-panel .tab-content {
     flex: 1;
     min-height: 0;
@@ -1442,65 +1361,6 @@ input[type='range']::-moz-range-thumb {
     scrollbar-color: var(--line) transparent;
 }
 
-#army-tab .section-heading {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin: 12px 0 6px;
-}
-#army-tab .section-heading h3 {
-    font-size: 16px;
-}
-#army-tab .section-heading .pill {
-    padding: 4px 8px;
-    background: var(--surface-soft);
-    color: var(--ink);
-    font-size: 12px;
-}
-#tech-fit {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    min-height: 44px;
-    padding: 4px 8px;
-    font-size: 12px;
-    font-weight: 700;
-}
-#tech-fit svg {
-    width: 16px;
-    height: 16px;
-}
-
-#army-tab input[type='range'] {
-    width: 100%;
-    min-width: 0;
-    height: 44px;
-    margin: 0;
-    accent-color: var(--primary);
-    touch-action: pan-y;
-}
-
-#expedition-tab {
-    padding-top: 2px;
-}
-.expedition-card {
-    margin-bottom: 8px;
-    padding: 10px;
-    border: 1px solid var(--line);
-    border-radius: 11px;
-    background: var(--surface-soft);
-}
-.expedition-card h3 {
-    margin: 0 0 4px;
-    font-size: 16px;
-}
-.expedition-card p {
-    margin: 4px 0;
-    color: var(--muted);
-    font-size: 13px;
-    line-height: 1.45;
-}
 #build-placement {
     flex: none;
     padding: 9px;
@@ -1573,171 +1433,6 @@ input[type='range']::-moz-range-thumb {
     bottom: 24px;
 }
 
-#growth-panel #tech-tab {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    overflow: hidden;
-}
-.research-tools,
-.research-stock {
-    display: flex;
-    align-items: center;
-}
-.research-tools {
-    flex: none;
-    justify-content: flex-end;
-}
-.research-stock {
-    gap: 3px;
-    padding: 3px 7px;
-    border-radius: 6px;
-    color: var(--accent-ink);
-    background: var(--surface-soft);
-    font-size: 12px;
-}
-.research-stock svg {
-    width: 15px;
-    height: 15px;
-}
-#tech-root .tt-icon:has([data-branch='전투']) {
-    --tt-icon-bg: #f2d8b1;
-}
-#tech-root .tt-icon:has([data-branch='마을']) {
-    --tt-icon-bg: #c4e5cc;
-}
-#tech-root .tt-icon:has([data-branch='생산']) {
-    --tt-icon-bg: #c6dfee;
-}
-#tech-root .tt-icon:has([data-branch='합성']) {
-    --tt-icon-bg: #e0d5f1;
-}
-#tech-root .tt-icon:has([data-branch='개량']) {
-    --tt-icon-bg: #e8daa6;
-}
-#tech-root {
-    flex: 1;
-    min-height: 0;
-    --tt-fg: var(--ink);
-    --tt-bg: var(--surface-soft);
-    --tt-node: var(--surface);
-    --tt-line: var(--line);
-    --tt-edge: #6588a6;
-    --tt-accent: #986c20;
-    --tt-on-accent: #fff;
-    --tt-focus: var(--primary);
-    --tt-complete: #27816b;
-    --tt-node-ready: #fff1d6;
-    --tt-node-owned: #dceee2;
-    --tt-ready-price: #825613;
-    --tt-icon-ink: #31516a;
-}
-#tech-root .tt-ready-title {
-    min-width: 9em;
-    font-variant-numeric: tabular-nums;
-}
-:lang(en) #tech-root .tt-ready-title {
-    min-width: 17em;
-}
-#tech-root .tt-view {
-    background-color: var(--tt-bg);
-    background-image: radial-gradient(#7896b525 1px, transparent 1px);
-    background-size: 16px 16px;
-}
-/* Fit an icon and two complete lines inside GameKit's fixed 64px node. */
-#tech-root .tt-node {
-    gap: 1px;
-    padding: 2px;
-    border-radius: 8px;
-    font: 800 13px/1.15 var(--font);
-}
-#tech-root .tt-node .tt-icon {
-    width: 26px;
-    height: 26px;
-}
-:lang(en) #tech-root .tt-node {
-    font-size: 12px;
-}
-#tech-root .research-icon {
-    position: relative;
-    display: grid;
-    place-items: center;
-    flex: none;
-}
-#tech-root .research-icon .icon {
-    width: 100%;
-    height: 100%;
-}
-#tech-root .research-icon[data-training]::after {
-    position: absolute;
-    right: -3px;
-    bottom: -3px;
-    display: grid;
-    width: 12px;
-    height: 12px;
-    place-items: center;
-    border-radius: 50%;
-    background: var(--surface);
-    color: #31516a;
-    content: '+';
-    font: 800 11px/1 var(--font);
-}
-#tech-root .research-node-name {
-    flex-shrink: 0;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-    word-break: keep-all;
-    text-wrap: balance;
-}
-#tech-root .tt-node[data-state='locked'] {
-    opacity: 1;
-    color: var(--muted);
-    background: var(--surface-soft);
-}
-#tech-root .tt-node[data-state='owned'] {
-    color: #245444;
-}
-#tech-root .tt-detail {
-    padding: 8px;
-    gap: 5px;
-    scrollbar-width: thin;
-    overscroll-behavior: contain;
-}
-#tech-root .tt-level {
-    flex-shrink: 0;
-}
-#tech-root .tt-detail p,
-#tech-root .tt-reason {
-    font-size: 12px;
-    line-height: 1.5;
-}
-#tech-root .tt-reason:empty,
-#tech-root .tt-reqs:empty {
-    display: none;
-}
-#tech-root .tt-req {
-    flex: 1;
-    min-height: 44px;
-    padding: 0 5px;
-    font-size: 12px;
-    font-weight: 600;
-    line-height: 1.25;
-}
-#tech-gates {
-    color: var(--accent-ink);
-}
-#tech-root .tt-buy {
-    position: sticky;
-    bottom: 0;
-    flex: none;
-    min-height: 44px;
-    border-radius: 8px;
-    background: #226654;
-    box-shadow: 0 2px #154b3f;
-    font: 800 13px/1.3 var(--font);
-}
 @media (max-width: 760px) {
     #growth-panel {
         --panel-side: max(7px, env(safe-area-inset-right));
@@ -1751,17 +1446,6 @@ input[type='range']::-moz-range-thumb {
     #growth-panel[data-screen='build'] {
         height: min(78dvh, 680px);
     }
-    #growth-panel[data-screen='tech'] {
-        top: calc(max(8px, env(safe-area-inset-top)) + 52px);
-        height: auto;
-    }
-    
-    #growth-panel h2 {
-        font-size: 16px;
-    }
-    
-    
-    
     #growth-panel .tab-content {
         padding: 0 7px 7px;
     }
@@ -1773,10 +1457,6 @@ input[type='range']::-moz-range-thumb {
         right: 8px;
         bottom: auto;
     }
-    .growth-open:has(#growth-panel[data-screen='tech']) .camera-actions {
-        display: none;
-    }
-    
 }
 @media (orientation: landscape) and (max-height: 500px) {
     #growth-panel {
@@ -1790,47 +1470,13 @@ input[type='range']::-moz-range-thumb {
         grid-template-columns: minmax(0, 1fr) minmax(226px, 38%);
         grid-template-rows: 46px minmax(0, 1fr);
     }
-    
-    
+
     #growth-panel .tab-content {
         grid-area: 2 / 1 / 3 / -1;
         padding: 2px 5px 5px;
     }
     #growth-panel[data-screen='build'] {
         height: auto;
-    }
-    #growth-panel[data-screen='tech'] {
-        top: max(4px, env(safe-area-inset-top));
-    }
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    #army-tab {
-        display: grid;
-        grid-template-columns: minmax(215px, 0.8fr) minmax(0, 1.4fr);
-        align-items: start;
-        gap: 8px;
-    }
-    
-    
-    
-    
-    
-    
-    #expedition-tab {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        align-items: start;
-        gap: 6px;
-    }
-    #expedition-tab .expedition-card:first-child {
-        grid-column: 1 / -1;
     }
     .placement-mode #growth-panel[data-screen='build'] {
         top: auto;
@@ -2179,25 +1825,6 @@ body:has(#hud:not([hidden])) #settings-button {
     width: 20px;
     height: 20px;
 }
-.available-dot {
-    position: absolute;
-    top: 9px;
-    right: 10px;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: var(--success-ink);
-    color: #fff;
-    font: 700 13px/16px 'Outfit', sans-serif;
-    text-align: center;
-    border: 1px solid var(--surface);
-}
-
-.growth-button[data-guide-route='build'] .available-dot,
-.growth-button[data-guide-route='army'] .available-dot {
-    display: none;
-}
-
 #hud .minimap-wrap {
     right: 8px;
     bottom: calc(var(--hud-floor) + 66px);
@@ -2311,41 +1938,6 @@ body:has(#hud:not([hidden])) #demo-badge {
     padding: 6px 8px;
     background: var(--surface);
 }
-.panel-tabs button[data-tab] {
-    display: flex;
-    flex: 1;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    height: 44px;
-    border-radius: 10px;
-    background: var(--surface-soft);
-    color: var(--muted);
-    font-size: 13px;
-    font-weight: 700;
-    white-space: nowrap;
-    border: 1px solid var(--line);
-}
-.panel-tabs button[data-tab] svg {
-    width: 15px;
-    height: 15px;
-}
-@media (max-width: 430px), (orientation: landscape) and (max-height: 500px) {
-    :lang(en) .panel-tabs button[data-tab] {
-        flex: 1 1 auto;
-        padding-inline: 2px;
-        font-size: 12px;
-    }
-    :lang(en) .panel-tabs button[data-tab] i {
-        display: none;
-    }
-}
-.panel-tabs button[data-tab].active {
-    background: var(--primary);
-    color: #fff;
-    border-color: var(--primary-edge);
-    box-shadow: 0 2px 0 var(--primary-edge);
-}
 .panel-tabs #close-growth {
     flex: none;
     width: 44px;
@@ -2354,132 +1946,6 @@ body:has(#hud:not([hidden])) #demo-badge {
     background: var(--surface-soft);
     box-shadow: none;
     border-radius: 10px;
-}
-.production-line {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-#production-status {
-    margin: 0;
-    max-width: 48%;
-    font-size: 12px;
-    line-height: 1.35;
-}
-.production-line .meter {
-    flex: 1;
-}
-.production-toggle {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    flex: none;
-    height: 44px;
-    padding: 0 12px;
-    border-radius: 10px;
-    background: var(--surface-soft);
-    color: var(--ink);
-    font-size: 12px;
-    font-weight: 700;
-    border: 1px solid var(--line);
-}
-.production-toggle svg {
-    width: 14px;
-    height: 14px;
-}
-.unit-row {
-    display: grid;
-    grid-template-columns: 44px 44px 1fr 38px 48px;
-    align-items: center;
-    gap: 6px;
-    height: 44px;
-}
-.unit-art {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    background: none;
-}
-.unit-art img {
-    max-width: 36px;
-    max-height: 38px;
-}
-.unit-row label {
-    font-size: 13px;
-    font-weight: 700;
-    white-space: nowrap;
-}
-.unit-row output {
-    text-align: right;
-    font: 700 14px 'Outfit';
-}
-.unit-count {
-    text-align: right;
-    font-size: 11px;
-    color: var(--muted);
-    white-space: nowrap;
-}
-#merge-hint {
-    margin: 6px 0;
-    min-height: 17px;
-    font-size: 11px;
-    line-height: 1.5;
-    color: var(--muted);
-}
-#merge-cards {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 6px;
-}
-.merge-tile {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: flex-end;
-    height: 74px;
-    padding: 3px 1px;
-    border-radius: 10px;
-    background: var(--surface-soft);
-    color: var(--ink);
-    font-size: 11px;
-    font-weight: 700;
-    touch-action: manipulation;
-    user-select: none;
-    border: 1px solid var(--line);
-}
-.merge-tile img {
-    max-width: 50px;
-    max-height: 38px;
-    pointer-events: none;
-}
-.merge-tile small {
-    font-size: 10px;
-    font-weight: 400;
-    color: var(--muted);
-    line-height: 1.15;
-    white-space: normal;
-}
-.merge-batch {
-    color: var(--success-ink);
-    white-space: nowrap;
-}
-.merge-owned {
-    position: absolute;
-    top: 4px;
-    right: 7px;
-    font: 700 12px 'Outfit';
-}
-.merge-tile.ready {
-    background: var(--success-soft);
-    box-shadow: inset 0 0 0 2px var(--success-ink);
-}
-.merge-tile.locked img,
-.merge-tile.locked .merge-name,
-.merge-tile.locked small {
-    opacity: 0.6;
 }
 #build-tab {
     display: flex;
@@ -2496,7 +1962,7 @@ body:has(#hud:not([hidden])) #demo-badge {
 }
 #building-options {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
 }
 .building-option {
@@ -2523,10 +1989,6 @@ body:has(#hud:not([hidden])) #demo-badge {
     width: 92%;
     height: 56px;
     object-fit: contain;
-}
-.building-option.locked img {
-    filter: grayscale(1);
-    opacity: 0.45;
 }
 .building-option b {
     font-size: 11px;
@@ -2561,19 +2023,6 @@ body:has(#hud:not([hidden])) #demo-badge {
 .building-cost svg {
     width: 10px;
     height: 10px;
-}
-.facility-lock {
-    position: absolute;
-    top: 4px;
-    right: 5px;
-    color: var(--accent-ink);
-}
-.facility-lock[hidden] {
-    display: none;
-}
-.facility-lock svg {
-    width: 13px;
-    height: 13px;
 }
 .facility-detail {
     display: flex;
@@ -2658,9 +2107,7 @@ body:has(#hud:not([hidden])) #demo-badge {
     :root {
         --sheet-height: clamp(396px, 50dvh, 460px);
     }
-    body:not(.placement-mode) #growth-panel[data-screen='army'],
-    body:not(.placement-mode) #growth-panel[data-screen='build'],
-    body:not(.placement-mode) #growth-panel[data-screen='expedition'] {
+    body:not(.placement-mode) #growth-panel[data-screen='build'] {
         top: auto;
         left: 0;
         right: 0;
@@ -2670,17 +2117,14 @@ body:has(#hud:not([hidden])) #demo-badge {
         border-radius: 18px 18px 0 0;
     }
     /* 패널이 열려 있어도 코어 체력과 집결·정지는 전장 위에 남긴다. */
-    body.growth-open:not(.placement-mode):has(#growth-panel:not([data-screen='tech'])) .sheet-quick {
+    body.growth-open:not(.placement-mode) .sheet-quick {
         left: auto;
         right: 8px;
         bottom: calc(var(--sheet-height) + 8px);
     }
-    body.growth-open:not(.placement-mode):has(#growth-panel:not([data-screen='tech'])) .village-status {
+    body.growth-open:not(.placement-mode) .village-status {
         display: flex;
         bottom: calc(var(--sheet-height) + 8px);
-    }
-    .growth-open:has(#growth-panel[data-screen='tech']) .sheet-quick {
-        display: none;
     }
 }
 @media (orientation: portrait) and (max-width: 760px) and (max-height: 700px) {
@@ -2690,15 +2134,6 @@ body:has(#hud:not([hidden])) #demo-badge {
     .building-option img {
         height: 34px;
     }
-    .unit-row {
-        height: 40px;
-    }
-    .merge-tile {
-        height: 66px;
-    }
-    .merge-tile img {
-        max-height: 30px;
-    }
 }
 @media (orientation: landscape) and (max-height: 500px) {
     .building-option {
@@ -2706,15 +2141,6 @@ body:has(#hud:not([hidden])) #demo-badge {
     }
     .building-option img {
         height: 32px;
-    }
-    .unit-row {
-        height: 40px;
-    }
-    .merge-tile {
-        height: 62px;
-    }
-    .merge-tile img {
-        max-height: 28px;
     }
 }
 @media (min-width: 761px) and (min-height: 501px) {
@@ -2762,18 +2188,6 @@ body.guiding .mission-card {
     pointer-events: none;
     border: 1px solid var(--line);
     border-left: 4px solid var(--primary);
-}
-/* Leave the resource bar visible above the guide, including when the tree is open. */
-body:has(#growth-panel[data-screen='tech']:not([hidden])) .guide-pill {
-    padding-block: 0;
-}
-@media (max-width: 1180px) {
-    body.guiding #growth-panel[data-screen='tech'] {
-        top: var(--badge-guide-edge, 112px);
-    }
-}
-body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
-    display: none;
 }
 #guide-title {
     font-size: 14px;
@@ -3039,10 +2453,6 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
         padding: 0 5px;
         font-size: 12px;
     }
-    .available-dot {
-        top: 3px;
-        right: 3px;
-    }
     .resource {
         padding-inline: 5px;
         gap: 3px;
@@ -3071,28 +2481,6 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
     .home-actions .primary {
         min-height: 48px;
     }
-}
-
-/* 병종 성장 정보는 기존 카드 높이와 터치 영역을 유지한다. */
-.unit-row label .unit-level {
-    display: block;
-    font: 700 9px/1.25 'Outfit', 'Noto Sans KR', sans-serif;
-    color: var(--primary);
-    white-space: nowrap;
-}
-.merge-level {
-    position: absolute;
-    top: 4px;
-    left: 5px;
-    max-width: calc(100% - 26px);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font: 700 9px/1.2 'Outfit', 'Noto Sans KR', sans-serif;
-    color: var(--primary);
-}
-.merge-tile.locked .merge-level {
-    color: var(--muted);
 }
 
 /* 철거는 선택한 시설의 확인 동작과 분리된 위험 버튼이다. */
@@ -3211,12 +2599,6 @@ body:has(#growth-panel[data-screen='tech']:not([hidden])) #guide-detail {
 
 /* Campaign portal navigation. */
 .world-label.portal { color: #d7f4ff; border-color: #9ce3f1; background: #243e4b; }
-.portal-list { display: grid; gap: 8px; margin-top: 10px; }
-.portal-route { display: grid; gap: 4px; text-align: left; padding: 12px; min-height: 48px; border: 1px solid var(--line, #71929b); border-radius: 10px; color: inherit; background: rgba(100, 160, 180, .12); }
-.portal-route small { opacity: .76; font-size: 12px; }
-.portal-route:disabled { opacity: .45; }
-#expedition-tab { overflow-y: auto; }
-
 
 /* Reuse the board SVG in compact and expanded mode. */
 body.board-map:not(.map-open) #hud .minimap-wrap {
@@ -3337,7 +2719,7 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
 
 /* Facility level distribution: the action stays at the bottom while groups merge. */
 .facility-mode {
-    flex: none;
+    flex: 1;
     padding: 2px;
 }
 .facility-mode button {
@@ -3353,8 +2735,29 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     box-shadow: 0 1px 4px #213b5920;
 }
 .facility-owned {
-    display: none;
+    position: absolute;
+    top: 4px;
+    right: 5px;
+    color: var(--primary);
+    font-weight: 800;
+    font-size: 11px;
 }
+.facility-mode button {
+    min-width: 0;
+    font-size: 12px;
+    padding-inline: 2px;
+}
+#field-actions { margin-top: 6px; }
+#field-actions button { flex: 1; }
+/* Keep demolition out of the merge target even after an upgrade or repeated tap. */
+.squad-actions .build-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#move-facility { grid-column: 1; }
+#merge-facility { grid-column: 2; }
+.squad-actions #demolish-building { grid-column: 3; }
+#merge-facility:disabled { opacity: .5; }
 #facility-browser[data-mode='upgrade'] .building-option {
     height: 54px;
     justify-content: center;
@@ -3611,6 +3014,7 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     line-height: 1.3;
 }
 #village-expand-note { color: var(--danger); }
+#village-expand-note.bonus { color: var(--success-ink); }
 #village-expand {
     flex: none;
     min-height: 44px;
@@ -3706,49 +3110,6 @@ body.board-map.map-open #minimap [data-map-stronghold] { cursor: pointer; }
     border-color: #f4c34c;
     z-index: 2;
 }
-#production-note {
-    color: #46617a;
-    font-size: 11px;
-    line-height: 1.15;
-    text-align: right;
-}
-.budget-actions {
-    display: flex;
-    gap: 6px;
-}
-#resource-body #reserve-summary {
-    margin-block: 8px 4px;
-    font-size: 12px;
-    line-height: 1.35;
-    color: var(--ink);
-}
-@media (max-height: 680px) {
-    #resource-body:has(.budget-actions) .resource-flow { display: none; }
-}
-.budget-actions button,
-#tech-reserve {
-    flex: 1;
-    padding: 4px 8px;
-    min-height: 44px;
-    font-size: 12px;
-    font-weight: 700;
-    border-radius: 9px;
-    background: var(--surface-soft);
-    color: var(--ink);
-}
-.budget-actions [aria-pressed="true"],
-#tech-reserve[aria-pressed="true"] {
-    background: #d7f5e6;
-    color: #14503a;
-}
-#tech-reserve { width: 100%; }
-#tech-stronghold-guide {
-    min-height: 44px;
-    width: 100%;
-    margin: 3px 0;
-    background: #ffedc7;
-    color: #805012;
-}
 
 /* In a short viewport the three camera actions must not extend into the map's
    independently interactive hit area. Keep all targets at least 44px. */
@@ -3762,48 +3123,4 @@ body.board-map.map-open #minimap [data-map-stronghold] { cursor: pointer; }
     body.board-map:not(.map-open) #stronghold-direction:not([hidden]) {
         margin-top: 0;
     }
-}
-
-/* Army modes and fusion share the facility distribution and action components. */
-#growth-panel #army-tab { display: flex; flex-direction: column; gap: 5px; }
-#army-production, #army-merge { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-#army-merge #merge-cards { gap: 3px; grid-template-columns: repeat(4,minmax(0,1fr)); }
-#army-merge .merge-tile { height: 48px; min-height: 44px; justify-content: flex-end; padding: 2px 1px; border-radius: 8px; }
-#army-merge .merge-tile img { max-height: 24px; max-width: 36px; }
-#army-merge .merge-tile .merge-name { font-size: 10px; white-space: nowrap; }
-#army-merge .merge-tile small { display: none; }
-#army-merge .merge-tile[aria-pressed='true'] { border: 2px solid var(--primary); background: var(--surface); }
-#army-merge .merge-owned { right: 4px; font-size: 10px; }
-#army-merge .merge-level { left: 3px; font-size: 9px; max-width: calc(50% - 12px); }
-#merge-contribution {
-    text-align: center;
-    white-space: pre-line;
-    align-content: center;
-    color: var(--success-ink);
-    font-size: 11px;
-    font-weight: 700;
-    line-height: 1.25;
-    overflow-wrap: anywhere;
-}
-#merge-panel { gap: 4px; padding: 6px; }
-#merge-panel .facility-upgrade-actions { display: flex; gap: 4px; }
-#merge-panel #merge-rally { width: auto; min-width: 44px; padding-inline: 8px; }
-#merge-panel #merge-purchase { min-width: 0; padding-inline: 8px; gap: 4px; }
-#merge-panel #merge-result { white-space: normal; text-align: right; font-size: 11px; }
-#merge-panel #merge-hint { margin: 0; min-height: 1.4em; font-size: 11px; }
-#merge-panel #merge-effect { font-size: 11px; }
-@media (orientation: landscape) and (max-height: 500px) {
-    #army-merge { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.3fr); align-items: start; }
-    #army-merge #merge-cards { grid-template-columns: repeat(2,minmax(0,1fr)); }
-}
-
-/* The desktop army sheet follows the same content-height rule as facilities. */
-@media (min-width: 761px) and (min-height: 501px) {
-    #growth-panel[data-screen='army'] {
-        bottom: auto;
-        height: auto;
-        max-height: calc(100dvh - 74px);
-        --panel-width: min(460px, 58vw);
-    }
-    #growth-panel[data-screen='army'] #army-tab { flex: 0 1 auto; }
 }

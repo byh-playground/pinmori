@@ -1,7 +1,4 @@
-// Fixed board, faction and formation data. All production and ability execution lives in sim.
-import { UNIT_GROWTH, unitTrainingId, trainingDescription } from '@game/unit-growth';
 import { BOARD_SIZE } from './multiplayer-grid.js';
-export const BASIC_TYPES = ['worker', 'melee', 'ranged'];
 
 // AI-008: one combat reference scale; role factors are authored here, not scattered in behavior.
 export const UNIT_BASE = Object.freeze({
@@ -37,12 +34,33 @@ export const UNIT_STATS = Object.freeze({
     repair: scaledStats({ damageRatio: 0, range: UNIT_BASE.rangedRange * 0.75 }),
     bomber: scaledStats({ hpRatio: 0.5, damageRatio: 0, speedRatio: 1.2, intervalRatio: 1.2 }),
 });
-export const BASIC_PRODUCTION = Object.freeze({
-    parts: 10,
-    energy: 5,
-    durationMs: 2000,
+// Each squad facility owns its roster. Merge targets are facility IDs.
+const SQUAD_SIZE = 10;
+const BASIC_COST = 50;
+function squadBuilding(name, type, color, { support, basic, mergeType, mergeOnly } = {}) {
+    return {
+        name,
+        w: 1,
+        h: 1,
+        cost: { parts: basic ? BASIC_COST : BASIC_COST * 2, energy: 0 },
+        buildMs: 4000,
+        color,
+        squad: { type, capacity: support ? SQUAD_SIZE / 2 : SQUAD_SIZE, mergeType: mergeType ?? null },
+        ...(mergeOnly && { mergeOnly: true }),
+    };
+}
+export const SQUAD_BUILDINGS = Object.freeze({
+    barracks: squadBuilding('병영', 'melee', '#3973be', { basic: true, mergeType: 'shieldHall' }),
+    range: squadBuilding('사격장', 'ranged', '#705bb4', { basic: true, mergeType: 'piercerHall' }),
+    workshop: squadBuilding('작업장', 'worker', '#cf7925', { basic: true, support: true }),
+    repairHall: squadBuilding('수리대', 'repair', '#389865', { support: true }),
+    artilleryHall: squadBuilding('곡사포병소', 'artillery', '#bd5a33', { mergeType: 'electricHall' }),
+    chargerHall: squadBuilding('돌파병영', 'charger', '#c3455a', { mergeType: 'bomberHall' }),
+    shieldHall: squadBuilding('방패병영', 'shield', '#198881', { mergeOnly: true }),
+    piercerHall: squadBuilding('관통포병소', 'piercer', '#315491', { mergeOnly: true }),
+    electricHall: squadBuilding('전격병영', 'electric', '#8742a5', { mergeOnly: true }),
+    bomberHall: squadBuilding('자폭병영', 'bomber', '#b34d31', { mergeOnly: true }),
 });
-export const TUNING_STEP = 0.1;
 
 // 양방향 포털. 끝점은 각 기판의 왼쪽 위를 기준으로 한 좌표다.
 export const WORLD_LINKS = [
@@ -71,7 +89,7 @@ export const STARTER_ROUTE = Object.freeze({
     start: firstStart,
     gate: Object.freeze({ x: firstStart.x + 2 * ENTRY_OFFSET, y: firstStart.y + 500 }),
     portal: Object.freeze({ x: firstStart.x + 3 * ENTRY_OFFSET, y: firstStart.y }),
-    guardian: Object.freeze({ hp: UNIT_BASE.hp * 15, parts: BASIC_PRODUCTION.parts * 5 }),
+    guardian: Object.freeze({ hp: UNIT_BASE.hp * 15, parts: 50 }),
     mineParts: 500,
     patrolForce: 10,
 });
@@ -92,30 +110,6 @@ export const WORLD_ROSTERS = [
     ['charger', 'bomber', 'shield'],
     ['artillery', 'electric', 'repair'],
     ['piercer', 'electric', 'shield', 'repair'],
-];
-// One tap consumes an entire squad recipe and creates all of its independent units.
-export const RECIPES = {
-    shield: { materials: { melee: 15 }, count: 5 },
-    artillery: { materials: { melee: 10, ranged: 10 }, count: 5 },
-    piercer: { materials: { ranged: 20 }, count: 5 },
-    charger: { materials: { melee: 6 }, count: 4 },
-    electric: { materials: { melee: 5, ranged: 10 }, count: 5 },
-    repair: { materials: { worker: 5, ranged: 5 }, count: 5 },
-    bomber: { materials: { melee: 5 }, count: 10 },
-};
-export const TECH_FOR = {
-    shield: 'shields',
-    ...Object.fromEntries(
-        Object.keys(RECIPES)
-            .slice(1)
-            .map((k) => [k, k]),
-    ),
-};
-// 지역 최초 진입 시 생성하는 일반 부품 더미. 병종 해금과 무관하다.
-export const REGION_SUPPLIES = [
-    { board: 3, x: 6595, y: 635, parts: 600 },
-    { board: 4, x: 8775, y: 1195, parts: 600 },
-    { board: 5, x: 10775, y: 565, parts: 600 },
 ];
 // 되살아나는 부품 광맥. 1초마다 perSecond만큼 max까지 다시 찬다. 일꾼이 다른 부품처럼 실어 나른다.
 // 안전한 곳은 느리고, 먼 곳은 적을 밀어내야 하는 대신 빠르다.
@@ -141,34 +135,34 @@ export const DEPOSITS = [
     { x: 11150, y: 1200, perSecond: 6, max: 500 },
 ];
 export const FORMATIONS = [
-    { name: '압축 전열', units: ['shield', 'charger', 'bomber'], turret: 'rapidTurret', melee: 70 },
-    { name: '곡사 화망', units: ['artillery', 'shield'], turret: 'capacitorTurret', melee: 40 },
-    { name: '직선 관통대', units: ['piercer', 'charger'], turret: 'rapidTurret', melee: 35 },
-    { name: '코일 수리대', units: ['electric', 'repair'], turret: 'coilTurret', melee: 30 },
-    { name: '장갑 보급대', units: ['shield', 'repair'], turret: 'coilTurret', melee: 55 },
-    { name: '축전 포열', units: ['artillery', 'electric'], turret: 'capacitorTurret', melee: 30 },
+    { name: '압축 전열', units: ['shield', 'charger', 'bomber'], turret: 'rapidTurret' },
+    { name: '곡사 화망', units: ['artillery', 'shield'], turret: 'capacitorTurret' },
+    { name: '직선 관통대', units: ['piercer', 'charger'], turret: 'rapidTurret' },
+    { name: '코일 수리대', units: ['electric', 'repair'], turret: 'coilTurret' },
+    { name: '장갑 보급대', units: ['shield', 'repair'], turret: 'coilTurret' },
+    { name: '축전 포열', units: ['artillery', 'electric'], turret: 'capacitorTurret' },
 ];
-// 기판의 연결 버스 앞을 지키는 마을. 코어를 부수면 다음 기판이 열린다. 자리를 옮기지 않고 일꾼을 두지 않는다.
+// 기판의 연결 버스 앞을 지키는 마을. 자리를 옮기지 않고 일꾼을 두지 않는다.
 export const GATES = [
     {
         board: 0, x: 1480, y: 750, factionId: 1, name: '새싹 관문 마을',
-        stage: 0, hp: 3000, parts: 300, army: 8, units: [], melee: 60, loot: 250, prepareMs: 10000,
-        mounts: [['core', 2, 1], ['factory', 0, 0], ['generator', 4, 0], ['lab', 4, 3], ['pulseTurret', 0, 2]],
+        stage: 0, hp: 3000, parts: 300, loot: 250,
+        mounts: [['core', 2, 1], ['barracks', 0, 0], ['generator', 4, 0], ['pulseTurret', 0, 2]],
     },
     {
         board: 1, x: 3530, y: 750, factionId: 1, name: '메모리 관문 마을',
-        stage: 1, hp: 15000, parts: 1200, army: 20, units: ['shield', 'bomber'], melee: 55, loot: 500, prepareMs: 16000,
+        stage: 1, hp: 15000, parts: 1200, loot: 500,
         mounts: [
-            ['core', 2, 1], ['factory', 0, 0], ['factory', 2, 0], ['generator', 4, 0], ['lab', 6, 0],
+            ['core', 2, 1], ['shieldHall', 0, 0], ['bomberHall', 2, 0], ['generator', 4, 0],
             ['pulseTurret', 0, 2], ['pulseTurret', 0, 4], ['rapidTurret', 5, 3],
         ],
     },
     {
         board: 2, x: 5630, y: 750, factionId: 1, name: '황금 관문 마을',
-        stage: 2, hp: 50000, parts: 3000, army: 40, units: ['charger', 'artillery'], melee: 40, loot: 750, prepareMs: 24000,
+        stage: 2, hp: 50000, parts: 3000, loot: 750,
         mounts: [
-            ['core', 2, 1], ['factory', 0, 0], ['factory', 2, 0], ['factory', 6, 0], ['generator', 4, 0],
-            ['generator', 8, 0], ['lab', 6, 2], ['pulseTurret', 0, 2], ['pulseTurret', 0, 4],
+            ['core', 2, 1], ['barracks', 0, 0], ['range', 2, 0], ['chargerHall', 6, 0], ['generator', 4, 0],
+            ['generator', 8, 0], ['artilleryHall', 6, 2], ['pulseTurret', 0, 2], ['pulseTurret', 0, 4],
             ['pulseTurret', 8, 4], ['rapidTurret', 5, 3],
         ],
     },
@@ -255,13 +249,6 @@ export function extendContent(config) {
         r,
     }));
     config.factions = FACTIONS;
-    config.recipes = RECIPES;
-    config.buildings.core.description = '마을의 중심이며 파괴되면 안전 지점에서 재건합니다.';
-    config.techs.shields.description = '전면 피해를 줄이는 방패병 부대를 합성합니다.';
-    Object.assign(config.units.shield, {
-        name: '방패병',
-        description: '전면 피해를 줄이고 충격을 버팁니다.',
-    });
     const roster = [
         ['artillery', '곡사포병', '예고한 위치에 곡사탄을 떨어뜨려 적을 밀어냅니다.', '#dca979'],
         ['piercer', '관통포병', '조준 뒤 일직선의 적들을 관통합니다.', '#8dbbcc'],
@@ -285,30 +272,11 @@ export function extendContent(config) {
             color,
             frontOffset: stats.range < 50 ? 45 : -35,
         };
-        config.techs[id] = { name: name + ' 발견', description };
     }
-    for (const [type, techId] of Object.entries(TECH_FOR)) {
-        const def = config.techs[techId];
-        config.techs[techId] = {
-            name: config.units[type].name + ' 발견',
-            description: def.description,
-            chipUnlock: type,
-            cost: { parts: 0, energy: 0 },
-            requires: [],
-            branch: '합성',
-        };
-    }
-    for (const type of [...BASIC_TYPES, ...Object.keys(RECIPES)]) {
-        config.techs[unitTrainingId(type)] = {
-            name: config.units[type].name + ' 특화',
-            description: trainingDescription(type, 1),
-            unitTraining: type,
-            repeatable: true,
-            cost: { parts: UNIT_GROWTH.researchCost, energy: 0 },
-            requires: TECH_FOR[type] ? [TECH_FOR[type]] : type === 'ranged' ? ['ranged'] : [],
-            building: 'lab',
-            branch: '개량',
-        };
+    for (const facility of Object.values(SQUAD_BUILDINGS)) {
+        const { type, capacity } = facility.squad;
+        const unit = config.units[type];
+        facility.description = unit.name + ' ' + capacity + '명 · ' + unit.description;
     }
     config.units.bomber.radius = 9;
     config.units.repair.heal = { amount: 25, energy: 1 };
@@ -356,29 +324,6 @@ export function extendContent(config) {
         damage: config.units.piercer.damage * 1.25,
         penetrations: 5,
     };
-    const tuningPercent = Math.round(TUNING_STEP * 100) + '%';
-    for (const [id, name, req, bonusText] of [
-        [
-            'attackTuning',
-            '신호 증폭',
-            'focusedFire',
-            `기본 공격력 +${tuningPercent} · 2등급마다 곡사 범위, 돌파 충격, 관통·전격 대상 강화 (3회)`,
-        ],
-        ['hullTuning', '적층 장갑', 'reinforcedArmor', `기본 내구 +${tuningPercent}`],
-        ['gridTuning', '전력 최적화', 'industry', `발전 출력 +${tuningPercent}`],
-        ['serviceTuning', '정밀 공구', 'logistics', `운반량·수리량 +${tuningPercent}`],
-    ])
-        config.techs[id] = {
-            name,
-            description: bonusText,
-            bonusText,
-            repeatable: true,
-            cost: { parts: 200, energy: 0 },
-            requires: [req],
-            building: 'lab',
-            branch: '개량',
-        };
-    config.techs.serviceTuning.requires = ['megacity', 'logistics'];
     for (const [i, name, palette, subtitle] of [
         [3, '구리 배선 평원', '#ae8260', '돌파병과 자폭병의 돌진 전장'],
         [4, '커패시터 지대', '#527f91', '곡사포와 전격의 교차 사선'],

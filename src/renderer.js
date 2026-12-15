@@ -4,10 +4,10 @@ import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
 import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering';
 import { PresentationRuntime, RenderObject } from '@gamekit/multiplayer';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
-import { CONFIG, FP, getBuildPreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, getRegionalStronghold, duelVisible, getPresentationEnds, campaignVisible, campaignDiscovered } from '@game/sim';
+import { CONFIG, FP, getBuildPreview, getMovePreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, getRegionalStronghold, duelVisible, getPresentationEnds, campaignVisible, campaignDiscovered } from '@game/sim';
 import { OPEN_WORLD } from '@game/world-ecology';
 import { getCircuitLane, getVillagePath, getCombatAlert } from '@game/sim';
-import { hullRayDistance } from '@game/village-footprint';
+import { hullDistance, hullRayDistance } from '@game/village-footprint';
 import { boardDefinition, hasBoardEcology } from '@game/board-runtime';
 import { BoardLighting } from './board-lighting.js';
 import { SurfaceDetails } from '@game/world-scenery';
@@ -24,6 +24,7 @@ import {
     ART_ATLAS,
     CELL,
     FACILITY_HEIGHTS,
+    FACILITY_BOUNDS,
     SPECIAL_ART,
     ROLE_MARKS,
     TURRET_ART,
@@ -165,6 +166,7 @@ class BuildingPose extends RenderObject {
 }
 class UnitPose extends RenderObject {
     static renderSchema = {
+        buildingId: this.STEP,
         id: this.STEP,
         x: this.POSITION_X,
         y: this.POSITION_Y,
@@ -267,7 +269,6 @@ class ShotPose extends RenderObject {
 class EffectPose extends RenderObject {
     static renderSchema = {
         sourceId: this.STEP,
-        origins: this.STEP,
         id: this.STEP,
         x: this.POSITION_X,
         y: this.POSITION_Y,
@@ -2193,7 +2194,7 @@ export class GameRenderer {
         if (!done) {
             this.ctx.globalAlpha = 1;
             const w = 38 * scale;
-            const top = this.art.sprites[building.type].top * scale;
+            const top = FACILITY_BOUNDS[building.type][1] * scale;
             this.bar(pt.x, pt.y + top - 6, w, building.progress, '#ffe38f', 4);
             const blinking = Math.floor(now / 160) % 2 === 0;
             if (blinking) this.sprite('glow', pt.x + 13 * scale, pt.y - 15 * scale, 0.52 * scale);
@@ -2406,7 +2407,9 @@ export class GameRenderer {
             const h = options.hoverWorld;
             const { col, row } = h.col == null || h.row == null ? buildCell(base, h) : h;
             if (col >= 0 && row >= 0 && col < base.cols && row < base.rows) {
-                const preview = getBuildPreview(this.displaySource, options.buildType, col, row);
+                const preview = options.movingBuildingId != null
+                    ? getMovePreview(this.displaySource, options.movingBuildingId, col, row)
+                    : getBuildPreview(this.displaySource, options.buildType, col, row);
                 const left = gridLeft + col * size, top = gridTop + row * size;
                 const right = left + preview.w * size, bottom = top + preview.h * size;
                 placement = { left, top, right, bottom, ok: preview.ok };
@@ -2824,25 +2827,27 @@ export class GameRenderer {
     }
 
     // Pin the first visible representative of each local squad, never every head in a crowd.
-    queueRolePin(unit, pose) {
+    queueRolePin(unit, pose, base) {
         const icon = ROLE_MARKS[unit.type];
         const pins = this.rolePins;
         if (!icon || unit.side || unit.hp <= 0 || pins.length >= 16) return;
+        // A squad on the march is already identified by its rooftop emblem.
+        if (unit.action !== 'attack' && hullDistance(base, unit) < CELL.width * 3) return;
         const zoom = this.camera.zoom;
         const x = pose.sx;
         const y = pose.sy - ((SPECIAL_ART[unit.type]?.top ?? 46) + 6) * pose.magnitude - 11 / zoom;
         for (const pin of pins) {
+            if (pin.buildingId === unit.buildingId) return;
             const dx = x - pin.x, dy = y - pin.y;
             const distance = icon === pin.icon ? 220 : 30;
             if ((dx * dx + dy * dy) * zoom * zoom < distance * distance) return;
         }
-        pins.push({ x, y, icon, id: unit.id });
+        pins.push({ x, y, icon, buildingId: unit.buildingId });
     }
 
     drawRolePins() {
         const scale = clamp(0.65 / this.camera.zoom, 0.52, 1.4);
         for (const pin of this.rolePins) {
-            if (this.overlayEffects.some((fx) => fx.type === 'merge' && fx.sourceId === pin.id)) continue;
             this.sprite(pin.icon, pin.x, pin.y, scale);
         }
     }
@@ -3337,44 +3342,20 @@ export class GameRenderer {
     }
 
     drawMerge(effect, t) {
-        const { origins, radius } = effect;
-        // Follow the newborn on the same interpolated frame, including when the village is moving.
-        const target = origins ? this.presentedFrame.sample('unit:' + effect.sourceId, 0) : effect;
-        if (!target) return;
-        const tip = project(target.x, target.y, (target.z ?? 0) + 20);
-        if (origins && !target.side && ROLE_MARKS[target.type]) {
-            const lift = this.reducedMotion ? 0 : Math.sin(t * Math.PI) * 12;
-            const scale = clamp(0.96 / this.camera.zoom, 0.75, 1.6);
-            this.ctx.globalAlpha = 1;
-            this.sprite(ROLE_MARKS[target.type], tip.x, tip.y - 36 - lift, scale);
-        }
-        const gather = origins && !this.reducedMotion ? 0.55 : 0;
-        if (t < gather) {
-            const u = t / gather;
-            this.ctx.globalAlpha = 0.9;
-            for (let i = 0; i < origins.length; i += 2) {
-                const start = project(origins[i], origins[i + 1], 20);
-                const dx = tip.x - start.x, dy = tip.y - start.y;
-                const rise = 4 * (radius + (i % 6) * 4);
-                const x = start.x + dx * u, y = start.y + dy * u - rise * u * (1 - u);
-                const vy = dy - rise * (1 - 2 * u);
-                this.fxStreak(x, y, Math.atan2(vy, dx), Math.min(42, Math.hypot(dx, vy) * 0.13),
-                    3.5, '#66fcdc', '#fffbd7', 'mintGlow');
-            }
-            this.ring(target.x, target.y, radius * (1 - 0.6 * u), '#9bffdb', 1.8);
-            return;
-        }
-        const burst = (t - gather) / (1 - gather);
-        this.ctx.globalAlpha = 1 - burst;
-        this.ring(target.x, target.y, radius * (this.reducedMotion ? 0.6 : 0.4 + burst),
-            '#fff3af', 3 - burst * 2);
+        // Follow the retained building even while the village turns during the merge.
+        const village = this.villageFrame(effect.villageId);
+        const building = village?.buildings.find((item) => item.id === effect.buildingId);
+        if (!building) return;
+        const point = getBuildingPosition(village.base, building, this.buildingPoint);
+        const scale = facilityScale(village.base);
+        const height = this.getDeckHeight(village) + FACILITY_HEIGHTS[building.type] * scale;
+        const radius = scale * CELL.width * (this.reducedMotion ? 0.65 : 0.5 + t * 0.6);
+        this.ctx.globalAlpha = 1 - t;
+        this.ring(point.x, point.y, radius, '#ffe59f', 3 - 2 * t, false, height);
         if (this.reducedMotion) return;
-        this.fxFlash('glow', tip.x, tip.y - radius * burst, radius * (1 - burst), '#fffde5');
-        for (let i = 0; i < 4; i++) {
-            const angle = TAU * (i + 0.5) / 4;
-            const reach = radius * (0.25 + burst * 0.65);
-            this.fxFlash('mintGlow', tip.x + Math.cos(angle) * reach,
-                tip.y + Math.sin(angle) * reach, 12, '#faffdf');
+        const tip = project(point.x, point.y, height + 13 * scale);
+        for (const side of [-1, 1]) {
+            this.fxFlash('glow', tip.x + side * radius * 0.75, tip.y - t * 20, 18 * (1 - t), '#fffde5');
         }
     }
 
@@ -3619,7 +3600,7 @@ export class GameRenderer {
             const margin = (unit.boss ? 58 : 44) * unitBodyScale(unitLevelOf(unit), unit.boss);
             if (!this.visible(p.x, p.y, margin) && !(height > 0 && this.visible(p.x, p.y - height * PITCH_COS, margin))) continue;
             const pose = this.prepareUnit(unit, p, now);
-            if (this.openCampaign && !this.planning) this.queueRolePin(unit, pose);
+            if (this.openCampaign && !this.planning) this.queueRolePin(unit, pose, state.base);
             list.push({ kind: 'unit', p, item: unit, pose });
         }
         const visibleUnits = list.length;

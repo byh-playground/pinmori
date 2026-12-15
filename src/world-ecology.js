@@ -15,7 +15,7 @@ import {
 export const OPEN_WORLD = Object.freeze({
     generationVersion: 2,
     terrainGenerationVersion: 1,
-    schema: 10,
+    schema: 11,
     boardSize: BOARD_SIZE,
     zoneSize: ECOLOGY_ZONE_SIZE,
     densityArea: 1500 ** 2,
@@ -42,10 +42,10 @@ export const OPEN_WORLD = Object.freeze({
     depositsPerVillage: 3,
     freeDeposits: 16,
     villageProfiles: Object.freeze([
-        { stage: 0, parts: 300, energy: 50, factories: 1, max: 200, perSecond: 2 },
-        { stage: 1, parts: 800, energy: 100, factories: 2, max: 300, perSecond: 3 },
-        { stage: 1, parts: 1200, energy: 100, factories: 2, max: 400, perSecond: 4 },
-        { stage: 2, parts: 2500, energy: 200, factories: 3, max: 500, perSecond: 6 },
+        { stage: 0, parts: 300, energy: 50, squadCount: 1, max: 200, perSecond: 2 },
+        { stage: 1, parts: 800, energy: 100, squadCount: 2, max: 300, perSecond: 3 },
+        { stage: 1, parts: 1200, energy: 100, squadCount: 2, max: 400, perSecond: 4 },
+        { stage: 2, parts: 2500, energy: 200, squadCount: 3, max: 500, perSecond: 6 },
     ]),
     baseLoot: 10,
     fieldRadius: 12,

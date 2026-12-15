@@ -6,14 +6,13 @@ import {
     applyCommand,
     getView,
     getBuildPreview,
-    getRangedHousingStatus,
+    getSquadStatus,
+    getMovePreview,
     getSalvageApproach,
-    getExpansionCapacity,
     getVillageExpansion,
     getRegionalStronghold,
     getCircuitLane,
     getCircuitEffect,
-    getRegionStrongholdName,
     getBuildingAtCell,
     getBuildingPosition,
     getFacilityUpgradeGroups,
@@ -21,10 +20,6 @@ import {
     getFacilityLevelValue,
     getDemolitionPreview,
     getTurretStatus,
-    canResearch,
-    getUnitProgress,
-    getFusionGroups,
-    getFusionPlan,
     getBattleReport,
     snapshotGame,
     restoreGame,
@@ -44,20 +39,17 @@ import { connectMultiplayer } from './multiplayer-net.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { createMultiplayerAvailability, createHttpMultiplayerProbe, createGuestProfile } from '@gamekit/transport';
 import { villageHeading } from '@game/village-footprint';
-import { BASIC_TYPES, RECIPES, TECH_FOR, PORTAL, WORLD_ROSTERS, WORLD_LINKS, TUNING_STEP } from '@game/content';
-import { unitTrainingId, trainingDescription, chipChanceLabel, UNIT_LEVEL } from '@game/unit-growth';
+import { PORTAL, WORLD_ROSTERS } from '@game/content';
 import { GameRenderer } from '@game/renderer';
 import { createMinimapSpace, minimapViewBox } from '@game/minimap-projection';
 import { menuPictures } from '@game/art';
-import { GUIDE_STEPS, advanceGuide, createGuide, hasRangedUnit } from '@game/guide';
+import { GUIDE_STEPS, advanceGuide, createGuide, guideBarracks } from '@game/guide';
 import { createLoop } from '@gamekit/simloop';
 import { ActionState, createDOMInput } from '@gamekit/input';
 import { createSave, indexedDbAdapter, memoryAdapter, SaveError } from '@gamekit/save';
 import { AudioPlayer } from '@gamekit/audio';
 import { PresentationEventQueue } from '@gamekit/presentation-events';
 import { createNavigation } from '@gamekit/navigation';
-import { createTechTree } from '@gamekit/tech-tree';
-import { researchTreeLayout } from './research-tree-layout.js';
 import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
 
@@ -92,15 +84,8 @@ const ICONS = {
     arrow: '<path d="M4 12h15m-5-5 5 5-5 5"/>',
     focus: '<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><circle cx="12" cy="12" r="4"/>',
     threat: '<path d="M10.4 4.3 2.9 18a1.8 1.8 0 0 0 1.6 2.7h15a1.8 1.8 0 0 0 1.6-2.7L13.6 4.3a1.8 1.8 0 0 0-3.2 0Z"/><path d="M12 9v4m0 3h.01"/>',
-    research:
-        '<path d="M9 3h6m-5 0v6l-6 10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2L14 9V3M7 15h10"/><path d="M10 18h.01m4-1h.01"/>',
     build: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 17.5h7m-3.5-3.5v7"/>',
-    factory: '<path d="M3 21V9l6 4V9l6 4V5h4l2 16H3Z"/><path d="M7 17h1m4 0h1m4 0h1"/>',
-    housing: '<path d="m3 10 9-7 9 7v11H3V10Z"/><path d="M9 21v-7h6v7M7 10h.01m10 0h.01"/>',
     repair: '<path d="M14 3a6 6 0 0 0-7 7l-4 4a3 3 0 1 0 4 4l4-4a6 6 0 0 0 7-7l-4 4-3-3 3-5Z"/>',
-    rapid: '<path d="M3 20h18M7 16V8h3v8m4 0V8h3v8M8.5 5V3m7 2V3M5 16h14v4H5z"/>',
-    capacitor: '<path d="M3 19h18M5 16h14v3H5zM7 16V8c0-4 10-4 10 0v8M7 8a5 2 0 0 0 10 0m-6 4h2"/>',
-    coil: '<path d="M5 21h14M12 18V7m-4 9h8M7 12h10M8 8h8"/><circle cx="12" cy="4" r="2"/>',
     shield: '<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/>',
     pause: '<path d="M8 5v14M16 5v14" stroke-width="3"/>',
     play: '<path d="m8 4 13 8-13 8V4Z"/>',
@@ -136,7 +121,7 @@ const EN = {
     battlefield: 'Circuit board battlefield',
     battleSize: 'Change battle size',
     controlsHelp: 'How to play',
-    populationSummary: 'Living units / maximum capacity',
+    populationSummary: 'Current units / total squad capacity',
     coreRepair: 'Repair core',
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',
@@ -147,12 +132,12 @@ const EN = {
     dismissGuide: 'Dismiss guide',
     gameSpeed: 'Game speed',
     closeResources: 'Close resource details',
-    villageGrowth: 'Village growth',
-    closeGrowth: 'Close growth panel',
+    villageGrowth: 'Village construction',
+    closeGrowth: 'Close construction panel',
     backToBattlefield: 'Return to battlefield',
     closeSettings: 'Close settings',
     closeHelp: 'Close help',
-    heroDescription: 'Grow a walking chip village and fuse units.',
+    heroDescription: 'Build barracks on a walking village and combine matching facilities.',
     continue: 'Continue expedition',
     newGame: 'New expedition',
     installApp: 'Install app',
@@ -166,13 +151,10 @@ const EN = {
     move: 'Move',
     attack: 'Advance',
     recall: 'Rally',
-    growth: 'Grow',
+    growth: 'Build',
     paused: 'A little breather',
     resume: 'Keep exploring',
     mapToggle: 'Map',
-    army: 'Units',
-    build: 'Facilities',
-    research: 'Research',
     exploration: 'Explore',
     showVillage: 'Find village',
     settings: 'Settings',
@@ -222,28 +204,20 @@ const englishNames = {
     repairUnit: 'Repair unit',
     core: 'Village core',
     generator: 'Capacitor station',
-    factory: 'Production socket',
-    housing: 'Memory homes',
-    lab: 'Transistor lab',
+    barracks: 'Barracks',
+    shieldHall: 'Shield barracks',
+    range: 'Range',
+    piercerHall: 'Piercer range',
+    workshop: 'Workshop',
+    repairHall: 'Medics',
+    artilleryHall: 'Mortars',
+    electricHall: 'Shock hall',
+    chargerHall: 'Chargers',
+    bomberHall: 'Bombers',
     repair: 'Repair hub',
     rapidTurret: 'Diode gun',
     capacitorTurret: 'Capacitor cannon',
     coilTurret: 'Induction tower',
-    rangedTech: 'Pulse fire',
-    shields: 'Frontline shields',
-    overclock: 'Combat overclock',
-    durability: 'Light alloy',
-    reinforcedArmor: 'Composite armor',
-    focusedFire: 'Focused fire',
-    expansion: 'Capacity',
-    industry: 'Parallel production',
-    logistics: 'High-speed bus',
-    supportWeapons: 'Support weapons',
-    megacity: 'High-density IC',
-    attackTuning: 'Attack tuning',
-    hullTuning: 'Hull tuning',
-    gridTuning: 'Grid tuning',
-    serviceTuning: 'Service tuning',
 };
 const englishDescriptions = {
     worker: 'Brings parts back to your village.',
@@ -256,24 +230,10 @@ const englishDescriptions = {
     bomber: 'Lights its fuse next to enemies and explodes. The blast pushes both sides.',
     electric: 'Chains a shock between nearby enemies.',
     repairUnit: 'Uses power to repair damaged allies and the core.',
-    factory: '+1 simultaneous production slot',
-    housing: `+25 population capacity (max ${MAX_VILLAGE_UNITS})`,
-    lab: 'Unlock new units and combat technology.',
     repair: 'Uses power to repair the core and a limited number of nearby units.',
     rapidTurret: 'Rapid single-target fire',
     capacitorTurret: 'Long-range splash damage',
     coilTurret: 'Chain lightning slows enemies',
-    supportWeapons: 'Unlock the capacitor cannon and induction tower.',
-    expansion: '100 base population · +1,000 core HP',
-    industry: 'Production time reduced by 50%.',
-    logistics: '+50% worker speed · double carrying capacity',
-    megacity: `${MAX_VILLAGE_UNITS} base population · +2,000 core HP`,
-    shields: 'Unlock the shield unit recipe.',
-    rangedTech: 'Unlock Ranged production to support the frontline from a distance.',
-    attackTuning: `Base damage +${Math.round(TUNING_STEP * 100)}%.`,
-    hullTuning: `Base durability +${Math.round(TUNING_STEP * 100)}%.`,
-    gridTuning: `Power generation +${Math.round(TUNING_STEP * 100)}%.`,
-    serviceTuning: `Carrying and repair capacity +${Math.round(TUNING_STEP * 100)}%.`,
 };
 const tr = (ko, en) => (settings.language === 'en' ? en : ko);
 function unitName(type) {
@@ -283,22 +243,13 @@ function unitName(type) {
         englishNames[type === 'repair' ? 'repairUnit' : type],
     );
 }
-function nameFor(id, def, tech = false) {
-    return settings.language === 'en'
-        ? englishNames[tech && id === 'ranged' ? 'rangedTech' : id] || def.name
-        : def.name;
+function nameFor(id, def) {
+    return tr(def.name, englishNames[id] || def.name);
 }
-function descFor(id, def, tech = false) {
-    if (settings.language !== 'en') return def.description;
-    if (id === 'generator')
+function descFor(id, def) {
+    if (id === 'generator' && settings.language === 'en')
         return `+${def.levels[0].powerPerSecond} power/s · +${def.storageCapacity} storage`;
-    if (tech && def.combatBonus) {
-        const { hp, damage } = def.combatBonus;
-        return hp
-            ? `All fighters: +${Math.round(hp * 100)}% base max HP. Current HP percentage stays the same.`
-            : `All fighters: +${Math.round(damage * 100)}% base damage.`;
-    }
-    return englishDescriptions[tech && id === 'ranged' ? 'rangedTech' : id] || def.description;
+    return tr(def.description, englishDescriptions[id] || def.description);
 }
 function translate() {
     document.documentElement.lang = settings.language;
@@ -341,9 +292,8 @@ function translate() {
         'title',
         tr('유닛을 마을로 불러옵니다 (3)', 'Recall units to the village (3)'),
     );
-    buildArmyUI();
     buildConstructionUI();
-    rebuildTree();
+    updateGrowthAction(guidedGrowthRoute);
     updateHelp();
     updateHUD();
     updatePause();
@@ -527,7 +477,6 @@ let state,
     savedCampaign = null,
     renderer,
     loop,
-    tree,
     preview;
 let multiplayer = null;
 const multiplayerMode = () => state?.mode === 'multiplayer';
@@ -541,7 +490,7 @@ const DEFAULT_COMMAND = 'attack';
 let activeScreen = 'main',
     priorRoute = { screen: 'main' },
     selectedCommand = DEFAULT_COMMAND,
-    selectedBuilding = 'generator',
+    selectedBuilding = 'barracks',
     inspectedBuildingId = null,
     follow = true;
 let previewSize = 100;
@@ -552,31 +501,24 @@ let paused = false,
     hoveredCell = null,
     resultShown = false;
 const facilityUpgrade = { level: null, group: null, individual: null };
-let armyMode = 'production', selectedMerge = null;
-const fusionUI = { rank: null, plan: null, locked: false };
-const rankLabel = (rank) => 'Lv.' + rank;
 let resourceFocus = null,
     facilityMode = null,
     guidedBuildComplete = null,
     selectedBuildCell = null,
     buildReturnView = null,
     frameLayout = 0;
-const facilityPlanning = () => facilityMode === 'place' || facilityMode === 'manage';
+const facilityPlanning = () => ['place', 'manage', 'move'].includes(facilityMode);
 const upgradingFacilities = () => facilityMode === 'upgrade';
-const placingFacility = () => facilityMode === 'place' && !guidedBuildComplete;
-const growthRoutes = ['army', 'build', 'tech', 'expedition'];
-const fieldRoutes = ['play', 'showcase', ...growthRoutes];
+const placingFacility = () => (facilityMode === 'place' || facilityMode === 'move') && !guidedBuildComplete;
+const fieldRoutes = ['play', 'showcase', 'build'];
 const managementCommands = new Set([
     'build',
     'demolish',
     'upgrade-facilities',
     'expand-village',
-    'research',
-    'ratios',
+    'moveFacility',
     'repair',
-    'production',
-    'budget',
-    'merge',
+    'mergeFacility',
 ]);
 const worldLabels = { elements: new Map(), frame: 0 };
 const minimap = {
@@ -594,7 +536,6 @@ const minimap = {
     portalKey: null,
     pointer: null,
 };
-const research = { owner: null, language: null, view: null };
 const HUD_INTERVAL_MS = CONFIG.timing.hudIntervalMs;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 let saveIssue = null;
@@ -603,90 +544,11 @@ let outdatedSave = false;
 let savedAt = null;
 let lastHUDMs = 0,
     lastFrame = 0,
-    armyKey = '',
     resourceDetailsKey = null;
 const pending = [];
-const techIds = Object.keys(CONFIG.techs);
 const placeable = (type) =>
-    type !== 'core' && Object.hasOwn(CONFIG.buildings, type) && !CONFIG.buildings[type].enemyOnly;
-const BUILD_ICONS = {
-    core: 'chip',
-    generator: 'energy',
-    factory: 'factory',
-    housing: 'housing',
-    lab: 'research',
-    repair: 'repair',
-    rapidTurret: 'rapid',
-    capacitorTurret: 'capacitor',
-    coilTurret: 'coil',
-};
-const TECH_ICONS = {
-    ranged: 'sword',
-    shields: 'shield',
-    overclock: 'energy',
-    durability: 'shield',
-    reinforcedArmor: 'repair',
-    focusedFire: 'focus',
-    expansion: 'chip',
-    industry: 'factory',
-    logistics: 'move',
-    supportWeapons: 'coil',
-    megacity: 'build',
-    artillery: 'capacitor',
-    piercer: 'rapid',
-    charger: 'move',
-    electric: 'energy',
-    repair: 'repair',
-    bomber: 'focus',
-    attackTuning: 'sword',
-    hullTuning: 'shield',
-    gridTuning: 'energy',
-    serviceTuning: 'repair',
-};
-const TECH_SHORT_NAMES = {
-    ko: {
-        supportWeapons: '지원 화기',
-        shields: '방패병',
-        overclock: '오버클록',
-        durability: '경량 합금',
-        reinforcedArmor: '복합 장갑',
-        focusedFire: '집중 사격',
-        industry: '병렬 생산',
-        logistics: '연결 버스',
-        megacity: '고밀도',
-        artillery: '곡사포병',
-        piercer: '관통포병',
-        charger: '돌파병',
-        electric: '전격병',
-        repair: '수리병',
-        bomber: '자폭병',
-        attackTuning: '신호 증폭',
-        hullTuning: '적층 장갑',
-        gridTuning: '전력 최적화',
-        serviceTuning: '정밀 공구',
-    },
-    en: {
-        supportWeapons: 'Turrets',
-        shields: 'Shields',
-        overclock: 'Boost',
-        durability: 'Alloy',
-        reinforcedArmor: 'Armor',
-        focusedFire: 'Focus',
-        industry: 'Parallel',
-        logistics: 'Haul',
-        megacity: 'Density',
-        artillery: 'Mortar',
-        piercer: 'Pierce',
-        charger: 'Charge',
-        electric: 'Shock',
-        repair: 'Repair',
-        bomber: 'Bomb',
-        attackTuning: 'Attack',
-        hullTuning: 'Hull',
-        gridTuning: 'Power',
-        serviceTuning: 'Tools',
-    },
-};
+    type !== 'core' && Object.hasOwn(CONFIG.buildings, type) &&
+    !CONFIG.buildings[type].enemyOnly && !CONFIG.buildings[type].mergeOnly;
 function validateRecord(record) {
     if (!record || typeof record !== 'object') throw new Error('Invalid save record');
     if (record.savedAt != null && (!Number.isFinite(record.savedAt) || record.savedAt < 0))
@@ -876,15 +738,6 @@ const audio = new AudioPlayer({
                 { kind: 'tone', type: 'sine', hz: 660, end: 740, ms: 140, gain: 0.18, delay: 70 },
             ],
         },
-        research: {
-            category: 'reward',
-            priority: 4,
-            layers: [
-                { kind: 'tone', type: 'sine', hz: 440, end: 440, ms: 120, gain: 0.3 },
-                { kind: 'tone', type: 'sine', hz: 550, end: 550, ms: 140, gain: 0.3, delay: 100 },
-                { kind: 'tone', type: 'sine', hz: 880, end: 880, ms: 320, gain: 0.25, delay: 210 },
-            ],
-        },
         merge: {
             category: 'reward',
             priority: 4,
@@ -982,11 +835,9 @@ function syncMusic() {
 }
 const navigation = createNavigation({
     normalize: ({ screen, item, query }) => {
-        if (!['main', 'play', 'showcase', ...growthRoutes, 'settings', 'help'].includes(screen))
+        if (!['main', 'play', 'showcase', 'build', 'settings', 'help'].includes(screen))
             return { screen: 'main' };
-        if (screen === 'build' && !placeable(item)) item = 'generator';
-        if (screen === 'tech' && !Object.hasOwn(CONFIG.techs, item)) item = undefined;
-        if (screen === 'army' && query.get('mode') === 'merge' && !Object.hasOwn(RECIPES, item)) item = undefined;
+        if (screen === 'build' && !placeable(item)) item = 'barracks';
         return { screen, item, query };
     },
 });
@@ -1036,21 +887,12 @@ function setRoute(route) {
     const wasPlanning = facilityPlanning();
     const wasUpgrading = upgradingFacilities();
     const previousBuilding = selectedBuilding;
-    const previousMerge = selectedMerge;
-    const previousArmyMode = armyMode;
     activeScreen = route.screen;
     if (activeScreen === 'main' && multiplayer) closeMultiplayer();
-    armyMode = activeScreen === 'army' && route.query.get('mode') === 'merge' ? 'merge' : 'production';
-    if (armyMode === 'merge' && !settings.guideOff && GUIDE_STEPS[guide.step]?.id === 'fusion') {
-        // Use the exposed part of the battlefield for the birth animation.
-        if (guide.overview?.zoom === renderer.camera.zoom) renderer.camera.zoom = guide.overview.previous;
-        guide.overview = null;
-        follow = true;
-    }
     const stage = route.query.get('stage');
     facilityMode = activeScreen !== 'build'
         ? null
-        : ['place', 'manage'].includes(stage)
+        : ['place', 'manage', 'move'].includes(stage)
           ? stage
           : route.query.get('mode') === 'upgrade' ? 'upgrade' : 'build';
     guidedBuildComplete = null;
@@ -1058,10 +900,6 @@ function setRoute(route) {
     const cell = facilityMode === 'build' && /^(\d{1,2}),(\d{1,2})$/.exec(route.query.get('cell'));
     selectedBuildCell = cell ? { col: Number(cell[1]), row: Number(cell[2]) } : null;
     if (!['settings', 'help'].includes(activeScreen)) priorRoute = route;
-    if (old === 'tech' && activeScreen === 'tech' && !$('growth-panel').hidden) {
-        updateResearch();
-        return;
-    }
     if (activeScreen === 'build') selectedBuilding = route.item;
     if (!upgradingFacilities() || !wasUpgrading || previousBuilding !== selectedBuilding)
         facilityUpgrade.level = null;
@@ -1072,10 +910,8 @@ function setRoute(route) {
     }
     if (wasPlanning && !facilityPlanning() && buildReturnView && renderer && state) {
         renderer.camera.zoom = buildReturnView.zoom;
-        follow = buildReturnView.follow;
-        if (follow)
-            renderer.focus(state.base.x + (renderer.narrow ? 112 : 240), state.base.y - 10, true);
-        else renderer.focus(buildReturnView.x, buildReturnView.y, true);
+        follow = true;
+        renderer.focus(state.base.x + (renderer.narrow ? 112 : 240), state.base.y - 10, true);
         buildReturnView = null;
     }
     inspectedBuildingId = null;
@@ -1083,7 +919,7 @@ function setRoute(route) {
     closeResourceDetails();
     setMapOpen(false);
     const campaignRoute =
-        activeScreen === 'play' || (old === 'main' && growthRoutes.includes(activeScreen));
+        activeScreen === 'play' || (old === 'main' && activeScreen === 'build');
     if (campaignRoute && !expeditionMode()) {
         beginCampaign(campaign || (savedCampaign ? restoreGame(savedCampaign) : createGame()));
     } else if (activeScreen === 'showcase' && !preview?.playable) {
@@ -1091,9 +927,7 @@ function setRoute(route) {
     } else if (!state || (activeScreen === 'main' && preview?.playable !== false)) {
         beginPreview(false);
     }
-    if (armyMode === 'merge') selectedMerge = route.item || preferredFusion();
-    if (old !== 'army' || previousArmyMode !== armyMode || previousMerge !== selectedMerge) fusionUI.rank = null;
-    if (facilityMode === 'manage' && route.query.has('building')) {
+    if ((facilityMode === 'manage' || facilityMode === 'move') && route.query.has('building')) {
         const id = Number(route.query.get('building'));
         inspectedBuildingId = state.buildings.find((building) => building.id === id)?.id ?? null;
     }
@@ -1101,7 +935,7 @@ function setRoute(route) {
     syncMultiplayerEntry();
     $('hud').hidden = activeScreen === 'main';
     document.body.classList.toggle('board-map', usesBoardMinimap() && activeScreen === 'play');
-    const growth = growthRoutes.includes(activeScreen);
+    const growth = activeScreen === 'build';
     document.body.classList.toggle('growth-open', growth);
     $('growth-panel').hidden = !growth;
     $('growth-panel').dataset.screen = activeScreen;
@@ -1115,21 +949,9 @@ function setRoute(route) {
     $('sheet-pause').hidden = multiplayerMode();
     $('expedition-settings').hidden = multiplayerMode();
 
-    document.querySelectorAll('[data-tab]').forEach((el) => {
-        const selected = el.dataset.tab === activeScreen;
-        el.classList.toggle('active', selected);
-        setAttribute(el, 'aria-current', selected ? 'page' : 'false');
-    });
-    growthRoutes.forEach((id) => ($(id + '-tab').hidden = activeScreen !== id));
     $('facility-browser').hidden = facilityPlanning();
     $('build-placement').hidden = !facilityPlanning();
     if (activeScreen === 'build') updateFacilityMode();
-    if (activeScreen === 'army') buildArmyUI();
-    if (activeScreen === 'tech') {
-        rebuildTree();
-        if (route.item) tree.locate(route.item, { write: false });
-        else tree.fit();
-    }
     if (activeScreen === 'settings') syncSettings();
     releaseControls();
     updateHUD();
@@ -1203,9 +1025,7 @@ function beginCampaign(next) {
     follow = true;
     renderer?.focus(state.base.x + (innerWidth < 760 ? 110 : 200), state.base.y - 10, true);
     resetInput();
-    buildArmyUI();
     buildConstructionUI();
-    rebuildTree();
     updateCommandBar();
     updateHUD();
 }
@@ -1262,11 +1082,6 @@ function issue(command) {
         handleEvents(state);
         updateHUD();
     } else {
-        if (
-            command.type === 'research' &&
-            pending.some((next) => next.type === 'research' && next.id === command.id)
-        )
-            return;
         if (command.type === 'repair' && pending.some((next) => next.type === 'repair')) return;
         if (
             command.type === 'demolish' &&
@@ -1275,30 +1090,16 @@ function issue(command) {
             )
         )
             return;
-        if (['upgrade-facilities', 'expand-village', 'merge'].includes(command.type) &&
+        if (['upgrade-facilities', 'expand-village', 'mergeFacility', 'moveFacility'].includes(command.type) &&
             pending.some((next) => next.type === command.type)) return;
         pending.push(command);
     }
 }
-function presentResearch(event) {
-    if (activeScreen === 'main' || document.hidden) return;
-    if (activeScreen === 'tech' && tree) {
-        updateResearch();
-        tree.notifyPurchase(event.researchId, event.level);
-    }
-    if (!debugMode) audio.play('research', 0.7);
-    toast(settings.language === 'en' ? eventEnglish(event) : event.text);
-}
-const fusionDebuts = new WeakMap();
-function handleEvents(current, { confirmedResearch = true } = {}) {
+function handleEvents(current) {
     const events = current.events.splice(0).filter((event) =>
         current.mode !== 'multiplayer' || event.villageId === current.id);
     const audible = activeScreen !== 'main' && !debugMode;
     for (const event of events) {
-        if (event.type === 'research') {
-            if (confirmedResearch) presentResearch(event);
-            continue;
-        }
         if (event.type === 'command' && event.command) {
             if (activeScreen !== 'main') pulseCommand(event.command);
         }
@@ -1310,9 +1111,7 @@ function handleEvents(current, { confirmedResearch = true } = {}) {
                     repair: 'produce',
                     unlock: 'unlock',
                     portal: 'unlock',
-                    chip: 'produce',
-                    'chip-unlock': 'unlock',
-                    'chip-level': 'unlock',
+                    moveFacility: 'produce',
                     rebuild: 'produce',
                 }[event.type] ?? event.type,
                 0.7,
@@ -1341,21 +1140,10 @@ function handleEvents(current, { confirmedResearch = true } = {}) {
             hoverWorld = null;
             scheduleVillageFrame();
         }
-        if (event.type === 'merge') {
-            if (event.unitType === selectedMerge) fusionUI.rank = null;
-            if (current === guideState) guide.fused = true;
+        if (event.type === 'moveFacility' || event.type === 'merge') {
+            const facility = current.buildings.find((b) => b.id === event.buildingId);
+            if (facility && inspectedBuildingId === event.buildingId) inspectBuilding(facility);
             lastHUDMs = 0;
-            if (!event.unitLevel && current.openWorld && !current.multiplayer) {
-                if (!fusionDebuts.has(current)) fusionDebuts.set(current, new Set());
-                const seen = fusionDebuts.get(current);
-                if (!seen.has(event.unitType)) {
-                    seen.add(event.unitType);
-                    const squad = unitName(event.unitType) + ' ×' + event.count;
-                    toast(tr(squad + ' 출격!', squad + ' deployed!') + '\n' +
-                        fusionRole(event.unitType) + ' · ' + populationChange(event.freed), false, true);
-                    continue;
-                }
-            }
         }
         if (event.regionCleared && current.openWorld && !current.multiplayer) {
             const leader = battleHighlights(current)[0];
@@ -1396,9 +1184,7 @@ function handleEvents(current, { confirmedResearch = true } = {}) {
                 'portal',
                 'repair',
                 'merge',
-                'chip',
-                'chip-unlock',
-                'chip-level',
+                'moveFacility',
                 'rebuild',
             ].includes(event.type)
         )
@@ -1463,7 +1249,6 @@ function eventEnglish(event) {
     if (event.type === 'move-recovery') return 'Making room to turn.';
     if (event.code === 'move-route-blocked' && event.turnRecoveryExhausted)
         return 'No way out. Choose a different destination.';
-    if (event.type === 'research') return 'Research complete.';
     if (event.type === 'build' && event.villageExpanded)
         return `Village Lv.${event.level} · +${event.addedCells} cells`;
     if (event.type === 'build')
@@ -1478,12 +1263,8 @@ function eventEnglish(event) {
     if (event.type === 'unlock' && event.worldOpened) return 'Training complete. Explore the world through portals!';
     if (event.type === 'unlock')
         return event.regionCleared ? 'Regional stronghold defeated.' : 'A new circuit is open!';
-    if (event.type === 'merge') return event.unitLevel
-        ? `${unitName(event.unitType)} ${rankLabel(event.unitLevel)} ×${event.count} fused · ${event.freed} population freed.`
-        : `${unitName(event.unitType)} ×${event.count} fused.`;
-    if (event.type === 'chip') return unitName(event.unitType) + ' chip +1';
-    if (event.type === 'chip-unlock') return 'New unit discovered · ' + unitName(event.unitType);
-    if (event.type === 'chip-level') return unitName(event.unitType) + ' Lv.' + event.level + '!';
+    if (event.type === 'merge') return unitName(event.unitType) + ' squad formed!';
+    if (event.type === 'moveFacility') return 'Squad repositioned.';
     if (event.type === 'rebuild') return 'Village rebuilt.';
     if (event.type === 'warning' && event.text?.startsWith('충격 압착기'))
         return 'Stamp tower is about to strike. Pull your units back!';
@@ -1497,7 +1278,7 @@ function selectCommand(command) {
         selectedCommand = DEFAULT_COMMAND;
     } else selectedCommand = command;
     updateCommandBar();
-    if (command === 'move' && !multiplayerMode()) focusGuideHunt();
+    if (command === 'attack' && !multiplayerMode()) focusGuideHunt();
 }
 function updateCommandBar() {
     document.querySelectorAll('[data-command]').forEach((el) => {
@@ -1558,7 +1339,6 @@ const device = createDOMInput({
         KeyF: 'focus',
         KeyG: 'growth',
         KeyB: 'build',
-        KeyT: 'tech',
         Space: 'pause',
         Escape: 'escape',
     },
@@ -1655,7 +1435,6 @@ function collectInput() {
         'focus',
         'growth',
         'build',
-        'tech',
         'pause',
         'escape',
     ]) {
@@ -1672,14 +1451,13 @@ function collectInput() {
             else if (facilityMode === 'manage' && inspectedBuildingId !== null)
                 navigation.replace({ screen: 'build', item: selectedBuilding, query: { stage: 'manage' } });
             else if (facilityPlanning()) navigate('build');
-            else if ([...growthRoutes, 'settings', 'help'].includes(activeScreen)) closeToPlay();
+            else if (['build', 'settings', 'help'].includes(activeScreen)) closeToPlay();
             else if (activeScreen !== 'main') togglePause();
         } else if (activeScreen !== 'main' && !modalOpen) {
             if (['move', 'attack', 'recall'].includes(name) && !scenePaused()) selectCommand(name);
             if (name === 'focus') focusVillage();
             if (name === 'growth') openGuidedGrowth();
             if (name === 'build') navigate('build');
-            if (name === 'tech') navigate('tech');
             if (name === 'pause') togglePause();
         }
     }
@@ -1748,45 +1526,14 @@ function updateMission(view) {
     $('route-dots').hidden = expeditionMode();
     const board = state.openWorld ? CONFIG.boards[getCampaignBoard(state)] :
         CONFIG.boards.find((b) => state.base.x >= b.x && state.base.x <= b.x + b.w) || CONFIG.boards[state.unlockedBoard];
-    const campRemaining = view.centralCamp?.remaining;
-    const expandFirst = state.unlockedBoard === 0 && state.stats.kills > 0 && !state.research.expansion;
-    const scoutCamp =
-        !expandFirst && state.unlockedBoard === 0 && state.stats.kills > 0 && campRemaining > 0;
     const stage = expeditionMode() ? getCampaignBoard(state) : state.unlockedBoard;
-    const headings = [
-        tr('첫 전리품을 회수하세요', 'Recover your first salvage'),
-        tr('기본 유닛을 생산하고 합성하세요', 'Produce and fuse your first units'),
-        tr('연구와 시설로 전투력을 키우세요', 'Build facilities and research upgrades'),
-        tr('구리 배선 평원을 정찰하세요', 'Scout the Copper plains'),
-        tr('축전 거대 IC를 공략하세요', 'Defeat the giant Capacitor IC'),
-        tr('전원부 공업지대에 진격하세요', 'Advance into the Power district'),
-    ];
     const stronghold = getRegionalStronghold(state);
-    const early = state.openWorld && stage === 0 && !state.research.expansion;
-    const heading =
-        early ? tr('마을을 움직여 사냥하고 병력을 합성하세요', 'Move, hunt and fuse units') :
-        state.mode === 'showcase'
-            ? tr(`100기와 ${MAX_VILLAGE_UNITS}기의 대규모 전투`, `Large battles with 100 or ${MAX_VILLAGE_UNITS} units`)
-            : expeditionMode() && state.unlockedBoard > 0
-              ? stronghold && !stronghold.cleared
-                  ? tr(`${stronghold.name} 격파`, `Defeat the ${boardName(board)} stronghold`)
-                  : tr(`${boardName(board)} 탐험`, `Explore ${boardName(board)}`)
-              : expandFirst
-                ? tr('병력 정원 확장을 연구하세요', 'Research population expansion')
-                : scoutCamp
-                  ? tr('중앙 방어대를 정찰하세요', 'Scout the central guard')
-                  : headings[stage];
-    const detail = early ? tr(view.objective, 'Build a diode gun, hunt small groups, collect parts, then grow.') : scoutCamp
-        ? tr(
-              `방어 병력 ${campRemaining}기 · 벅차면 집결한 뒤 병력과 연구를 갖춰 돌아오세요.`,
-              `${campRemaining} defenders. Rally if outmatched, then train units and research upgrades.`,
-          )
-        : tr(
-              view.objective,
-              expeditionMode() && state.unlockedBoard > 0
-                  ? 'Explore freely, collect parts and unit chips, and travel through portals.'
-                  : 'Grow your village and explore freely through the portals.',
-          );
+    const heading = state.mode === 'showcase'
+        ? tr(`100기와 ${MAX_VILLAGE_UNITS}기의 대규모 전투`, `Large battles with 100 or ${MAX_VILLAGE_UNITS} units`)
+        : stronghold && !stronghold.cleared
+          ? tr(`${stronghold.name} 격파`, `Defeat the ${boardName(board)} stronghold`)
+          : tr(`${boardName(board)} 탐험`, `Explore ${boardName(board)}`);
+    const detail = tr(view.objective, 'Build squads and explore through portals.');
     setText($('region'), boardName(board));
     const travel = getPortalTravel(state);
     const lane = getCircuitLane(state);
@@ -1795,16 +1542,16 @@ function updateMission(view) {
     const mission = destination
         ? boardName(CONFIG.boards[destination.to]) + ' · ' + worldDirection(destination).distance.toLocaleString()
         : next ? tr('메모리 정원으로 이동하세요', 'Travel to Memory gardens')
-        : lane && !early && stronghold && !stronghold.cleared ? '◆ ' + strongholdLabel(stronghold) : heading;
+        : lane && stronghold && !stronghold.cleared ? '◆ ' + strongholdLabel(stronghold) : heading;
     setText($('objective'), mission);
-    const objectiveDetail = !early && stronghold
+    const objectiveDetail = stronghold
         ? stronghold.cleared
             ? tr('거점 격파 완료 · 자유롭게 탐험하세요.', 'Stronghold defeated · explore freely.')
             : tr('◆ 지도에 표시된 거점의 코어를 파괴하세요.', 'Destroy the core at the ◆ map marker.')
         : detail;
     const hint = travel ? travellingHint(travel, lane)
         : next ? laneHint(lane)
-        : !early && stronghold && !stronghold.cleared ? objectiveDetail + ' · ' + gateReward(stronghold)
+        : stronghold && !stronghold.cleared ? objectiveDetail + ' · ' + gateReward(stronghold)
         : objectiveDetail;
     setText($('objective-detail'), hint);
     const dots = $('route-dots');
@@ -1820,40 +1567,6 @@ function updateMission(view) {
         else el.removeAttribute('aria-current');
     });
     setText($('map-region'), boardName(board));
-    if (activeScreen === 'expedition') updateExpedition(mission, hint);
-}
-function updateExpedition(heading, detail) {
-    setText($('expedition-goal'), heading);
-    setText($('expedition-goal-detail'), detail);
-    const worldPanel = $('world-portals');
-    worldPanel.hidden = !expeditionMode();
-    const lane = getCircuitLane(state);
-    $('field-actions').hidden = !state.openWorld || multiplayerMode();
-    $('field-station').hidden = !lane;
-    setText($('field-mine'), tr('근처 부품 찾기', 'Find nearby parts'));
-    if (lane) setText($('field-station'), tr('충전 패드로 이동', 'Move to charging pad'));
-    if (!worldPanel.hidden) {
-        const portals = getWorldPortals(state);
-        const key = [getCampaignBoard(state), state.unlockedBoard, settings.language].join('/');
-        if (worldPanel.dataset.key !== key) {
-            worldPanel.dataset.key = key;
-            setText($('portal-heading'), tr('연결된 세계', 'Connected worlds'));
-            $('portal-list').replaceChildren(...portals.map((portal) => {
-                const button = document.createElement('button');
-                button.className = 'portal-route';
-                button.disabled = portal.locked;
-                button.dataset.worldTo = portal.to;
-                const name = document.createElement('b');
-                name.textContent = boardName(CONFIG.boards[portal.to]);
-                const roster = document.createElement('small');
-                roster.textContent = portal.locked
-                    ? tr('6단계 기초 원정 완료 필요', 'Complete training to unlock')
-                    : tr('이동 → ', 'Travel → ') + WORLD_ROSTERS[portal.to].map(unitName).join(' · ');
-                button.append(name, roster);
-                return button;
-            }));
-        }
-    }
 }
 function updateVillageStatus() {
     const hp = Math.max(0, state.base.hp / state.base.maxHp),
@@ -1874,55 +1587,6 @@ function updateVillageStatus() {
         'title',
         tr('부품 25 · 전류 10 → 코어 체력 +500', '25 parts · 10 power → +500 core HP'),
     );
-}
-function readResearchView() {
-    return new Map(
-        Object.entries(CONFIG.techs).map(([id, tech]) => [
-            id,
-            {
-                level: tech.repeatable
-                    ? (state.upgrades[id] ?? 0)
-                    : Number(Boolean(state.research[id])),
-                check: canResearch(state, id),
-                buildingReady: !tech.building || Boolean(completedFacility(tech.building)),
-                boardReady: tech.board == null || state.clearedRegions.includes(tech.board),
-                progressKey: tech.chipUnlock || tech.unitTraining
-                    ? JSON.stringify(getUnitProgress(state, tech.chipUnlock ?? tech.unitTraining))
-                    : '',
-            },
-        ]),
-    );
-}
-function updateResearch() {
-    let anyAvailable;
-    if (activeScreen === 'tech' && tree) {
-        // SDK redraws during selection and layout also read this presentation snapshot.
-        const view = readResearchView();
-        anyAvailable = techIds.some((id) => view.get(id).check.ok);
-        const changed = techIds.some((id) => {
-            const next = view.get(id),
-                prev = research.view.get(id);
-            return (
-                next.level !== prev.level ||
-                next.check.ok !== prev.check.ok ||
-                next.check.reason !== prev.check.reason ||
-                next.check.cost.parts !== prev.check.cost.parts ||
-                next.buildingReady !== prev.buildingReady ||
-                next.boardReady !== prev.boardReady ||
-                next.progressKey !== prev.progressKey
-            );
-        });
-        if (changed) {
-            research.view = view;
-            const scrollLeft = $('tech-root').querySelector('.tt-ready-list').scrollLeft;
-            tree.refresh();
-            positionResearchChoices(scrollLeft);
-        }
-        updateResearchDetail();
-    } else anyAvailable = techIds.some((id) => canResearch(state, id).ok);
-    const dot = $('growth-button').querySelector('.available-dot');
-    if (dot.hidden === anyAvailable) dot.hidden = !anyAvailable;
-    updateGrowthAction(guidedGrowthRoute);
 }
 pinmoriMultiplayer.mountBadge($('multiplayer-hud'));
 const badgeGuide = document.querySelector('.guide-pill');
@@ -1952,8 +1616,6 @@ function updateHUD() {
     setText($('population'), view.population);
     setText($('population-cap'), ` / ${view.cap}`);
     setText($('parts'), Math.floor(state.resources.parts).toLocaleString());
-    if (activeScreen === 'tech')
-        setText($('research-parts'), Math.floor(state.resources.parts).toLocaleString());
     setText($('energy'), Math.floor(state.resources.energy).toLocaleString());
     setText($('energy-cap'), ` / ${state.energyCap}`);
     updateResourceUI(view);
@@ -1961,8 +1623,6 @@ function updateHUD() {
     updateVillageStatus();
     updateCombatHUD(state, activeScreen === 'play' && !document.body.classList.contains('map-open'),
         issue, tr, worldDirection, scenePaused());
-    updateResearch();
-    if (activeScreen === 'army') updateArmy(view);
     if (facilityPlanning()) updateFacilityPlanning();
     else if (activeScreen === 'build') updateFacilityBrowser();
     if (expeditionMode() && state.status !== 'playing' && !resultShown) showResult();
@@ -1997,55 +1657,6 @@ function powerRate(rate) {
     const text = value === 0 ? '<1' : Math.abs(magnitude - value) < 1e-9 ? String(value) : '≈' + value;
     return `${rate < 0 ? '−' : ''}${text}/${tr('분', 'min')}`;
 }
-function productionMessage(view) {
-    if (paused) return tr('원정 일시정지', 'Expedition paused');
-    const { waitingCode, nextUnit, partsShort, energyShort, reserveParts } = view.economy;
-    const name = nextUnit ? unitName(nextUnit) : '';
-    const shortage = [];
-    if (partsShort > 0)
-        shortage.push(tr(`부품 ${Math.ceil(partsShort)}`, `${Math.ceil(partsShort)} parts`));
-    if (energyShort > 0)
-        shortage.push(tr(`전류 ${Math.ceil(energyShort)}`, `${Math.ceil(energyShort)} power`));
-    switch (waitingCode) {
-        case 'paused':
-            return view.reserved
-                ? tr(
-                      '새 생산 중지 · 예약된 병력은 완성돼요',
-                      'Auto-production paused · orders in progress will finish',
-                  )
-                : tr('자동 생산 일시정지', 'Auto-production paused');
-        case 'no-factory':
-            return tr('완성된 생산 소켓이 필요해요', 'A completed production socket is required');
-        case 'active':
-            return tr('빈 생산 소켓 대기 중', 'Waiting for a free production slot');
-        case 'exit':
-            return tr(
-                '출구가 막혀 완성된 유닛이 대기 중이에요',
-                'Built units are waiting for a clear exit',
-            );
-        case 'full':
-            return tr(
-                view.population > view.cap ? '정원 초과 · 추가 생산 대기' : '정원 도달 · 생산 예약 포함',
-                view.population > view.cap ? 'Over capacity · production waiting' : 'Population at capacity, including queued units',
-            );
-        case 'no-request':
-            return tr(
-                '현재 병력과 생산 예약이 목표를 충족해요',
-                'Living and queued units meet your targets',
-            );
-        case 'growth-reserve':
-            return tr(`부품 ${reserveParts}개 예약 · 생산 대기`, `${reserveParts} parts reserved · waiting`);
-        case 'parts':
-        case 'energy':
-        case 'parts-and-energy':
-            return tr(
-                `${name} 대기 · ${shortage.join(' · ')} 부족`,
-                `${name} needs ${shortage.join(' and ')} more`,
-            );
-        default:
-            return tr(`${name} 생산 준비 완료`, `${name} ready to queue`);
-    }
-}
 function updateResourceUI(view) {
     const economy = view.economy;
     const full = state.resources.energy >= state.energyCap;
@@ -2071,33 +1682,16 @@ function updateResourceUI(view) {
     $('energy-info').classList.toggle('full', full);
     if (!resourceFocus) return;
 
-    const key = `${resourceFocus}:${settings.language}:${economy.repair !== undefined}`;
+    const key = `${resourceFocus}:${settings.language}`;
     if (resourceDetailsKey !== key) {
         resourceDetailsKey = key;
-        buildResourceDetails(resourceFocus, economy);
+        buildResourceDetails(resourceFocus);
     }
     if (resourceFocus === 'parts') {
         setText($('detail-parts-in-transit'), economy.partsInTransit);
         setText($('detail-working-workers'), `${economy.workingWorkers} / ${economy.workersTotal}`);
-        const reserve = $('reserve-repair');
-        if (reserve) {
-            const { repair, repairCost, research, reserveParts } = economy;
-            const researchName = research && researchShortName({ ...CONFIG.techs[research], id: research });
-            const purpose = [
-                repair && tr('수리', 'Repair'),
-                researchName || (reserveParts > (repair ? repairCost : 0) && tr('초기 성장', 'Growth')),
-            ].filter(Boolean).join(' + ');
-            setText($('reserve-summary'), reserveParts
-                ? tr(`${purpose} · 자동 생산은 부품 ${reserveParts}개를 남겨요`, `${purpose} · Production leaves ${reserveParts} parts`)
-                : tr('자동 생산에 모든 부품을 써요', 'Production can use all parts'));
-            setText(reserve, tr(`수리비 ${repairCost}개 ${repair ? '예약 중 ✓' : '남기기'}`,
-                `Keep ${repairCost} for repairs${repair ? ' ✓' : ''}`));
-            setAttribute(reserve, 'aria-pressed', repair);
-            $('release-research').hidden = !research;
-        }
     } else {
         const recent = economy.recentRates;
-        const production = paused ? 0 : economy.productionDemandPerSecond;
         const repair = paused ? 0 : economy.repairDemandPerSecond;
         const turrets = paused ? 0 : economy.turretDemandPerSecond;
         const windowSeconds = economy.recentEnergyWindowMs / 1000;
@@ -2115,8 +1709,8 @@ function updateResourceUI(view) {
         setText(
             $('detail-actual-sources'),
             tr(
-                `생산 ${powerRate(recent.production)} · 수리 ${powerRate(recent.repair)} · 포탑 ${powerRate(recent.turret)}`,
-                `Production ${powerRate(recent.production)} · Repair ${powerRate(recent.repair)} · Turrets ${powerRate(recent.turret)}`,
+                `수리 ${powerRate(recent.repair)} · 포탑 ${powerRate(recent.turret)}`,
+                `Repair ${powerRate(recent.repair)} · Turrets ${powerRate(recent.turret)}`,
             ),
         );
         setText($('detail-power-demand'), powerRate(paused ? 0 : economy.demandPerSecond));
@@ -2132,8 +1726,8 @@ function updateResourceUI(view) {
         setText(
             $('detail-demand-sources'),
             tr(
-                `생산 ${powerRate(production)} · 수리 ${powerRate(repair)} · 포탑 ${powerRate(turrets)}`,
-                `Production ${powerRate(production)} · Repair ${powerRate(repair)} · Turrets ${powerRate(turrets)}`,
+                `수리 ${powerRate(repair)} · 포탑 ${powerRate(turrets)}`,
+                `Repair ${powerRate(repair)} · Turrets ${powerRate(turrets)}`,
             ),
         );
         const capacity = $('detail-turret-capacity');
@@ -2145,10 +1739,9 @@ function updateResourceUI(view) {
             ),
         );
         capacity.hidden = economy.turretCount === 0;
-        setText($('detail-power-status'), productionMessage(view));
     }
 }
-function buildResourceDetails(kind, economy) {
+function buildResourceDetails(kind) {
     const parts = kind === 'parts';
     setText(
         $('resource-title'),
@@ -2162,28 +1755,18 @@ function buildResourceDetails(kind, economy) {
             ? tr('가까운 부품 보기', 'Show nearby salvage')
             : tr('마을 공급원 보기', 'Show power sources'),
     );
-    setText($('resource-production'), tr('자동 생산 보기', 'View production'));
     $('resource-body').innerHTML = parts
         ? `
         <div class="resource-flow"><span>${icon('parts')}<b>${tr('필드 부품', 'Salvage')}</b></span><i>›</i><span>${icon('swarm')}<b>${tr('일꾼 운반', 'Hauling')}</b></span><i>›</i><span>${icon('chip')}<b>${tr('마을 입고', 'Delivery')}</b></span></div>
         <div class="resource-facts"><span>${tr('운반 중', 'In transit')}<b id="detail-parts-in-transit"></b></span><span>${tr('회수 중인 일꾼', 'Working workers')}<b id="detail-working-workers"></b></span></div>
-        ${economy.repair !== undefined ? `<p id="reserve-summary"></p>
-        <div class="budget-actions"><button type="button" id="reserve-repair"></button>
-        <button type="button" id="release-research" hidden>${tr('연구 예약 해제', 'Release research')}</button></div>` : ''}
-        <p class="resource-note">${tr('청록 고리 광맥은 다시 차올라요. 금빛 전리품은 마을에 도착하면 입고돼요. 큰 부품은 일꾼 10기가 필요해요.', 'Teal deposits refill. Gold loot must reach the village. Heavy loads need 10 workers.')}</p>`
+        <p class="resource-note">${tr('청록 고리 광맥은 다시 차올라요. 금빛 전리품은 마을에 도착하면 입고돼요. 작업장을 추가하면 일꾼이 더 늘어요.', 'Teal deposits refill. Gold loot must reach the village. Add workshops to recruit workers.')}</p>`
         : `
         <dl class="power-breakdown">
             <div><dt>${tr('공급', 'Supply')}<small id="detail-power-sources"></small></dt><dd id="detail-power-total"></dd></div>
             <div><dt>${tr('실제 소비', 'Actual use')}<small id="detail-power-window"></small><small id="detail-actual-sources"></small></dt><dd id="detail-power-spent"></dd></div>
             <div><dt>${tr('순증감', 'Net change')}<small id="detail-power-generation"></small></dt><dd id="detail-power-net"></dd></div>
             <div><dt>${tr('요청량', 'Requested')}<small id="detail-demand-sources"></small><small id="detail-turret-capacity" hidden></small></dt><dd id="detail-power-demand"></dd></div>
-        </dl>
-        <p id="detail-power-status"></p>`;
-    const reserve = $('reserve-repair');
-    if (reserve) {
-        reserve.onclick = () => issue({ type: 'budget', repair: reserve.getAttribute('aria-pressed') !== 'true' });
-        $('release-research').onclick = () => issue({ type: 'budget', research: null });
-    }
+        </dl>`;
 }
 function nearbySalvage() {
     const board = usesBoardMinimap() ? null : getWorldMap(state).boards[state.unlockedBoard];
@@ -2208,7 +1791,7 @@ function locateResource() {
                     'No salvage remains on the open circuits. Defeat enemies for more loot.',
                 ),
             );
-    } else if (growthRoutes.includes(activeScreen)) focusVillage();
+    } else if (activeScreen === 'build') focusVillage();
     else {
         renderer.focusVillage(state);
         follow = false;
@@ -2228,52 +1811,25 @@ function syncGuide(current) {
 }
 
 function openGuidedGrowth() {
-    const id = GUIDE_STEPS[guide.step]?.id;
-    if (guidedGrowthRoute === 'fusion') return openFusion('shield');
-    const item = guidedGrowthRoute === 'build' ? ({ turret: 'rapidTurret', lab: 'lab', ranged: 'housing', fusion: 'housing' })[id] : undefined;
-    if (item === 'rapidTurret' && !multiplayerMode()) return enterPlacement(item);
-    navigate(guidedGrowthRoute ?? 'army', item);
+    if (guidedGrowthRoute === 'merge') {
+        const ready = guideBarracks(state);
+        if (ready) return inspectBuilding(ready);
+    }
+    if (guidedGrowthRoute === 'build') return enterPlacement('barracks');
+    navigate('build', 'barracks');
 }
 
 function updateGrowthAction(route) {
     guidedGrowthRoute = route ?? null;
     const button = $('growth-button');
-    const labels = {
-        tech: tr('연구', 'Research'),
-        build: tr('건설', 'Build'),
-        army: tr('유닛', 'Units'),
-        fusion: tr('합성', 'Fusion'),
-    };
-    const label = labels[route] ?? tr('성장', 'Growth');
-    setAttribute(button, 'data-guide-route', guidedGrowthRoute ?? '');
-    const ready =
-        (route == null || route === 'tech') && !button.querySelector('.available-dot').hidden;
+    const label = route === 'merge' ? tr('합성', 'Merge') : tr('건설', 'Build');
     setText(button.querySelector('[data-t="growth"]'), label);
-    setAttribute(
-        button,
-        'aria-label',
-        ready ? label + tr(' · 연구 가능', ' · Research available') : label,
-    );
+    setAttribute(button, 'aria-label', label);
 }
 const visibleElement = (selector) => {
     const el = document.querySelector(selector);
     return el?.checkVisibility({ visibilityProperty: true }) ? el : null;
 };
-// 성장 패널을 거치는 일: 지금 화면에서 다음에 눌러야 할 것 하나.
-function panelTarget(tab, inside) {
-    if (!growthRoutes.includes(activeScreen)) return { target: '#growth-button', growthRoute: tab };
-    if (activeScreen !== tab) return { target: `[data-tab="${tab}"]` };
-    if (tab === 'army' && armyMode !== 'production') return { target: '#army-mode-production' };
-    return { target: inside };
-}
-function researchTarget(id) {
-    const node = `#tech-root .tt-node[data-id="${id}"]`;
-    const ready = `#tech-root .tt-ready-item[data-id="${id}"]`;
-    const buy = '#tech-root .tt-buy:enabled';
-    if (document.querySelector(node)?.getAttribute('aria-pressed') === 'true' && visibleElement(buy))
-        return panelTarget('tech', buy);
-    return panelTarget('tech', visibleElement(ready) ? ready : node);
-}
 function screenPoint(x, y, z = 20) {
     const point = renderer.worldToScreen(x, y, z);
     const inside =
@@ -2285,8 +1841,10 @@ function freeCellPoint(type) {
     if (!shown?.base) return null;
     const def = CONFIG.buildings[type];
     for (let row = state.base.rows - def.h; row >= 0; row--)
-        for (let col = 0; col + def.w <= state.base.cols; col++) {
-            if (!getBuildPreview(state, type, col, row).ok) continue;
+        for (let col = state.base.cols - def.w; col >= 0; col--) {
+            const preview = facilityMode === 'move' ? getMovePreview(state, inspectedBuildingId, col, row)
+                : getBuildPreview(state, type, col, row);
+            if (!preview.ok) continue;
             // Placement uses the tapped cell as the top-left anchor, not the footprint center.
             const spot = getBuildingPosition(shown.base, { col, row, w: 1, h: 1 });
             const point = screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown));
@@ -2299,60 +1857,42 @@ function guideHuntTarget() {
     const groups = state.openWorld?.boards?.[getCampaignBoard(state)]?.ecology.groups;
     const lane = getCircuitLane(state);
     const mine = lane && nearbySalvage().find(node => node.deposit != null && node.force === 1);
-    let camp = null, distance = Infinity, starterFound = false, best = Infinity;
+    let camp = null, starterFound = false, best = Infinity;
     for (const u of shown?.units ?? []) {
         if (u.side !== 1 || u.hp <= 0 || (state.openWorld && !campaignVisible(state, u))) continue;
         const d = Math.hypot(u.x - base.x, u.y - base.y);
         if (u.id === guide.huntUnitId) {
             camp = u;
-            distance = d;
             break;
         }
         const starter = groups?.[u.spawnOrigin?.groupId]?.classId === OPEN_WORLD.starter.classId;
         const score = mine && starter ? Math.hypot(u.x - mine.x, u.y - mine.y) : d;
         if ((starter && !starterFound) || (starter === starterFound && score < best)) {
-            camp = u; distance = d; starterFound = starter; best = score;
+            camp = u; starterFound = starter; best = score;
         }
     }
     guide.huntUnitId = camp?.id ?? null;
-    if (!camp) return null;
-    const range = CONFIG.buildings.rapidTurret.weapon.range;
-    // Pick exposed ground along the approach, without treating decoration as collision.
-    let approach = null;
-    if (distance > range * .65) {
-        // Keep the opening mine within reach even if the nearest patrol is on its far side.
-        const origin = mine ?? base;
-        const span = Math.hypot(origin.x - camp.x, origin.y - camp.y);
-        for (const fraction of [.75, .8, .65]) {
-            const offset = Math.min(range * fraction / Math.max(1, span), .85);
-            approach = { x: camp.x + (origin.x - camp.x) * offset, y: camp.y + (origin.y - camp.y) * offset };
-            if (!renderer.surfaceDetails?.visibleItems?.some(p => Math.hypot(p.x - approach.x, p.y - approach.y) < 90)) break;
-        }
-    }
-    return { camp, approach };
+    return camp;
 }
 function focusGuideHunt() {
-    if (GUIDE_STEPS[guide.step]?.id !== 'hunt' || selectedCommand !== 'move' ||
-        activeScreen !== 'play' || scenePaused() || settings.guideOff) return;
+    if (GUIDE_STEPS[guide.step]?.id !== 'hunt' || activeScreen !== 'play' ||
+        scenePaused() || settings.guideOff) return;
     const hunt = guideHuntTarget();
-    if (!hunt?.approach) return;
-    frameGuidePoints([hunt.approach, hunt.camp]);
+    if (hunt) frameGuidePoints([hunt]);
 }
 function frameGuidePoints(targets) {
     setMapOpen(false);
     follow = false;
     const top = Math.max(130, $('guide').getBoundingClientRect().bottom + 8);
     const area = { left: 28, top, width: innerWidth - 56, height: innerHeight - 90 - top };
-    const previous = guide.overview?.zoom === renderer.camera.zoom ? guide.overview.previous : renderer.camera.zoom;
     renderer.focusVillage(state, {
         area: area.width > 40 && area.height > 40 ? area : undefined,
         targets,
     });
-    guide.overview = { previous, zoom: renderer.camera.zoom };
     renderGuide();
 }
 function focusGuideParts(includeLoot = false) {
-    if (growthRoutes.includes(activeScreen)) closeToPlay();
+    if (activeScreen === 'build') closeToPlay();
     let target = null;
     for (const node of nearbySalvage()) {
         if ((!includeLoot && node.deposit == null) || node.force !== 1) continue;
@@ -2427,205 +1967,72 @@ function showGuideScout() {
     setText(goal, tr('이동하면 만날 병종 · ', 'On arrival · ') + WORLD_ROSTERS[portal.to].map(unitName).join(' / '));
     goal.hidden = false;
 }
-function setGuidedBuildComplete(kind) {
-    guidedBuildComplete = kind;
-    const complete = Boolean(kind);
-    hoveredCell = null;
-    hoverWorld = null;
-    $('build-placement').hidden = complete;
-    $('guided-build-complete').hidden = !complete;
-    if (complete) setText($('guided-build-return'), tr('전장으로', 'Return to battlefield'));
-    scheduleVillageFrame();
-}
-function firstFusionGuide(buildingGuide) {
-    const view = guide.view;
-    const plan = view?.merges.find(p => p.type === 'shield');
-    const gained = Math.max(0, state.stats.partsCollected - guide.harvestStart);
-    const victory = gained > 0
-        ? tr(`방패병 칩 발견 · 부품 회수 +${gained}`, `Shield chip · +${gained} parts collected`)
-        : tr('첫 처치! 방패병 칩 발견', 'First kill! Shield chip found');
-    if (!plan?.unlocked) return { title: victory, detail: tr('일꾼이 부품을 회수해요', 'Workers are collecting parts') };
-    const needed = plan.recipe.melee;
-    const progress = tr(`근거리 ${plan.ready.melee}/${needed} → 방패병 ${plan.count}기`,
-        `Melee ${plan.ready.melee}/${needed} → ${plan.count} shields`);
-    if (plan.ok) {
-        const target = !growthRoutes.includes(activeScreen) ? panelTarget('fusion')
-            : activeScreen !== 'army' ? { target: '[data-tab="army"]' }
-            : armyMode !== 'merge' ? { target: '#army-mode-merge' }
-            : selectedMerge !== plan.type ? { target: '#merge-shield' }
-            : { target: '#merge-purchase' };
-        return { title: tr('방패병을 합성하세요', 'Fuse shield units'),
-            detail: armyMode === 'merge' ? progress : victory,
-            ...target };
-    }
-    if (plan.ownedMaterials.melee >= needed) {
-        const rally = visibleElement('#merge-rally') || visibleElement('#sheet-recall') || $('cmd-recall');
-        return {
-            title: state.recallRemaining > 0 ? tr('복귀한 병력부터 합성할 수 있어요', 'Fuse when units are idle')
-                : tr('집결하면 전투 중인 병력이 돌아와요', 'Rally troops for fusion'),
-            detail: progress,
-            target: '#' + rally.id,
-        };
-    }
-    const { economy } = view;
-    if (state.productionPaused) return {
-        title: tr('자동 생산을 재개하세요', 'Resume auto-production'), detail: progress,
-        ...panelTarget('army', '#production-toggle'),
-    };
-    if (economy.waitingCode === 'full') {
-        const cost = CONFIG.buildings.housing.cost.parts;
-        if (state.buildings.some(b => b.type === 'housing' && b.progress < 1))
-            return { title: tr('주거동을 짓는 중이에요', 'Building housing'), detail: progress };
-        if (state.resources.parts < cost) return gatheringGuide(progress, cost);
-        return buildingGuide('housing', tr('주거동으로 정원을 늘리세요', 'Build housing to raise capacity'), progress);
-    }
-    if (view.targets.find(t => t.type === 'melee')?.count < needed) return {
-        title: tr('근거리 생산 비율을 올리세요', 'Raise the melee share'), detail: progress,
-        ...panelTarget('army', '#share-melee'),
-    };
-    if (economy.partsShort > 0 && !view.queue.length && !economy.partsInTransit)
-        return gatheringGuide(progress, Math.ceil(state.resources.parts + economy.partsShort));
-    return { title: victory, detail: progress };
-}
 function guideContent(id) {
-    if (guidedBuildComplete === 'rapidTurret') return {
-        title: tr('속사포 완성', 'Diode gun built'),
-        detail: tr('전장에 나가 적 무리를 사냥해요', 'Return to the battlefield to hunt a small group'),
-        target: '#guided-build-return',
-    };
-    const parts = Math.floor(state.resources.parts);
-    const gathering = (cost, title = tr('부품이 더 필요해요', 'More parts needed')) => gatheringGuide(title, cost);
-    const buildingGuide = (type, title, detail) => {
-        const placing = facilityMode === 'place' && selectedBuilding === type;
-        return {
-            title: placing ? tr('마을의 빈 칸을 누르세요', 'Tap an empty cell in your village') : title,
-            detail,
-            ...(placing
-                ? { target: null }
-                : activeScreen === 'build' && facilityMode !== 'build'
-                  ? { target: '#facility-mode-build' }
-                  : panelTarget('build', selectedBuilding === type ? '#facility-place' : `[data-building="${type}"]`)),
-            point: placing && !selectedBuildCell ? freeCellPoint(type) : null,
+    if (id === 'barracks') {
+        const def = CONFIG.buildings.barracks;
+        if (state.buildings.some(b => b.type === 'barracks' && b.progress < 1)) return {
+            title: tr('병영을 짓고 있어요', 'Building barracks'),
+            detail: tr('완공하면 부대가 자동으로 충원돼요', 'The squad fills automatically'),
         };
-    };
-    if (id === 'turret' || id === 'lab') {
-        const type = id === 'turret' ? 'rapidTurret' : 'lab';
-        const def = CONFIG.buildings[type];
-        const title = id === 'turret' ? tr('속사포를 지으세요', 'Build a diode gun') : tr('연구소를 지으세요', 'Build a lab');
-        const detail = id === 'turret' ? tr('부품 100 · 마을에서 자동 공격', '100 parts · automatically attacks from your village')
-            : tr('새 병종과 강화를 열어요', 'It unlocks new units and upgrades');
-        if (state.buildings.some(b => b.type === type))
-            return { title: tr('시설을 짓는 중이에요', 'Construction in progress'), detail };
-        if (parts < def.cost.parts) return gathering(def.cost.parts);
-        return buildingGuide(type, title, detail);
+        if (state.resources.parts < def.cost.parts)
+            return gatheringGuide(tr('병영을 지을 부품을 모으세요', 'Gather parts for barracks'), def.cost.parts);
+        const placing = facilityMode === 'place' && selectedBuilding === 'barracks';
+        return {
+            title: placing ? tr('빈 칸에 병영을 지으세요', 'Tap a free cell') : tr('병영 하나를 더 지으세요', 'Build another barracks'),
+            detail: tr(`부품 ${def.cost.parts} · 병영 하나에 근거리 ${def.squad.capacity}명`,
+                `${def.cost.parts} parts · ${def.squad.capacity} fighters per barracks`),
+            target: placing ? null : activeScreen !== 'build' ? '#growth-button'
+                : facilityMode !== 'build' || !CONFIG.buildings[selectedBuilding].squad ? '#facility-mode-build'
+                : selectedBuilding === 'barracks' ? '#facility-place' : '[data-building="barracks"]',
+            point: placing ? freeCellPoint('barracks') : null,
+            growthRoute: 'build',
+        };
+    }
+    if (id === 'merge') {
+        const ready = guideBarracks(state);
+        const selected = state.buildings.find(b => b.id === inspectedBuildingId);
+        const merge = facilityMode === 'manage' && selected?.type === 'barracks' && selected.progress >= 1;
+        const manage = facilityMode === 'manage';
+        const shown = displayedWorld();
+        const spot = manage && !merge && ready && shown && getBuildingPosition(shown.base, ready);
+        return {
+            title: tr('두 병영을 방패병영으로 합치세요', 'Combine two barracks'),
+            detail: tr('선택한 칸에 방패병 부대가 남아요', 'The selected cell keeps the shield squad'),
+            growthRoute: 'merge',
+            point: spot && screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown)),
+            target: guidedBuildComplete ? '#guided-build-return' : activeScreen !== 'build' ? '#growth-button'
+                : merge ? '#merge-facility' : manage ? null : '#facility-mode-manage',
+        };
     }
     if (id === 'hunt') {
-        if (growthRoutes.includes(activeScreen)) return {
+        if (activeScreen === 'build') return {
             title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
-            detail: tr('속사포로 작은 적 무리를 사냥해요', 'Hunt a small group with your diode gun'), target: '#close-growth',
+            detail: tr('새 부대를 진격시켜 보세요', 'Try advancing your squad'), target: '#close-growth',
         };
-        if (selectedCommand !== 'move') return {
-            title: tr('마을 이동을 선택하세요', 'Select Village Move'),
-            detail: tr('공격타워를 적 무리 가까이 이동해요', 'Move your turret-equipped village toward enemies'), target: '#cmd-move',
+        if (selectedCommand !== 'attack') return {
+            title: tr('진격을 선택하세요', 'Select Advance'),
+            detail: tr('부대가 앞장서고 마을이 따라와요', 'Squads lead, the village follows'), target: '#cmd-attack',
         };
-        if (state.base.target && state.order.type === 'follow') return {
-            title: tr('마을이 이동 중이에요', 'Village on the move'),
-            detail: tr('속사포는 사거리 안의 적을 자동 공격해요', 'The diode gun automatically attacks enemies in range'),
+        if (state.order.type === 'attack') return {
+            title: tr('부대가 진격 중이에요', 'Squads advancing'),
+            detail: tr('위험하면 집결로 불러오세요', 'Rally to call them back if needed'),
         };
         const hunt = guideHuntTarget();
-        const point = hunt?.approach && screenPoint(hunt.approach.x, hunt.approach.y, 0);
-        const direction = hunt && worldDirection(hunt.camp);
-        if (hunt && !hunt.approach) return {
-            title: tr('속사포로 적을 사냥하세요', 'Hunt enemies with your diode gun'),
-            detail: tr('사거리 안의 적을 자동 공격해요', 'Enemies in range are attacked automatically'),
-        };
+        const enemyPoint = hunt && screenPoint(hunt.x, hunt.y);
         return {
-            title: tr('작은 적 무리 가까이 이동하세요', 'Move toward a small enemy group'),
-            detail: point ? tr('표시된 땅을 누르면 마을이 이동해요', 'Tap the marked ground to move your village')
-                : direction ? tr(`${direction.label} · ${direction.distance} · 사냥터 위치 보기`, `${direction.label} · ${direction.distance} · view hunting spot`)
-                  : tr('지도에서 주황색 적 표시를 찾아요', 'Find an orange enemy marker on the map'),
+            title: tr('작은 적 무리를 누르세요', 'Tap a small group of enemies'),
+            detail: tr('부대가 싸우고 결원은 자동 충원돼요', 'Squads fight and replenish automatically'),
             target: !hunt && !document.body.classList.contains('map-open') ? '#minimap-toggle' : null,
-            point,
-            enemyPoint: point && screenPoint(hunt.camp.x, hunt.camp.y),
-            focusHunt: Boolean(hunt?.approach && !point),
+            point: enemyPoint, enemyPoint,
+            focusHunt: Boolean(hunt && !enemyPoint),
         };
     }
-    if (id === 'fusion') return firstFusionGuide(buildingGuide);
-    if (id === 'expand') {
-        const cost = CONFIG.techs.expansion.cost.parts;
-        if (parts < cost) return gathering(cost, tr('정원 확장 자동 저축 중 · 광맥을 찾으세요', 'Saving for capacity · find a deposit'));
-        const { cap, nextCap } = getExpansionCapacity(state);
-        return {
-            title: tr('정원 확장을 연구하세요', 'Research population expansion'),
-            detail: tr(`병력 상한 ${cap} → ${nextCap} · 부품 ${cost}`, `Unit cap ${cap} → ${nextCap} · ${cost} parts`),
-            ...researchTarget('expansion'),
-        };
-    }
-    if (id === 'pulse') {
-        const cost = CONFIG.techs.ranged.cost.parts;
-        if (parts < cost) return gathering(cost, tr('펄스 사격 연구에 부품이 필요해요', 'Gather parts for Pulse Fire'));
-        return {
-            title: tr('펄스 사격을 연구하세요', 'Research Pulse Fire'),
-            detail: tr(`원거리 생산 해금 · 부품 ${cost}`, `Unlock ranged units · ${cost} parts`),
-            ...researchTarget('ranged'),
-        };
-    }
-    if (id === 'ranged') {
-        const housing = getRangedHousingStatus(state);
-        const occupied = housing.population + housing.reserved;
-        if (housing.code === 'building') return {
-            title: tr('주거동을 짓는 중이에요', 'Building housing'),
-            detail: tr(`완성되면 정원 ${housing.cap} → ${housing.nextCap}`, `Capacity after construction: ${housing.cap} → ${housing.nextCap}`),
-            target: growthRoutes.includes(activeScreen) ? '#close-growth' : null,
-        };
-        if (housing.code === 'limit') return {
-            title: tr('병력 정원을 비우세요', 'Free up unit capacity'),
-            detail: tr(`정원 ${housing.cap} · 병종 합성으로 자리를 만들어요`, `Capacity ${housing.cap} · fuse units to make room`),
-            ...panelTarget('army', '#share-ranged'),
-        };
-        if (housing.code === 'no-space') {
-            const expansion = getVillageExpansion(state);
-            if (expansion.code === 'parts')
-                return gathering(expansion.cost.parts, tr('마을을 넓힐 부품이 필요해요', 'Gather parts to expand the grid'));
-            return {
-                title: tr('주거동을 지을 자리가 필요해요', 'Make room for housing'),
-                detail: expansion.code === 'space'
-                    ? tr('장애물과 마을에서 떨어진 뒤 확장하세요.', 'Move away from obstacles before expanding.')
-                    : tr('시설 → 건설에서 마을 격자를 확장하세요.', 'Expand the grid under Facilities → Build.'),
-                ...panelTarget('build', facilityMode === 'build' ? '#village-expand' : '#facility-mode-build'),
-            };
-        }
-        if (housing.code === 'housing') {
-            if (parts < housing.cost) return gathering(housing.cost, tr('주거동에 부품이 필요해요', 'Gather parts for housing'));
-            return buildingGuide('housing',
-                tr('주거동을 지으세요', 'Build housing'),
-                tr(`정원 ${occupied}/${housing.cap} → ${housing.nextCap} · 부품 ${housing.cost}`,
-                    `Capacity ${occupied}/${housing.cap} → ${housing.nextCap} · ${housing.cost} parts`));
-        }
-        if (housing.rangedQueued)
-            return { title: tr('원거리 병사를 생산 중이에요', 'Producing your first ranged unit'), detail: '' };
-        if (!state.ratios.ranged)
-            return {
-                title: tr('원거리 비율을 올리세요', 'Raise the ranged share'),
-                detail: tr('다음 생산부터 섞여 나와요', 'New orders include them'),
-                ...panelTarget('army', '#share-ranged'),
-            };
-        if (state.productionPaused) return {
-            title: tr('자동 생산을 재개하세요', 'Resume auto-production'),
-            detail: tr('빈 정원에서 원거리 병사를 생산해요', 'Use the open capacity to recruit ranged units'),
-            ...panelTarget('army', '#production-toggle'),
-        };
-        const rangedCost = CONFIG.units.ranged.cost.parts;
-        if (parts < rangedCost) return gathering(rangedCost, tr('원거리 생산에 부품이 필요해요', 'Gather parts to train ranged units'));
-        return { title: tr('원거리 병사를 기다려요', 'Your first ranged unit is coming'), detail: '' };
-    }
-    return { title: '', detail: '' };
 }
 function renderGuide() {
     const root = $('guide');
     syncGuide(state);
     const active =
-        expeditionMode() &&
+        state.mode === 'campaign' &&
         state.status === 'playing' &&
         fieldRoutes.includes(activeScreen) &&
         !modalOpen &&
@@ -2634,10 +2041,18 @@ function renderGuide() {
     const previous = GUIDE_STEPS[guide.step]?.id;
     const step = active ? advanceGuide(guide, state) : GUIDE_STEPS.length;
     const id = GUIDE_STEPS[step]?.id;
-    const finishedBuild = previous === 'turret' ? 'rapidTurret' : previous === 'lab' ? 'lab' : null;
-    if (finishedBuild && id && id !== previous && placingFacility() && selectedBuilding === finishedBuild)
-        setGuidedBuildComplete(finishedBuild);
-    if (guidedBuildComplete && settings.guideOff) setGuidedBuildComplete(null);
+    if (previous === 'barracks' && id === 'merge' && facilityMode === 'place' && selectedBuilding === 'barracks') {
+        guidedBuildComplete = true;
+        $('build-placement').hidden = true;
+        $('guided-build-complete').hidden = false;
+        setText($('guided-build-return'), tr('병영 합성하기', 'Combine barracks'));
+        scheduleVillageFrame();
+    }
+    if (guidedBuildComplete && (!active || id !== 'merge')) {
+        guidedBuildComplete = null;
+        $('build-placement').hidden = false;
+        $('guided-build-complete').hidden = true;
+    }
     const scout = active && step === GUIDE_STEPS.length && guide.stronghold && activeScreen === 'play'
         ? guideScoutPortal() : null;
     const shown = step < GUIDE_STEPS.length || Boolean(scout);
@@ -2854,7 +2269,7 @@ function advanceOnGate() {
     if (!target || target.cleared || !getCircuitLane(state)) return;
     if (scenePaused()) return toast(tr('원정을 계속한 뒤 진격하세요.', 'Resume first to advance.'), true);
     if (!state.units.some(u => u.villageId === 0 && u.hp > 0 && u.type !== 'worker'))
-        return toast(tr('먼저 전투 유닛을 생산하세요.', 'Train combat units first.'), true);
+        return toast(tr('병영을 짓고 충원을 기다리세요.', 'Build barracks and wait for reinforcements.'), true);
     setMapOpen(false);
     selectCommand('attack');
     follow = true;
@@ -2871,34 +2286,6 @@ function previewStronghold() {
         $('map-scout-goal').hidden = false;
     }
     updateMinimapPose(displayedWorld(), true);
-}
-function openStrongholdGuide(boardId) {
-    if (!state?.openWorld) return;
-    if (activeScreen !== 'play') closeToPlay();
-    setMapOpen(true);
-    const from = getCampaignBoard(state);
-    if (from === boardId) {
-        previewStronghold();
-        return;
-    }
-    const queue = [{ board: from, next: null }];
-    const seen = new Set([from]);
-    for (let i = 0; i < queue.length; i++) {
-        const { board, next } = queue[i];
-        if (board === boardId && next !== null) {
-            previewMapPortal(next);
-            setText($('map-scout-goal'), tr(`${boardName(CONFIG.boards[boardId])}의 ◆ 거점을 찾아 코어를 파괴하세요.`,
-                `Travel to ${boardName(CONFIG.boards[boardId])} and destroy its ◆ stronghold core.`));
-            $('map-scout-goal').hidden = false;
-            return;
-        }
-        for (const [a, b] of WORLD_LINKS) {
-            const to = a === board ? b : b === board ? a : null;
-            if (to === null || seen.has(to)) continue;
-            seen.add(to);
-            queue.push({ board: to, next: next ?? to });
-        }
-    }
 }
 function previewMapPortal(to) {
     const portal = getWorldPortals(state).find((p) => p.to === to);
@@ -2946,6 +2333,11 @@ function updateMapPortalControls() {
     setAttribute(compass,'aria-label',tr('포털 지도: ','Portal map: ')+label);
     compass.title = label;
     if (!document.body.classList.contains('map-open')) return;
+    const lane = getCircuitLane(state);
+    $('field-actions').hidden = multiplayerMode();
+    $('field-station').hidden = !lane;
+    setText($('field-mine'), tr('근처 부품 찾기', 'Find nearby parts'));
+    setText($('field-station'), tr('충전 패드로 이동', 'Move to charging pad'));
     const panel = $('map-portal-controls');
     panel.hidden = false;
     for (const [id,value] of [['map-legend-self',tr('아군','Allies')],['map-legend-portal',tr('포털','Portal')],['map-legend-enemy',tr('적 병력·마을','Enemy forces')],['map-legend-resource',tr('광맥','Deposit')],['map-connected-heading',tr('연결된 기판','Connected boards')],['map-home',tr('내 위치','My location')]]) setText($(id),value);
@@ -3256,291 +2648,8 @@ function fillPictures() {
         }
     });
 }
-const UNIT_TYPES = [...BASIC_TYPES].sort();
-
-function buildArmyUI() {
-    if (armyKey === settings.language) return;
-    armyKey = settings.language;
-    $('ratio-rows').innerHTML = UNIT_TYPES.map(
-        (type) => `<div class="unit-row" id="unit-${type}">
-            <button class="unit-art" data-about="${type}" aria-label="${unitName(type)}"><img data-art="units:${type}" alt=""></button>
-            <label for="share-${type}">${unitName(type)}<small class="unit-level" id="progress-${type}"></small></label>
-            <input id="share-${type}" type="range" min="0" max="100" value="0" data-unit="${type}" aria-describedby="count-${type}">
-            <output id="ratio-${type}" for="share-${type}">0%</output>
-            <span class="unit-count" id="count-${type}"></span>
-        </div>`,
-    ).join('');
-    $('merge-cards').innerHTML = Object.keys(RECIPES)
-        .map(
-            (type) => `<button class="merge-tile" id="merge-${type}" data-merge="${type}" aria-describedby="materials-${type}">
-            <b class="merge-owned" id="owned-${type}"></b>
-            <span class="merge-level" id="progress-${type}"></span>
-            <img data-art="units:${type}" alt="">
-            <span class="merge-name">${unitName(type)}</span>
-            <small id="materials-${type}"></small>
-        </button>`,
-        )
-        .join('') + '<div id="merge-contribution" hidden></div>';
-    setText($('merge-hint'), '');
-    fillPictures();
-}
-function unitDescription(type) {
-    return descFor(type === 'repair' ? 'repairUnit' : type, CONFIG.units[type]);
-}
-function changeUnitShare(type, value) {
-    const { unlockedTypes, workforceMinRatio } = getView(state);
-    if (!unlockedTypes.includes(type)) return;
-    const current =
-        pending.findLast((command) => command.type === 'ratios')?.values ?? state.ratios;
-    const others = unlockedTypes.filter((key) => key !== type);
-    if (!others.length) return;
-    const minimums = { melee: 0, ranged: 0, worker: workforceMinRatio };
-    const otherTotal = others.reduce(
-        (sum, key) => sum + Math.max(0, current[key] - minimums[key]),
-        0,
-    );
-    const otherMinimum = others.reduce((sum, key) => sum + minimums[key], 0);
-    const available = 100 - value - otherMinimum;
-    let remaining = available;
-    const values = Object.fromEntries(
-        others.map((key, index) => {
-            const ratio = otherTotal
-                ? Math.max(0, current[key] - minimums[key]) / otherTotal
-                : 1 / others.length;
-            const share = index === others.length - 1 ? remaining : Math.round(available * ratio);
-            remaining -= share;
-            return [key, minimums[key] + share];
-        }),
-    );
-    values[type] = Math.max(minimums[type], value);
-    const queued = pending.findLast((command) => command.type === 'ratios');
-    if (queued) queued.values = values;
-    else issue({ type: 'ratios', values });
-    for (const key of unlockedTypes) {
-        const ratio = Math.round(values[key]);
-        $('share-' + key).value = ratio;
-        setText($('ratio-' + key), ratio + '%');
-    }
-    lastHUDMs = 0;
-}
-function unitProgressText(type) {
-    const p = getUnitProgress(state, type);
-    return p.unlocked ? 'Lv.' + p.level + ' ' + p.xp + '/' + p.next : tr('미발견', 'Undiscovered');
-}
-function canPromote(group) {
-    return group.ready >= UNIT_LEVEL.fusionMaterials && group.rank < UNIT_LEVEL.maxLevel;
-}
-// Choose only on entry. Live production must never switch a recipe under the pointer.
-function preferredFusion() {
-    const { merges } = getView(state);
-    const discovered = merges.filter(merge => merge.unlocked);
-    const ready = discovered.find(merge => merge.ok || getFusionGroups(state, merge.type).some(canPromote));
-    return (ready ?? discovered[0] ?? merges[0]).type;
-}
-function openFusion(type = preferredFusion()) {
-    navigation.navigate({ screen: 'army', item: type, query: { mode: 'merge' } });
-}
-const fusionRoles = {
-    artillery: ['범위 밀쳐내기', 'Area knockback'],
-    piercer: ['일직선 관통', 'Pierces lines'],
-    charger: ['돌진 밀쳐내기', 'Charge knockback'],
-    electric: ['연쇄 전격', 'Chain lightning'],
-    repair: ['아군·코어 수리', 'Unit and core repair'],
-    bomber: ['연쇄 폭발', 'Chain explosions'],
-};
-function fusionRole(type) {
-    return type === 'shield'
-        ? trainingDescription(type, state.upgrades[unitTrainingId(type)] ?? 0, settings.language)
-        : tr(...fusionRoles[type]);
-}
-function mergeMaterials(merge) {
-    return Object.entries(merge.recipe).map(([type, required]) => {
-        const ready = merge.ready[type] ?? 0;
-        const owned = merge.ownedMaterials[type] ?? ready;
-        const total = owned !== ready ? tr(' (보유 ' + owned + ')', ' (own ' + owned + ')') : '';
-        return unitName(type) + ' ' + ready + '/' + required + total;
-    }).join(' · ');
-}
-function fusionHint(merge) {
-    if (merge.populationBlocked) return tr('인구 공간을 먼저 확보하세요', 'Free up population first');
-    const needs = Object.entries(merge.recipe);
-    const short = needs.find(([type, n]) => merge.ownedMaterials[type] < n);
-    if (short) {
-        const [type, n] = short;
-        const count = n - merge.ownedMaterials[type];
-        return tr(unitName(type) + ' ' + count + '기 더 생산하세요', 'Train ' + count + ' more ' + unitName(type));
-    }
-    if (merge.recipe.worker && merge.ownedMaterials.worker - merge.recipe.worker < merge.workerFloor)
-        return tr('필수 일꾼 ' + merge.workerFloor + '기 유지 · 일꾼을 더 생산하세요',
-            'Keep ' + merge.workerFloor + ' workers · train more');
-    return tr('전투·작업 중 제외 · 집결하면 이동을 멈춰요', 'Busy units excluded · rally stops travel');
-}
-function populationChange(freed) {
-    return freed >= 0 ? tr('인구 ' + freed + '칸 확보', freed + ' population freed')
-        : tr('인구 ' + (-freed) + '기 사용', (-freed) + ' population used');
-}
-function updateMergeCards(merges, distribution) {
-    for (const merge of merges) {
-        const { type, unlocked, owned, ok } = merge;
-        const tile = $('merge-' + type);
-        const ready = distribution.get(type).some(canPromote);
-        tile.classList.toggle('locked', !unlocked);
-        tile.classList.toggle('ready', unlocked && (ok || ready));
-        setAttribute(tile, 'aria-pressed', type === selectedMerge);
-        setText($('owned-' + type), String(owned));
-        setText($('progress-' + type), unlocked ? rankLabel(getUnitProgress(state, type).level) : '?');
-        setText($('materials-' + type), !unlocked ? tr('미발견', 'Locked') : ready ? tr('승급 가능', 'Promote') : ok ? tr('생성 가능', 'Create') : '');
-        setAttribute(tile, 'aria-label', unitName(type) + ' · ' + unitProgressText(type) + ' · ' + owned);
-    }
-}
-function updateFusionContribution(type) {
-    const el = $('merge-contribution');
-    const report = getBattleReport(state);
-    const support = type === 'shield' ? report?.blocked : type === 'repair' ? report?.healed : 0;
-    const value = support || report?.damage.get(type);
-    el.hidden = !value;
-    if (!value) return;
-    const metric = !support ? tr('피해', 'Damage') :
-        type === 'shield' ? tr('차단', 'Blocked') : tr('회복', 'Restored');
-    setText(el, tr('이번 접속 ', 'Session ') + metric + '\n' +
-        Math.round(value).toLocaleString(settings.language));
-}
-function updateFusionPanel(merges) {
-    const distribution = new Map(merges.map(merge => [merge.type, getFusionGroups(state, merge.type)]));
-    updateMergeCards(merges, distribution);
-    const merge = merges.find(p => p.type === selectedMerge);
-    if (!merge) return;
-    updateFusionContribution(selectedMerge);
-    const groups = distribution.get(selectedMerge);
-    const { unlocked, owned } = merge;
-    const eligible = groups.find(canPromote);
-    if (fusionUI.rank === null || (fusionUI.rank > 0 && !groups.some(g => g.rank === fusionUI.rank)))
-        fusionUI.rank = merge.ok ? 0 : eligible?.rank ?? 0;
-    const rank = fusionUI.rank;
-    const plan = rank > 0 ? getFusionPlan(state, selectedMerge, rank) : null;
-    fusionUI.plan = plan;
-    fusionUI.locked = !unlocked;
-    setText($('merge-name'), unitName(selectedMerge) + ' · ' +
-        (unlocked ? tr('칩 ', 'Chip ') : '') + unitProgressText(selectedMerge) + ' · ' + tr('보유 ', 'Owned ') + owned);
-    // Lv.0 represents complete recipe batches, not an owned unit rank.
-    const batches = tr(merge.possible + '회', merge.possible === 1 ? '1 batch' : merge.possible + ' batches');
-    const levels = [{ level: 0, count: merge.possible, quantity: batches },
-        ...groups.map(g => ({ level: g.rank, count: g.count, quantity: tr(g.count + '기', '×' + g.count) }))];
-    refreshLevelDistribution(levels, rank, 'merge-level-bar',
-        level => level ? rankLabel(level) : tr('기본 합성', 'Fuse'), selectedMerge);
-    const pendingMerge = pending.some(command => command.type === 'merge');
-    const buy = $('merge-purchase');
-    const rally = $('merge-rally');
-    const canRally = plan
-        ? plan.code === 'short' && groups.find(g => g.rank === rank)?.count >= UNIT_LEVEL.fusionMaterials
-        : !merge.ok && !merge.populationBlocked && Object.entries(merge.recipe).every(([type, need]) =>
-            merge.ownedMaterials[type] >= need + (type === 'worker' ? merge.workerFloor : 0));
-    rally.hidden = !unlocked || !canRally;
-    rally.disabled = scenePaused() || state.recallRemaining > 0;
-    setText(rally, state.recallRemaining > 0 ? tr('집결 중', 'Rallying') : tr('집결', 'Rally'));
-    let effect = '', note = '', action = '', result = '';
-    if (!unlocked) {
-        effect = unitDescription(selectedMerge);
-        note = tr('적 처치 보상으로 병종 칩을 발견하세요.', 'Discover this unit chip by defeating enemies.');
-        action = tr('발견 조건 보기', 'View discovery');
-        buy.disabled = false;
-    } else if (rank === 0) {
-        const materials = Object.values(merge.recipe).reduce((n, v) => n + v, 0);
-        effect = tr('가용 ', 'Ready ') + mergeMaterials(merge);
-        note = merge.ok
-            ? fusionRole(selectedMerge) + ' · ' + tr('평균 최대 HP ', 'Avg max HP ') +
-                Math.round(merge.inputHp / materials) + '→' + Math.round(merge.outputHp)
-            : fusionHint(merge);
-        action = tr(merge.count + '기 합성', 'Fuse ' + merge.count);
-        result = merge.ok ? populationChange(materials - merge.count) : fusionRole(selectedMerge);
-        buy.disabled = pendingMerge || !merge.ok;
-    } else {
-        const stat = selectedMerge === 'repair' ? tr('수리', 'Heal') : CONFIG.units[selectedMerge].special
-            ? tr('주력 피해', 'Main damage') : tr('공격력', 'Damage');
-        const n = v => v.toLocaleString(settings.language, { maximumFractionDigits: 2 });
-        if (plan.before && plan.after)
-            effect = tr('기당 HP ', 'Per unit HP ') + n(plan.before.hp) + '→' + n(plan.after.hp) +
-                ' · ' + stat + ' ' + n(plan.before.value) + '→' + n(plan.after.value) +
-                tr(' · 크기 ×', ' · Size ×') + plan.before.size + '→×' + plan.after.size;
-        note = plan.ok ? populationChange(plan.freed) + ' · ' + tr('합성 부대 최대 HP 합계 ', 'Total max HP ') +
-                n(plan.before.hp * plan.consumed) + '→' + n(plan.after.hp * plan.count)
-            : plan.code === 'limit' ? tr('수치 안전 상한', 'Rank limit')
-            : tr('합성 가능 ', 'Ready ') + plan.ready + '/' + UNIT_LEVEL.fusionMaterials + ' · ' +
-                tr('보유 ', 'Owned ') + (groups.find(g => g.rank === rank)?.count ?? 0) + ' · ' +
-                tr('전투·작업 중 제외', 'Busy units excluded');
-        action = plan.ok ? tr(plan.count + '기로 합성', 'Fuse into ' + plan.count) : tr('합성 불가', 'Unavailable');
-        result = plan.ok ? rankLabel(rank) + ' ×' + plan.consumed + ' → ' + rankLabel(rank + 1) + ' ×' + plan.count : rankLabel(rank) + ' → ' + rankLabel(rank + 1);
-        buy.disabled = pendingMerge || !plan.ok;
-    }
-    setText($('merge-effect'), effect);
-    setText($('merge-hint'), note);
-    setText($('merge-action'), action);
-    setText($('merge-result'), result);
-}
-function updateArmy(view) {
-    buildArmyUI();
-    $('army-production').hidden = armyMode !== 'production';
-    $('army-merge').hidden = armyMode !== 'merge';
-    setText($('army-mode-production'), tr('생산', 'Production'));
-    setText($('army-mode-merge'), tr('합성', 'Fusion') + ' ' +
-        view.merges.filter(merge => merge.unlocked).length + '/' + view.merges.length);
-    setAttribute($('army-mode-production'), 'aria-pressed', armyMode === 'production');
-    setAttribute($('army-mode-merge'), 'aria-pressed', armyMode === 'merge');
-    if (armyMode === 'merge') {
-        updateFusionPanel(view.merges);
-        return;
-    }
-    const pendingRatios = pending.findLast((command) => command.type === 'ratios')?.values;
-    for (const type of UNIT_TYPES) {
-        const input = $('share-' + type);
-        const ratio = Math.round(pendingRatios?.[type] ?? state.ratios[type]);
-        input.min = type === 'worker' ? view.workforceMinRatio : 0;
-        input.max = type === 'worker' ? 100 : 100 - view.workforceMinRatio;
-        const open = view.unlockedTypes.includes(type);
-        input.disabled = !open;
-        if (Number(input.value) !== ratio) input.value = ratio;
-        setText($('ratio-' + type), ratio + '%');
-        setText($('progress-' + type), unitProgressText(type));
-        const target = view.targets.find((item) => item.type === type)?.count ?? 0;
-        setText(
-            $('count-' + type),
-            open ? `${view.counts[type]}→${target}` : tr('연구 필요', 'Research'),
-        );
-        setAttribute(input, 'aria-valuetext', tr(
-            `${ratio}% · 현재 ${view.counts[type]}기, 목표 ${target}기`,
-            `${ratio}% · ${view.counts[type]} now, target ${target}`,
-        ));
-    }
-    setText($('production-note'), tr(
-        '현재 → 목표 · 초과 병력은 그대로 유지돼요',
-        'Now → target · surplus units stay',
-    ));
-    const productionAction = state.productionPaused
-        ? tr('생산 재개', 'Resume')
-        : tr('생산 중지', 'Pause');
-    setText($('production-action'), productionAction);
-    const productionIcon = $('production-icon');
-    const actionIcon = state.productionPaused ? 'play' : 'pause';
-    if (productionIcon.dataset.icon !== actionIcon) {
-        productionIcon.dataset.icon = actionIcon;
-        setIcon('production-icon', actionIcon);
-    }
-    const q = view.queue[0];
-    setText(
-        $('production-status'),
-        q && !state.productionPaused
-            ? tr(`${unitName(q.type)} 생산 중`, `Producing ${unitName(q.type)}`)
-            : productionMessage(view),
-    );
-    const width = q ? `${Math.min(100, (1 - q.remainingMs / q.durationMs) * 100)}%` : '0%';
-    const progress = $('queue-progress').style;
-    if (progress.width !== width) progress.width = width;
-}
-// 건물이 하는 일을 글 대신 그림 기호로 먼저 알아보게 한다.
 const FX_ICON = (body) =>
     `<svg viewBox="0 0 34 20" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
-const fxMan = (x) =>
-    `<circle cx="${x}" cy="6" r="3.6" fill="#2f6fb5"/><path d="M${x - 5} 18c0-8 10-8 10 0z" fill="#2f6fb5"/>`;
 const fxFoe = (x, y) => `<circle cx="${x}" cy="${y}" r="3" fill="#c8434f"/>`;
 const fxPlus = (x) => `<path d="M${x} 6v8M${x - 4} 10h8" stroke="#2c7a4b" stroke-width="2.6"/>`;
 const FACILITY_FX = {
@@ -3548,23 +2657,6 @@ const FACILITY_FX = {
         icon: FX_ICON('<path d="M14 2 8 11h5l-2 7 7-10h-5z" fill="#f2b32c"/>' + fxPlus(26)),
         tag: ['+5/초', '+5/s'],
         about: ['전류를 만들고 저장 상한이 늘어요', 'Makes power and raises storage'],
-    },
-    factory: {
-        icon: FX_ICON(fxMan(7) + '<path d="M14 11h6m-3-3 3 3-3 3" stroke="#44594c"/>' + fxMan(27)),
-        tag: ['+1 동시', '+1 line'],
-        about: ['병사를 하나 더 동시에 뽑아요', 'Builds one more unit at a time'],
-    },
-    housing: {
-        icon: FX_ICON(fxMan(7) + fxMan(17) + fxPlus(29)),
-        tag: ['+25명', '+25'],
-        about: ['거느릴 수 있는 병력이 늘어요', 'More units can follow you'],
-    },
-    lab: {
-        icon: FX_ICON(
-            '<path d="M13 2h8M15 2v6l-5 8c-1 1 0 2 1 2h12c1 0 2-1 1-2l-5-8V2" stroke="#3d6c9c"/><path d="M12.5 14h9l2 3h-13z" fill="#7fc3e8"/>',
-        ),
-        tag: ['연구', 'Research'],
-        about: ['새 병종과 강화를 열어요', 'Unlocks units and upgrades'],
     },
     repair: {
         icon: FX_ICON(
@@ -3599,7 +2691,7 @@ const FACILITY_FX = {
         about: ['번개가 옮겨 가며 느리게 해요', 'Lightning jumps and slows'],
     },
 };
-const FACILITY_ORDER = Object.keys(FACILITY_FX);
+const FACILITY_ORDER = Object.keys(CONFIG.buildings).filter(placeable);
 let facilityLanguage = null;
 
 function buildConstructionUI() {
@@ -3610,16 +2702,21 @@ function buildConstructionUI() {
         return `<button class="building-option" data-building="${type}" aria-pressed="false">
             <span class="building-cost">${icon('parts')}${def.cost.parts}</span>
             <span class="facility-owned"></span>
-            ${def.tech ? `<span class="facility-lock" aria-label="${tr('잠김', 'Locked')}" hidden>${icon('lock')}</span>` : ''}
-            <img data-art="buildings:${type}" alt="">
+            <img data-art="${def.squad ? 'units:' + def.squad.type : 'buildings:' + type}" alt="">
             <b>${nameFor(type, def)}</b>
-            <span class="fx">${FACILITY_FX[type].icon}${tr(...FACILITY_FX[type].tag)}</span>
+            <span class="fx">${def.squad ? unitName(def.squad.type) + ' ×' + def.squad.capacity
+                : FACILITY_FX[type].icon + tr(...FACILITY_FX[type].tag)}</span>
         </button>`;
     }).join('');
     fillPictures();
 }
-function completedFacility(type) {
-    return state.buildings.find((item) => item.type === type && item.progress >= 1);
+function squadSummary(squad) {
+    return unitName(squad.type) + ' ×' + squad.capacity + tr(' · 자동 충원', ' · Auto-fill');
+}
+function squadBenefit(squad) {
+    const next = CONFIG.buildings[squad.mergeType];
+    if (next) return tr(`같은 시설 2개 → ${next.name}`, `Combine two → ${nameFor(squad.mergeType, next)}`);
+    return tr(CONFIG.units[squad.type].description, englishDescriptions[squad.type === 'repair' ? 'repairUnit' : squad.type]);
 }
 function updateVillageExpansion() {
     const plan = getVillageExpansion(state);
@@ -3635,14 +2732,17 @@ function updateVillageExpansion() {
     setText($('village-expand-label'), unavailable ? tr('확장 한계', 'Grid limit') :
         tr(`확장 +${added}칸`, `Expand +${added}`));
     setText($('village-expand-cost'), unavailable ? '—' : tr(`부품 ${price}`, `${price} parts`));
+    const bonus = plan.coreHpGain ? tr(`코어 체력 +${plan.coreHpGain}`, `Core HP +${plan.coreHpGain}`) : '';
+    button.title = bonus;
     const note = plan.code === 'space'
         ? tr('주변 장애물과 마을에서 떨어지세요.', 'Move away from obstacles.')
         : plan.code === 'parts'
           ? tr(`부품 ${Math.max(0, plan.cost.parts - Math.floor(state.resources.parts)).toLocaleString()} 부족`,
                 `${Math.max(0, plan.cost.parts - Math.floor(state.resources.parts)).toLocaleString()} parts short`)
           : '';
-    $('village-expand-note').hidden = !note;
-    setText($('village-expand-note'), note);
+    $('village-expand-note').hidden = !note && !bonus;
+    $('village-expand-note').classList.toggle('bonus', !note);
+    setText($('village-expand-note'), note || bonus);
 }
 
 function updateFacilityBrowser() {
@@ -3654,27 +2754,14 @@ function updateFacilityBrowser() {
     }
     updateVillageExpansion();
     const def = CONFIG.buildings[selectedBuilding];
-    const locked = Boolean(def.tech && !state.research[def.tech]);
-    const required = locked ? nameFor(def.tech, CONFIG.techs[def.tech], true) : '';
     const partsShort = Math.max(0, Math.ceil(def.cost.parts - state.resources.parts));
-    $('building-options')
-        .querySelectorAll('.building-option')
-        .forEach((el) => {
-            const type = el.dataset.building;
-            const tech = CONFIG.buildings[type].tech;
-            const locked = Boolean(tech && !state.research[tech]);
-            setAttribute(el, 'aria-pressed', type === selectedBuilding);
-            el.classList.toggle('locked', locked);
-            const lock = el.querySelector('.facility-lock');
-            if (lock) lock.hidden = !locked;
-        });
     const picture = $('facility-picture');
     if (picture.dataset.art !== 'buildings:' + selectedBuilding) {
         picture.dataset.art = 'buildings:' + selectedBuilding;
         fillPictures();
     }
     setText($('facility-name'), nameFor(selectedBuilding, def));
-    const about = tr(...FACILITY_FX[selectedBuilding].about);
+    const about = def.squad ? squadSummary(def.squad) : tr(...FACILITY_FX[selectedBuilding].about);
     setText(
         $('facility-description'),
         `${about} · ${tr(`${def.w}×${def.h}칸`, `${def.w}×${def.h}`)}`,
@@ -3686,13 +2773,9 @@ function updateFacilityBrowser() {
         ? check.ok
             ? check.linked ? powerLinkLabel() : tr('배치 가능', 'Ready to build')
             : buildCheckReason(check)
-        : locked
-          ? tr(`${required} 연구 필요`, `Requires ${required}`)
-          : partsShort
-            ? tr(`부품 ${partsShort} 부족`, `Need ${partsShort} more parts`)
-            : def.weapon
-              ? turretStatsText(def.weapon)
-              : '';
+        : partsShort
+          ? tr(`부품 ${partsShort} 부족`, `Need ${partsShort} more parts`)
+          : def.squad ? squadBenefit(def.squad) : def.weapon ? turretStatsText(def.weapon) : '';
     setText(
         status,
         cell
@@ -3700,18 +2783,9 @@ function updateFacilityBrowser() {
             : reason,
     );
     status.hidden = !reason;
-    // 잠긴 시설의 버튼은 필요한 연구로 보낸다.
     const place = $('facility-place');
-    place.disabled = Boolean(cell && !check.ok);
-    place.dataset.locked = String(locked && !cell);
-    setText(
-        place,
-        cell
-            ? tr('여기 건설', 'Build here')
-            : locked
-              ? tr('연구 보기', 'Research')
-              : tr('배치', 'Place'),
-    );
+    place.disabled = cell ? !check.ok : partsShort > 0;
+    setText(place, cell ? tr('여기 건설', 'Build here') : tr('배치', 'Place'));
 }
 function openConstructionCell(x, y) {
     const cell = renderer.screenToBuildCell(x, y, state);
@@ -3733,54 +2807,51 @@ function enterPlacement(item = selectedBuilding) {
     navigation.navigate({ screen: 'build', item, query: 'stage=place' });
 }
 function inspectBuilding(building) {
-    if (facilityMode === 'place') return;
+    if (facilityMode === 'place' && !guidedBuildComplete) return;
     const route = {
         screen: 'build',
-        item: building.type === 'core' ? selectedBuilding : building.type,
+        item: placeable(building.type) ? building.type : 'barracks',
         query: { stage: 'manage', building: String(building.id) },
     };
-    if (facilityMode === 'manage') navigation.replace(route);
+    if (facilityMode === 'manage' || facilityMode === 'move') navigation.replace(route);
     else navigation.navigate(route);
 }
 function updateFacilityMode() {
     const browser = $('facility-browser');
     const upgrading = upgradingFacilities();
     const managing = facilityMode === 'manage';
-    const placing = facilityMode === 'place';
     $('growth-panel').dataset.facilityMode = facilityMode;
     browser.dataset.mode = upgrading ? 'upgrade' : 'build';
     $('facility-detail').hidden = upgrading;
     $('village-expansion').hidden = upgrading;
     $('facility-upgrade-panel').hidden = !upgrading;
-    setText($('facility-mode-build'), placing ? tr('‹ 시설 선택', '‹ Select type') : tr('건설', 'Build'));
-    setText($('facility-mode-upgrade'), tr('일괄 강화', 'Batch upgrade'));
-    setText($('facility-mode-manage'), tr('시설 관리', 'Manage'));
-    setAttribute($('facility-mode-build'), 'aria-pressed', !upgrading && !managing);
+    const squad = Boolean(CONFIG.buildings[selectedBuilding].squad);
+    setText($('facility-mode-build'), tr('부대', 'Squads'));
+    setText($('facility-mode-utility'), tr('지원', 'Support'));
+    setText($('facility-mode-upgrade'), tr('강화', 'Upgrade'));
+    setText($('facility-mode-manage'), tr('관리·합성', 'Manage'));
+    const editing = managing || facilityMode === 'move';
+    setAttribute($('facility-mode-build'), 'aria-pressed', !upgrading && !editing && squad);
+    setAttribute($('facility-mode-utility'), 'aria-pressed', !upgrading && !editing && !squad);
     setAttribute($('facility-mode-upgrade'), 'aria-pressed', upgrading);
-    setAttribute($('facility-mode-manage'), 'aria-pressed', managing);
+    setAttribute($('facility-mode-manage'), 'aria-pressed', editing);
     for (const el of $('building-options').querySelectorAll('.building-option')) {
         const type = el.dataset.building;
         const def = CONFIG.buildings[type];
-        const count = upgradingFacilities() ? state.buildings.filter((b) => b.type === type).length : 0;
-        el.hidden = upgradingFacilities() && (!def.upgrade || (!count && type !== selectedBuilding));
+        const count = state.buildings.filter((b) => b.type === type).length;
+        el.hidden = upgrading ? !def.upgrade || (!count && type !== selectedBuilding)
+            : Boolean(def.squad) !== squad;
         setAttribute(el, 'aria-pressed', type === selectedBuilding);
-        if (upgradingFacilities()) {
-            const lock = el.querySelector('.facility-lock');
-            if (lock) lock.hidden = true;
-            el.classList.remove('locked');
-            setText(el.querySelector('.facility-owned'), count);
-        }
+        setText(el.querySelector('.facility-owned'), count ? '×' + count : '');
     }
 }
 
 function facilityValueText(type, level) {
-    const value = getFacilityLevelValue(state, type, level);
+    const value = getFacilityLevelValue(type, level);
     const number = value?.toLocaleString(settings.language, { maximumFractionDigits: 2 });
     const stat = CONFIG.buildings[type]?.upgrade;
     switch (stat) {
         case 'power': return tr(`전류 ${powerRate(value)}`, `Power ${powerRate(value)}`);
-        case 'slots': return tr(`동시 생산 ${number}기`, `${number} production slots`);
-        case 'capacity': return tr(`정원 +${number}`, `Capacity +${number}`);
         case 'repair': return tr(`수리 ${powerRate(value)}`, `Repair ${powerRate(value)}`);
         case 'damage': return tr(`피해 ${number}`, `Damage ${number}`);
         default: return '';
@@ -3791,12 +2862,9 @@ function upgradePending() {
     return pending.some((command) => command.type === 'upgrade-facilities');
 }
 
-function refreshLevelDistribution(groups, selected, barId = 'facility-level-bar',
-    labelFor = level => 'Lv.' + level, keyPrefix = selectedBuilding,
-    emptyText = tr('강화할 시설 없음', 'No completed facilities')) {
-    const bar = $(barId);
-    // The same continuous distribution control is used for facilities and unit ranks.
-    const key = JSON.stringify([keyPrefix, settings.language, groups]);
+function refreshLevelDistribution(groups, selected) {
+    const bar = $('facility-level-bar');
+    const key = JSON.stringify([selectedBuilding, settings.language, groups]);
     if (key !== bar.dataset.key) {
         bar.dataset.key = key;
         bar.replaceChildren(...groups.map(({ level, count, quantity: label }) => {
@@ -3805,7 +2873,7 @@ function refreshLevelDistribution(groups, selected, barId = 'facility-level-bar'
             button.dataset.level = level;
             button.style.flexGrow = Math.max(1, count);
             const rank = document.createElement('b');
-            rank.textContent = labelFor(level);
+            rank.textContent = 'Lv.' + level;
             const quantity = document.createElement('span');
             quantity.textContent = label ?? tr(count + '개', '×' + count);
             button.append(rank, quantity);
@@ -3814,7 +2882,7 @@ function refreshLevelDistribution(groups, selected, barId = 'facility-level-bar'
         if (!groups.length) {
             const empty = document.createElement('span');
             empty.className = 'facility-level-empty';
-            empty.textContent = emptyText;
+            empty.textContent = tr('강화할 시설 없음', 'No completed facilities');
             bar.append(empty);
         }
     }
@@ -3843,17 +2911,13 @@ function updateFacilityUpgradePanel() {
         : constructing
           ? tr('완공 후 강화할 수 있어요.', 'Upgrade after construction.')
           : total
-            ? CONFIG.buildings[selectedBuilding].upgrade === 'capacity'
-              ? tr('병력 정원 상한에 도달했어요.', 'Population limit reached.')
-              : tr('최대 레벨', 'Maximum level')
+            ? tr('최대 레벨', 'Maximum level')
             : tr('보유한 시설이 없어요.', 'No facilities owned.');
     setText($('facility-upgrade-effect'), effect);
     const stock = Math.floor(state.resources.parts);
     const fullCost = plan?.requiredCost.parts ?? 0;
     const short = Math.max(0, fullCost - stock);
-    const note = plan?.code === 'capacity'
-        ? tr('병력 정원 상한 · 개별 강화는 시설 관리에서', 'Population limit · individual upgrades in facility management')
-        : plan?.code === 'limit'
+    const note = plan?.code === 'limit'
           ? tr('최대 레벨', 'Maximum level')
           : plan?.code === 'short'
             ? tr(`부품 ${short.toLocaleString()} 부족`, `${short.toLocaleString()} more parts needed`)
@@ -3891,9 +2955,7 @@ function updateIndividualUpgrade(building) {
     const value = facilityValueText(building.type, level);
     const note = building.progress < 1
         ? tr('완공 후 강화', 'Upgrade after completion')
-        : plan.code === 'capacity'
-          ? tr('병력 정원 상한', 'Population limit')
-          : plan.eligibleCount
+        : plan.eligibleCount
             ? `${value} → ${facilityValueText(building.type, level + 1)}`
             : tr('최대 레벨', 'Maximum level');
     setText($('build-upgrade-note'), note);
@@ -3947,19 +3009,47 @@ function updateTurretDetails(building) {
     $('build-reason').classList.remove('invalid');
     $('build-selection').classList.toggle('power-shortage', code === 'no-power' && !paused);
 }
+function updateSquadDetails(building) {
+    const squad = getSquadStatus(state, building.id);
+    if (!squad) return;
+    const ready = building.progress >= 1;
+    const status = !ready ? tr('공사 중', 'Building')
+        : squad.count >= squad.capacity ? tr('완편', 'Full')
+        : tr(`충원 ${Math.floor(squad.progress * 100)}%`, `Filling ${Math.floor(squad.progress * 100)}%`);
+    setText($('build-selection').children[1], `${unitName(squad.type)} ${squad.count}/${squad.capacity} · ${status}`);
+    const merge = $('merge-facility');
+    merge.hidden = !squad.mergeType;
+    merge.disabled = squad.otherId == null || pending.some(c => c.type === 'mergeFacility');
+    merge.dataset.other = squad.otherId ?? '';
+    setText(merge, tr('합성', 'Merge'));
+    $('move-facility').hidden = !ready;
+    setText($('move-facility'), tr('재배치', 'Move'));
+    if (!ready) return;
+    const next = CONFIG.buildings[squad.mergeType];
+    const other = state.buildings.find(b => b.id === squad.otherId);
+    const result = next && other
+        ? tr(`(${other.col + 1}, ${other.row + 1})와 합성 → 이 칸에 ${next.name} · ${unitName(next.squad.type)} 최대 ${next.squad.capacity}명`,
+            `Merge with (${other.col + 1}, ${other.row + 1}) → ${nameFor(squad.mergeType, next)} (max ${next.squad.capacity}) here`)
+        : squadBenefit(squad);
+    setText($('build-reason'), $('demolish-building').title || result);
+}
 function updateFacilityPlanning() {
     if (guidedBuildComplete) return;
     const managing = facilityMode === 'manage';
     const inspected = managing
         ? state.buildings.find((building) => building.id === inspectedBuildingId)
         : null;
-    const type = inspected?.type ?? selectedBuilding;
+    const moving = facilityMode === 'move' ? state.buildings.find(b => b.id === inspectedBuildingId) : null;
+    const type = inspected?.type ?? moving?.type ?? selectedBuilding;
     const def = CONFIG.buildings[type];
+    $('build-placement').classList.toggle('squad-actions', Boolean(inspected && def.squad));
     const selection = $('build-selection');
     setText(selection.children[0], nameFor(type, def));
     if (!inspected || !def.weapon) selection.classList.remove('power-shortage');
     $('build-focus').hidden = Boolean(inspected);
-    $('facility-manage-selection').hidden = !managing || !inspected;
+    $('facility-manage-selection').hidden = !inspected || Boolean(def.squad);
+    $('merge-facility').hidden = true;
+    $('move-facility').hidden = true;
     setText($('facility-manage-selection'), tr('선택 해제', 'Deselect'));
     $('facility-purchase').hidden = true;
     facilityUpgrade.individual = null;
@@ -3967,6 +3057,7 @@ function updateFacilityPlanning() {
     demolish.hidden = !inspected;
     if (inspected) {
         const preview = getDemolitionPreview(state, inspected.id);
+        demolish.title = preview.code === 'last-workshop' ? tr(preview.reason, 'Keep at least one workshop.') : '';
         demolish.disabled = !preview.ok;
         setText(
             demolish,
@@ -3979,7 +3070,7 @@ function updateFacilityPlanning() {
             'aria-label',
             preview.ok
                 ? tr(`철거 · 부품 ${preview.refund.parts} 반환`, `Demolish · refund ${preview.refund.parts} parts`)
-                : tr('코어 철거 불가', 'Core cannot be demolished'),
+                : tr(preview.reason ?? '철거 불가', 'Protected facility'),
         );
     }
     $('build-upgrade-note').hidden = true;
@@ -4011,7 +3102,14 @@ function updateFacilityPlanning() {
                     : descFor(type, def),
             );
         }
-        if (def.upgrade) updateIndividualUpgrade(inspected);
+        if (def.squad) updateSquadDetails(inspected);
+        else if (def.upgrade) updateIndividualUpgrade(inspected);
+        return;
+    }
+    if (moving) {
+        setText(selection.children[1], tr('무료 재배치', 'Free move'));
+        if (hoveredCell) previewCell(hoveredCell.col, hoveredCell.row);
+        else setText($('build-reason'), tr('빈 칸을 누르면 부대의 위치도 바뀌어요.', 'Choose a free cell to reposition this squad.'));
         return;
     }
     setText(
@@ -4021,7 +3119,7 @@ function updateFacilityPlanning() {
             `${def.cost.parts} parts · ${def.w}×${def.h}`,
         ),
     );
-    if (!settings.guideOff && placingFacility() && ['turret', 'lab', 'ranged'].includes(GUIDE_STEPS[guide.step]?.id) &&
+    if (!settings.guideOff && placingFacility() && GUIDE_STEPS[guide.step]?.id === 'barracks' &&
         state.buildings.some(b => b.type === type && b.progress < 1)) {
         $('build-reason').classList.remove('invalid');
         setText($('build-reason'), tr('건설 중이에요. 완성되면 자동으로 작동해요.', 'Building · activates when complete.'));
@@ -4031,16 +3129,11 @@ function updateFacilityPlanning() {
         previewCell(hoveredCell.col, hoveredCell.row);
         return;
     }
-    const required =
-        def.tech && !state.research[def.tech]
-            ? nameFor(def.tech, CONFIG.techs[def.tech], true)
-            : '';
     const reason = $('build-reason');
-    reason.classList.toggle('invalid', Boolean(required));
+    reason.classList.remove('invalid');
     setText(
         reason,
-        required
-            ? tr(`${required} 연구가 필요해요.`, `Research ${required} first.`)
+        def.squad ? tr('배치한 방향에 부대가 모여요. 빈 칸을 누르세요.', 'Squads rally on their side. Tap a free cell.')
             : guide.view?.economy.linkSaving && (def.storageCapacity || def.weapon)
               ? tr('포탑과 발전소를 나란히 놓으면 전류를 아껴요.', 'Place turrets beside generators to save power.')
               : tr('빈 칸을 누르세요. 이어서 더 지을 수 있어요.', 'Tap empty cells to build in sequence.'),
@@ -4055,23 +3148,22 @@ function buildCheckReason(check) {
             return 'This space overlaps another facility.';
         case 'parts':
             return `Construction needs ${check.cost.parts} parts.`;
-        case 'tech': {
-            const id = CONFIG.buildings[selectedBuilding].tech;
-            return `Research ${nameFor(id, CONFIG.techs[id], true)} first.`;
-        }
+        case 'capacity': return tr(check.reason, 'Squad capacity reached. Merge or remove facilities.');
         default:
             return 'This facility cannot be placed.';
     }
 }
 function previewCell(col, row) {
-    if (facilityMode !== 'place') return;
+    if (!placingFacility()) return;
     hoveredCell = { col, row };
-    const check = getBuildPreview(state, selectedBuilding, col, row);
+    const check = facilityMode === 'move' ? getMovePreview(state, inspectedBuildingId, col, row)
+        : getBuildPreview(state, selectedBuilding, col, row);
     $('build-reason').classList.toggle('invalid', !check.ok);
     setText(
         $('build-reason'),
         check.ok
-            ? check.linked ? powerLinkLabel() : paused
+            ? facilityMode === 'move' ? tr('이 칸으로 재배치', 'Move to this cell')
+            : check.linked ? powerLinkLabel() : paused
                 ? tr('여기에 배치 · 일시정지 중', 'Place here · expedition paused')
                 : tr(
                       '누르면 여기서 바로 건설을 시작해요.',
@@ -4082,7 +3174,7 @@ function previewCell(col, row) {
     return check;
 }
 function frameVillageInPanel() {
-    if (!renderer || !state || !follow || !growthRoutes.includes(activeScreen)) return;
+    if (!renderer || !state || !follow || activeScreen !== 'build') return;
     const panel = $('growth-panel').getBoundingClientRect();
     const bar = document.querySelector('.resourcebar').getBoundingClientRect();
     const controls = document.querySelector('.commandbar').getBoundingClientRect();
@@ -4112,7 +3204,7 @@ function scheduleVillageFrame() {
 }
 function focusVillage() {
     follow = true;
-    if (growthRoutes.includes(activeScreen)) frameVillageInPanel();
+    if (activeScreen === 'build') frameVillageInPanel();
     else renderer.focus(state.base.x + (renderer.narrow ? 112 : 240), state.base.y - 10, true);
 }
 function manageOnVillage(x, y) {
@@ -4137,222 +3229,13 @@ function placeOnVillage(x, y) {
         toast(buildCheckReason(check), true);
         return;
     }
-    requestConstruction(cell);
+    if (facilityMode === 'move') issue({ type: 'moveFacility', buildingId: inspectedBuildingId, col: cell.col, row: cell.row });
+    else requestConstruction(cell);
 }
 function requestConstruction({ col, row }) {
     if (facilityMode !== 'build' && facilityMode !== 'place') return;
     if (pending.some((c) => c.type === 'build' && c.col === col && c.row === row)) return;
     issue({ type: 'build', buildingType: selectedBuilding, col, row });
-}
-function researchName(node) {
-    if (node.chipUnlock)
-        return tr(unitName(node.chipUnlock) + ' 발견', 'Discover ' + unitName(node.chipUnlock));
-    if (node.unitTraining)
-        return tr(unitName(node.unitTraining) + ' 특화', unitName(node.unitTraining) + ' training');
-    return nameFor(node.id, node, true);
-}
-// Each parts threshold adds or removes a suffix. An affordable choice never
-// takes the place of another one when automatic production spends parts.
-function positionResearchChoices(scrollLeft = 0) {
-    const list = $('tech-root').querySelector('.tt-ready-list');
-    let last = null;
-    for (const button of list.querySelectorAll('.tt-ready-item')) {
-        const { cost } = research.view.get(button.dataset.id).check;
-        // Keep the tutorial's capacity shortcut first among equally priced choices.
-        const order = cost.parts * 2 + Number(button.dataset.id !== 'expansion');
-        button.style.order = order;
-        button.style.marginInlineEnd = '';
-        if (!last || order >= Number(last.style.order)) last = button;
-    }
-    // A shrinking scroll area otherwise snaps every remaining shortcut to the right.
-    if (!last || !scrollLeft) return;
-    const end = last.getBoundingClientRect().right - list.getBoundingClientRect().right;
-    const lost = scrollLeft - list.scrollLeft - end;
-    if (lost > 0) last.style.marginInlineEnd = `${lost}px`;
-    list.scrollLeft = scrollLeft;
-}
-function rebuildTree() {
-    if (!state) return;
-    const owner = multiplayer ?? state;
-    if (tree && research.owner === owner && research.language === settings.language) return;
-    tree?.dispose();
-    research.owner = owner;
-    research.language = settings.language;
-    research.view = readResearchView();
-    tree = createTechTree({
-        root: $('tech-root'),
-        navigation,
-        screen: 'tech',
-        initialView: 'fit',
-        explorer: {
-            layout: researchTreeLayout(tr),
-            renderIcon: renderResearchIcon,
-            onCue: (kind) => {
-                if (kind === 'focus' && activeScreen === 'tech' && !debugMode)
-                    audio.play('click', 0.5);
-            },
-        },
-        nodes: Object.entries(CONFIG.techs).map(([id, def]) => ({
-            ...def,
-            id,
-            max: def.repeatable ? Number.MAX_SAFE_INTEGER : 1,
-            category: def.chipUnlock ? '합성' : def.branch,
-            branch: 'all',
-        })),
-        level: (id) => research.view.get(id).level,
-        canBuy: (node) => research.view.get(node.id).check,
-        onBuy: (id) => {
-            if (canResearch(state, id).ok) issue({ type: 'research', id });
-        },
-        renderNode: (node, el) => {
-            el.title = researchName(node);
-            const name = document.createElement('span');
-            name.className = 'research-node-name';
-            name.textContent = researchShortName(node);
-            el.append(name);
-        },
-        renderDetail: (node, el) => {
-            el.innerHTML = '<p id="tech-effect"></p><p id="tech-gates"></p><button type="button" id="tech-reserve" class="small-button" hidden></button><button type="button" id="tech-stronghold-guide" class="small-button" hidden></button>';
-            $('tech-reserve').onclick = () => issue({
-                type: 'budget', research: state.reserveResearch === node.id ? null : node.id,
-            });
-            $('tech-stronghold-guide').onclick = () => openStrongholdGuide(node.board);
-            renderResearchDetail(node);
-        },
-        text: {
-            branch: () => tr('전체 기술', 'All research'),
-            name: researchName,
-            shortName: researchShortName,
-            ready: (count) => tr(`지금 가능한 연구 ${count}`, `${count} available research options`),
-            readyEmpty: () => tr('가능한 연구가 없어요', 'No research available'),
-            closeDetail: () => tr('연구 상세 닫기', 'Close research details'),
-            fit: () => tr('전체 보기', 'Fit research tree'),
-            miniMap: () => tr('연구 미니맵 · 전체 보기', 'Research minimap · Fit tree'),
-            cost: (_node, check) => researchPrice(check),
-            state: (status, node, level) =>
-                node.repeatable && level > 0
-                    ? `Lv. ${level}`
-                    : {
-                          owned: tr('완료', 'Done'),
-                          locked: tr('잠김', 'Locked'),
-                          available: tr('가능', 'Ready'),
-                          waiting: tr('대기', 'Wait'),
-                      }[status],
-            buy: (status, node, check) => {
-                if (status === 'available') {
-                    const action = node.repeatable ? tr('강화하기', 'Upgrade') : tr('연구하기', 'Research');
-                    return `${action} · ${researchPrice(check)}`;
-                }
-                return {
-                    owned: tr('연구 완료', 'Research complete'),
-                    locked: tr('선행 필요', 'Prerequisites'),
-                    waiting: tr('조건 미충족', 'Requirement missing'),
-                }[status];
-            },
-            reason: (status, node, check) => {
-                if (status === 'owned') return '';
-                const requirement =
-                    node.requires.length > 1
-                        ? `${node.requires.filter((id) => research.view.get(id).level > 0).length}/${node.requires.length}`
-                        : '';
-                if (check?.code === 'parts') return tr('부품 부족', 'Not enough parts');
-                if (check?.code === 'chip') return tr('칩 발견 필요', 'Discover chip');
-                if (check?.code === 'unit-level')
-                    return 'Lv.' + (getUnitProgress(state, node.unitTraining).researchRank + 2);
-                return requirement
-                    ? tr(`선행 ${requirement} 충족`, `${requirement} prerequisites met`)
-                    : '';
-            },
-            prerequisite: (node, met) =>
-                `${met ? '✓' : '○'} ${researchShortName(node)}`,
-            level: (node, level) => (node.repeatable ? `Lv. ${level}` : level ? '✓' : ''),
-            map: () => tr('기술 연구 지도', 'Research map'),
-        },
-    });
-    positionResearchChoices();
-}
-function researchPrice(check) {
-    const parts = check.cost.parts.toLocaleString(settings.language);
-    return tr(`${parts} 부품`, `${parts} parts`);
-}
-function researchShortName(node) {
-    if (node.unitTraining) {
-        const name = unitName(node.unitTraining);
-        return tr(`${name.replace(/포병$/, '')} 특화`, `${name} training`);
-    }
-    return TECH_SHORT_NAMES[settings.language][node.id] ?? researchName(node);
-}
-function renderResearchIcon(node) {
-    const mark = document.createElement('span');
-    mark.className = 'research-icon';
-    mark.dataset.branch = node.category;
-    const type = node.unitTraining;
-    const name = type ? TECH_ICONS[TECH_FOR[type]] ?? (type === 'worker' ? 'parts' : 'sword')
-        : TECH_ICONS[node.id];
-    mark.innerHTML = icon(name);
-    if (type) mark.dataset.training = '';
-    return mark;
-}
-function updateResearchDetail() {
-    const id = $('tech-root').querySelector('.tt-node[aria-pressed="true"]')?.dataset.id;
-    if (id) renderResearchDetail({ ...CONFIG.techs[id], id });
-}
-function renderResearchDetail(node) {
-    const effectElement = $('tech-effect');
-    const gatesElement = $('tech-gates');
-    if (!effectElement || !gatesElement) return;
-    const { check, level, boardReady, buildingReady } = research.view.get(node.id);
-    const format = (amount) => amount.toLocaleString(settings.language);
-    const { cost } = check;
-    const type = node.chipUnlock ?? node.unitTraining;
-    const progress = type ? getUnitProgress(state, type) : null;
-    const effect = node.unitTraining
-        ? tr('다음 단계 · ', 'Next level · ') +
-          trainingDescription(type, level + 1, settings.language)
-        : node.chipUnlock
-          ? unitDescription(type)
-          : node.repeatable
-            ? tr(`다음 단계 · ${check.nextEffect}`, `Next level · ${descFor(node.id, node, true)}`)
-            : descFor(node.id, node, true);
-    const price =
-        !check.ok && !node.chipUnlock && (node.repeatable || !level)
-            ? tr(`부품 ${format(cost.parts)}`, `${format(cost.parts)} parts`)
-            : '';
-    setText(effectElement, [effect, price].filter(Boolean).join(' · '));
-    const gates = [];
-    if (node.repeatable || !level) {
-        if (!buildingReady) gates.push(tr('연구소 완공 필요', 'Completed lab required'));
-        if (!boardReady)
-            gates.push(
-                tr(
-                    `${getRegionStrongholdName(node.board) ?? boardName(CONFIG.boards[node.board])} 코어 파괴 필요`,
-                    `Destroy the ${boardName(CONFIG.boards[node.board])} stronghold core`,
-                ),
-            );
-    }
-    if (progress) {
-        const bonus = Math.round((progress.multiplier - 1) * 100);
-        gates.push(
-            progress.unlocked
-                ? tr(`Lv.${progress.level} · 칩 ${progress.xp}/${progress.next} · 기본 +${bonus}%`, `Lv.${progress.level} · chips ${progress.xp}/${progress.next} · base +${bonus}%`)
-                : tr(`적 처치당 ${chipChanceLabel(type)} 확률 · 첫 칩 즉시 발견`, `${chipChanceLabel(type)} chance per kill · first chip unlocks`),
-        );
-        if (node.unitTraining && progress.level < level + 2)
-            gates.push(tr(`다음 연구: 병종 Lv.${level + 2}`, `Next research: unit Lv.${level + 2}`));
-    }
-    const guide = $('tech-stronghold-guide');
-    const reserve = $('tech-reserve');
-    const saving = state.reserveResearch === node.id;
-    reserve.hidden = !state.openWorld || multiplayerMode() || (!saving && check.code !== 'parts');
-    if (!reserve.hidden) {
-        setAttribute(reserve, 'aria-pressed', saving);
-        setText(reserve, saving ? tr('부품 예약 해제', 'Release parts') :
-            tr(`생산보다 먼저 ${format(cost.parts)}개 모으기`, `Reserve ${format(cost.parts)} before production`));
-    }
-    guide.hidden = boardReady || node.board == null || !state.openWorld || (!node.repeatable && level > 0);
-    setText(guide, tr('◆ 거점 위치 보기', '◆ Find stronghold'));
-    gatesElement.hidden = gates.length === 0;
-    setText(gatesElement, gates.join(' · '));
 }
 function updateHelp() {
     const data = [
@@ -4368,24 +3251,24 @@ function updateHelp() {
             'parts',
             tr('전리품은 집에 도착해야 우리 것', 'Loot is yours when it gets home.'),
             tr(
-                '일꾼은 근처 부품을 자동 회수해요. 큰 전리품은 일꾼 10기가 함께 운반해요. 생산에 쓸 자원이 없다면 마을을 부품 가까이 옮겨보세요.',
-                'Workers automatically collect nearby parts. Heavy loot needs 10 workers together. Move the village close to resources when you run low.',
+                '일꾼은 근처 부품을 자동 회수해요. 작업장을 추가하면 더 많은 일꾼이 함께 운반해요. 건설에 쓸 자원이 없다면 마을을 부품 가까이 옮겨보세요.',
+                'Workers automatically collect nearby parts. Build another workshop for more workers. Move the village close to resources when you run low.',
             ),
         ],
         [
             'sprout',
-            tr('기본 유닛을 모아 특수 유닛으로', 'Fuse basic units into special units'),
+            tr('시설 하나에 부대 하나', 'One facility, one squad'),
             tr(
-                '근거리·원거리·일꾼만 비율에 따라 생산해요. 마을 가까이에서 싸우지 않는 재료 유닛을 합성할 수 있어요. 한 번 누르면 표시된 부대 수만큼 합성합니다.',
-                'Only melee, ranged and worker units use production ratios. Fuse idle units near your village. Tap once to fuse the displayed squad.',
+                '부대 시설을 지으면 병력이 자동 충원돼요. 관리·합성에서 시설을 누르면 재배치할 수 있어요. 같은 병영 두 개를 합치면 선택한 자리에 방패병영 하나가 남아요.',
+                'Build a squad facility to recruit and replenish its units for free. In Manage, tap a facility to move it. Combine two barracks to keep one shield squad on the selected cell.',
             ),
         ],
         [
             'flag',
             tr('새 기판을 자유롭게 탐험하세요', 'Explore connected circuits freely'),
             tr(
-                '모든 포털은 처음부터 열려 있어요. 적을 처치하면 어느 지역에서든 병종 칩을 얻을 수 있고, 첫 칩은 병종을 열고 중복 칩은 레벨을 올려요. 포털로 이전 기판에도 돌아갈 수 있어요.',
-                'All portals are open from the start. Unit chips can drop from enemies anywhere: discover units, level them up and unlock training. Return to earlier circuits through portals.',
+                '회로 지도에서 가까운 부품을 찾거나 연결된 기판으로 이동하세요. 모든 포털이 처음부터 열려 있어요.',
+                'Find nearby parts or travel to connected boards on the circuit map. All portals are open from the start.',
             ),
         ],
         [
@@ -4401,8 +3284,8 @@ function updateHelp() {
                 'Rebuild somewhere safe if your core falls',
             ),
             tr(
-                '패배하면 유닛과 일부 자원을 잃습니다. 시설·연구·병종 레벨·세계 진행은 이어집니다. 브라우저 기록은 설정의 지금 저장으로 남겨요.',
-                'Defeat costs your units and some resources. Rebuild with your facilities, research, unit levels, and world progress. Select Save now in Settings to keep a browser save.',
+                '패배해도 시설과 탐험 기록이 남아요. 각 부대는 절반부터 다시 충원돼요. 원정은 설정에서 직접 저장하세요.',
+                'Keep facilities and progress after defeat. Each squad starts at half strength and refills. Save manually in Settings.',
             ),
         ],
         [
@@ -4421,7 +3304,7 @@ function updateHelp() {
                     `<div class="help-item"><i>${icon(ic)}</i><div><b>${title}</b><p>${text}</p></div></div>`,
             )
             .join('') +
-        `<div class="help-keys">${tr('드래그로 화면 이동 · 휠 / 두 손가락으로 확대·축소<br>1 진격 · 2 마을 이동 · 3 집결 · F 마을 보기 · G 성장 · Space 일시정지', 'Drag to pan · Scroll or pinch to zoom<br>1 Advance · 2 Move village · 3 Rally · F Focus · G Grow · Space Pause')}</div>`;
+        `<div class="help-keys">${tr('드래그로 화면 이동 · 휠 / 두 손가락으로 확대·축소<br>1 진격 · 2 마을 이동 · 3 집결 · F 마을 보기 · G 건설 · Space 일시정지', 'Drag to pan · Scroll or pinch to zoom<br>1 Advance · 2 Move village · 3 Rally · F Focus · G Build · Space Pause')}</div>`;
 }
 function syncSettings() {
     $('volume').value = settings.volume;
@@ -4509,7 +3392,7 @@ function updateBattleReport() {
     setText($('result-download'), tr('전적 내려받기', 'Save report'));
     const totals = [
         tr('누적 처치 ', 'Total kills ') + state.stats.kills,
-        tr('유닛 생산 ', 'Produced ') + state.stats.produced,
+        tr('부대 충원 ', 'Reinforcements ') + state.stats.produced,
         tr('회수 부품 ', 'Parts collected ') + state.stats.partsCollected,
         tr('거점 격파 ', 'Strongholds ') + state.clearedRegions.length,
     ].join(' · ');
@@ -4532,12 +3415,12 @@ function showResult() {
     $('result-title').textContent = tr('마을 코어가 파괴됐어요', 'Your core was destroyed');
     updateBattleReport();
     $('result-description').textContent = tr(
-        '기본 병력으로 재건해요. 자원은 일부 잃지만 시설·연구·병종 레벨과 탐험 기록은 유지돼요.',
-        'Rebuild with a basic crew and fewer resources. Keep your facilities, research, unit levels and exploration progress.',
+        '시설과 탐험 기록을 유지해요. 자원은 일부 잃고 각 부대는 절반부터 다시 충원돼요.',
+        'Keep your facilities and exploration progress. Lose some resources and rebuild with half of each squad.',
     );
     const cleared = state.clearedRegions.length;
     $('result-stats').innerHTML =
-        `<div><strong>${state.stats.kills}</strong><small>${tr('누적 처치', 'Total kills')}</small></div><div><strong>${state.stats.produced}</strong><small>${tr('누적 생산', 'Units built')}</small></div><div><strong>${cleared}</strong><small>${tr('거점 격파', 'Strongholds')}</small></div>`;
+        `<div><strong>${state.stats.kills}</strong><small>${tr('누적 처치', 'Total kills')}</small></div><div><strong>${state.stats.produced}</strong><small>${tr('누적 충원', 'Reinforcements')}</small></div><div><strong>${cleared}</strong><small>${tr('거점 격파', 'Strongholds')}</small></div>`;
     $('result-primary').hidden = false;
     $('result-primary').disabled = false;
     $('result-primary').textContent = tr('안전한 곳에서 재건', 'Rebuild at a safe site');
@@ -4684,7 +3567,7 @@ function beginMultiplayer(active) {
         buildReturnView=null;inspectedBuildingId=null;resultShown=false;
         paused=false;speed=1;session.pace=1;follow=true;selectedCommand=DEFAULT_COMMAND;
         $('multiplayer-lobby').hidden=true;$('home').inert=false;$('world').inert=false;modalOpen=false;
-        $('result-overlay').hidden=true;resetInput();buildArmyUI();buildConstructionUI();rebuildTree();
+        $('result-overlay').hidden=true;resetInput();buildConstructionUI();
         renderer.focus(state.base.x,state.base.y,true);navigate('play');
     }
     loop?.resetTiming();updateCommandBar();updateHUD();
@@ -4758,7 +3641,8 @@ function bindButtons() {
     $('close-settings').onclick = returnToPriorRoute;
     $('close-help').onclick = $('help-done').onclick = returnToPriorRoute;
     $('growth-button').onclick = openGuidedGrowth;
-    $('close-growth').onclick = $('guided-build-return').onclick = closeToPlay;
+    $('close-growth').onclick = closeToPlay;
+    $('guided-build-return').onclick = openGuidedGrowth;
     $('building-options').onclick = ({ target }) => {
         const button = target.closest('button');
         if (button) navigation.replace({ ...navigation.snapshot(), item: button.dataset.building });
@@ -4766,10 +3650,6 @@ function bindButtons() {
     $('facility-place').onclick = () => {
         if (selectedBuildCell) {
             requestConstruction(selectedBuildCell);
-            return;
-        }
-        if ($('facility-place').dataset.locked === 'true') {
-            navigate('tech', CONFIG.buildings[selectedBuilding].tech);
             return;
         }
         enterPlacement();
@@ -4790,9 +3670,14 @@ function bindButtons() {
         if (facilityMode !== 'manage') return;
         navigation.replace({ screen: 'build', item: selectedBuilding, query: { stage: 'manage' } });
     };
-    $('facility-mode-build').onclick = () => {
-        if (facilityMode !== 'build') navigate('build', selectedBuilding);
-    };
+    function chooseCategory(squads) {
+        const current = Boolean(CONFIG.buildings[selectedBuilding].squad);
+        const item = current === squads ? selectedBuilding : squads ? 'barracks' : 'generator';
+        const query = selectedBuildCell ? { cell: `${selectedBuildCell.col},${selectedBuildCell.row}` } : {};
+        navigation.navigate({ screen: 'build', item, query });
+    }
+    $('facility-mode-build').onclick = () => chooseCategory(true);
+    $('facility-mode-utility').onclick = () => chooseCategory(false);
     $('facility-mode-upgrade').onclick = () => {
         if (upgradingFacilities()) return;
         const hasFacility = (type) => CONFIG.buildings[type]?.upgrade &&
@@ -4813,10 +3698,25 @@ function bindButtons() {
         if (facilityMode === 'manage' && inspectedBuildingId !== null)
             purchaseFacilities(facilityUpgrade.individual);
     };
-    $('demolish-building').onclick = () => {
+    $('move-facility').onclick = () => {
+        if (facilityMode !== 'manage' || inspectedBuildingId == null) return;
+        navigation.navigate({ screen: 'build', item: selectedBuilding,
+            query: { stage: 'move', building: String(inspectedBuildingId) } });
+    };
+    $('merge-facility').onclick = () => {
+        if (facilityMode !== 'manage' || inspectedBuildingId == null) return;
+        const otherId = Number($('merge-facility').dataset.other);
+        if (getSquadStatus(state, inspectedBuildingId)?.otherId !== otherId) return;
+        issue({ type: 'mergeFacility', buildingId: inspectedBuildingId, otherId });
+    };
+    $('demolish-building').onclick = async () => {
         if (facilityMode !== 'manage' || inspectedBuildingId === null || modalOpen) return;
         const buildingId = inspectedBuildingId;
         if (!getDemolitionPreview(state, buildingId).ok) return;
+        const squad = getSquadStatus(state, buildingId);
+        if (squad && !await confirmAction(tr('부대를 해산할까요?', 'Disband squad?'),
+            tr(`시설과 소속 ${unitName(squad.type)} ${squad.count}명이 사라져요.`,
+                `This removes the facility and its ${squad.count} ${unitName(squad.type)} units.`))) return;
         issue({ type: 'demolish', buildingId });
     };
     $('build-focus').onclick = focusVillage;
@@ -4824,14 +3724,6 @@ function bindButtons() {
     $('energy-info').onclick = () => toggleResourceDetails('energy');
     $('close-resource').onclick = closeResourceDetails;
     $('locate-resource').onclick = locateResource;
-    $('resource-production').onclick = () => {
-        closeResourceDetails();
-        navigate('army');
-    };
-    document.querySelectorAll('[data-tab]').forEach(
-        (el) =>
-            (el.onclick = () => navigate(el.dataset.tab)),
-    );
     document.querySelectorAll('[data-command]').forEach(
         (el) =>
             (el.onclick = () => {
@@ -4842,44 +3734,7 @@ function bindButtons() {
     $('sheet-recall').onclick = () => {
         if (!scenePaused()) selectCommand('recall');
     };
-    $('ratio-rows').onclick = ({ target }) => {
-        const type = target.closest('[data-about]')?.dataset.about;
-        if (!type) return;
-        navigate('tech', unitTrainingId(type));
-    };
-    $('ratio-rows').oninput = ({ target }) => {
-        if (target.dataset.unit) changeUnitShare(target.dataset.unit, Number(target.value));
-    };
-    $('army-mode-production').onclick = () => navigate('army');
-    $('army-mode-merge').onclick = () => openFusion();
-    $('merge-cards').onclick = (event) => {
-        const type = event.target.closest('[data-merge]')?.dataset.merge;
-        if (type) openFusion(type);
-    };
-    $('merge-level-bar').onclick = (event) => {
-        const button = event.target.closest('[data-level]');
-        if (!button) return;
-        fusionUI.rank = Number(button.dataset.level);
-        updateArmy(getView(state));
-    };
-    $('merge-rally').onclick = () => {
-        if (!scenePaused()) selectCommand('recall');
-    };
-    $('merge-purchase').onclick = () => {
-        if (fusionUI.locked) return navigate('tech', TECH_FOR[selectedMerge]);
-        if (resourceFocus) return;
-        const p = fusionUI.plan;
-        if (fusionUI.rank > 0) {
-            if (p?.ok) issue({ type: 'merge', unitType: selectedMerge, rank: p.rank, targets: p.targets });
-        } else issue({ type: 'merge', unitType: selectedMerge });
-        if (armyMode === 'merge') updateArmy(getView(state));
-    };
-    $('world-progress').onclick = () => navigate('expedition');
-    $('production-toggle').onclick = () => {
-        const current = pending.findLast((command) => command.type === 'production');
-        issue({ type: 'production', paused: !(current?.paused ?? state.productionPaused) });
-        lastHUDMs = 0;
-    };
+    $('world-progress').onclick = () => setMapOpen(true);
     $('demo-size').onclick = () => {
         beginPreview(true, previewSize === 100 ? MAX_VILLAGE_UNITS : 100);
         navigate('showcase');
@@ -4902,12 +3757,12 @@ function bindButtons() {
     $('stronghold-direction').onclick = () => { setMapOpen(true); previewStronghold(); };
     $('map-stronghold').onclick = previewStronghold;
     $('map-advance').onclick = $('guide-advance').onclick = advanceOnGate;
-    $('field-mine').onclick = () => focusGuideParts(true);
+    $('field-mine').onclick = () => { setMapOpen(false); focusGuideParts(true); };
     $('field-station').onclick = () => {
         const lane = getCircuitLane(state);
         if (!lane) return;
         if (scenePaused()) return toast(tr('원정을 계속한 뒤 이동하세요.', 'Resume first to move.'), true);
-        closeToPlay();
+        setMapOpen(false);
         selectCommand('move');
         follow = true;
         issue({ type: 'move', x: lane.station.x, y: lane.station.y });
@@ -4923,11 +3778,6 @@ function bindButtons() {
     $('map-close').onclick = () => {
         setMapOpen(false);
         $('minimap-toggle').focus();
-    };
-    $('portal-list').onclick = (event) => {
-        const button = event.target.closest('button[data-world-to]');
-        if (!button || button.disabled) return;
-        travelToPortal(Number(button.dataset.worldTo));
     };
     $('guide-hunt-focus').onclick = () => guideFocus?.();
     $('guide-scout').onclick = showGuideScout;
@@ -4993,7 +3843,6 @@ function bindButtons() {
         (lang) =>
             ($('lang-' + lang).onclick = () => {
                 settings.language = lang;
-                armyKey = '';
                 translate();
             }),
     );
@@ -5103,7 +3952,9 @@ function render(frameTimeMs) {
     const previousStats = renderer.stats;
     const presented = renderer.draw(state, {
         selectedCommand,
-        buildType: placingFacility() || selectedBuildCell ? selectedBuilding : null,
+        buildType: facilityMode === 'move' ? state.buildings.find(b => b.id === inspectedBuildingId)?.type
+            : placingFacility() || selectedBuildCell ? selectedBuilding : null,
+        movingBuildingId: facilityMode === 'move' ? inspectedBuildingId : null,
         inspectedBuildingId: facilityMode === 'manage' ? inspectedBuildingId : null,
         hoverWorld: facilityMode === 'manage' ? null : selectedBuildCell || hoveredCell || hoverWorld,
         frameTimeMs: frameDeltaMs,
@@ -5113,7 +3964,7 @@ function render(frameTimeMs) {
         paused: scenePaused(),
         speed,
         planning: facilityPlanning() && !guidedBuildComplete,
-        growthOpen: growthRoutes.includes(activeScreen),
+        growthOpen: activeScreen === 'build',
         resourceFocus,
         follow: activeScreen === 'main' ? false : follow,
         showcase: state.mode === 'showcase',
@@ -5334,7 +4185,8 @@ async function boot() {
             multiplayerNetwork: multiplayer?.diagnostics() ?? lastMultiplayerNetwork,
             presentationBuffer: renderer?.presentation.pacing ?? null,
             headroomFeedback: renderer?.presentation.headroomFeedback ?? null,
-            productionPaused: state?.productionPaused ?? null,
+            facilities: state.buildings.map(b => b.type),
+            freeBuildCell: placingFacility() ? freeCellPoint(selectedBuilding) : null,
             tick: state.tick,
             saveBlocked: Boolean(saveIssue),
         }),

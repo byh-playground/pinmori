@@ -25,8 +25,8 @@ function prepareScene({ scene, seed }) {
     }
     if (scene === 'max' || scene === 'maxMove') {
         state.resources.parts = 180000;
-        state.productionPaused = true;
-        const types = ['rapidTurret', 'generator', 'factory', 'housing', 'lab', 'repair'];
+        const types = ['rapidTurret', 'generator', 'repair'];
+        const targetBuildings = 121;
         for (let level = 1; level < 18; level++) {
             stepGame(state, [{ type: 'expand-village', level }]);
             if (base.cols !== 6 + level * 2) throw Error('Expansion failed at level ' + level);
@@ -35,14 +35,15 @@ function prepareScene({ scene, seed }) {
             for (let col = 0; col < base.cols; col += 3) {
                 for (let row = 0; row < base.rows; row += 3) {
                     const buildingType = types[(row / 3 + col / 3) % types.length];
-                    if (getBuildPreview(state, buildingType, col, row).ok)
+                    if (state.buildings.length + commands.length < targetBuildings &&
+                        getBuildPreview(state, buildingType, col, row).ok)
                         commands.push({ type: 'build', col, row, buildingType });
                 }
             }
             for (let i = 0; i < commands.length; i += 8) stepGame(state, commands.slice(i, i + 8));
             for (let i = 0; i < 55; i++) stepGame(state, []);
         }
-        if (state.buildings.length !== 121) throw Error('Unexpected building count');
+        if (state.buildings.length !== targetBuildings) throw Error('Unexpected building count ' + state.buildings.length);
     }
     if (scene === 'maxMove') {
         stepGame(state, [{ type: 'move', x: base.x + 1100, y: base.y + 500 }]);

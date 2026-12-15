@@ -227,7 +227,7 @@ export function activateNeighborhood(state) {
     return chunks;
 }
 // Villages and their resident armies sleep together so capacity, formation slots,
-// merges, ownership, and building queues never observe a partial population.
+// squad counts, ownership, and reinforcements never observe a partial population.
 export function settleNeighborhood(state, releaseWorker, initial = false) {
     const record = boardRecord(state), ec = record.ecology;
     const chunks = simulationChunks(state, !initial);

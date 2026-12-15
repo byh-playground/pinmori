@@ -16,7 +16,7 @@ const options = {
         : chromium,
     name: '핀모리 · Pinmori',
     shortName: '핀모리',
-    description: '걸어 다니는 반도체 마을을 키우고, 유닛을 합쳐 싸우는 게임.',
+    description: '걷는 반도체 마을에 부대를 배치하고 같은 시설을 합쳐 거점에 도전하세요.',
     lang: 'ko',
     icon: 'assets/pwa/icon.svg',
     maskableIcon: 'assets/pwa/maskable.svg',

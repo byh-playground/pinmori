@@ -70,7 +70,6 @@ export function createDuelLayout(seed, map, field) {
     return {
         players,
         startingDeposits: players.map((spawn) => spawn === upperStart ? starter : opposite(starter)),
-        rngState: rng.state,
     };
 }
 
