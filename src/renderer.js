@@ -443,6 +443,7 @@ export class GameRenderer {
         this.spriteCoordinates = new WeakMap();
         this.spriteQuad = { localRects: new Float32Array(4) };
         this.spriteMatrix = [1, 0, 0, 1, 0, 0];
+        this.reflectionQuad = { forceColor: true };
         this.silhouette = {
             forceColor: true,
             color: [0.035, 0.063, 0.14, 1],
@@ -2599,8 +2600,8 @@ export class GameRenderer {
         this.ctx.globalAlpha = 1 - clearance * 0.64;
         this.sprite(
             'shadow',
-            point.x + 4 * magnitude,
-            point.y + 3 * magnitude,
+            point.x + magnitude,
+            point.y + magnitude,
             (specialArt?.shadow[0] ?? 0.46) * magnitude * (1 + clearance * 0.26),
             (specialArt?.shadow[1] ?? 0.5) * magnitude * (1 + clearance * 0.18),
         );
@@ -2612,7 +2613,6 @@ export class GameRenderer {
                   : '#87d2f0'
             : factionColor(unit.factionId ?? 1);
         const ctx = this.ctx;
-        this.sprite('shadow', point.x, point.y, 0.39*magnitude, 0.43*magnitude);
         const alpha = (unit.side === 0 ? 0.23 : 0.39) * (1 - clearance * 0.52);
         const radius = unit.boss || unitLevelOf(unit) > 1 ? unit.radius : 9.8;
         if (this.primitivePaint(color, alpha)) {
@@ -2685,7 +2685,17 @@ export class GameRenderer {
     reflectFlash(point, height, quad) {
         const flash = this.lighting.reflectionAt(point, height);
         if (!flash) return;
-        this.ctx.drawQuads({ ...quad, color: flash.color, alpha: quad.alpha * flash.opacity, forceColor: true });
+        // drawQuads consumes the sprite state synchronously. Share its rectangles
+        // without allocating a copy for every illuminated unit in a crowd.
+        const fill = this.reflectionQuad;
+        fill.layer = quad.layer;
+        fill.filter = quad.filter;
+        fill.matrix = quad.matrix;
+        fill.localRects = quad.localRects;
+        fill.uvRects = quad.uvRects;
+        fill.alpha = quad.alpha * flash.opacity;
+        fill.color = flash.color;
+        this.ctx.drawQuads(fill);
     }
 
     drawUnit(unit, point, pose) {
