@@ -1,4 +1,4 @@
-import { BARRACKS_SHAPES } from './barracks.js';
+import { BARRACKS_SHAPES, canExtendBarracks, nextBarracks } from './barracks.js';
 import {
     duelPlayer, duelVisible, getBuildPreview, getBuildingAtCell,
     getWorldMap, getVillageExpansion, getVillageLevel,
@@ -38,8 +38,36 @@ function findBuildSite(player, buildingType, front, accepts = () => true) {
     return null;
 }
 
-// A new group locks in the previous squad. Reserve a clear footprint for its
-// whole pattern before laying the first block, then follow that pattern in order.
+// A clear footprint alone is insufficient: a smaller neighboring squad can
+// claim a later tile. Check the full plan with the same resolver as placement.
+function nextPatternCell(player, group, shape) {
+    if (!canExtendBarracks(group) || group.cells.length >= shape.length) return null;
+    const candidate = { ...group };
+    const buildings = player.buildings.filter(b => b.id !== group.id);
+    buildings.push(candidate);
+    // Mirroring at an edge lets the AI start on the free side and grow inward.
+    for (const sx of [1, -1]) for (const sy of [1, -1]) {
+        if (!group.cells.every((cell, i) =>
+            cell.col === sx * shape[i].col && cell.row === sy * shape[i].row)) continue;
+        candidate.type = group.type;
+        candidate.cells = group.cells;
+        let first = null;
+        for (let i = group.cells.length; i < shape.length; i++) {
+            const col = group.col + sx * shape[i].col;
+            const row = group.row + sy * shape[i].row;
+            if (col < 0 || row < 0 || col >= player.base.cols || row >= player.base.rows ||
+                getBuildingAtCell(player, col, row)) break;
+            const next = nextBarracks(buildings, col, row);
+            if (next.buildingId !== candidate.id) break;
+            first ??= { col, row };
+            candidate.type = next.type;
+            candidate.cells = next.cells;
+        }
+        if (candidate.cells.length === shape.length) return first;
+    }
+    return null;
+}
+
 const squadPlan = ['range', 'shieldHall', 'piercerHall', 'barracks', 'repairHall'];
 function economyCommand(player) {
     const groups = player.buildings.filter((building) => building.cells);
@@ -56,22 +84,19 @@ function economyCommand(player) {
     if (goal && (goal !== 'repairHall' || !complete || player.base.hp < player.base.maxHp)) {
         const shape = BARRACKS_SHAPES[goal];
         if (!complete) {
-            const next = shape[current.cells.length];
-            if (!next || !current.open) return null;
-            const col = current.col + next.col;
-            const row = current.row + next.row;
-            const preview = getBuildPreview(player, 'barracks', col, row);
+            const next = nextPatternCell(player, current, shape);
+            if (!next) return null;
+            const preview = getBuildPreview(player, 'barracks', next.col, next.row);
             if (preview.ok && preview.chain.buildingId === current.id)
-                return { type: 'build', buildingType: 'barracks', col, row };
+                return { type: 'build', buildingType: 'barracks', ...next };
             return null;
         }
-        const site = findBuildSite(player, 'barracks', goal === 'shieldHall', (chain, col, row) =>
-            chain.buildingId === null && shape.every((cell) =>
-                col + cell.col < player.base.cols &&
-                row + cell.row < player.base.rows &&
-                !getBuildingAtCell(player, col + cell.col, row + cell.row),
-            ),
-        );
+        const site = findBuildSite(player, 'barracks', goal === 'shieldHall', (chain, col, row) => {
+            if (chain.buildingId !== null) return false;
+            // A future building loses all ties to existing IDs.
+            const first = { id: Number.MAX_SAFE_INTEGER, col, row, type: chain.type, cells: chain.cells };
+            return shape.length === 1 || nextPatternCell(player, first, shape);
+        });
         if (site) return site;
     }
     if (getVillageLevel(player.base) < 2) {

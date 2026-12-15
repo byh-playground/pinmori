@@ -66,7 +66,8 @@ import {
 import { PathGrid, RouteFinder, UNREACHED } from '@gamekit/pathfield';
 import { terrainNavigation } from './terrain-navigation.js';
 import { createUnitImpact } from './unit-impact.js';
-import { MAX_BARRACKS_CELLS, barracksType, nextBarracks, occupiesCell } from './barracks.js';
+import { canExtendBarracks, barracksType, nextBarracks } from './barracks.js';
+import { occupiesCell, touchesCell } from './grid-patterns.js';
 import { buildRallySlots } from './rally-formation.js';
 import {
     CAMPAIGN_BOSS, unitBodyScale, bossPatternsFor, campaignGrowthScore,
@@ -186,7 +187,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.40.0',
+    version: '0.41.0',
     units: {
         worker: {
             name: '일꾼',
@@ -468,8 +469,8 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const DUEL_FORMAT = 10;
-export const MULTIPLAYER_FORMAT = 14;
+export const DUEL_FORMAT = 11;
+export const MULTIPLAYER_FORMAT = 15;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -956,7 +957,6 @@ export function getSquadStatus(state, buildingId) {
         count,
         capacity: squad.capacity,
         progress: count >= squad.capacity ? 1 : building.replenishMs / SQUAD_REFILL_MS,
-        open: Boolean(building.open),
         size: building.cells?.length ?? 1,
     };
 }
@@ -1024,7 +1024,6 @@ function extendBarracks(state, chain, cost) {
     const def = CONFIG.buildings[chain.type];
     building.type = chain.type;
     building.cells = chain.cells;
-    building.open = chain.open;
     building.invested.parts += cost.parts;
     building.invested.energy += cost.energy;
     const type = def.squad.type;
@@ -1050,9 +1049,9 @@ function extendBarracks(state, chain, cost) {
     }
     const { x, y } = getBuildingPosition(state.base, building);
     const details = { buildingId: building.id, buildingType: chain.type, unitType: type,
-        size: chain.cells.length, open: chain.open, x, y };
+        size: chain.cells.length, complete: !canExtendBarracks(building), x, y };
     effect(state, 'evolve', x, y, { ...details, villageId: ownerId(state), radius: 45, durationMs: 1000 });
-    event(state, 'evolve', def.name + (chain.open ? ' 연결' : ' 확정'), details);
+    event(state, 'evolve', def.name + (details.complete ? ' 완성' : ' 연결'), details);
 }
 
 const REBUILD_SPAWN_RADIUS = 3 * OPEN_WORLD.simulationChunk;
@@ -1696,10 +1695,7 @@ const STARTING_BUILDINGS = [['core', 2, 1], ['workshop', 0, 0], ['barracks', 5, 
 function installStartingBuildings(v) {
     for (const [type, col, row] of STARTING_BUILDINGS) {
         const building = makeBuilding(v, type, col, row);
-        if (type === 'barracks') {
-            building.cells = [{ col: 0, row: 0 }];
-            building.open = true;
-        }
+        if (type === 'barracks') building.cells = [{ col: 0, row: 0 }];
         v.buildings.push(building);
     }
 }
@@ -2644,13 +2640,18 @@ function turretEnergy(state, building, weapon) {
     return weapon.energy * (powerLink(state, building) ? 1 - LINK_SAVING : 1);
 }
 
+// Moving an existing group must not bypass the rule for placing a single block.
+function touchesSingleton(buildings, moving, col, row) {
+    return buildings.some(other => other !== moving && canExtendBarracks(other) &&
+        (moving.cells.length === 1 || other.cells.length === 1) &&
+        moving.cells.some(cell => touchesCell(other, col + cell.col, row + cell.row)));
+}
+
 export function getMovePreview(state, buildingId, col, row) {
     const building = state.buildings.find(b => b.id === buildingId);
     const result = { ok: false, w: 1, h: 1, cost: { parts: 0, energy: 0 } };
     if (!building || !squadOf(building) || building.progress < 1 || state.status !== 'playing')
         return { ...result, code: 'missing', reason: '완성된 부대 시설만 이동할 수 있습니다.' };
-    if (building.open)
-        return { ...result, code: 'open', reason: '다른 곳에 병영을 지어 연결을 확정하세요.' };
     result.cells = building.cells ?? [{ col: 0, row: 0 }];
     if (!Number.isInteger(col) || !Number.isInteger(row) || (col === building.col && row === building.row))
         return { ...result, code: 'target', reason: '다른 칸을 선택하세요.' };
@@ -2662,6 +2663,8 @@ export function getMovePreview(state, buildingId, col, row) {
         if (other && other !== building)
             return { ...result, code: 'occupied', reason: '다른 시설과 겹칩니다.' };
     }
+    if (canExtendBarracks(building) && touchesSingleton(state.buildings, building, col, row))
+        return { ...result, code: 'connect', reason: '한 칸 병영과 바로 붙지 않도록 간격을 두세요.' };
     return { ...result, ok: true, code: 'ready', reason: '이 칸으로 이동' };
 }
 
@@ -3283,12 +3286,7 @@ export function applyCommand(state, command) {
             return;
         }
         const building = makeBuilding(state, command.buildingType, command.col, command.row, false);
-        if (preview.chain) {
-            const previous = state.buildings.find(b => b.open);
-            if (previous) previous.open = false;
-            building.cells = preview.chain.cells;
-            building.open = preview.chain.open;
-        }
+        if (preview.chain) building.cells = preview.chain.cells;
         state.buildings.push(building);
         event(state, 'build', `${CONFIG.buildings[command.buildingType].name} 건설 시작`);
     } else if (command.type === 'expand-village') {
@@ -6127,8 +6125,7 @@ export function getView(state) {
     let objective = rulesOf(state).objective;
     if (!objective) {
         if (isOpenCampaign(state) && getCampaignBoard(state) === 0 && !state.stats.kills) {
-            const current = state.buildings.find(b => b.open);
-            objective = !current || current.cells.length > 1 || state.buildings.some(b => b.cells && !b.open)
+            objective = state.buildings.filter(b => b.cells).length > 1 || state.buildings.some(b => b.cells?.length > 1)
                 ? '부대를 진격시켜 작은 적 무리를 사냥하세요.'
                 : '병영을 붙여 병종을 바꾸거나, 띄워서 부대를 늘리세요.';
         } else objective = '부품을 모아 부대를 늘리고 적 거점을 공략하세요.';
@@ -6313,8 +6310,7 @@ function validateFacilityLayout(village, player) {
         buildings.length > base.cols * base.rows)
         throw new Error('저장된 시설 목록이 잘못되었습니다.');
     const occupied = new Set();
-    let openId = null;
-    let latestId = 0;
+    const singles = [];
     function claim(col, row) {
         if (col < 0 || row < 0 || col >= base.cols || row >= base.rows)
             throw new Error('저장된 시설이 마을 밖에 있습니다.');
@@ -6326,28 +6322,27 @@ function validateFacilityLayout(village, player) {
         if (!building || !Object.hasOwn(CONFIG.buildings, building.type))
             throw new Error('저장된 시설 정보가 잘못되었습니다.');
         const def = CONFIG.buildings[building.type];
-        const { col, row, w, h, cells, open } = building;
+        const { col, row, w, h, cells } = building;
+        if (Object.hasOwn(building, 'open')) throw new Error('사용하지 않는 건물 연결 상태입니다.');
         if (!Number.isSafeInteger(col) || !Number.isSafeInteger(row) || w !== def.w || h !== def.h)
             throw new Error('저장된 시설 배치가 잘못되었습니다.');
         if (player && (building.type === 'barracks' || def.patternOnly)) {
-            if (barracksType(cells) !== building.type || cells[0].col !== 0 || cells[0].row !== 0 ||
-                typeof open !== 'boolean' || (open && (openId !== null || cells.length === MAX_BARRACKS_CELLS)))
+            if (barracksType(cells) !== building.type || cells[0].col !== 0 || cells[0].row !== 0)
                 throw new Error('저장된 병영 모양이나 연결 상태가 잘못되었습니다.');
             // Construction order is significant. Each intermediate shape must be reachable.
             for (let n = 2; n < cells.length; n++)
                 if (!barracksType(cells.slice(0, n))) throw new Error('병영 연결 순서가 잘못되었습니다.');
             for (const cell of cells) claim(col + cell.col, row + cell.row);
-            latestId = Math.max(latestId, building.id);
-            if (open) openId = building.id;
+            if (cells.length === 1) singles.push(building);
         } else {
-            if (cells !== undefined || open !== undefined)
+            if (cells !== undefined)
                 throw new Error('연결할 수 없는 시설에 병영 정보가 있습니다.');
             for (let dx = 0; dx < w; dx++)
                 for (let dy = 0; dy < h; dy++) claim(col + dx, row + dy);
         }
     }
-    if (openId !== null && openId !== latestId)
-        throw new Error('마지막 병영만 연결할 수 있습니다.');
+    if (singles.some(b => touchesSingleton(singles, b, b.col, b.row)))
+        throw new Error('한 칸 병영 두 곳이 서로 붙어 있습니다.');
 }
 
 // Active and sleeping residents share a single roster per facility.

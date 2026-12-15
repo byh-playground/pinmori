@@ -1,8 +1,18 @@
-// Derive the lesson from actual groups, even when the player builds ahead of it.
-const locked = (b) => b.cells && !b.open;
+import { canExtendBarracks } from './barracks.js';
+
+// A second squad or a complete shape demonstrates the alternative to extending.
+function hasSeparateOrCompleteSquad(state) {
+    let hasGroup = false;
+    for (const building of state.buildings) {
+        if (!building.cells) continue;
+        if (hasGroup || !canExtendBarracks(building)) return true;
+        hasGroup = true;
+    }
+    return false;
+}
 export const GUIDE_STEPS = [
-    { id: 'connect', done: state => state.buildings.some(b => locked(b) || b.cells?.length > 1) },
-    { id: 'lock', done: state => state.buildings.some(locked) },
+    { id: 'connect', done: state => state.buildings.some(b => b.cells?.length > 1) || hasSeparateOrCompleteSquad(state) },
+    { id: 'separate', done: hasSeparateOrCompleteSquad },
     { id: 'hunt', done: state => state.stats.kills > 0 },
 ];
 
