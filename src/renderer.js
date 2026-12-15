@@ -163,7 +163,6 @@ class BuildingPose extends RenderObject {
         h: this.STEP,
         cells: this.STEP,
         progress: this.LINEAR,
-        level: this.STEP,
         'weapon.dir': this.ANGLE,
         'weapon.slam': this.STEP,
         'weapon.telegraph.x': this.STEP,

@@ -384,7 +384,6 @@
                     <button id="facility-mode-build" type="button" aria-pressed="true">병영</button>
                     <button id="facility-mode-utility" type="button" aria-pressed="false">소켓</button>
                     <button id="facility-mode-manage" type="button" aria-pressed="false">관리</button>
-                    <button id="facility-mode-upgrade" type="button" aria-pressed="false">강화</button>
                 </div>
                 <button
                     id="close-growth"
@@ -397,7 +396,7 @@
                 ></button>
             </nav>
             <div id="build-tab" class="tab-content">
-                <div id="facility-browser" data-mode="build">
+                <div id="facility-browser">
                     <section id="village-expansion" aria-labelledby="village-grid-level">
                         <div class="village-grid-info">
                             <b id="village-grid-level"></b>
@@ -408,14 +407,13 @@
                             <b id="village-expand-label">확장</b><span id="village-expand-cost"></span>
                         </button>
                     </section>
-                    <section id="block-patterns" hidden aria-labelledby="pattern-title">
+                    <section id="block-patterns" aria-labelledby="pattern-title">
                         <div class="pattern-header">
                             <b id="pattern-title"></b>
                             <span id="pattern-note"></span>
                         </div>
                         <ul id="pattern-list"></ul>
                     </section>
-                    <div id="building-options"></div>
                     <section id="facility-detail" class="facility-detail" aria-labelledby="facility-name">
                         <img id="facility-picture" alt="" />
                         <div class="facility-text">
@@ -427,29 +425,11 @@
                             <button id="facility-place" class="primary">배치</button>
                         </div>
                     </section>
-                    <section id="facility-upgrade-panel" class="facility-upgrade-panel" aria-labelledby="facility-upgrade-name" hidden>
-                        <div class="facility-upgrade-heading">
-                            <b id="facility-upgrade-name"></b>
-                            <span id="facility-upgrade-stock"></span>
-                        </div>
-                        <div id="facility-level-bar" class="level-distribution" role="group" aria-label="시설 레벨" hidden></div>
-                        <div class="facility-upgrade-preview">
-                            <p id="facility-upgrade-effect"></p>
-                            <p id="facility-upgrade-note" role="status"></p>
-                        </div>
-                        <div class="facility-upgrade-actions">
-                            <button id="facility-group-purchase" type="button" class="primary">
-                                <b id="facility-group-action"></b>
-                                <span id="facility-group-cost"></span>
-                            </button>
-                        </div>
-                    </section>
                 </div>
                 <div id="build-placement" hidden>
                     <div id="build-selection"><b></b><span></span></div>
                     <p id="build-turret-stats" hidden></p>
                     <div id="build-reason" class="grid-feedback" role="status"></div>
-                    <p id="build-upgrade-note" class="upgrade-note" hidden></p>
                     <div class="build-actions">
                         <div id="quick-build" hidden></div>
                         <button id="build-focus" class="small-button">
@@ -457,7 +437,6 @@
                         </button>
                         <button id="facility-manage-selection" class="small-button" type="button" hidden>선택 해제</button>
                         <button id="move-facility" class="small-button" type="button" hidden>재배치</button>
-                        <button id="facility-purchase" class="primary" hidden>강화</button>
                         <button id="demolish-building" class="small-button" hidden>철거</button>
                     </div>
                 </div>
