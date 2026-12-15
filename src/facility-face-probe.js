@@ -126,7 +126,7 @@ export function createFacePainter(ctx, art, project) {
         localRects: null,
         alpha: 1,
     };
-    let ax, ox, oy, flags, previousHeading;
+    let ax, ox, oy, flags, previousHeading, modelScale;
     function at(x, y, z, out) {
         out[0] = ox + ax.ux * x + ax.vx * y;
         out[1] = oy + ax.uy * x + ax.vy * y + ax.zy * z;
@@ -159,7 +159,7 @@ export function createFacePainter(ctx, art, project) {
             matrix[1] = axis === 'x' ? ax.uy : ax.vy;
             matrix[2] = 0; matrix[3] = -ax.zy;
         } else {
-            matrix[0] = matrix[3] = command.scale;
+            matrix[0] = matrix[3] = command.scale * modelScale;
             matrix[1] = matrix[2] = 0;
         }
         matrix[4] = point[0]; matrix[5] = point[1];
@@ -170,7 +170,7 @@ export function createFacePainter(ctx, art, project) {
     }
     function line(command) {
         ctx.strokeStyle = command.color;
-        ctx.lineWidth = command.width;
+        ctx.lineWidth = command.width * modelScale;
         ctx.beginPath();
         for (let i = 0; i < command.points.length; i++) {
             const p = command.points[i];
@@ -201,10 +201,18 @@ export function createFacePainter(ctx, art, project) {
             i=end-1;
         }
     }
-    return (type, screenX, screenY, heading) => {
+    return (type, screenX, screenY, heading, scale = 1) => {
         ox = screenX; oy = screenY;
-        if (heading !== previousHeading) {
+        if (heading !== previousHeading || scale !== modelScale) {
+            // Models and their texture coordinates are authored on the initial deck.
+            // Scale the projected basis together so faces and local offsets stay aligned.
             ax = projectedAxes(heading, project);
+            ax.ux *= scale;
+            ax.uy *= scale;
+            ax.vx *= scale;
+            ax.vy *= scale;
+            ax.zy *= scale;
+            modelScale = scale;
             flags = visibleSides(ax);
             previousHeading = heading;
         }
