@@ -1,6 +1,7 @@
 // Campaign ecology is deterministic data, independent of the camera, render rate and combat engine.
 // GameKit provides the PRNG, spatial index and actual collision geometry.
 import { SeededPRNG, statelessRandom } from '@gamekit/deterministic';
+import { STARTER_ROUTE, ENTRY_OFFSET, boardPoint } from '@game/content';
 import { BOARD_SIZE, ECOLOGY_ZONE_SIZE } from './multiplayer-grid.js';
 import { ObstacleField } from '@gamekit/geometry';
 import { CAMPAIGN_TERRAIN_GENERATION, campaignTerrain, distanceToTerrainRect, terrainRectPolygon } from './campaign-terrain.js';
@@ -93,15 +94,14 @@ export function allocateGroups(passableCells) {
     return { counts, total, classes: apportion(C.classWeights.map(w => total * w / 100), total) };
 }
 
-const portalPoint = ([x, y]) => ({
-    x: Math.round(x / 1800 * C.boardSize),
-    y: Math.round(y / 1500 * C.boardSize),
-});
-export function localPortals(boardId, links) {
+export function localPortals(boardId, links, generation) {
     return links.flatMap(([a, b, pa, pb, options]) => {
         if (boardId !== a && boardId !== b) return [];
-        const [to, local, remote] = boardId === a ? [b, pa, pb] : [a, pb, pa];
-        return [{ from: boardId, to, ...portalPoint(local), exit: portalPoint(remote), locked: false,
+        const entrance = generation === CAMPAIGN_TERRAIN_GENERATION &&
+            a === STARTER_ROUTE.board && b === STARTER_ROUTE.destination
+            ? STARTER_ROUTE.portal : boardPoint(pa);
+        const [to, local, remote] = boardId === a ? [b, entrance, boardPoint(pb)] : [a, boardPoint(pb), entrance];
+        return [{ from: boardId, to, ...local, exit: { ...remote }, locked: false,
             ...(options?.arrival && { arrival: options.arrival }) }];
     });
 }
@@ -109,7 +109,7 @@ function ecologyPortalAnchors(boardId, links) {
     return links.flatMap(([a,b,pa,pb,options]) => {
         if (boardId !== a && boardId !== b) return [];
         const pair = options?.seedAnchors ?? [pa,pb];
-        return [portalPoint(pair[boardId === a ? 0 : 1])];
+        return [boardPoint(pair[boardId === a ? 0 : 1])];
     });
 }
 function zoneBounds(id) {
@@ -205,9 +205,9 @@ export function makeBoardTerrain(seed, boardId, boards, links, fixedSites, gener
     const portals = localPortals(boardId, links);
     const ecologyAnchors = ecologyPortalAnchors(boardId, links);
     const entry = ecologyAnchors[0] ?? { x: 2500, y: 2500 };
-    const start = { x: clamp(entry.x + 1200, 1200, C.boardSize - 1200), y: entry.y };
+    const start = { x: clamp(entry.x + ENTRY_OFFSET, ENTRY_OFFSET, C.boardSize - ENTRY_OFFSET), y: entry.y };
     const strongholds = fixedSites.filter(s => s.board === boardId).map(site => ({
-        ...site, ...portalPoint([site.x - boards[boardId].x, site.y]),
+        ...site, ...boardPoint([site.x - boards[boardId].x, site.y]),
     }));
     const reserved = [...ecologyAnchors, start];
     const noLandmarks = [...reserved, ...strongholds];
@@ -444,8 +444,27 @@ export function makeBoardDefinition(
         if (!point) throw new Error('World neutral deposit has no safe placement');
         addDeposit(point, zones[zoneAt(point.x, point.y)].tier);
     }
+    const solo = generationVersion === CAMPAIGN_TERRAIN_GENERATION && !starts;
+    const travel = solo ? localPortals(boardId, links, generationVersion) : portals;
+    const landing = solo && travel.find((p) => p.arrival === 'distributed');
+    // Apply travel safety after seeded allocation. Save validation compares every deposit,
+    // group and village slot with its definition, so the seed inputs above must not move.
+    const protectedSites = [...reserved];
+    if (landing) protectedSites.push(landing);
+    if (landing && starter) {
+        const { gate, guardian, mineParts } = STARTER_ROUTE;
+        if (strongholds.length) Object.assign(strongholds[0], gate, guardian);
+        protectedSites.push(gate);
+        const mine = deposits.reduce((a, b) => distance2(a, start) <= distance2(b, start) ? a : b);
+        mine.max = Math.max(mine.max, mineParts);
+        // Only scattered round components may be in the new lane. Keep the original
+        // authored terrain and all component IDs outside it, including in old saves.
+        map.landmarks = landmarks.filter((p) => p.terrainKind ||
+            (distance2(p, landing) >= C.portalClearance ** 2 && distance2(p, gate) >= C.simulationChunk ** 2));
+    }
     return {
-        boardId, seed: seed >>> 0, generationVersion, starter, start, portals, reserved,
+        boardId, seed: seed >>> 0, generationVersion, starter, start, portals: travel, reserved: protectedSites,
+        landing,
         zones, groups, villages, deposits, allocation, strongholds, ecologyAnchors,
         map, ...(starts && { starts }),
     };
@@ -623,6 +642,10 @@ function planNewGroup(def, group, adapter, bossCount, near, growthForce, templat
     return null;
 }
 function fieldSpawnAllowed(def, group, p) {
+    // Small starter patrols remain on the approach. Keep large packs beyond the
+    // range of the four possible arrival positions on either side of the gateway.
+    if (def.landing && group.classId !== C.starter.classId &&
+        distance2(def.landing, p) < (C.portalClearance + C.exclusion) ** 2) return false;
     if (!def.starter) return true;
     if (group.classId === C.starter.classId) {
         const [min, max] = C.starter.distance;
@@ -728,7 +751,9 @@ export function serviceFields(def, ecology, nowMs, adapter, eligible = () => tru
         if (!group.members.some(occupied)) {
             // Only a fresh generation changes strength. Individual replacements keep their assigned role.
             const adaptive = campaign && group.home && campaign.near(group.home);
-            const growthForce = adaptive ? campaign.force : undefined;
+            const growthForce = adaptive && def.landing && def.groups[id].starterHome
+                ? Math.min(STARTER_ROUTE.patrolForce, campaign.force)
+                : adaptive ? campaign.force : undefined;
             const plan = planEncounterGroup(def, group, adapter, campaign?.near, growthForce);
             if (!plan) { group.attempt++; group.dueMs = nowMs + C.retryMs; refreshPending(ecology, group); continue; }
             group.generation = plan.generation;

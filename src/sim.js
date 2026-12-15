@@ -18,6 +18,7 @@ import {
     MULTIPLAYER_PLAYER_FACTIONS,
     extendContent,
     WORLD_LINKS,
+    STARTER_ROUTE,
     PORTAL,
 } from '@game/content';
 import { SeededPRNG, tickTime, statelessRandom } from '@gamekit/deterministic';
@@ -81,7 +82,7 @@ import { createUnitImpact } from './unit-impact.js';
 import { buildRallySlots } from './rally-formation.js';
 import {
     CAMPAIGN_BOSS, unitBodyScale, encounterLevelThreshold, bossPatternsFor, campaignGrowthScore,
-    encounterBossLimit, fighterPower,
+    encounterBossLimit, fighterPower, GROWTH_WEIGHTS,
 } from './campaign-encounters.js';
 import { BOSS_PATTERN_EFFECT, stepBossPatterns, validBossPatterns } from './boss-patterns.js';
 import { bossStrikeTouches, createBossStrikeShape } from './boss-pattern-geometry.js';
@@ -201,7 +202,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.38.4',
+    version: '0.38.5',
     units: {
         worker: {
             name: '일꾼',
@@ -641,6 +642,13 @@ const { isAirborne } = unitImpact;
 const IMPACT_REMAINDER_SCALE = 10000;
 const FOLLOW = Object.freeze({ arrivalMs: 200, settleDistance: 1, bodyGap: 6, hullClearance: 45, goldenAngle: 2.399963229728653 });
 const ATTACK_ADVANCE = { clearance: 100, startMargin: 25 };
+// The alert is sampled at the existing AI cadence. The pulse is a player action,
+// so its targets are checked again at command time, including after a restore.
+const ESCORT = Object.freeze({
+    scan: 900, guard: 250, dangerFloor: 10, reserveEvery: 4, pathPreview: 20,
+    pulse: { energy: 50, parts: 0, cooldownMs: 10000, durationMs: 600, salvage: 50 },
+});
+const COMBAT_RADAR = new WeakMap();
 const COMBAT_AI = Object.freeze({
     responseMs: 20000,
     scanRadius: 350,
@@ -725,13 +733,15 @@ const powerSources = (state) => {
         }
     }
     const scale = tuningMultiplier(state, 'gridTuning');
+    const padPowerPerSecond = getCircuitEffect(state)?.powerPerSecond ?? 0;
     corePowerPerSecond *= scale;
     generatorPowerPerSecond *= scale;
     return {
         corePowerPerSecond,
         generatorPowerPerSecond,
         generatorCount,
-        powerPerSecond: corePowerPerSecond + generatorPowerPerSecond,
+        padPowerPerSecond,
+        powerPerSecond: corePowerPerSecond + generatorPowerPerSecond + padPowerPerSecond,
     };
 };
 const energyCapacity = (power) =>
@@ -1427,7 +1437,7 @@ function mergeBatch(state, type, quiet = false) {
         mergeEffect(state, unit, p.chosen, index, exits.length);
     }
     event(state, 'merge', p.name + ' ' + p.count + '기 합성 완료', {
-        unitType: type, count: p.count, x: exits[0].x, y: exits[0].y,
+        unitType: type, count: p.count, freed: consumed.size - p.count, x: exits[0].x, y: exits[0].y,
     });
     return true;
 }
@@ -1496,7 +1506,22 @@ function rebuild(state) {
     if (state.status !== 'defeat' || !rules.expedition) return;
     const definition = isOpenCampaign(state) ? boardDefinition(state) : null;
     const plan = rules.multiplayer ? planMultiplayerRebuild(state,definition) : null;
-    const start = rules.multiplayer ? plan?.base : definition?.start ?? {x:400,y:850};
+    let start = rules.multiplayer ? plan?.base : definition?.start ?? {x:400,y:850};
+    if (rules.soloExpedition && definition?.starter) {
+        // Use the same mine-side origin as the opening. The deck may have grown since then.
+        const deck = { ...state.base, heading: 0, dir: 0 };
+        const opening = campaignOpening(definition);
+        const clearance = OPEN_WORLD.exclusion / 2;
+        const safe = point => state.units.every(unit =>
+            unit.hp <= 0 || !hostile(deck, unit) || DISTANCE(point, unit) >= clearance);
+        start = planLocalArrival(state, opening, [], deck, 0, safe)?.base;
+        if (!start) {
+            // A defeat can freeze a horde right on top of the mine. Search the whole
+            // starting clearing instead of retrying the same blocked landing forever.
+            start = planLocalArrival(state, definition.start, [], deck, 0, safe,
+                OPEN_WORLD.starter.protectedRadius)?.base;
+        }
+    }
     if (!start) { event(state,'warning','재건할 안전 지점이 없습니다.'); return; }
     for (const q of state.queue)
         if (!q.emergency) {
@@ -1513,6 +1538,7 @@ function rebuild(state) {
     if (isOpenCampaign(state)) boardRecord(state).ecology.dormantProjectiles =
         boardRecord(state).ecology.dormantProjectiles.filter((p) => p.targetId !== ownerId(state) && (rulesOf(state).multiplayer ? p.factionId !== state.factionId : p.side !== 0));
     Object.assign(state.base, { ...start, hp: state.base.maxHp, hitMs: 0, dir: 0, heading: 0, turnBlockedMs: 0 });
+    COMBAT_RADAR.delete(state);
     if (isOpenCampaign(state)) {
         settleNeighborhood(state, (u) => assignWorkerNode(state, u), true);
         activateNeighborhood(state);
@@ -1525,7 +1551,7 @@ function rebuild(state) {
         if (at) addUnit(state, type, 0, at.x, at.y);
     }
     if (plan) state.lastMultiplayerRebuild = {...start,boardId:state.boardId};
-    state.productionPaused = false;
+    if (!rules.soloExpedition) state.productionPaused = false;
     state.status = 'playing';
     event(state, 'rebuild', '안전 지점에서 마을을 재건했습니다.');
 }
@@ -2898,6 +2924,43 @@ export function getCampaignBoard(state, x = state.base.x) {
     return id >= 0 ? id : clamp(Math.floor((x + 150) / 2100), 0, CONFIG.boards.length - 1);
 }
 
+// Only marked copper is conductive. Decorative tracks are not collision geometry.
+const starterLane = Object.freeze({
+    destination: STARTER_ROUTE.destination,
+    start: STARTER_ROUTE.start,
+    end: STARTER_ROUTE.portal,
+    radius: 175,
+    speedMultiplier: 1.5,
+    station: Object.freeze({
+        x: (STARTER_ROUTE.start.x + STARTER_ROUTE.portal.x) / 2,
+        y: STARTER_ROUTE.start.y,
+        radius: 200,
+        powerPerSecond: 10,
+    }),
+});
+
+export function getCircuitLane(state) {
+    const world = worldOf(state);
+    return rulesOf(world).soloExpedition &&
+        world.openWorld?.generationVersion === CAMPAIGN_TERRAIN_GENERATION &&
+        processingBoardId(state) === STARTER_ROUTE.board && playerOwned(state)
+        ? starterLane : null;
+}
+
+export function getCircuitEffect(state) {
+    const lane = getCircuitLane(state);
+    if (!lane) return null;
+    const { x, y } = state.base;
+    const { start, end, station } = lane;
+    const onTrack = x >= start.x && x <= end.x && Math.abs(y - start.y) <= lane.radius;
+    const charging = (x - station.x) ** 2 + (y - station.y) ** 2 <= station.radius ** 2;
+    if (!onTrack && !charging) return null;
+    return {
+        speedMultiplier: onTrack ? lane.speedMultiplier : 1,
+        powerPerSecond: charging ? station.powerPerSecond : 0,
+    };
+}
+
 // Read-only navigation status. The authoritative portal command owns its route.
 export function getRegionStrongholdName(boardId) {
     return GATES.find((site) => site.board === boardId)?.name ??
@@ -2906,6 +2969,7 @@ export function getRegionStrongholdName(boardId) {
 
 // Public objective metadata does not activate a sleeping village or reveal ordinary
 // enemies. The live/dormant record owns position; the fixed site is the fallback.
+const villageLoot = (site) => GATES[site.gate]?.loot ?? (site.giant ? 500 : 150);
 export function getRegionalStronghold(state) {
     const world = worldOf(state);
     if (!isOpenCampaign(world) || !rulesOf(world).expedition) return null;
@@ -2917,12 +2981,35 @@ export function getRegionalStronghold(state) {
         v.base.hp > 0 && (site.gate !== undefined ? v.gate === site.gate : v.key === site.key),
     );
     const point = village?.base ?? site;
-    return { boardId, name: site.name, x: point.x, y: point.y, id: village?.id ?? null, cleared };
+    return { boardId, name: site.name, x: point.x, y: point.y, id: village?.id ?? null,
+        loot: villageLoot(site), cleared };
 }
 
 export function getPortalTravel(state) {
     const travel = portalFor(state.world ? state : worldOf(state).multiplayer ? primaryPlayer(state) : state);
-    return travel ? { to: travel.to, waiting: travel.waiting } : null;
+    return travel ? { to: travel.to, waiting: travel.waiting, ...(travel.held && { held: true }) } : null;
+}
+
+// Only expose already computed waypoints; a camera query never allocates a pathfinder.
+export function getVillagePath(state) {
+    const { base } = state;
+    if (!base?.target) return [];
+    const points = [];
+    const route = base.route;
+    if (route && route.stage === gridStage(base)) {
+        const rt = RUNTIMES.get(boardRuntimeKey(worldOf(state)));
+        const key = (base.compactGrid ? 'compact:' : '') + route.stage + ':' + (route.axis ?? 'x');
+        const grid = portalFor(state)?.nav.grid ?? rt?.villageNavigation.get(key)?.grid;
+        if (grid) {
+            for (let i = route.index; i < route.cells.length; ++i) {
+                if (points.length >= ESCORT.pathPreview) return points;
+                const cell = route.cells[i];
+                points.push({ x: grid.centerX(cell), y: grid.centerY(cell) });
+            }
+        }
+    }
+    points.push({ x: base.target.x, y: base.target.y });
+    return points;
 }
 
 export function getWorldPortals(state) {
@@ -3129,6 +3216,27 @@ export function getBuildingAtCell(state, col, row) {
     return findBuildingOverlap(state, col, row, 1, 1) ?? null;
 }
 
+// Only shared edges carry power. The link follows the grid, independent of deck rotation.
+const LINK_SAVING = 0.25;
+function sharedEdge(a, b) {
+    const dx = Math.min(a.col + a.w, b.col + b.w) - Math.max(a.col, b.col);
+    const dy = Math.min(a.row + a.h, b.row + b.h) - Math.max(a.row, b.row);
+    return (dx === 0 && dy > 0) || (dy === 0 && dx > 0);
+}
+function powerLink(state, building) {
+    if (!rulesOf(state).soloExpedition || !playerOwned(state)) return false;
+    const def = CONFIG.buildings[building.type];
+    if (!def.weapon && !def.storageCapacity) return false;
+    return state.buildings.some((other) => {
+        const candidate = CONFIG.buildings[other.type];
+        return other.progress >= 1 && (def.weapon ? candidate.storageCapacity : candidate.weapon) &&
+            sharedEdge(building, other);
+    });
+}
+function turretEnergy(state, building, weapon) {
+    return weapon.energy * (powerLink(state, building) ? 1 - LINK_SAVING : 1);
+}
+
 export function getBuildPreview(state, type, col, row) {
     const def = CONFIG.buildings[type];
     if (!Object.hasOwn(CONFIG.buildings, type) || type === 'core' || CONFIG.buildings[type].enemyOnly)
@@ -3164,7 +3272,8 @@ export function getBuildPreview(state, type, col, row) {
             code: 'parts',
             reason: `건설에 부품 ${def.cost.parts}개가 필요합니다.`,
         };
-    return { ...result, ok: true, code: 'ready', reason: '클릭하여 건설' };
+    return { ...result, ok: true, code: 'ready', reason: '클릭하여 건설',
+        linked: powerLink(state, { type, col, row, w: def.w, h: def.h }) };
 }
 export function getDemolitionPreview(state, buildingId) {
     const building = state.buildings.find((item) => item.id === buildingId);
@@ -3525,13 +3634,19 @@ function setPortalRoute(state, travel, plan) {
     travel.retryAtMs = state.elapsedMs + PORTAL.retryMs;
     setBaseDestination(state.base, plan.approach, plan.route);
     state.order = { type: 'follow', ...plan.approach, targetId: null };
-    state.recallRemaining = TIME.start(TIMING.recallDurationMs);
+    state.recallRemaining = rulesOf(state).soloExpedition ? 0 : TIME.start(TIMING.recallDurationMs);
 }
 function requestPortal(state, to) {
     if (getCampaignBoard(state) === to) return;
     const current = PORTAL_TRAVEL.get(portalKey(state));
     // Repeated taps must not reset a route or its retry clock.
-    if (current?.to === to) return;
+    if (current?.to === to) {
+        if (current.held) {
+            current.held = false;
+            current.acknowledged = true;
+        }
+        return;
+    }
     const portal = getWorldPortals(state).find((p) => p.to === to);
     if (!portal || portal.locked) {
         event(state, 'warning', '현재 기판에 연결된 포털을 선택하세요.');
@@ -3564,7 +3679,8 @@ function portalPositions(origin, maxRadius) {
 
 // 이동 전에 모든 목적 위치를 계산한다. 실패해도 플레이어의 상태는 바뀌지 않는다.
 // Use a bounded local placement search around the entry, not a sort of millions of board cells.
-function planLocalArrival(state, exit, army, movingBase = state.base, movingOwner = 0, landingClear = () => true) {
+function planLocalArrival(state, exit, army, movingBase = state.base, movingOwner = 0,
+    landingClear = () => true, searchRadius = PORTAL.exitSearchRadius) {
     const rt = runtime(state), ec = boardRecord(state).ecology;
     const villages = savedBoardVillages(boardRecord(state)).filter(v => v.id !== movingOwner && v.base.hp > 0);
     const terrain = villageNavigation(rt, movingBase).terrain;
@@ -3576,7 +3692,7 @@ function planLocalArrival(state, exit, army, movingBase = state.base, movingOwne
         grid.queryCircle(point.x, point.y, reach, nearby);
         return [...nearby,...sleepingNear(ec,point,reach)];
     };
-    const base = portalPositions(exit,PORTAL.exitSearchRadius).map(p => ({...movingBase,...p})).find(p =>
+    const base = portalPositions(exit, searchRadius).map(p => ({...movingBase,...p})).find(p =>
         landingClear(p) && terrain.poseClear(p) && villages.every(v=>!hullSeparation(v.base,p)) &&
         candidates(p).every(u=>u.hp<=0 || hullDistance(p,u)>=u.radius));
     if (!base) return null;
@@ -3675,7 +3791,8 @@ function updatePortalTravel(state) {
         PORTAL_TRAVEL.delete(portalKey(state));
         return;
     }
-    state.recallRemaining = TIME.start(TIMING.recallDurationMs);
+    if (portal.held) return;
+    if (!rulesOf(state).soloExpedition) state.recallRemaining = TIME.start(TIMING.recallDurationMs);
     if (DISTANCE(state.base, portal.approach) > PORTAL.arrivalRadius ||
         portal.nav.stage !== gridStage(state.base)) {
         if (state.elapsedMs < portal.retryAtMs && portal.nav.stage === gridStage(state.base)) return;
@@ -3708,6 +3825,7 @@ function updatePortalTravel(state) {
         return;
     }
     PORTAL_TRAVEL.delete(portalKey(state));
+    COMBAT_RADAR.delete(state);
     transferOpenPortal(state, portal.to, army, plan);
     event(state, 'portal', CONFIG.boards[portal.to].name + ' 도착', { board: portal.to });
 }
@@ -3782,6 +3900,10 @@ export function applyCommand(state, command) {
         return;
     }
     if (state.status !== 'playing') return;
+    if (command.type === 'discharge') {
+        if (rulesOf(state).soloExpedition && !state.world) discharge(state);
+        return;
+    }
     if (command.type === 'merge') {
         if (command.rank === undefined) mergeBatch(v, command.unitType);
         else fuseRankBatch(v, command.unitType, command.rank, command.targets);
@@ -3831,6 +3953,13 @@ export function applyCommand(state, command) {
                 if (unit.type === 'worker') dropWorkerCargo(state, unit);
             }
         event(state, 'command', '모든 유닛이 마을로 돌아옵니다.', { command: 'recall' });
+    } else if (command.type === 'budget' && rulesOf(state).soloExpedition && playerOwned(state)) {
+        if (typeof command.repair === 'boolean') world.reserveRepair = command.repair;
+        if (command.research === null) delete world.reserveResearch;
+        else if (typeof command.research === 'string') {
+            const check = canResearch(state, command.research);
+            if (check.ok || check.code === 'parts') world.reserveResearch = command.research;
+        }
     } else if (command.type === 'production') {
         state.productionPaused = Boolean(command.paused);
         event(
@@ -3888,6 +4017,8 @@ export function applyCommand(state, command) {
         spend(state, result.cost);
         if (tech.repeatable) state.upgrades[command.id] = (state.upgrades[command.id] ?? 0) + 1;
         else state.research[command.id] = true;
+        if (playerOwned(state) && rulesOf(state).soloExpedition && world.reserveResearch === command.id)
+            delete world.reserveResearch;
         if (tech.combatBonus?.hp || command.id === 'hullTuning') refreshUnitHp(state);
         if (command.id === 'expansion' || command.id === 'megacity') {
             const stage = command.id === 'expansion' ? 1 : 2;
@@ -3907,7 +4038,7 @@ export function applyCommand(state, command) {
             event(state, 'warning', '코어가 이미 튼튼합니다.');
             return;
         }
-        const cost = { parts: 25, energy: 10 };
+        const cost = CORE_REPAIR_COST;
         if (!costAvailable(state, cost)) {
             event(state, 'warning', '긴급 수리에는 부품 25 · 전류 10이 필요합니다.');
             return;
@@ -4096,7 +4227,9 @@ function ensureWorker(state) {
     if (populationOf(unitCounts(state)) + state.queue.length >= capacity(state)) return;
     if (state.queue.some((q) => q.type === 'worker')) return;
     if (state.units.some((u) => u.type === 'worker' && u.hp > 0 && owned(state, u))) return;
-    const free = !costAvailable(state, CONFIG.units.worker.cost);
+    const workerCost = CONFIG.units.worker.cost;
+    const free = !costAvailable(state, workerCost) ||
+        (rulesOf(state).soloExpedition && state.resources.parts - workerCost.parts < productionBudget(state).reserveParts);
     queueBasic(state, 'worker', free);
     event(
         state,
@@ -4105,7 +4238,7 @@ function ensureWorker(state) {
     );
 }
 // New open-board starts reserve the next growth investment from automatic recruitment.
-function starterProductionReserve(state) {
+function starterProductionReserve(state, nextUnit) {
     const world = worldOf(state);
     const opening = rulesOf(world).startsOnFreshBoard(world);
     if (!playerOwned(state) || !opening || state.research.expansion) return 0;
@@ -4115,8 +4248,31 @@ function starterProductionReserve(state) {
     if (state.units.some(u => owned(state, u) && u.type === 'ranged' && u.hp > 0))
         return CONFIG.techs.expansion.cost.parts;
     const housing = getRangedHousingStatus(state);
+    if (rulesOf(world).soloExpedition && housing.code === 'ready') {
+        if (housing.rangedQueued) return CONFIG.techs.expansion.cost.parts;
+        // Keep enough for the first ranged recruit even when a slider is changed late.
+        if (nextUnit !== 'ranged') return CONFIG.units.ranged.cost.parts;
+    }
     if (housing.code === 'no-space') return villageExpansionCost(getVillageLevel(state.base)).parts;
     return housing.code === 'housing' ? housing.cost : 0;
+}
+const CORE_REPAIR_COST = Object.freeze({ parts: 25, energy: 10 });
+// These floors constrain automatic orders only. Manual purchases remain the player's choice.
+function productionBudget(state, nextUnit) {
+    const opening = starterProductionReserve(state, nextUnit);
+    if (!rulesOf(state).soloExpedition || !playerOwned(state)) return { reserveParts: opening };
+    const world = worldOf(state);
+    const id = world.reserveResearch;
+    const check = id && canResearch(state, id);
+    const research = check && (check.ok || check.code === 'parts') ? id : null;
+    const repair = world.reserveRepair ?? Boolean(state.research.expansion);
+    const repairParts = repair ? CORE_REPAIR_COST.parts : 0;
+    const researchParts = research ? check.cost.parts : 0;
+    return {
+        reserveParts: Math.max(opening, researchParts) + repairParts,
+        repair, repairCost: CORE_REPAIR_COST.parts, research, researchParts,
+        linkSaving: LINK_SAVING,
+    };
 }
 // Query the actual recruitment limit, including in-flight orders. Shared by guidance and savings.
 export function getRangedHousingStatus(state) {
@@ -4152,7 +4308,7 @@ function reserveProduction(state) {
     );
     for (const type of offers) {
         const def = CONFIG.units[type];
-        if (!costAvailable(state, def.cost) || state.resources.parts - def.cost.parts < starterProductionReserve(state)) break;
+        if (!costAvailable(state, def.cost) || state.resources.parts - def.cost.parts < productionBudget(state, type).reserveParts) break;
         queueBasic(state, type);
     }
 }
@@ -4171,6 +4327,8 @@ function queryHostileUnits(rt, source, x, y, radius) {
     rt.spatial.queryCircle(x, y, radius, rt.nearby, group);
 }
 function buildSpatial(state, rt) {
+    rt.hasVanguard = false;
+    const advancing = rulesOf(state).soloExpedition && state.order.type === 'attack';
     rt.spatial.clear();
     rt.idMap.clear();
     rt.live.length = 0;
@@ -4200,8 +4358,10 @@ function buildSpatial(state, rt) {
         rt.live.push(unit);
         rt.liveIndices.push(i);
         if (unit.boss) rt.bossUnits.push(unit);
-        if (unit.villageId != null && CONFIG.units[unit.type].damage > 0)
+        if (unit.villageId != null && CONFIG.units[unit.type].damage > 0) {
             rt.playerCombat.push(unit);
+            if (advancing && owned(state, unit) && !guardSlot(unit)) rt.hasVanguard = true;
+        }
         if (unit.campId) {
             rt.campGuards.get(unit.campId).push(unit);
         }
@@ -4238,6 +4398,100 @@ function canStrike(rt, unit, target, reach) {
         (target.isCore ? hullDistance(target, unit) : DISTANCE(unit, target)) <= reach &&
         rt.field.segmentClear(unit.x, unit.y, point.x, point.y, 0, null, true, 0)
     );
+}
+
+function guardSlot(unit) {
+    return unit.formationSlot % ESCORT.reserveEvery === 0;
+}
+
+function pulseRadius(base) {
+    return base.radius + ESCORT.guard;
+}
+
+export function getCombatAlert(state) {
+    if (!rulesOf(state).soloExpedition) return null;
+    const radar = COMBAT_RADAR.get(worldOf(state));
+    const travel = portalFor(state);
+    if (!radar && !travel?.held) return null;
+    return {
+        ...(radar ?? { count: 0, nearby: 0, danger: false }),
+        held: Boolean(travel?.held),
+        to: travel?.to,
+        cooldownMs: Math.max(0, (state.pulseReadyMs ?? 0) - state.elapsedMs),
+        energy: ESCORT.pulse.energy,
+        salvage: ESCORT.pulse.salvage,
+    };
+}
+
+function scanEscort(state, rt) {
+    const base = state.base;
+    const travel = portalFor(state);
+    const radius = base.radius + ESCORT.scan;
+    const close = pulseRadius(base);
+    let nearest = null, distance = Infinity, nearby = 0, count = 0, power = 0;
+    queryHostileUnits(rt, base, base.x, base.y, radius);
+    for (const index of rt.nearby) {
+        const unit = state.units[index];
+        if (unit.hp <= 0 || !hostile(base, unit)) continue;
+        const gap = DISTANCE(base, unit);
+        if (gap > radius || !campaignVisible(state, unit)) continue;
+        if (gap < distance) {
+            nearest = unit;
+            distance = gap;
+        }
+        if (gap <= close) nearby++;
+        count++;
+        power += fighterPower(CONFIG.units[unit.type], unit.maxHp, unitDamageMultiplier(state, unit));
+    }
+    if (!nearest) {
+        COMBAT_RADAR.delete(state);
+        return;
+    }
+    let defense = 0;
+    for (const unit of rt.playerCombat) {
+        if (owned(state, unit) && DISTANCE(base, unit) <= radius)
+            defense += fighterPower(CONFIG.units[unit.type], unit.maxHp, unitDamageMultiplier(state, unit));
+    }
+    for (const building of state.buildings)
+        if (building.progress >= 1 && CONFIG.buildings[building.type].weapon)
+            defense += facilityLevel(building) * GROWTH_WEIGHTS.facility[building.type];
+    const danger = power >= Math.max(ESCORT.dangerFloor, defense);
+    COMBAT_RADAR.set(state, { x: nearest.x, y: nearest.y, count, nearby, danger });
+    // Holding suspends the existing path, not the battle. A second press commits
+    // to that route, even if this particular group hasn't dispersed yet.
+    if (danger && travel && !travel.acknowledged && !travel.waiting) travel.held = true;
+    // Rally can pull soldiers away from a fight, but it must never suppress
+    // the entire garrison while enemies are already in contact with the hull.
+    if (nearby && !TIME.done(state.recallRemaining)) state.recallRemaining = 0;
+}
+
+function discharge(state) {
+    const { base } = state;
+    const pulse = ESCORT.pulse;
+    if (state.pulseReadyMs > state.elapsedMs || !costAvailable(state, pulse)) return;
+    const radius = pulseRadius(base);
+    let hits = 0;
+    // A command runs before the tick's spatial rebuild. Never reuse stale indices.
+    for (const unit of state.units) {
+        if (unit.hp <= 0 || !hostile(base, unit) || DISTANCE(base, unit) > radius) continue;
+        // No HP damage or cast cancellation. Use the existing mass/altitude solver.
+        applyStrikeImpact(unit, CONFIG.impact.referenceDamage, base, { kind: 'burst' });
+        hits++;
+    }
+    if (!hits) return;
+    spend(state, pulse, 'turret');
+    state.pulseReadyMs = state.elapsedMs + pulse.cooldownMs;
+    let recovered = 0;
+    for (const node of state.nodes) {
+        if (node.deposit !== undefined || node.force !== 1 || node.carriers.length ||
+            !hasSalvage(node) || DISTANCE(base, node) > radius) continue;
+        const taken = Math.min(node.parts, pulse.salvage - recovered);
+        node.parts -= taken;
+        recovered += taken;
+        if (recovered >= pulse.salvage) break;
+    }
+    if (recovered) depositParts(state, recovered, false);
+    effect(state, 'discharge', base.x, base.y, { durationMs: pulse.durationMs, side: 0, radius });
 }
 
 function playerTarget(state, rt, unit) {
@@ -4471,6 +4725,7 @@ function repairTarget(state, rt, unit, village) {
     return target;
 }
 function think(state, rt) {
+    if (rulesOf(state).soloExpedition) scanEscort(state, rt);
     for (const [key, alert] of Object.entries(state.combatAlerts ?? {}))
         if (alert.expiresMs <= state.elapsedMs) delete state.combatAlerts[key];
     for (const [id, camp] of CAMPS) rt.campAlerts.set(id, campAlert(state, rt, id, camp));
@@ -5012,6 +5267,10 @@ function combatGoal(state, rt, unit) {
         return { x: unit.homeX, y: unit.homeY };
     }
     if (state.order.type === 'attack') {
+        // One squad in four stays with the deck on long advances. Keep at least
+        // one actual vanguard even with sparse formation slots after casualties.
+        if (rt.hasVanguard && guardSlot(unit) && playerOwned(state))
+            return formationGoal(state, rt, unit);
         let goal = attackObjective(state, rt);
         const offset = def.frontOffset;
         if (offset != null) {
@@ -5144,7 +5403,7 @@ function baseGoal(state, rt, dtMs) {
     const attacking = state.order.type === 'attack';
     const wasMoving = base.moving;
     base.moving = false;
-    if (!base.target) return { x: base.x, y: base.y };
+    if (!base.target || portalFor(state)?.held) return { x: base.x, y: base.y };
     if (attacking && !rt.playerCombat.some((u) => owned(state, u))) {
         setBaseDestination(base);
         return { x: base.x, y: base.y };
@@ -5196,7 +5455,8 @@ function baseGoal(state, rt, dtMs) {
         }
     }
     base.moving = true;
-    return directStep(base, goal.x, goal.y, 60, dtMs, 1 / FP);
+    const speed = 60 * (getCircuitEffect(state)?.speedMultiplier ?? 1);
+    return directStep(base, goal.x, goal.y, speed, dtMs, 1 / FP);
 }
 function staggered(unit) {
     const impact = unit.impact;
@@ -5611,8 +5871,39 @@ function moveBodies(state, rt, dtMs) {
     }
     flushRamContacts(state, rt);
 }
+// Local presentation data only. A load starts a new session. No actor references,
+// new projectile fields, replay inputs or changes to the campaign save format.
+const sessionReports = new WeakMap();
+const projectileTypes = new WeakMap();
+export function getBattleReport(state) {
+    return sessionReports.get(worldOf(state));
+}
+function battleReport(state) {
+    const world = worldOf(state);
+    if (!rulesOf(world).soloExpedition) return null;
+    if (!sessionReports.has(world)) {
+        sessionReports.set(world, {
+            damage: new Map(), blocked: 0, healed: 0, chain: 0, lastHit: null,
+        });
+    }
+    return sessionReports.get(world);
+}
+function recordStrike(state, target, source, actual, blocked, turret) {
+    if (!source || (source.side !== 0 && target.side !== 0)) return;
+    const report = battleReport(state);
+    if (!report) return;
+    const type = turret ?? source.type ?? source.turret ?? projectileTypes.get(source);
+    if (target.side === 0) {
+        report.blocked += blocked;
+        if (target.isCore) report.lastHit = type;
+    } else if (type) {
+        report.damage.set(type, (report.damage.get(type) ?? 0) + actual);
+    }
+}
+
 function damage(state, target, amount, source, contact = null) {
     if (!target || target.hp <= 0) return;
+    const incoming = amount;
     const hitOrigin = contact?.origin ?? source;
     if (
         target.type === 'shield' &&
@@ -5631,6 +5922,7 @@ function damage(state, target, amount, source, contact = null) {
         });
     }
     const actual = Math.min(target.hp, amount);
+    if (actual > 0) recordStrike(state, target, source, actual, incoming - amount, contact?.turret);
     if (actual > 0) recordCombatAlert(state, target, source);
     const impactStrength = actual > 0 ? applyStrikeImpact(target, amount, source, contact) : 0;
     target.hp -= actual;
@@ -5641,7 +5933,13 @@ function damage(state, target, amount, source, contact = null) {
     }
     if (target === state.base) state.base.hitMs = 150;
     else target.hitMs = 120;
+    const coreHit = target.isCore && target.villageId === 0 && rulesOf(state).soloExpedition;
+    const hitX = source?.originX ?? source?.x;
+    const hitY = source?.originY ?? source?.y;
     effect(state, 'hit', target.x, target.y, {
+        ...(coreHit && Number.isFinite(hitX) && Number.isFinite(hitY) && {
+            dir: Math.atan2(hitY - target.y, hitX - target.x),
+        }),
         z: target.z ?? 0,
         side: source?.side || 0,
         value: Math.round(actual),
@@ -5676,6 +5974,8 @@ function launchProjectile(state, source, target, amount, profile, details = {}) 
         durationMs: profile.durationMs,
         ...details,
     });
+    if (source.type && rulesOf(world).soloExpedition)
+        projectileTypes.set(state.projectiles.at(-1), source.type);
 }
 
 function fire(state, unit, target) {
@@ -5743,7 +6043,7 @@ function chainTurretShot(state, rt, origin, first, weapon, details) {
     let target = first;
     let hit = weapon.damage;
     for (let hop = 0; target && hop <= weapon.chainJumps; hop++) {
-        damage(state, target, hit, origin, { kind: 'electric', origin: source });
+        damage(state, target, hit, origin, { kind: 'electric', origin: source, turret: details.turret });
         if (!target.isCore && target.hp > 0) target.slowRemaining = TIME.start(weapon.slowMs);
         effect(state, 'turret-arc', source.x, source.y, {
             ...details,
@@ -5758,6 +6058,8 @@ function chainTurretShot(state, rt, origin, first, weapon, details) {
         if (hop < weapon.chainJumps)
             target = turretEnemy(state, rt, source, weapon.chainRadius, 0, visited, origin);
     }
+    const report = origin.side === 0 && battleReport(state);
+    if (report) report.chain = Math.max(report.chain, visited.length);
 }
 
 function fireTurret(state, rt, building, origin, target, weapon) {
@@ -5876,8 +6178,9 @@ function updateTurrets(state, rt) {
         if (!target) continue;
         rt.turretTargets.set(building.id, target.id);
         gun.dir = Math.atan2(target.y - mount.y, target.x - mount.x);
-        const cost = { parts: 0, energy: weapon.energy };
-        if (!TIME.charged(gun.fireAcc, weapon.intervalMs) || !costAvailable(state, cost)) continue;
+        if (!TIME.charged(gun.fireAcc, weapon.intervalMs)) continue;
+        const cost = { parts: 0, energy: turretEnergy(state, building, weapon) };
+        if (!costAvailable(state, cost)) continue;
         spend(state, cost, 'turret');
         gun.fireAcc = TIME.spend(gun.fireAcc, weapon.intervalMs);
         rt.firedTurrets.add(building.id);
@@ -6430,6 +6733,8 @@ function updateCombat(state, rt, dtMs) {
                 const healing = v
                     ? repairUnitAmount(v, unit.type, unitLevelOf(unit))
                     : def.heal.amount * unitLevelPower(unitLevelOf(unit));
+                const report = unit.side === 0 && battleReport(state);
+                if (report) report.healed += Math.min(t.maxHp - t.hp, healing);
                 t.hp = Math.min(t.maxHp, t.hp + healing);
                 unit.fireAcc = TIME.spend(unit.fireAcc, def.attackIntervalMs);
                 unit.attackMs = 180;
@@ -6579,7 +6884,7 @@ function cleanDeaths(state, rt) {
             villageDeath(boardDefinition(state), ecology, v.villageSlot, v.id, state.elapsedMs);
         const gate = GATES[v.gate];
         if (rules.dropsVillageLoot(v))
-            addNode(state, v.base.x, v.base.y, gate?.loot ?? (v.giant ? 500 : 150));
+            addNode(state, v.base.x, v.base.y, villageLoot(v));
         if (rules.regions && (gate || v.giant) && !state.clearedRegions.includes(v.board)) {
             state.clearedRegions.push(v.board);
             if (onPlayerBoard(state)) state.base.route = null;
@@ -6730,7 +7035,8 @@ function productionEconomy(state, counts, queued, targets) {
     const nextUnit = state.productionPaused ? null : (offers[0] ?? null);
     const nextCost = nextUnit ? CONFIG.units[nextUnit].cost : null;
     const canStart = freeSlots > 0 && nextCost;
-    const reserveParts = starterProductionReserve(state);
+    const budget = productionBudget(state, nextUnit);
+    const { reserveParts } = budget;
     const partsShort = canStart ? Math.max(0, nextCost.parts + reserveParts - state.resources.parts) : 0;
     const energyShort = canStart ? Math.max(0, nextCost.energy - state.resources.energy) : 0;
     let waitingCode = 'ready';
@@ -6790,7 +7096,7 @@ function productionEconomy(state, counts, queued, targets) {
         waitingCode,
         waitingReason,
         nextUnit,
-        reserveParts,
+        ...budget,
         partsShort,
         energyShort,
         productionDemandPerSecond: queuedRate + pendingRate,
@@ -6810,7 +7116,7 @@ function turretPowerDemand(state) {
     for (const building of state.buildings) {
         const weapon = CONFIG.buildings[building.type].weapon;
         if (!weapon || building.progress < 1) continue;
-        const demand = (weapon.energy * 1000) / weapon.intervalMs;
+        const demand = (turretEnergy(state, building, weapon) * 1000) / weapon.intervalMs;
         turretCount++;
         turretCapacityPerSecond += demand;
         if (turretTarget(rt, building)) turretDemandPerSecond += demand;
@@ -6822,7 +7128,7 @@ export function getTurretStatus(state, buildingId) {
     const building = state.buildings.find((item) => item.id === buildingId);
     const baseWeapon = CONFIG.buildings[building?.type]?.weapon;
     if (!baseWeapon) return { code: 'missing', reason: '포탑을 선택하세요.' };
-    const weapon = { ...baseWeapon, damage: baseWeapon.kind === 'pulse' ? baseWeapon.damage :
+    const weapon = { ...baseWeapon, energy: turretEnergy(state, building, baseWeapon), damage: baseWeapon.kind === 'pulse' ? baseWeapon.damage :
         turretDamage(state, building.type, facilityLevel(building)) };
     const position = getBuildingPosition(state.base, building);
     const energyPerSecond = (weapon.energy * 1000) / weapon.intervalMs;
@@ -6930,6 +7236,11 @@ export function getView(state) {
             : unit.side === 1 && (!rulesOf(state).expedition || getCampaignBoard(state, unit.x) === getCampaignBoard(state)))).length,
         merges: Object.keys(RECIPES).map((type) => {
             const { chosen, ...p } = mergePlan(state, type);
+            if (p.recipe.worker) p.workerFloor = workforceTarget(state);
+            if (p.ok) {
+                p.outputHp = unitMaxHp(state, type, true, recruitUnitLevel(state));
+                p.inputHp = chosen.reduce((sum, unit) => sum + unit.maxHp, 0);
+            }
             return p;
         }),
         workforceFloor: workforceFloor(state),
@@ -7907,6 +8218,11 @@ function restoreOpenCampaign(snapshot) {
     const migrateGroups = migrateLevels || state.schema === 8;
     if (migrateGroups || state.schema === 9) state.schema = OPEN_WORLD.schema;
     const fail = () => { throw new Error('대형 원정 저장 데이터 오류'); };
+    if (state.reserveRepair !== undefined && typeof state.reserveRepair !== 'boolean') fail();
+    if (state.reserveResearch !== undefined &&
+        (typeof state.reserveResearch !== 'string' || !Object.hasOwn(CONFIG.techs, state.reserveResearch))) fail();
+    if (state.pulseReadyMs !== undefined)
+        assertFinite(state.pulseReadyMs, 'pulseReadyMs', 0, state.elapsedMs + ESCORT.pulse.cooldownMs);
     if (state.mode !== 'campaign' || data?.generationVersion !== CAMPAIGN_TERRAIN_GENERATION ||
         !Array.isArray(data.boards) || data.boards.length !== CONFIG.boards.length ||
         !Number.isInteger(data.currentBoardId) || !data.boards[data.currentBoardId] ||

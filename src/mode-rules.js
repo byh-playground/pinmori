@@ -120,6 +120,8 @@ export const BASE_RULES = Object.freeze({
     fieldPressure: false,
     // 포털로 기판을 오가고 재건·재생 광맥이 있는 원정 세계인가.
     expedition: false,
+    // 싱글 원정의 호위·방전 및 부품 예약은 공유 원정과 대전에서 사용하지 않는다.
+    soloExpedition: false,
     // 처치 칩 보상을 쓰는가.
     unitChips: false,
     firstKillChip: null,
@@ -141,6 +143,7 @@ const extend = (base, additions) => Object.freeze({ ...base, ...additions });
 export const CAMPAIGN_RULES = extend(BASE_RULES, {
     fieldPressure: true,
     expedition: true,
+    soloExpedition: true,
     unitChips: true,
     firstKillChip: 'shield',
     workerRecovery: true,
@@ -148,6 +151,7 @@ export const CAMPAIGN_RULES = extend(BASE_RULES, {
 
 // A shared expedition never ends because one core is lost.
 export const MULTIPLAYER_RULES = extend(CAMPAIGN_RULES, {
+    soloExpedition: false,
     firstKillChip: null,
     command: applyMultiplayerCommand,
     multiplayer: true,

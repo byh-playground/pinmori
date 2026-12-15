@@ -29,6 +29,7 @@
             rel="stylesheet"
         />
         <link rel="stylesheet" href="./src/style.css" />
+        <link rel="stylesheet" href="./src/combat.css" />
     </head>
     <body>
         <canvas
@@ -44,6 +45,7 @@
                     <b id="guide-title"></b>
                     <p id="guide-detail"></p>
                     <div class="guide-actions">
+                        <button id="guide-advance" type="button" hidden></button>
                         <button id="guide-hunt-focus" type="button" hidden></button>
                         <button id="guide-scout" type="button" hidden></button>
                     </div>
@@ -273,9 +275,12 @@
                 <p data-t="mapHint">지도를 눌러 둘러보기</p>
                 <section id="map-portal-controls" hidden>
                     <div class="map-legend"><span><i class="map-dot self"></i><span id="map-legend-self">아군</span></span><span><i class="map-dot portal"></i><span id="map-legend-portal">포털</span></span><span><i class="map-dot enemy"></i><span id="map-legend-enemy">적 마을</span></span><span><i class="map-dot resource"></i><span id="map-legend-resource">광맥</span></span></div>
+                    <div class="gate-row">
                     <button id="map-stronghold" type="button" class="map-stronghold" hidden>
                         <b id="map-stronghold-name"></b><small id="map-stronghold-status"></small>
                     </button>
+                    <button id="map-advance" type="button" hidden></button>
+                    </div>
                     <div class="map-route-heading"><b id="map-connected-heading">연결된 기판</b><button id="map-home" class="small-button" type="button">내 위치</button></div>
                     <p id="map-scout-goal" hidden></p>
                     <div id="map-portal-list" class="map-portal-list"></div>
@@ -407,6 +412,7 @@
                         </button>
                     </div>
                     <div id="ratio-rows"></div>
+                    <small id="production-note"></small>
                 </div>
                 <div id="army-merge" hidden>
                     <div id="merge-cards"></div>
@@ -420,6 +426,7 @@
                             <p id="merge-hint" role="status"></p>
                         </div>
                         <div class="facility-upgrade-actions">
+                            <button id="merge-rally" type="button" class="secondary" hidden>집결</button>
                             <button id="merge-purchase" type="button" class="primary">
                                 <b id="merge-action"></b><span id="merge-result"></span>
                             </button>
@@ -505,6 +512,10 @@
                 <section class="expedition-card" aria-labelledby="expedition-goal">
                     <h3 id="expedition-goal"></h3>
                     <p id="expedition-goal-detail"></p>
+                    <div id="field-actions" hidden>
+                        <button type="button" id="field-mine"></button>
+                        <button type="button" id="field-station"></button>
+                    </div>
                 </section>
                 <section id="world-portals" class="expedition-card" hidden>
                     <h3 id="portal-heading">연결된 세계</h3>
@@ -657,10 +668,18 @@
                 <div id="result-symbol" class="result-symbol" data-icon="flag"></div>
                 <p id="result-kicker" class="eyebrow"></p>
                 <h2 id="result-title"></h2>
+                <section id="result-report" hidden>
+                    <b id="result-cause"></b>
+                    <div id="result-tip"></div>
+                    <div id="result-highlights"></div>
+                </section>
                 <p id="result-description"></p>
                 <div id="result-stats" class="result-stats"></div>
                 <button id="result-primary" class="primary"></button
-                ><button id="result-menu" class="secondary" data-t="backMenu">메인 메뉴로</button>
+                ><div class="result-options">
+                    <button id="result-download" class="secondary" hidden></button>
+                    <button id="result-menu" class="secondary" data-t="backMenu">메인 메뉴로</button>
+                </div>
             </section>
         </div>
         <div id="confirm-overlay" class="full-overlay" hidden data-gamekit-ui>

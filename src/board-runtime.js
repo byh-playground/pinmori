@@ -146,7 +146,9 @@ export function newBoardRecord(state, id) {
 }
 export function portalsFor(state) {
     // Also works on a borrowed presentation frame, which carries no authoritative runtime.
-    return worldOf(state).mode === 'duel' ? [] : localPortals(processingBoardId(state), WORLD_LINKS);
+    const root = worldOf(state);
+    return root.mode === 'duel' ? [] :
+        localPortals(processingBoardId(state), WORLD_LINKS, root.openWorld?.generationVersion);
 }
 // The same authority-independent neighborhood definition serves active simulation
 // and the interpolated presentation. The camera is never an activity source.
