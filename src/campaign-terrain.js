@@ -74,15 +74,6 @@ export function campaignTerrain(board, size, { start, portals, ecologyAnchors, s
         ...strongholds.map((p) => ({ p, radius: 1400 })),
     ];
     const walls = WALLS[board].map((args) => toRect(...args, size));
-    if (board === 0) {
-        // The whole board diagram is not laid out at normal camera scale; shape
-        // the nearby mouth separately so the opening is visible from first frame.
-        const { x, y } = start;
-        walls.push(
-            { x: x + 400, y: y - 630, w: 680, h: 370, terrainKind: 'cut' },
-            { x: x - 660, y: y + 430, w: 510, h: 300, terrainKind: 'ledge' },
-        );
-    }
     const rounds = board === 4 ? CAPACITORS.map(([x, y, r]) => ({
         ...onBoard(x, y, size), r, terrainKind: 'capacitor',
     })) : [];
