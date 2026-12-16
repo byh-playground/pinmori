@@ -1153,9 +1153,10 @@ function rebuild(state) {
     if (plan) state.lastMultiplayerRebuild = {...start,boardId:state.boardId};
     state.status = 'playing';
     delete state.defeatedBy;
-    event(state, 'rebuild', rules.soloExpedition
-        ? `마을 재건 · 코어 보호 ${REBUILD_ESCAPE_MS / 1000}초`
-        : '안전 지점에서 마을을 재건했습니다.');
+    if (rules.soloExpedition) {
+        const protectionSeconds = REBUILD_ESCAPE_MS / 1000;
+        event(state, 'rebuild', `마을 재건 · 코어 보호 ${protectionSeconds}초`, { protectionSeconds });
+    } else event(state, 'rebuild', '안전 지점에서 마을을 재건했습니다.');
 }
 export function defeatPlayer(state) {
     if (state.openWorld && rulesOf(state).roamingVillages && state.status !== 'defeat')
@@ -5147,7 +5148,8 @@ function moveBodies(state, rt, dtMs) {
 }
 function damage(state, target, amount, source, contact = null) {
     if (!target || target.hp <= 0) return;
-    if (target.rebuildUntilMs > state.elapsedMs) return;
+    const coreHit = target.isCore && target.villageId === 0 && rulesOf(state).soloExpedition;
+    if (coreHit && target.rebuildUntilMs > state.elapsedMs) return;
     const incoming = amount;
     const hitOrigin = contact?.origin ?? source;
     if (
@@ -5175,7 +5177,6 @@ function damage(state, target, amount, source, contact = null) {
     }
     if (target === state.base) state.base.hitMs = 150;
     else target.hitMs = 120;
-    const coreHit = target.isCore && target.villageId === 0 && rulesOf(state).soloExpedition;
     const hitX = source?.originX ?? source?.x;
     const hitY = source?.originY ?? source?.y;
     effect(state, 'hit', target.x, target.y, {
@@ -7265,6 +7266,8 @@ function restoreOpenCampaign(snapshot) {
     const player = data.boards[data.currentBoardId].villages?.find(v => v.id === 0);
     if (!player || state.identity !== undefined || (state.defeatedBy !== undefined &&
         (state.status !== 'defeat' || !validIdentity(state.defeatedBy) || !state.defeatedBy.rivalry))) fail();
+    if (player.base?.rebuildUntilMs !== undefined)
+        assertFinite(player.base.rebuildUntilMs, 'base.rebuildUntilMs', 0, state.elapsedMs + REBUILD_ESCAPE_MS);
     const initialized = data.boards.flatMap((record,id) => record ? [id] : []);
     if (!Array.isArray(state.openedRegions) || state.openedRegions.length !== initialized.length ||
         initialized.some(id => !state.openedRegions.includes(id)) ||
