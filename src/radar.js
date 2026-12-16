@@ -1,5 +1,6 @@
 import { rulesOf } from './mode-rules.js';
 import { CONFIG, hostile } from '@game/sim';
+import { settlementStyle } from './settlement-profile.js';
 import {
     boardDefinition,
     boardPlayerIds,
@@ -21,6 +22,20 @@ export function inScanRange(scan, point) {
 export function surveyedDeposits(world, boardId, center) {
     const spots = boardDefinition(world, boardId).deposits;
     return rulesOf(world).soloExpedition ? spots.filter(p => inScanRange(center, p)) : spots;
+}
+
+// A scan can outlive several builds, transformations and a deck expansion.
+// Retain only the completed cells needed for a map preview, not the AI's state.
+function scanDesign(village) {
+    const { id, base, buildings, brain } = village;
+    const layout = buildings.filter(b => b.progress === 1).map(({ type, col, row, w, h, cells }) => ({
+        type, col, row, w, h, progress: 1,
+        ...(cells && { cells: cells.map(c => ({ col: c.col, row: c.row })) }),
+    }));
+    return {
+        id, cols: base.cols, rows: base.rows, layout,
+        style: settlementStyle(layout, brain.style),
+    };
 }
 
 // Only the paid pulse calls this query. Snapshot values, never references to mutable
@@ -55,9 +70,9 @@ export function sampleRadar(state) {
         )
         .sort((a, b) => a.id - b.id)
         .slice(0, RADAR_LIMITS.villages)
-        .map(({ id, base, buildings, developed }) => ({
-            x: base.x, y: base.y,
-            ...(solo && { id, developed: Boolean(developed), completed: buildings.filter(b => b.progress === 1).length }),
+        .map(v => ({
+            x: v.base.x, y: v.base.y,
+            ...(solo && scanDesign(v)),
         }));
 
     const threats = groupSignals(state, board.units, p => inScanRange(state.base, p) && local(p),
