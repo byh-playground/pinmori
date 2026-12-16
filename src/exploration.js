@@ -5,7 +5,7 @@ import { expeditionValue } from './expedition-value.js';
 import { combatPower, riskBand } from './combat-power.js';
 import { boardDefinition, simulationChunks } from '@game/board-runtime';
 import { chunkAt, OPEN_WORLD } from '@game/world-ecology';
-import { SOLO_ROUTES, STARTER_ROUTE } from '@game/content';
+import { STARTER_ROUTE } from '@game/content';
 import { rulesOf } from './mode-rules.js';
 import { groupSignals, inScanRange } from './radar.js';
 
@@ -14,34 +14,9 @@ const surveyedDesigns = new WeakMap();
 const keyOf = p => p.x + ':' + p.y;
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-// Recommend only surveyed stops. A rich mine at the current landing should not
-// keep sending the player back to the same patch of ground.
-function recommendMine(state, boardId, deposits) {
-    const route = SOLO_ROUTES[boardId];
-    const cleared = state.clearedRegions.includes(boardId);
-    const goals = cleared
-        ? Object.entries(route.portals)
-            .filter(([to]) => !state.openedRegions.includes(Number(to)))
-            .map(([, point]) => point)
-        : [route.gate];
-    const remaining = point => Math.min(...goals.map(goal => distance(point, goal)));
-    const choices = deposits.filter(p => !p.lowStock && distance(state.base, p) > SALVAGE.villageRadius);
-    const forward = choices.filter(p => route.mines.some(m => m.x === p.x && m.y === p.y) &&
-        (boardId === STARTER_ROUTE.board || remaining(p) < remaining(state.base)));
-    if (cleared && !forward.length) return;
-    const value = point => point.parts / distance(state.base, point);
-    return forward.sort((a, b) => remaining(a) - remaining(b))[0] ??
-        choices.sort((a, b) => value(b) - value(a))[0];
-}
-
-// The first survey teaches map controls. Otherwise rank only observed options
-// with the same travel, losses and interference model as autonomous villages.
-export function mapObjective(state, view, survey, avoid) {
+// The map uses the same travel, losses and interference model as autonomous villages.
+export function mapObjective(state, view, avoid) {
     const { boardId, stronghold, portals, villages, deposits, power } = view;
-    if (survey) {
-        const mine = recommendMine(state, boardId, deposits);
-        if (mine) return { kind: 'deposit', point: mine };
-    }
     if (portals.some(p => !p.locked && !state.openedRegions.includes(p.to))) return { kind: 'portal' };
     const staffed = power.roles.some(role => role.currentCount > 0);
     const ready = point => staffed && (point?.risk === 'favored' || point?.risk === 'even') && !avoid?.(point);

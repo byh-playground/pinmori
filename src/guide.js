@@ -1,7 +1,10 @@
 import { BARRACKS_SHAPES, canExtendBarracks } from './barracks.js';
 import { SOCKET_SHAPES, canExtendSocket, nextSocket } from './sockets.js';
 import { occupiesCell } from './grid-patterns.js';
-import { CONFIG, getSalvageApproach } from '@game/sim';
+import { CONFIG, campaignVisible } from '@game/sim';
+import { boardRecord } from './board-runtime.js';
+import { fieldGroupPower, riskBand } from './combat-power.js';
+import { chunkAt } from './world-ecology.js';
 
 // A second squad or a complete shape demonstrates the alternative to extending.
 function hasSeparateOrCompleteSquad(state) {
@@ -82,27 +85,83 @@ export function radarPlan(state, guide) {
     return guide.plan;
 }
 
-function matchesDepositOrder(state, destination) {
-    const { type, x, y } = state.order;
-    return type === 'follow' && x === destination.x && y === destination.y;
+function fitsFieldSquad(view, power) {
+    const risk = riskBand(view.power.troops, power);
+    return view.power.troops > 0 && (risk === 'favored' || risk === 'even');
 }
 
-export function isMovingToGuideDeposit(state, guide) {
-    const destination = guide.deposit?.destination;
-    return Boolean(destination && state.base.target && matchesDepositOrder(state, destination));
+function observedPatrols(state, view) {
+    const groups = new Map();
+    for (const unit of state.units) {
+        const origin = unit.spawnOrigin;
+        if (!origin || unit.side !== 1 || unit.hp <= 0 || !campaignVisible(state, unit)) continue;
+        if (!groups.has(origin.groupId)) groups.set(origin.groupId, []);
+        groups.get(origin.groupId).push(unit);
+    }
+    return Array.from(groups.values())
+        .filter(units => units.every(unit => !unit.boss) && fitsFieldSquad(view, fieldGroupPower(units)))
+        .map(([unit]) => ({ kind: 'patrol', id: unit.spawnOrigin.groupId, generation: unit.spawnOrigin.generation,
+            x: unit.x, y: unit.y, unitId: unit.id }));
 }
 
-export function selectGuideDeposit(guide, { x, y }, destination) {
-    if (GUIDE_STEPS[guide.step]?.id === 'survey') guide.deposit = { x, y, destination };
+function nearestScout(state, candidates) {
+    const distance = target => Math.hypot(target.x - state.base.x, target.y - state.base.y);
+    return candidates.reduce((best, target) => !best || distance(target) < distance(best) ? target : best, null);
 }
 
-function reachedDeposit(state, guide) {
-    if (!guide.deposit || state.base.target) return false;
-    const { destination } = guide.deposit;
-    if (destination && !matchesDepositOrder(state, destination)) return false;
-    const { x, y } = guide.deposit;
-    const node = state.nodes.find((n) => n.deposit != null && n.x === x && n.y === y);
-    return node && getSalvageApproach(state, node)?.point === null;
+export function scoutRecommendation(state, guide, view) {
+    if (!view.reading || guide.scout?.won) return null;
+    if (!guide.scout) {
+        const choice = nearestScout(state, observedPatrols(state, view)) ??
+            nearestScout(state, view.villages
+                .filter(point => !point.fighting && !point.approach && fitsFieldSquad(view, point.power.full))
+                .map(point => ({ kind: 'village', id: point.id, x: point.x, y: point.y })));
+        if (!choice) return null;
+        guide.scout = { ...choice, order: null, kills: state.stats.kills };
+    }
+    const target = guide.scout;
+    if (target.kind === 'village') {
+        const contact = view.villages.find(point => point.id === target.id);
+        if (contact) Object.assign(target, { x: contact.x, y: contact.y });
+        return target;
+    }
+    // Refresh only the chosen patrol. A jump or a new radar sweep may reorder nearby signals.
+    const units = state.units.filter(unit => unit.hp > 0 && unit.spawnOrigin?.groupId === target.id &&
+        unit.spawnOrigin.generation === target.generation && campaignVisible(state, unit));
+    const member = units.find(unit => unit.id === target.unitId) ?? units[0];
+    if (member) Object.assign(target, { x: member.x, y: member.y, unitId: member.id });
+    return target;
+}
+
+export function scoutOrderMatches(state, target) {
+    const order = state.order;
+    if (order.type !== 'attack') return false;
+    const id = target.kind === 'patrol' ? target.unitId : target.id;
+    return order.targetId === id ||
+        (target.order && order.x === target.order.x && order.y === target.order.y) ||
+        (target.kind === 'patrol' && state.units.some(unit => unit.id === order.targetId &&
+            unit.spawnOrigin?.groupId === target.id && unit.spawnOrigin.generation === target.generation));
+}
+
+function scoutWon(state, guide) {
+    const target = guide.scout;
+    if (!target) return false;
+    const view = guide.scoutView;
+    if (!target.order && scoutOrderMatches(state, target)) target.order = { x: state.order.x, y: state.order.y };
+    const canSeeLastPosition = view?.chunks.has(chunkAt(target.x, target.y));
+    if (target.kind === 'village') {
+        if (target.order && view?.lastVictory?.id === target.id) return (target.won = true);
+        // An unavailable contact is not a victory. Replace it only with another observed target.
+        if (canSeeLastPosition && !view.villages.some(point => point.id === target.id)) guide.scout = null;
+        return false;
+    }
+    if (!canSeeLastPosition && !target.order) return false;
+    const group = boardRecord(state).ecology.groups[target.id];
+    const gone = group?.generation !== target.generation || !group.members.some(member => member.entityId != null);
+    if (!gone) return false;
+    if (target.order && state.stats.kills > target.kills) return (target.won = true);
+    if (canSeeLastPosition) guide.scout = null;
+    return false;
 }
 
 export const GUIDE_STEPS = [
@@ -111,7 +170,7 @@ export const GUIDE_STEPS = [
     { id: 'hunt', done: state => state.stats.kills > 0 },
     // Recovering missing parts is a prompt within the radar step.
     { id: 'radar', done: (state, guide) => radarPlan(state, guide)?.radar?.progress >= 1 },
-    { id: 'survey', done: reachedDeposit },
+    { id: 'scout-fight', done: scoutWon },
 ];
 
 export const createGuide = (completed = false) => ({
@@ -120,7 +179,8 @@ export const createGuide = (completed = false) => ({
     huntFramed: false,
     salvage: null,
     view: null,
-    deposit: null,
+    scout: null,
+    scoutView: null,
 });
 
 export function advanceGuide(guide, state) {
@@ -128,13 +188,13 @@ export function advanceGuide(guide, state) {
         guide.step = GUIDE_STEPS.length;
         return guide.step;
     }
-    if (GUIDE_STEPS[guide.step]?.id === 'survey' && !radarPlan(state, guide)?.radar) {
+    if (GUIDE_STEPS[guide.step]?.id === 'scout-fight' && !radarPlan(state, guide)?.radar) {
         guide.step = GUIDE_STEPS.findIndex((step) => step.id === 'radar');
-        guide.deposit = null;
+        guide.scout = null;
     }
     if (guide.step === 1 && !GUIDE_STEPS[0].done(state)) guide.step = 0;
     while (guide.step < GUIDE_STEPS.length && GUIDE_STEPS[guide.step].done(state, guide)) {
-        if (GUIDE_STEPS[guide.step].id === 'radar') guide.deposit = null;
+        if (GUIDE_STEPS[guide.step].id === 'radar') guide.scout = null;
         guide.step++;
     }
     return guide.step;
