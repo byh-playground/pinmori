@@ -616,3 +616,5 @@ await checkVillageHistory();
 }
 
 await import('./lib/village-jump-ai-smoke.mjs');
+
+await import('./lib/orbit-motion-smoke.mjs');
