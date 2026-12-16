@@ -111,3 +111,19 @@ export function settlementProfile(boardId, rank, slotId = 0, seed = 0) {
         loot: guard ? (boardId ? strongholdLoot : rewards[0]) : rewards[rank],
     };
 }
+
+// Only value completed groups. A barracks charges per tile, sockets charge
+// the final price of their shape. Both are reconstructible from a paid scan.
+export function settlementLoot(profile, layout, fullPower, buildings) {
+    const invested = layout.reduce((sum, building) => {
+        if (building.progress !== 1 || building.type === 'core') return sum;
+        const def = buildings[building.type];
+        return sum + def.cost.parts * (def.squad ? building.cells.length : 1);
+    }, 0);
+    // Initial generation never exceeds either budget. Reward growth beyond
+    // each independently, up to one extra core, in bundles of ten parts.
+    const strength = Math.max(0, fullPower / profile.targetPower - 1);
+    const construction = Math.max(0, invested / profile.partsBudget - 1);
+    const bonus = Math.min(1, (strength + construction) / 2);
+    return profile.loot + Math.round(profile.loot * bonus / 10) * 10;
+}

@@ -1,5 +1,7 @@
-import { aiTraits, settlementProfile, settlementStyle, SETTLEMENT_STYLES, villageGrid } from './settlement-profile.js';
+import { aiTraits, settlementLoot, settlementProfile, settlementStyle, SETTLEMENT_STYLES, villageGrid } from './settlement-profile.js';
+import { combatPower } from './combat-power.js';
 import { settlementLayout } from './settlement-layout.js';
+import { recordVillageHit, finishFights } from './encounters.js';
 import { createBrain, validBrain, villageCommands } from './village-ai.js';
 import { CAMPAIGN_TERRAIN_GENERATION } from './campaign-terrain.js';
 import {
@@ -199,7 +201,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.49.0',
+    version: '0.50.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -459,8 +461,8 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const DUEL_FORMAT = 17;
-export const MULTIPLAYER_FORMAT = 21;
+export const DUEL_FORMAT = 18;
+export const MULTIPLAYER_FORMAT = 22;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -487,6 +489,11 @@ const ATTACK_ADVANCE = { clearance: 100, startMargin: 25 };
 const ESCORT = Object.freeze({
     scan: 900, guard: 250, dangerFloor: 10, reserveEvery: 4, pathPreview: 20,
     pulse: { energy: 50, parts: 0, cooldownMs: 10000, durationMs: 600, salvage: 50 },
+});
+const MARCH = Object.freeze({
+    deployment: ESCORT.scan,
+    speedMultiplier: 2,
+    approach: ESCORT.guard,
 });
 const COMBAT_RADAR = new WeakMap();
 const COMBAT_AI = Object.freeze({
@@ -2336,11 +2343,13 @@ export function getRegionStrongholdName(boardId) {
     return STRONGHOLDS.find(site => site.board === boardId)?.name ?? null;
 }
 
-export function villageLoot(state, site) {
+export function villageLoot(state, site, layout = site.buildings, fullPower) {
     const board = site.boardId ?? site.board;
     const slot = site.villageSlot;
     const rank = slot == null ? 3 : boardDefinition(state, board).villages[slot].rank;
-    return settlementProfile(board, rank, slot ?? 0, worldOf(state).seed).loot;
+    const profile = settlementProfile(board, rank, slot ?? 0, worldOf(state).seed);
+    if (slot == null) return profile.loot;
+    return settlementLoot(profile, layout, fullPower ?? combatPower({ buildings: layout }, []).full, CONFIG.buildings);
 }
 
 export function getRegionalStronghold(state) {
@@ -2368,6 +2377,12 @@ export function getVillagePath(state) {
     const { base } = state;
     if (!base?.target) return [];
     const points = [];
+    const recovery = base.turnRecovery;
+    if (recovery?.steps)
+        for (let i = recovery.index; i < recovery.steps.length; i++) {
+            const { x, y } = recovery.steps[i];
+            if (DISTANCE(points.at(-1) ?? base, { x, y }) > 1 / FP) points.push({ x, y });
+        }
     const route = base.route;
     if (route && route.stage === gridStage(base)) {
         const rt = RUNTIMES.get(boardRuntimeKey(worldOf(state)));
@@ -2434,6 +2449,16 @@ function positionFromAnchor(rt, anchor, x, y, radius, minDistance) {
         nearbyPosition(rt, motion.x, motion.y, radius, minDistance + NAVIGATION.cellSize, canPlace)
     );
 }
+// Pick a nearby place to turn even if a click lands just inside the obstacle.
+function villageApproach(rt, base, x, y) {
+    const { terrain } = villageNavigation(rt, base, 'wide');
+    if (terrain.pointClear(x, y)) return { x, y };
+    terrain.recover(x, y, rt.motion);
+    const point = { x: rt.motion.x, y: rt.motion.y };
+    if (DISTANCE(point, { x, y }) > MARCH.approach || !terrain.pointClear(point.x, point.y))
+        return null;
+    return point;
+}
 function commandDestination(state, { type, x, y }) {
     const invalid = { warning: '이곳으로 갈 수 없어요. 기판이나 연결 버스 안쪽을 선택하세요.' };
     if (!Number.isFinite(x) || !Number.isFinite(y)) return invalid;
@@ -2465,6 +2490,11 @@ function commandDestination(state, { type, x, y }) {
             bridge.y + bridge.h - inset,
         );
         return terrain.poseClear({ ...state.base, x:safeX, y:safeY, heading:0 }) ? { x: safeX, y: safeY } : invalid;
+    }
+    if (rulesOf(state).expedition) {
+        if (x === state.base.x && y === state.base.y) return { x, y };
+        const point = villageApproach(rt, state.base, x, y);
+        if (point) return point;
     }
     const destination = { ...state.base, x, y };
     const facing = Math.atan2(y-state.base.y,x-state.base.x);
@@ -2771,13 +2801,21 @@ function portalRoute(state, portal) {
             const { x, y, halfWidth, halfHeight } = villageBounds(base);
             return { x: x - halfWidth, y: y - halfHeight, w: halfWidth * 2, h: halfHeight * 2 };
         });
-    const axis = routeAxis(state.base, portal);
-    const nav = blockers.length ? createVillageNavigation(rt, state.base, blockers, axis) : villageNavigation(rt, state.base, axis);
+    const navigation = (axis) => blockers.length
+        ? createVillageNavigation(rt, state.base, blockers, axis)
+        : villageNavigation(rt, state.base, axis);
+    let nav = navigation('wide');
+    if (!nav.terrain.pointClear(state.base.x, state.base.y))
+        nav = navigation(routeAxis(state.base, portal));
     for (const approach of portalPositions(portal, PORTAL.radius)) {
         if (boardAt(state, approach.x) !== portal.from || !nav.terrain.pointClear(approach.x, approach.y)) continue;
         const direct = nav.terrain.segmentClear(state.base.x, state.base.y, approach.x, approach.y);
         const route = direct ? null : villageRoute(nav, state.base, approach);
-        if (direct || route) return { approach, route, nav, navSpec: { blockers, axis, base: { stage: state.base.stage, cols: state.base.cols, rows: state.base.rows } } };
+        if (direct || route) {
+            const { stage, cols, rows, compactGrid } = state.base;
+            const navSpec = { blockers, axis: nav.axis, base: { stage, cols, rows, compactGrid } };
+            return { approach, route, nav, navSpec };
+        }
     }
     return null;
 }
@@ -3137,7 +3175,9 @@ export function applyCommand(state, command) {
         const building = makeBuilding(state, command.buildingType, command.col, command.row, false);
         building.cells = preview.chain.cells;
         state.buildings.push(building);
-        event(state, 'build', `${CONFIG.buildings[command.buildingType].name} 건설 시작`);
+        event(state, 'build', `${CONFIG.buildings[command.buildingType].name} 건설 시작`, {
+            buildingType: building.type, complete: false,
+        });
     } else if (command.type === 'expand-village') {
         expandVillage(state, command.level);
     } else if (command.type === 'demolish') {
@@ -3190,7 +3230,9 @@ function updateEconomy(state) {
             if (CONFIG.buildings[building.type].storageCapacity) syncStorage(state);
             const squad = squadOf(building);
             if (squad) state.stats.produced += staffFacility(state, building, initialSquadSize(squad));
-            event(state, 'build', `${CONFIG.buildings[building.type].name} 완성`);
+            event(state, 'build', `${CONFIG.buildings[building.type].name} 완성`, {
+                buildingType: building.type, complete: true,
+            });
             effect(state, 'ring', state.base.x, state.base.y, { radius: 120, durationMs: 700 });
         }
     }
@@ -4178,6 +4220,11 @@ function combatGoal(state, rt, unit) {
         unit.action = 'return';
         return formationGoal(state, rt, unit);
     }
+    if (unit.villageId != null && state.order.type === 'attack' && rulesOf(state).expedition &&
+        (state.base.turnRecovery?.steps || hullDistance(state.base, unit) > MARCH.deployment)) {
+        unit.action = 'return';
+        return formationGoal(state, rt, unit);
+    }
     const target = combatTarget(state, rt, unit);
     if (target) {
         if (unit.spawnOrigin) { unit.fieldReturning = true; delete unit.roamTarget; }
@@ -4240,7 +4287,7 @@ function combatGoal(state, rt, unit) {
     if (state.order.type === 'attack') {
         // One squad in four stays with the deck on long advances. Keep at least
         // one actual vanguard even with sparse formation slots after casualties.
-        if (rt.hasVanguard && guardSlot(unit) && playerOwned(state))
+        if (state.base.target?.march || (rt.hasVanguard && guardSlot(unit) && playerOwned(state)))
             return formationGoal(state, rt, unit);
         let goal = attackObjective(state, rt);
         const offset = def.frontOffset;
@@ -4274,6 +4321,15 @@ function planAttackAdvance(state, rt) {
     const { base } = state;
     const objective = attackObjective(state, rt);
     const distance = DISTANCE(base, objective);
+    if (base.turnRecovery?.steps) return;
+    // Distant assaults use the deck's path. Chasing individual soldiers here
+    // used to replace the route every AI cycle and reset the stall clock.
+    if (rulesOf(state).expedition && distance > MARCH.deployment) {
+        if (base.target?.march && DISTANCE(base.target, objective) <= MARCH.approach) return;
+        const point = villageApproach(rt, base, objective.x, objective.y);
+        if (point) return setBaseDestination(base, { ...point, march: true });
+    }
+    if (base.target?.march) setBaseDestination(base);
     const radius = hullExtent(base, objective.x - base.x, objective.y - base.y);
     const separation = radius + ATTACK_ADVANCE.clearance;
     if (distance <= separation) return setBaseDestination(base);
@@ -4327,21 +4383,32 @@ function planAttackAdvance(state, rt) {
         ({ x, y } = rt.motion);
     }
     const target = { x, y };
-    if (canKeepTarget && DISTANCE(target, base.target) < ATTACK_ADVANCE.startMargin) return;
+    if (canKeepTarget && (base.turnBlockedMs || base.route ||
+        DISTANCE(target, base.target) < ATTACK_ADVANCE.startMargin)) return;
     if (nav.terrain.segmentClear(base.x, base.y, x, y)) return setBaseDestination(base, target);
     const route = villageRoute(nav, base, target);
     if (route) setBaseDestination(base, target, route);
 }
 
 const VILLAGE_TURN_STALL_MS = 600;
-const canRecoverVillageTurn = (state) =>
-    rulesOf(state).multiplayer && state.order.type === 'follow' && playerOwned(state) && !portalFor(state);
+const MAX_TURN_RECOVERIES = 2;
+function stopBlockedVillage(state) {
+    const { base } = state;
+    setBaseDestination(base);
+    if (state.order.type === 'attack')
+        state.order = { type: 'follow', x: base.x, y: base.y, targetId: null };
+    event(state, 'warning', '마을이 빠져나갈 길이 없어요. 다른 곳을 찍어보세요.', {
+        code: 'move-route-blocked',
+        turnRecoveryExhausted: true,
+        diagnosticTick: worldOf(state).tick,
+    });
+}
 
 function beginVillageTurnRecovery(state, rt) {
-    if (!canRecoverVillageTurn(state)) return false;
+    if (!rulesOf(state).expedition || portalFor(state)) return false;
     const { base } = state;
     const used = base.turnRecovery?.used ?? 0;
-    if (used >= 2) return false;
+    if (used >= MAX_TURN_RECOVERIES) return false;
     const others = state.villages.filter((v) => v.base !== base).map((v) => v.base);
     const steps = planVillageTurnRecovery(base, base.target, villageNavigation(rt, base).terrain, others, FP);
     if (!steps) return false;
@@ -4360,7 +4427,7 @@ function turnRecoveryStep(base, dtMs) {
         const step = plan.steps[plan.index];
         if (DISTANCE(base, step) >= 1 / FP) {
             base.moving = true;
-            return { ...directStep(base, step.x, step.y, 60, dtMs, 1 / FP), turnTo: step.heading };
+            return { ...directStep(base, step.x, step.y, CONFIG.villageSpeed, dtMs, 1 / FP), turnTo: step.heading };
         }
         if (Math.abs(headingDelta(villageHeading(base), step.heading)) > 1e-5)
             return { x: base.x, y: base.y, turnTo: step.heading };
@@ -4368,6 +4435,20 @@ function turnRecoveryStep(base, dtMs) {
     }
     base.turnRecovery = { used: plan.used };
     return null;
+}
+
+function canMarch(state, rt, remaining) {
+    if (!rulesOf(state).expedition || remaining <= MARCH.approach) return false;
+    const { base } = state;
+    if (state.villages.some(v => hostile(base, v.base) &&
+        hullDistance(v.base, base) <= base.radius + MARCH.deployment)) return false;
+    queryHostileUnits(rt, base, base.x, base.y, base.radius + MARCH.deployment);
+    for (const i of rt.nearby) {
+        const unit = state.units[i];
+        if (unit.type !== 'worker' && hostile(base, unit) && hullDistance(base, unit) <= MARCH.deployment)
+            return false;
+    }
+    return true;
 }
 
 function baseGoal(state, rt, dtMs) {
@@ -4394,19 +4475,22 @@ function baseGoal(state, rt, dtMs) {
     let goal = base.target;
     const portal = portalFor(state);
     let nav = portal?.nav.stage === gridStage(base) ? portal.nav :
-        villageNavigation(rt, base, base.route?.axis ?? routeAxis(base,goal));
+        villageNavigation(rt, base, base.route?.axis ?? (rulesOf(state).expedition ? 'wide' : routeAxis(base, goal)));
+    if (nav.axis === 'wide' && !portal && !base.route &&
+        (!nav.terrain.pointClear(base.x, base.y) || !nav.terrain.pointClear(goal.x, goal.y)))
+        nav = villageNavigation(rt, base, routeAxis(base, goal));
     const clear = (x, y, tx, ty) => nav.terrain.segmentClear(x, y, tx, ty);
     if (!clear(base.x, base.y, goal.x, goal.y)) {
         if (!base.route || base.route.stage !== gridStage(base) || (base.route.axis ?? 'x') !== nav.axis) {
             base.route = villageRoute(nav, base, goal);
-            if (!base.route && !portal) {
+            if (!base.route && !portal && nav.axis !== 'wide') {
                 nav = villageNavigation(rt,base,nav.axis === 'x' ? 'y' : 'x');
                 base.route = villageRoute(nav,base,goal);
             }
             if (!base.route) {
                 if (beginVillageTurnRecovery(state, rt)) return turnRecoveryStep(base, dtMs);
-                setBaseDestination(base);
-                if (!attacking && !portal) event(state, 'warning', '마을이 지나갈 만큼 넓은 길이 없습니다.', {code:'move-route-blocked',diagnosticTick:worldOf(state).tick});
+                if (portal) setBaseDestination(base);
+                else stopBlockedVillage(state);
                 return { x: base.x, y: base.y };
             }
         }
@@ -4440,7 +4524,10 @@ function baseGoal(state, rt, dtMs) {
     if (boost) base.overclock = boost;
     else delete base.overclock;
     const speed = CONFIG.villageSpeed * (getCircuitEffect(state)?.speedMultiplier ?? 1) * (1 + boost * (engine.speedMultiplier - 1));
-    return directStep(base, goal.x, goal.y, speed, dtMs, 1 / FP);
+    const march = canMarch(state, rt, remaining);
+    const step = directStep(base, goal.x, goal.y, march ? speed * MARCH.speedMultiplier : speed, dtMs, 1 / FP);
+    step.march = march;
+    return step;
 }
 function staggered(unit) {
     const impact = unit.impact;
@@ -4489,6 +4576,7 @@ function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
     let speed = assault ? (def.assaultSpeed ?? def.speed) : def.speed;
     if (unit.villageId != null && state.base.overclock && goal?.followBase && DISTANCE(unit, goal) > FOLLOW.hullClearance)
         speed *= 1 + state.base.overclock * (CONFIG.buildings.engine.speedMultiplier - 1);
+    if (goal?.followBase && baseDesired.march) speed *= MARCH.speedMultiplier;
     if (unit.slowRemaining) speed *= COIL.slowMultiplier;
     if (!goal) return unit;
     const portal = portalFor(state);
@@ -4735,6 +4823,7 @@ function moveBodies(state, rt, dtMs) {
         if (moving || desired.turnTo != null) {
             const targetHeading = turnHeading(villageHeading(base), desired.turnTo ?? base.dir, dtMs);
             terrain.advancePose(base, { ...desired, heading:targetHeading }, motion);
+            if (desired.march) motion.march = true;
         }
         motions.push(motion);
     }
@@ -4854,17 +4943,7 @@ function moveBodies(state, rt, dtMs) {
                         ? null
                         : villageRoute(villageNavigation(rt, base, 'wide'), base, base.target);
                     if (route) base.route = route;
-                    else if (!beginVillageTurnRecovery(v, rt)) {
-                        setBaseDestination(base);
-                        if (ownerId(v) === 0 || rulesOf(v).multiplayer)
-                            event(v, 'warning', rulesOf(v).multiplayer
-                                ? '마을이 빠져나갈 길이 없어요. 다른 곳을 찍어보세요.'
-                                : '마을이 회전하며 지나갈 공간이 없습니다.', {
-                                code: 'move-route-blocked',
-                                turnRecoveryExhausted: rulesOf(v).multiplayer,
-                                diagnosticTick: worldOf(v).tick,
-                            });
-                    }
+                    else if (!beginVillageTurnRecovery(v, rt)) stopBlockedVillage(v);
                 }
                 base.turnBlockedMs=0;
             }
@@ -4879,7 +4958,7 @@ function moveBodies(state, rt, dtMs) {
 // Local presentation data only. A load starts a new session. No actor references,
 // new projectile fields, replay inputs or changes to the campaign save format.
 const sessionReports = new WeakMap();
-const projectileTypes = new WeakMap();
+const projectileShooters = new WeakMap();
 export function getBattleReport(state) {
     return sessionReports.get(worldOf(state));
 }
@@ -4889,6 +4968,7 @@ function battleReport(state) {
     if (!sessionReports.has(world)) {
         sessionReports.set(world, {
             damage: new Map(), blocked: 0, healed: 0, chain: 0, lastHit: null,
+            fights: new Map(), coreHits: [],
         });
     }
     return sessionReports.get(world);
@@ -4897,7 +4977,12 @@ function recordStrike(state, target, source, actual, blocked, turret) {
     if (!source || (source.side !== 0 && target.side !== 0)) return;
     const report = battleReport(state);
     if (!report) return;
-    const type = turret ?? source.type ?? source.turret ?? projectileTypes.get(source);
+    const shooter = projectileShooters.get(source);
+    const mounted = turret ?? source.turret;
+    const type = mounted ?? source.type ?? shooter?.type;
+    const enemyId = target.side !== 0 ? target.villageId :
+        source.villageId ?? shooter?.villageId ?? (mounted ? source.sourceId : null);
+    recordVillageHit(report, worldOf(state), target, enemyId, type, actual, mounted);
     if (target.side === 0) {
         report.blocked += blocked;
         if (target.isCore) report.lastHit = type;
@@ -4977,7 +5062,7 @@ function launchProjectile(state, source, target, amount, profile, details = {}) 
         ...details,
     });
     if (source.type && rulesOf(world).soloExpedition)
-        projectileTypes.set(state.projectiles.at(-1), source.type);
+        projectileShooters.set(state.projectiles.at(-1), { type: source.type, villageId: source.villageId });
 }
 
 function fire(state, unit, target) {
@@ -6029,6 +6114,12 @@ function cleanDeaths(state, rt) {
         });
         if (rules.dropsVillageLoot(v)) {
             const parts = villageLoot(state, v);
+            const fight = sessionReports.get(state)?.fights.get(v.id);
+            if (fight && v.base.lastHitFaction === state.base.factionId) {
+                fight.drop = parts;
+                fight.name = v.name;
+                fight.style = v.style;
+            }
             addNode(state, v.base.x, v.base.y, parts, 1, rules.soloExpedition ? { coreLoot: true } : null);
             if (rules.soloExpedition && v.villageSlot != null && v.base.lastHitFaction === state.base.factionId)
                 event(state, 'fieldVictory', '필드 IC 격파', { parts });
@@ -6171,6 +6262,7 @@ function stepBoard(state, dtMs, profile) {
     for (const unit of stopped) unit.hitStopMs = Math.max(0, unit.hitStopMs - dtMs);
     for (const hazard of rulesOf(state).hazards) hazard.update(state);
     cleanDeaths(state, rt);
+    finishFights(sessionReports.get(state), state);
     if (chunks) settleNeighborhood(state, (u) => assignWorkerNode(state, u));
     mark('simCleanup');
 }
@@ -6600,11 +6692,31 @@ function validateTurretShot(shot, weapon, world) {
 }
 
 // Active and sleeping residents share a single roster per facility.
+function validateVillageMotion({ base, order }) {
+    if (base.turnBlockedMs !== undefined)
+        assertFinite(base.turnBlockedMs, 'base.turnBlockedMs', 0, VILLAGE_TURN_STALL_MS);
+    if (base.target?.march !== undefined && (base.target.march !== true || order.type !== 'attack'))
+        throw new Error('저장된 행군 명령이 잘못되었습니다.');
+    const plan = base.turnRecovery;
+    if (plan === undefined) return;
+    if (!base.target || !Number.isInteger(plan?.used) || plan.used < 1 || plan.used > MAX_TURN_RECOVERIES)
+        throw new Error('저장된 우회 횟수가 잘못되었습니다.');
+    if (plan.steps === undefined) return;
+    if (!Array.isArray(plan.steps) || !Number.isInteger(plan.index) ||
+        plan.index < 0 || plan.index >= plan.steps.length)
+        throw new Error('저장된 우회 경로가 잘못되었습니다.');
+    for (const step of plan.steps) {
+        assertFinite(step?.x, 'turn.x', 0, OPEN_WORLD.boardSize);
+        assertFinite(step?.y, 'turn.y', 0, OPEN_WORLD.boardSize);
+        assertFinite(step?.heading, 'turn.heading', -Math.PI, Math.PI);
+    }
+}
 function validateSquads(villages, units, shots, board, world, partialBoard = false) {
     const facilities = new Map();
     const players = new Set(boardPlayerIds(world));
     for (const village of villages) {
         validateFacilityLayout(village);
+        validateVillageMotion(village);
         if (players.has(village.id) ? village.brain !== undefined : !validBrain(village.brain, village.base))
             throw new Error('저장된 마을 AI 정보가 잘못되었습니다.');
         validateOrbit(village, world.nextId);
@@ -6689,7 +6801,6 @@ function validateSnapshot(snapshot) {
     assertFinite(snapshot.base?.x, 'base.x', 0, maxX);
     assertFinite(snapshot.base?.y, 'base.y', 0, maxY);
     if(snapshot.base.heading !== undefined)assertFinite(snapshot.base.heading,'base.heading',-Math.PI,Math.PI);
-    if(snapshot.base.turnBlockedMs !== undefined)assertFinite(snapshot.base.turnBlockedMs,'base.turnBlockedMs',0,600);
     assertFinite(snapshot.base?.hp, 'base.hp', 0, Number.MAX_SAFE_INTEGER);
     assertFinite(snapshot.base?.maxHp, 'base.maxHp', 1, Number.MAX_SAFE_INTEGER);
     if (

@@ -13,9 +13,9 @@ import {
 } from './campaign-encounters.js';
 
 export const OPEN_WORLD = Object.freeze({
-    generationVersion: 2,
+    generationVersion: 3,
     terrainGenerationVersion: 1,
-    schema: 19,
+    schema: 20,
     boardSize: BOARD_SIZE,
     zoneSize: ECOLOGY_ZONE_SIZE,
     patrolsPerVillage: 0.75,
@@ -232,9 +232,8 @@ export function makeBoardTerrain(seed, boardId, boards, links, fixedSites, gener
         { x: 10000, y: 30000 }, { x: 30000, y: 30000 },
     ].filter(p => away(p, noLandmarks, C.portalClearance));
     const assets = ['fixedChip', 'resistor', 'spool', 'capBlue', 'capTeal'];
-    const landmarks = fixed.map((p, i) => ({ ...p, asset: assets[(i + boardId) % assets.length], r: C.landmarkRadius, scale: 1.5 }));
-    // Isolated obstacles inside distinct simulation chunks: spacing leaves more than the
-    // largest deck's width between physical obstacles. No blocking wall across an entrance.
+    const scenery = fixed.map((p, i) => ({ ...p, asset: assets[(i + boardId) % assets.length], r: C.landmarkRadius, scale: 1.5 }));
+    // Small components are surface decoration, never physical obstacles.
     for (let cy = 0; cy < N; cy++) for (let cx = 0; cx < N; cx++) {
         const id = cy * N + cx;
         const rng = rand(seed, C.terrainGenerationVersion, boardId, 101, id);
@@ -244,24 +243,25 @@ export function makeBoardTerrain(seed, boardId, boards, links, fixedSites, gener
             y: cy * C.simulationChunk + int(rng, C.terrainChunkMargin, C.simulationChunk - C.terrainChunkMargin),
         };
         if (!away(p, noLandmarks, C.portalClearance) || !away(p, fixed, C.simulationChunk)) continue;
-        landmarks.push({ ...p, asset: assets[rng.nextInt(assets.length)], r: C.landmarkRadius, scale: 1.5 });
+        scenery.push({ ...p, asset: assets[rng.nextInt(assets.length)], r: C.landmarkRadius, scale: 1.5 });
     }
     const authored = route
         ? campaignTerrain(boardId, C.boardSize, { start, portals, ecologyAnchors, strongholds }) : null;
     if (authored) {
-        // Existing decorative obstacles do not overlap the authored collision surfaces.
-        for (let i = landmarks.length - 1; i >= 0; i--) {
-            const p = landmarks[i];
+        // Decorative parts do not overlap the authored collision surfaces.
+        for (let i = scenery.length - 1; i >= 0; i--) {
+            const p = scenery[i];
             if (authored.walls.some((wall) => distanceToTerrainRect(p, wall) < p.r) ||
-                authored.rounds.some((round) => distance2(p, round) < (p.r + round.r) ** 2)) landmarks.splice(i, 1);
+                authored.rounds.some((round) => distance2(p, round) < (p.r + round.r) ** 2)) scenery.splice(i, 1);
         }
-        landmarks.push(...authored.rounds);
     }
+    scenery.forEach((p, id) => { p.id = id; p.boardId = boardId; });
+    const landmarks = authored?.rounds ?? [];
     landmarks.forEach((p, id) => { p.id = id; p.boardId = boardId; });
     const map = {
         width: C.boardSize, height: C.boardSize,
         boards: [{ ...boards[boardId], x: 0, y: 0, w: C.boardSize, h: C.boardSize }],
-        bridges: [], landmarks,
+        bridges: [], landmarks, scenery,
         ...(authored && { terrainWalls: authored.walls, terrainBridges: authored.bridges }),
     };
     return { map, portals, ecologyAnchors, start, strongholds, reserved, noLandmarks, route };
@@ -374,29 +374,9 @@ export function makeBoardDefinition(
         width: C.boardSize, height: C.boardSize, fixedPoint: 100, circles: landmarks,
         polygons: walls.map(terrainRectPolygon),
     });
-    // For circular obstacles only cells in their expanded bounds can be blocked.
-    const cells = C.boardSize / C.pathCell;
     const perZone = (C.zoneSize / C.pathCell) ** 2;
-    const passableCells = zones.map((zone) => perZone - terrainWallCells(zone, walls));
-    const checked = new Set();
-    for (const p of landmarks) {
-        if (p.terrainKind) {
-            for (const zone of zones) passableCells[zone.id] -= terrainCircleCells(zone, p);
-            continue;
-        }
-        const reach = p.r + C.fieldRadius;
-        for (let y = Math.max(0, Math.floor((p.y - reach) / C.pathCell)); y <= Math.min(cells - 1, Math.floor((p.y + reach) / C.pathCell)); y++)
-            for (let x = Math.max(0, Math.floor((p.x - reach) / C.pathCell)); x <= Math.min(cells - 1, Math.floor((p.x + reach) / C.pathCell)); x++) {
-                const key = y * cells + x;
-                if (checked.has(key)) continue;
-                checked.add(key);
-                const px = (x + 0.5) * C.pathCell, py = (y + 0.5) * C.pathCell;
-                if (!field.pointClear(px, py, C.fieldRadius) &&
-                    !walls.some((wall) => distanceToTerrainRect({ x: px, y: py }, wall) <= C.fieldRadius) &&
-                    !landmarks.some((p) => p.terrainKind && distance2(p, { x: px, y: py }) <= (p.r + C.fieldRadius) ** 2))
-                    passableCells[zoneAt(px, py)]--;
-            }
-    }
+    const passableCells = zones.map(zone => perZone - terrainWallCells(zone, walls) -
+        landmarks.reduce((count, circle) => count + terrainCircleCells(zone, circle), 0));
     // Opening patrols also count toward the board budget. Keep ICs the
     // majority of encounter sites even on a completely unobstructed board.
     const villageCount = route ? C.routeVillageCount : C.villageCount;

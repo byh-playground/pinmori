@@ -1319,20 +1319,6 @@ input[type='range']::-moz-range-thumb {
     pointer-events: none;
 }
 
-#world-progress {
-    min-height: 44px;
-    margin-top: 6px;
-}
-
-#world-progress > i {
-    display: inline-flex;
-    margin-right: 5px;
-}
-#world-progress svg {
-    width: 15px;
-    height: 15px;
-}
-
 #growth-panel {
     --panel-side: 22px;
     --panel-bottom: 22px;
@@ -1657,9 +1643,10 @@ body:has(#hud:not([hidden])) #settings-button {
     align-items: center;
     justify-content: space-between;
 }
-.mission-top .eyebrow {
-    font-size: 11px;
-    color: var(--primary);
+.mission-card .eyebrow {
+    color: var(--muted);
+    letter-spacing: 0;
+    text-transform: none;
 }
 .mission-top .bare-button {
     width: 44px;
@@ -1707,29 +1694,34 @@ body:has(#hud:not([hidden])) #settings-button {
     height: 1px;
     background: var(--line);
 }
-#world-progress {
-    margin-bottom: 8px;
-}
-/* 접힌 목표는 한 줄 알약이다. */
-.mission-card.collapsed {
-    display: flex;
-    align-items: center;
-}
-.mission-card.collapsed .mission-top {
-    order: 2;
-}
-.mission-card.collapsed .eyebrow,
-.mission-card.collapsed > p,
-.mission-card.collapsed .route-dots,
-.mission-card.collapsed #world-progress {
+body.map-open #hud .mission-card {
     display: none;
 }
-.mission-card.collapsed .mission-top .bare-button {
-    width: 44px;
-    height: 44px;
+#world-progress {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 6px 0 0;
+    background: transparent;
+    text-align: left;
+    color: var(--primary);
+}
+#world-progress svg {
+    width: 17px;
+    height: 17px;
+}
+#world-progress:hover {
+    text-decoration: underline;
+}
+/* 접힌 목표는 한 줄 알약이다. */
+.mission-card.collapsed .eyebrow,
+.mission-card.collapsed > p,
+.mission-card.collapsed .route-dots {
+    display: none;
 }
 .mission-card:not(.collapsed) {
-    padding-bottom: 4px;
+    padding-bottom: 10px;
 }
 
 .camera-actions {
@@ -2631,28 +2623,40 @@ body.board-map:not(.map-open) .time-controls {
     flex-direction: row;
 }
 body.board-map.map-open #hud .minimap-wrap {
-    width: min(306px, calc(100vw - 16px));
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    grid-template-rows: 44px auto auto minmax(0, 1fr);
+    width: min(338px, calc(100vw - 16px));
     /* Leave the entire resource/settings row and the bottom command bar clear. */
-    max-height: calc(100dvh - var(--hud-floor) - 66px - var(--hud-edge) - 50px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 8px 10px 12px;
+    height: calc(100dvh - var(--hud-floor) - 66px - var(--hud-edge) - 50px);
+    padding: 0 8px 8px;
 }
 body.board-map.map-open #hud .map-tools {
-    position: sticky;
-    top: -8px;
-    box-shadow: 0 -8px var(--surface);
-    z-index: 2;
-    background: var(--surface);
+    grid-area: 1 / 2;
 }
 body.board-map.map-open #hud #minimap {
+    grid-area: 2 / 1 / 3 / -1;
     height: auto;
     aspect-ratio: 1;
-    max-height: min(270px, 40dvh);
+    max-height: min(255px, 31dvh);
     background: #182f32;
 }
-body.board-map.map-open #hud .minimap-heading { font-size: 12px; }
-body.board-map.map-open #hud .minimap-wrap > p { font-size: 11px; margin: 4px 0; }
+body.board-map.map-open #hud .minimap-heading { grid-area: 1 / 1; font-size: 12px; }
+body.board-map.map-open #hud .minimap-wrap > p { grid-area: 3 / 1 / 4 / -1; font-size: 11px; margin: 4px 0; }
+/* Only the destinations scroll. A layout or portal link must not displace the map. */
+body.board-map.map-open #map-details {
+    grid-area: 4 / 1 / 5 / -1;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    padding: 2px;
+}
+#map-details #map-portal-controls { display: contents; }
+#map-details :is(#map-radar, #map-portal-controls > *) { flex: none; }
+#map-details[data-goal="gate"] :is(.gate-row, #gate-layout),
+#map-details[data-goal="portal"] :is(.map-route-heading, #map-scout-goal, #map-portal-list) { order: -1; }
 body.board-map.map-open #hud [data-portal-to] { cursor: pointer; }
 body:not(.map-open) #map-radar,
 body.map-open #hud .minimap-wrap:has(#map-radar:not([hidden])) > p { display: none; }
@@ -2760,6 +2764,7 @@ body.map-open #hud .minimap-wrap:has(#map-radar:not([hidden])) > p { display: no
 [data-risk="danger"] { --signal: #ffb470; }
 [data-risk="extreme"] { --signal: #ff9292; }
 #radar-comparison {
+    white-space: pre-line;
     margin-block: 5px;
     color: #e8fffa;
     font-size: 12px;
@@ -2827,7 +2832,19 @@ body.map-open #hud .minimap-wrap:has(#map-radar:not([hidden])) > p { display: no
 .map-portal-go:disabled { opacity: .55; }
 @media (max-height: 480px) {
     body.board-map:not(.map-open) .time-controls { bottom: calc(var(--hud-floor) + 66px); right: 120px; flex-direction: column; }
-    body.board-map.map-open #hud #minimap { max-height: 42dvh; }
+}
+@media (max-height: 540px) and (min-width: 520px) {
+    body.board-map.map-open #hud .minimap-wrap {
+        width: min(570px, calc(100vw - 16px));
+        grid-template-columns: 40% minmax(0, 1fr) 44px;
+        grid-template-rows: 44px minmax(0, 1fr);
+        column-gap: 6px;
+    }
+    body.board-map.map-open #hud .minimap-heading { grid-column: 1 / 3; }
+    body.board-map.map-open #hud .map-tools { grid-column: 3; }
+    body.board-map.map-open #hud #minimap { grid-area: 2 / 1; height: 100%; max-height: none; }
+    body.board-map.map-open #map-details { grid-area: 2 / 2 / 3 / -1; }
+    body.board-map.map-open #hud .minimap-wrap > p { display: none; }
 }
 
 /* Map symbols are informational except the explicit portal hit targets. */

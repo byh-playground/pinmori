@@ -9,6 +9,7 @@ import { rulesOf } from './mode-rules.js';
 import { groupSignals, inScanRange } from './radar.js';
 
 const contacts = new WeakMap();
+const surveyedDesigns = new WeakMap();
 const keyOf = p => p.x + ':' + p.y;
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -23,13 +24,31 @@ function recommendMine(state, boardId, deposits) {
             .map(([, point]) => point)
         : [route.gate];
     const remaining = point => Math.min(...goals.map(goal => distance(point, goal)));
-    const choices = deposits.filter(p => distance(state.base, p) > SALVAGE.villageRadius);
+    const choices = deposits.filter(p => !p.lowStock && distance(state.base, p) > SALVAGE.villageRadius);
     const forward = choices.filter(p => route.mines.some(m => m.x === p.x && m.y === p.y) &&
         (boardId === STARTER_ROUTE.board || remaining(p) < remaining(state.base)));
     if (cleared && !forward.length) return;
-    const best = forward.sort((a, b) => remaining(a) - remaining(b))[0] ??
-        choices.sort((a, b) => distance(state.base, a) - distance(state.base, b))[0];
-    if (best) best.recommended = true;
+    const value = point => point.parts / distance(state.base, point);
+    return forward.sort((a, b) => remaining(a) - remaining(b))[0] ??
+        choices.sort((a, b) => value(b) - value(a))[0];
+}
+
+// Keep the first survey on its teaching route. Later, weigh a reachable IC's
+// payout against travel and risk. Never recommend an outmatched fight.
+export function mapObjective(state, view, survey) {
+    const { boardId, stronghold, portals, villages, deposits, power } = view;
+    const mine = (survey || state.resources.parts < STARTER_ROUTE.mineParts) &&
+        recommendMine(state, boardId, deposits);
+    const ready = point => point?.risk === 'favored' || point?.risk === 'even';
+    if (survey && mine) return { kind: 'deposit', point: mine };
+    if (portals.some(p => !p.locked && !state.openedRegions.includes(p.to))) return { kind: 'portal' };
+    const staffed = power.roles.some(role => role.currentCount > 0);
+    if (staffed && ready(stronghold)) return { kind: 'gate' };
+    if (mine) return { kind: 'deposit', point: mine };
+    const enemy = staffed && villages.find(ready);
+    if (enemy) return { kind: 'village', point: enemy };
+    if (state.resources.parts >= CONFIG.buildings.barracks.cost.parts) return { kind: 'build' };
+    return {};
 }
 
 function designFacilities(layout) {
@@ -58,17 +77,29 @@ function surveyedVillages(state, reading, own, visible) {
         const seen = visible(v.base);
         const { x, y } = seen ? v.base : signal;
         const { layout, cols, rows, style } = signal;
-        const power = combatPower({ buildings: layout }, []);
+        // A paid signal is immutable. Changes in our units can affect risk
+        // between pulses but cannot reveal a new design or its bonus.
+        if (!surveyedDesigns.has(signal)) {
+            const power = combatPower({ buildings: layout }, []);
+            surveyedDesigns.set(signal, {
+                power,
+                loot: villageLoot(state, v, layout, power.full),
+                facilities: designFacilities(layout),
+            });
+        }
+        const { power, loot, facilities } = surveyedDesigns.get(signal);
         const point = {
-            id: v.id, x, y, visible: seen, power, loot: villageLoot(state, v),
-            style, cols, rows, layout,
-            facilities: designFacilities(layout),
+            id: v.id, x, y, visible: seen, power, loot, facilities, style, cols, rows, layout,
             artilleryWarning: onlyRanged && power.roles.some(role => role.type === 'artillery'),
             risk: riskBand(own.current, power.full),
         };
         if (v.stronghold) result.stronghold = point;
         else result.villages.push({ ...point, rank: sites[v.villageSlot].rank });
     }
+    const riskOrder = { favored: 0, even: 0, danger: 1, extreme: 2 };
+    const value = point => point.loot * (point.risk === 'even' ? 0.75 : 1) /
+        (1 + distance(state.base, point) / CONFIG.buildings.radar.scanRadius);
+    result.villages.sort((a, b) => riskOrder[a.risk] - riskOrder[b.risk] || value(b) - value(a));
     return result;
 }
 
@@ -140,14 +171,15 @@ export function exploration(state) {
             facilities: designFacilities(design.layout),
         },
         tick: state.tick, revision: state.revision, boardId, reading, chunks,
-        deposits: Array.from(deposits, ([key, point]) => ({ ...point, large: large.has(key) }))
+        deposits: Array.from(deposits, ([key, point]) => ({
+            ...point, large: large.has(key), lowStock: point.parts < CONFIG.buildings.barracks.cost.parts,
+        }))
             .filter(point => point.parts > 0),
         threats: Array.from(threats.values()),
         pads: pad && known(pad) ? [pad] : [],
         stronghold: gate && known(gate) ? { ...gate, ...survey.stronghold } : null,
         portals: getWorldPortals(state).filter(known),
     };
-    if (reading) recommendMine(state, boardId, result.deposits);
     contacts.set(state, result);
     return result;
 }
