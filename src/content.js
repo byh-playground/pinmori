@@ -179,27 +179,34 @@ export const DEPOSITS = [
     { x: 11150, y: 1200, perSecond: 6, max: 500 },
 ];
 export const IC_COLLAPSE = Object.freeze({ burstMs: 300, durationMs: 1050 });
-// Regional objectives only supply identity and location.
-export const STRONGHOLDS = [
-    { board: 0, x: 1480, y: 750, factionId: 1, name: '새싹 관문 마을' },
-    { board: 1, x: 3530, y: 750, factionId: 1, name: '메모리 관문 마을' },
-    { board: 2, x: 5630, y: 750, factionId: 1, name: '황금 관문 마을' },
-    { board: 3, x: 7780, y: 650, factionId: 2, name: '압연 거대 IC' },
-    { board: 4, x: 9800, y: 820, factionId: 3, name: '축전 거대 IC' },
-    { board: 5, x: 11580, y: 795, factionId: 4, name: '변전 거대 IC' },
-];
+// Relay player numbers are stable across board transfers. Each field village
+// owns its own board-local slot, outside the reserved player and guard IDs.
+export const WILD_FACTION = 1;
+export const GUARD_FACTION = 2;
 export const DUEL_GUEST_FACTION = 5;
 export const MULTIPLAYER_MAX_PLAYERS = 8;
-export const MULTIPLAYER_PLAYER_FACTIONS = Object.freeze([0, ...Array.from({ length: MULTIPLAYER_MAX_PLAYERS - 1 }, (_, i) => 5 + i)]);
-export const FACTIONS = [
-    { id: 0, name: '핀모리' },
-    { id: 1, name: '오류 경비대' },
-    { id: 2, name: '동박 연합' },
-    { id: 3, name: '축전 연맹' },
-    { id: 4, name: '코일 공단' },
-    { id: DUEL_GUEST_FACTION, name: '대전 상대' },
-    ...MULTIPLAYER_PLAYER_FACTIONS.slice(2).map(id => ({ id, name: '플레이어 ' + (id - 3) })),
-].map((f, _, factions) => ({ ...f, hostiles: factions.flatMap(({ id }) => id === f.id ? [] : [id]) }));
+export const MULTIPLAYER_PLAYER_FACTIONS = Object.freeze([
+    0, ...Array.from({ length: MULTIPLAYER_MAX_PLAYERS - 1 }, (_, i) => DUEL_GUEST_FACTION + i),
+]);
+const firstVillageFaction = MULTIPLAYER_PLAYER_FACTIONS.at(-1) + 1;
+export const villageFaction = slot => firstVillageFaction + slot;
+export function factionsHostile(a, b) {
+    if (a === b) return false;
+    // Only a player may contest a regional objective.
+    if (a === GUARD_FACTION || b === GUARD_FACTION)
+        return MULTIPLAYER_PLAYER_FACTIONS.includes(a === GUARD_FACTION ? b : a);
+    return true;
+}
+
+// Regional objectives only supply identity and location.
+export const STRONGHOLDS = [
+    { board: 0, x: 1480, y: 750, factionId: GUARD_FACTION, name: '새싹 관문 마을' },
+    { board: 1, x: 3530, y: 750, factionId: GUARD_FACTION, name: '메모리 관문 마을' },
+    { board: 2, x: 5630, y: 750, factionId: GUARD_FACTION, name: '황금 관문 마을' },
+    { board: 3, x: 7780, y: 650, factionId: GUARD_FACTION, name: '압연 거대 IC' },
+    { board: 4, x: 9800, y: 820, factionId: GUARD_FACTION, name: '축전 거대 IC' },
+    { board: 5, x: 11580, y: 795, factionId: GUARD_FACTION, name: '변전 거대 IC' },
+];
 
 export function extendContent(config) {
     config.worldWidth = 12300;
@@ -226,7 +233,6 @@ export function extendContent(config) {
         scale,
         r,
     }));
-    config.factions = FACTIONS;
     const roster = [
         ['artillery', '곡사포병', '예고한 위치에 곡사탄을 떨어뜨려 적을 밀어냅니다.', '#dca979'],
         ['piercer', '관통포병', '조준 뒤 일직선의 적들을 관통합니다.', '#8dbbcc'],

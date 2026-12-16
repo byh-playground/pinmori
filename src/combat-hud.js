@@ -92,7 +92,7 @@ export function renderEncounter(host, fight, tr, name, source) {
     host.prepend(panel);
 }
 
-export function updateCombatHUD(state, visible, issue, tr, worldDirection, paused, name) {
+export function updateCombatHUD(state, visible, issue, tr, worldDirection, paused, name, incoming) {
     const playing = visible && state.status === 'playing';
     const report = playing && getBattleReport(state);
     const surge = report?.warningUntilMs > state.elapsedMs;
@@ -100,9 +100,11 @@ export function updateCombatHUD(state, visible, issue, tr, worldDirection, pause
     const recent = fight && !fight.defeat && state.elapsedMs - fight.endMs < summaryMs;
     const alert = playing && getCombatAlert(state);
     const show = alert && (alert.held || alert.danger || alert.nearby || alert.cooldownMs);
-    if (!show && !controls && !recent && !surge) return;
+    // A local fight, interrupted portal trip or core warning always takes priority.
+    const approaching = playing && incoming && !surge && !show;
+    if (!show && !controls && !recent && !surge && !approaching) return;
     const { strip, status, resume, pulse, cost, action, result } = (controls ??= mountControls(issue));
-    strip.hidden = !surge && (!show || (!alert.held && !alert.danger && !alert.nearby));
+    strip.hidden = !approaching && !surge && (!show || (!alert.held && !alert.danger && !alert.nearby));
     result.hidden = !recent || !strip.hidden;
     if (!result.hidden) {
         label(result, name(fight) + ' · ' + outcome(fight, tr) + '  ›\n' + summary(fight, tr));
@@ -110,7 +112,15 @@ export function updateCombatHUD(state, visible, issue, tr, worldDirection, pause
     pulse.hidden = !show || (!alert.nearby && !alert.cooldownMs);
     const warningText = tr('코어 체력 급락!', 'Core HP falling!');
     if (!show) {
-        if (surge) {
+        if (approaching) {
+            const direction = worldDirection(incoming).label;
+            const range = number(incoming.approach.to);
+            const power = number(incoming.power.full);
+            strip.dataset.danger = String(incoming.risk !== 'even');
+            resume.hidden = true;
+            label(status, name(incoming) + tr(' 접근 중', ' closing') + '\n' + direction +
+                tr(` · 거리 ${range} · 전력 ${power}`, ` · Range ${range} · STR ${power}`));
+        } else if (surge) {
             strip.dataset.danger = 'true';
             resume.hidden = true;
             label(status, warningText);

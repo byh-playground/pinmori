@@ -1,3 +1,4 @@
+import { remoteEncounter, validEncounter } from './remote-encounter.js';
 import { stepFieldStudy, validStudy } from './tactical-forecast.js';
 import { aiTraits, settlementLoot, settlementProfile, settlementStyle, SETTLEMENT_STYLES, villageGrid } from './settlement-profile.js';
 import { combatPower } from './combat-power.js';
@@ -16,7 +17,7 @@ import {
     UNIT_STATS,
     STRONGHOLDS, IC_COLLAPSE,
     DEPOSITS,
-    FACTIONS,
+    WILD_FACTION, GUARD_FACTION, villageFaction, factionsHostile,
     DUEL_GUEST_FACTION,
     MULTIPLAYER_MAX_PLAYERS,
     MULTIPLAYER_PLAYER_FACTIONS,
@@ -32,7 +33,7 @@ import {
     createPlacementIndex, sleepingNear, chunkAt, putSleeping,
 } from './world-ecology.js';
 import {
-    isOpenCampaign, hasBoardEcology, boardPlayerIds, processingBoardId, onPlayerBoard, boardRecord,
+    changedDormantPosition, isOpenCampaign, hasBoardEcology, boardPlayerIds, processingBoardId, onPlayerBoard, boardRecord,
     boardRuntimeKey, withBoard, boardDefinition, prepareDuelBoard, duelBoardLayout, startCampaignWorld, attachCampaignRuntime,
     newBoardRecord, portalsFor, campaignVisible, campaignDiscovered, activateNeighborhood,
     settleNeighborhood, simulationChunks, savedBoardUnits, savedBoardVillages, savedBoardProjectiles,
@@ -62,7 +63,7 @@ import {
 import { terrainNavigation } from './terrain-navigation.js';
 import { createUnitImpact } from './unit-impact.js';
 import { BARRACKS_SHAPES, canExtendBarracks, barracksType, nextBarracks } from './barracks.js';
-import { RADAR_LIMITS, sampleRadar, surveyedDeposits } from './radar.js';
+import { RADAR_LIMITS, inScanRange, sampleRadar, surveyedDeposits } from './radar.js';
 import { SOCKET_SHAPES, canExtendSocket, nextSocket, socketType } from './sockets.js';
 import { occupiesCell, touchesCell } from './grid-patterns.js';
 import { orbitGap, orbitGeometry, orbitLength } from './orbit.js';
@@ -193,7 +194,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.51.0',
+    version: '0.52.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -453,15 +454,15 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const DUEL_FORMAT = 18;
-export const MULTIPLAYER_FORMAT = 22;
+export const DUEL_FORMAT = 19;
+export const MULTIPLAYER_FORMAT = 23;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
 // without adding persistent counters for stateless global cadence (audio and deposit refill).
-function periodDue(state, periodMs) {
-    if (state.tick === 0) return false;
-    const previousUnits = (state.tick - 1) * (TIME.start(1000) / TIME.tickRate);
+function periodDue(state, periodMs, tick = state.tick) {
+    if (tick === 0) return false;
+    const previousUnits = (tick - 1) * (TIME.start(1000) / TIME.tickRate);
     return TIME.fires(previousUnits % TIME.start(periodMs), periodMs) > 0;
 }
 const MAX_TURRET_RANGE = Math.max(
@@ -741,10 +742,8 @@ export const getWorldMap = (state) =>
     hasBoardEcology(state) ? boardDefinition(state).map : rulesOf(state).arena ?? CAMPAIGN_MAP;
 export const playerOwned = (state) => boardPlayerIds(state).includes(ownerId(state));
 const owned = (state, unit) => unit.villageId === ownerId(state);
-export const hostile = (source, target) =>
-    FACTIONS[source.factionId ?? source.side ?? 0].hostiles.includes(
-        target.factionId ?? target.side ?? 0,
-    );
+const factionOf = actor => actor.factionId ?? actor.side ?? 0;
+export const hostile = (source, target) => factionsHostile(factionOf(source), factionOf(target));
 const villageOf = (state, unit) =>
     unit.villageId == null
         ? worldOf(state)
@@ -804,7 +803,10 @@ function villageMaxHp(stage) {
 function makeSettlement(state, site, profile) {
     const { x, y, factionId, board, slotId } = site;
     const { stage, cols, rows, compactGrid } = profile;
-    const layout = settlementLayout(profile, CONFIG);
+    // A shared world is initialized as a campaign using the shared terrain generation.
+    const roaming = slotId != null && rulesOf(state).roamingVillages &&
+        state.openWorld?.generationVersion === CAMPAIGN_TERRAIN_GENERATION;
+    const layout = settlementLayout({ ...profile, roaming }, CONFIG);
     const style = settlementStyle(layout, profile.style);
     const brain = settlementBrain(profile, style, slotId == null);
     const fresh = initialGameState(state.mode, state.seed);
@@ -1144,12 +1146,105 @@ export function defeatPlayer(state) {
 }
 // Initial squads use the same spawn rules as a newly joined player. The flag
 // survives sleep/restore; losing a squad must never grant another free roster.
-function deploySettlements(state, chunks) {
+function deploySettlements(state, chunks, remote = []) {
     for (const v of state.villages) {
-        if (!v.pendingRoster || !chunks.has(chunkAt(v.base.x, v.base.y))) continue;
+        if (!v.pendingRoster || (!remote.includes(v.id) && !chunks.has(chunkAt(v.base.x, v.base.y)))) continue;
         delete v.pendingRoster;
         seedSquads(v);
     }
+}
+
+// Distant villages take staggered economic turns. Temporarily attach just
+// this owner's actors so the ordinary build, sensor, worker and movement
+// routines own every transaction, without ticking a second combat engine.
+function advanceDistantVillages(state) {
+    const record = boardRecord(state), ec = record.ecology;
+    const stride = CONFIG.tickRate;
+    const batch = ec.dormantVillages.filter(({ village: v }) =>
+        v.villageSlot != null && v.villageSlot % stride === state.tick % stride);
+    if (!batch.length) return;
+    const rt = runtime(state);
+    const live = record.units, villages = record.villages, sleeping = ec.dormantVillages;
+    for (const entry of batch) {
+        const v = entry.village;
+        // No catch-up for elapsed time on other boards.
+        const ticks = Math.min(stride, state.tick - (v.lastFieldTick ?? 0));
+        if (ticks <= 0) continue;
+        v.lastFieldTick = state.tick;
+        record.villages = villages.concat(v);
+        record.units = live.concat(entry.units);
+        ec.dormantVillages = sleeping.filter(e => e !== entry);
+        try {
+            if (v.pendingRoster) {
+                delete v.pendingRoster;
+                seedSquads(v);
+            }
+            for (let i = 0; i < ticks; i++) {
+                v.recallRemaining = TIME.advance(v.recallRemaining);
+                updateEconomy(v, state.tick - ticks + i + 1);
+                v.policyAcc = TIME.every(v.policyAcc, TIMING.settlementPolicyMs, () => settlementPolicy(v));
+            }
+            entry.units = moveDistantVillage(state, rt, v, ticks);
+            changedDormantPosition(entry);
+        } finally {
+            record.units = live;
+            record.villages = villages;
+            ec.dormantVillages = sleeping;
+        }
+    }
+}
+
+// Carry the resting formation with its deck. Only workers walking to a
+// resource or returning cargo need an independent destination at this scale.
+function moveDistantVillage(state, rt, v, ticks) {
+    const { base } = v;
+    buildSpatial(state, rt);
+    if (v.order.type === 'attack') planAttackAdvance(v, rt);
+    const dt = ticks * TIME.stepMs;
+    const desired = baseGoal(v, rt, dt);
+    const terrain = villageNavigation(rt, base).terrain;
+    const motion = { x: base.x, y: base.y, heading: villageHeading(base) };
+    if (desired.x !== base.x || desired.y !== base.y || desired.turnTo != null) {
+        const heading = turnHeading(motion.heading, desired.turnTo ?? base.dir, dt);
+        terrain.advancePose(base, { ...desired, heading }, motion);
+        const next = { ...base, ...motion };
+        if (savedBoardVillages(boardRecord(state)).some(other => other !== v && hullSeparation(other.base, next))) {
+            motion.x = base.x;
+            motion.y = base.y;
+            motion.heading = villageHeading(base);
+        }
+    }
+    const dx = motion.x - base.x, dy = motion.y - base.y;
+    base.moving = !!(dx || dy);
+    if (base.moving && base.overclock)
+        spend(v, { parts: 0, energy: base.overclock * CONFIG.buildings.engine.energyPerSecond * dt / 1000 }, 'engine');
+    if (base.target && !base.moving && motion.heading === villageHeading(base)) {
+        if (!beginVillageTurnRecovery(v, rt)) stopBlockedVillage(v);
+    }
+    base.x = motion.x;
+    base.y = motion.y;
+    base.heading = motion.heading;
+    assignWorkers(v, rt);
+    const residents = state.units.filter(u => owned(v, u));
+    for (const u of residents) {
+        const job = u.type === 'worker' && (u.nodeId != null || u.carry) && TIME.done(v.recallRemaining);
+        let x = u.x + dx, y = u.y + dy;
+        if (job && u.hp > 0) {
+            let goal = workerGoal(v, rt, u);
+            for (let i = 1; i < ticks && u.action === 'mine' && u.nodeId != null; i++)
+                goal = workerGoal(v, rt, u);
+            if (goal && !goal.followBase) {
+                const dest = directStep(u, goal.x, goal.y, CONFIG.units.worker.speed, dt);
+                x = dest.x; y = dest.y;
+            }
+        }
+        if (u.type === 'worker') assignWorkerNode(v, u);
+        if (x !== u.x || y !== u.y) {
+            rt.surface.advance(u.x, u.y, x, y, u.radius, null, false, rt.motion);
+            u.x = rt.motion.x; u.y = rt.motion.y;
+        }
+    }
+    return residents;
 }
 
 function settlementPolicy(v) {
@@ -1228,7 +1323,7 @@ function addUnit(state, type, side, x, y, extra = {}) {
     const def = CONFIG.units[type];
     const resident = side === 0;
     const villageId = resident ? ownerId(state) : null;
-    const factionId = resident ? (state.factionId ?? 0) : 1;
+    const factionId = resident ? (state.factionId ?? 0) : WILD_FACTION;
     const rank = extra.level ?? 1;
     const maxHp = unitMaxHp(type, rank) * (extra.boss ? CAMPAIGN_BOSS.hpMultiplier : 1);
     const unit = {
@@ -1410,7 +1505,7 @@ function boardSpawnAdapter(state, definition) {
             create(site) {
                 const v = makeSettlement(state, {
                     x: site.x, y: site.y, board: definition.boardId, slotId: site.id,
-                    factionId: 2 + (site.id + definition.boardId) % 3,
+                    factionId: villageFaction(site.id),
                 }, site.profile);
                 villages.push(v);
                 return v.id;
@@ -1453,7 +1548,8 @@ function serviceOpenBoard(state, initial = false, chunks = simulationChunks(stat
         const slot = def.groups[group.id];
         return slot.starterHome ? near(slot.starterHome) : chunks.has(slot.originChunk);
     };
-    const villageEligible = (slot) => !slot.regionAbsent && (!worldOf(state).multiplayer || ownsRegion(worldOf(state),slot.regionZone)) && (initial || near(def.villages[slot.id].home));
+    const roaming = rulesOf(state).roamingVillages;
+    const villageEligible = (slot) => !slot.regionAbsent && (!worldOf(state).multiplayer || ownsRegion(worldOf(state),slot.regionZone)) && (initial || roaming || near(def.villages[slot.id].home));
     const fieldDue = hasDueFields(ecology, now, fieldEligible);
     const villageDue = hasDueVillages(ecology, now, villageEligible);
     if (!fieldDue && !villageDue) return;
@@ -1623,7 +1719,7 @@ export function createBattleWorld({ a, b, distance = 750 }) {
     const world = initialGameState('battle', CONFIG.seed);
     initializeWorld(world);
     suppressOutput(world);
-    const opponent = { id: nextId(world), factionId: 1 };
+    const opponent = { id: nextId(world), factionId: villageFaction(0) };
     const fresh = initialGameState(world.mode, world.seed);
     for (const key of VILLAGE_FIELDS) opponent[key] = fresh[key];
     world.villages.push(attachVillage(world, opponent));
@@ -2072,7 +2168,7 @@ export function restoreDuel(snapshot) {
         const origin = unit.spawnOrigin;
         if (!origin && isAirborneCorpse(unit)) return true;
         const group = ecology.groups[origin?.groupId];
-        return unit.factionId === 1 && !!group && origin.boardId === definition.boardId &&
+        return unit.factionId === WILD_FACTION && !!group && origin.boardId === definition.boardId &&
             group.zoneId === origin.zoneId && group.generation === origin.generation &&
             group.members[origin.memberIndex]?.entityId === unit.id &&
             group.members[origin.memberIndex]?.level === unit.level;
@@ -2088,11 +2184,11 @@ export function restoreDuel(snapshot) {
         || state.duel.playerIds[0] === state.duel.playerIds[1]
         || owners.get(state.duel.playerIds[0])?.factionId !== 0
         || owners.get(state.duel.playerIds[1])?.factionId !== DUEL_GUEST_FACTION
-        || units.some((u) => u.boardId !== definition.boardId || !FACTIONS[u.factionId] || !validUnitOwner(u)
+        || units.some((u) => u.boardId !== definition.boardId || !validUnitOwner(u)
             || u.boss !== undefined || u.bossAction !== undefined || u.bossCooldowns !== undefined)
         || state.units.some(u => u.villageId != null && !activeOwners.has(u.villageId))
         || ecology.dormantVillages.some(({ village, units }) => units.some(u => u.villageId !== village.id))
-        || villages.some((v) => v.boardId !== definition.boardId || !FACTIONS[v.factionId]
+        || villages.some((v) => v.boardId !== definition.boardId
             || !validVillageGrid(v.base, true)
             || !Array.isArray(v.buildings) || v.buildings.length > v.base.cols * v.base.rows
             || !Number.isFinite(v.base?.x) || !Number.isFinite(v.base?.y)
@@ -2171,16 +2267,20 @@ function runtime(state) {
     });
     // Ordinary friendly movement stays soft. A body already carrying an impulse is
     // solid against every faction, so it can transfer momentum to its own ranks.
-    const factionCount = rulesOf(state).multiplayer ? FACTIONS.length : DUEL_GUEST_FACTION + 1;
-    const groups = factionCount * 2;
+    // An impulse body has the same relation to every other body, so one
+    // extra solver group suffices regardless of how many villages exist.
+    const impulseGroup = villageFaction(hasBoardEcology(state) ? boardDefinition(state).villages.length : 1);
+    const groups = impulseGroup + 1;
     solver.setRelations(groups, Uint8Array.from({ length: groups * groups }, (_, index) => {
         const a = Math.floor(index / groups), b = index % groups;
-        return a >= factionCount || b >= factionCount ||
-            FACTIONS[a].hostiles.includes(b) ? SOLID : SOFT;
+        return a === impulseGroup || b === impulseGroup || factionsHostile(a, b) ? SOLID : SOFT;
     }));
     rt = {
         unlockedBoard: state.unlockedBoard,
-        factionCount,
+        impulseGroup,
+        unitFactions: new Set(),
+        woundedFactions: new Set(),
+        enemyBuckets: new Map(),
         map,
         field,
         blockedRects,
@@ -2194,7 +2294,7 @@ function runtime(state) {
             width: map.width,
             height: map.height,
             outside: 'clamp',
-            groups: factionCount,
+            groups: 2,
             track: 'index',
         }),
         navigation: terrainNavigation(map, field, NAVIGATION, staticBoard),
@@ -3252,7 +3352,7 @@ export function applyCommand(state, command) {
     }
 }
 
-function updateEconomy(state) {
+function updateEconomy(state, tick = state.tick) {
     // Newly finished buildings start their first full reinforcement interval next tick.
     replenishSquads(state, TIME.stepMs);
     for (const building of state.buildings) {
@@ -3300,23 +3400,32 @@ function updateEconomy(state) {
             radar.scan = { ...sampleRadar(state), boardId: processingBoardId(state), tick: state.tick };
         }
     }
-    collectMagneticPickup(state);
+    collectMagneticPickup(state, tick);
 }
 
 export const CORE_REPAIR_COST = Object.freeze({ parts: 25, energy: 10 });
 
-const HOSTILE_MASKS = FACTIONS.map((faction) =>
-    faction.hostiles.reduce((mask, id) => mask | (1 << id), 0),
-);
+// The SDK allocates one board-sized bucket array per spatial group. Keep
+// only the primary player and everybody else as broad-phase buckets. Exact
+// ownership is checked by every caller, including repairs and splash damage.
 function queryHostileUnits(rt, source, x, y, radius) {
-    const groups = rt.unitFactions & HOSTILE_MASKS[source.factionId ?? source.side ?? 0];
-    if (!groups) {
-        rt.nearby.length = 0;
-        return;
+    const faction = factionOf(source);
+    let group = rt.enemyBuckets.get(faction);
+    if (group === undefined) {
+        group = null;
+        for (const other of rt.unitFactions) {
+            if (!factionsHostile(faction, other)) continue;
+            const bucket = other === 0 ? 0 : 1;
+            if (group !== null && group !== bucket) {
+                group = -1;
+                break;
+            }
+            group = bucket;
+        }
+        rt.enemyBuckets.set(faction, group);
     }
-    // A single live opposing faction is common; the SDK can skip every friendly bucket.
-    const group = (groups & (groups - 1)) === 0 ? 31 - Math.clz32(groups) : -1;
-    rt.spatial.queryCircle(x, y, radius, rt.nearby, group);
+    if (group === null) rt.nearby.length = 0;
+    else rt.spatial.queryCircle(x, y, radius, rt.nearby, group);
 }
 function buildSpatial(state, rt) {
     rt.hasVanguard = false;
@@ -3328,12 +3437,11 @@ function buildSpatial(state, rt) {
     rt.bossUnits.length = 0;
     rt.deadImpacts.length = 0;
     rt.playerCombat.length = 0;
-    rt.unitFactions = 0;
-    rt.bodyFactions = 0;
-    rt.woundedFactions = 0;
+    rt.unitFactions.clear();
+    rt.woundedFactions.clear();
+    rt.enemyBuckets.clear();
     for (const v of state.villages) {
         rt.idMap.set(v.id, v.base);
-        rt.bodyFactions |= 1 << v.factionId;
     }
     for (const guards of rt.campGuards.values()) guards.length = 0;
     for (let i = 0; i < state.units.length; i++) {
@@ -3342,10 +3450,9 @@ function buildSpatial(state, rt) {
             if (isAirborne(unit) || (awaitingFuseBurst(unit) && unit.impact)) rt.deadImpacts.push(unit);
             continue;
         }
-        const factionBit = 1 << unit.factionId;
-        rt.unitFactions |= factionBit;
-        if (unit.hp < unit.maxHp) rt.woundedFactions |= factionBit;
-        rt.spatial.insert(i, unit.x, unit.y, unit.factionId);
+        rt.unitFactions.add(unit.factionId);
+        if (unit.hp < unit.maxHp) rt.woundedFactions.add(unit.factionId);
+        rt.spatial.insert(i, unit.x, unit.y, unit.side);
         rt.idMap.set(unit.id, unit);
         rt.live.push(unit);
         rt.liveIndices.push(i);
@@ -3358,7 +3465,7 @@ function buildSpatial(state, rt) {
             rt.campGuards.get(unit.campId).push(unit);
         }
     }
-    rt.bodyFactions |= rt.unitFactions;
+    rt.multipleFactions = rt.unitFactions.size > 1 || state.villages.length > 1;
 }
 function nearestEnemy(state, rt, unit, radius, camp, leash = camp?.leashRadius) {
     queryHostileUnits(rt, unit, unit.x, unit.y, radius);
@@ -3492,13 +3599,12 @@ function playerTarget(state, rt, unit) {
     const explicit = state.order.type === 'attack' ? state.order.targetId : null;
     const { x, y, radius } = unit;
     const units = state.units;
-    const hostiles = HOSTILE_MASKS[unit.factionId ?? unit.side ?? 0];
     queryHostileUnits(rt, unit, x, y, scanRadius);
     let target = null;
     let best = Infinity;
     for (const index of rt.nearby) {
         const candidate = units[index];
-        if (candidate.hp <= 0 || !(hostiles & (1 << (candidate.factionId ?? candidate.side ?? 0)))) continue;
+        if (candidate.hp <= 0 || !hostile(unit, candidate)) continue;
         const dx = x - candidate.x;
         const dy = y - candidate.y;
         const lowerDistance = Math.max(Math.abs(dx), Math.abs(dy));
@@ -3662,11 +3768,10 @@ function opponentTarget(state, rt, unit, response, groupTarget) {
     };
     const { x, y, radius, targetId } = unit;
     const units = state.units;
-    const hostiles = HOSTILE_MASKS[unit.factionId ?? unit.side ?? 0];
     queryHostileUnits(rt, unit, x, y, scan);
     for (const index of rt.nearby) {
         const target = units[index];
-        if (target.hp <= 0 || !(hostiles & (1 << (target.factionId ?? target.side ?? 0)))) continue;
+        if (target.hp <= 0 || !hostile(unit, target)) continue;
         const dx = target.x - x;
         const dy = target.y - y;
         const lowerDistance = Math.max(Math.abs(dx), Math.abs(dy));
@@ -3704,11 +3809,11 @@ function sameFieldGroup(unit, target) {
 function repairTarget(state, rt, unit, village) {
     const core = village?.base;
     let target = core && core.hp > 0 && core.hp < core.maxHp && DISTANCE(core, unit) < 350 ? core : null;
-    if (!(rt.woundedFactions & (1 << unit.factionId))) return target;
-    rt.spatial.queryCircle(unit.x, unit.y, 350, rt.nearby, unit.factionId);
+    if (!rt.woundedFactions.has(unit.factionId)) return target;
+    rt.spatial.queryCircle(unit.x, unit.y, 350, rt.nearby, unit.side);
     for (const index of rt.nearby) {
         const t = state.units[index];
-        if (t === unit || t.hp <= 0 || t.hp >= t.maxHp || DISTANCE(t, unit) >= 350 ||
+        if (t === unit || t.factionId !== unit.factionId || t.hp <= 0 || t.hp >= t.maxHp || DISTANCE(t, unit) >= 350 ||
             (!village && !sameFieldGroup(unit, t))) continue;
         const health = t.hp / t.maxHp,
             best = target ? target.hp / target.maxHp : Infinity;
@@ -3852,9 +3957,9 @@ function transferParts(state, magnet, source, amount) {
 
 // Mining and ground loot share one collector. Workers hold a completed load
 // at the vein until the next pulse, or carry it home if the collector loses power.
-function collectMagneticPickup(state) {
+function collectMagneticPickup(state, tick) {
     const { pickupIntervalMs, pickupRange } = CONFIG.buildings.magnet;
-    if (!periodDue(state, pickupIntervalMs)) return;
+    if (!periodDue(state, pickupIntervalMs, tick)) return;
     const magnet = poweredMagnet(state);
     if (!magnet) return;
     let best = null;
@@ -3873,7 +3978,7 @@ function collectMagneticPickup(state) {
     for (const u of state.units)
         if (u.hp > 0 && owned(state, u) && u.type === 'worker' && u.carry > 0) consider(u);
     if (!best) return;
-    magnet.lastPickupTick = state.tick;
+    magnet.lastPickupTick = tick;
     if (best.carry > 0) {
         transferParts(state, magnet, best, best.carry);
         clearWorkerCargo(best);
@@ -4148,11 +4253,11 @@ function formationArrived(state, rt, unit, goal, baseMoving, projected = false) 
         unit.y,
         reach + FOLLOW.settleDistance,
         rt.nearby,
-        unit.factionId,
+        unit.side,
     );
     for (const index of rt.nearby) {
         const other = state.units[index];
-        if (other === unit) continue;
+        if (other === unit || other.factionId !== unit.factionId) continue;
         const spacing = unit.radius + other.radius;
         const separation = DISTANCE(unit, other);
         if (
@@ -4916,11 +5021,11 @@ function moveBodies(state, rt, dtMs) {
         bodies.radius[i] = unit.radius;
         bodies.mass[i] = impactMass(unit);
         bodies.key[i] = unit.id;
-        bodies.group[i] = unit.factionId + (impact && !rt.ramDrivers[i] ? rt.factionCount : 0);
+        bodies.group[i] = impact && !rt.ramDrivers[i] ? rt.impulseGroup : unit.factionId;
         bodies.softCap[i] = 100;
         // The existing spatial/contact solver handles both hostile contacts and friendly impulse transfers.
         // Do not turn peaceful formation movement into solid-body combat.
-        const pairs = hasImpulse || (rt.bodyFactions & HOSTILE_MASKS[unit.factionId]) ? PAIRS : 0;
+        const pairs = hasImpulse || rt.multipleFactions ? PAIRS : 0;
         const z = unit.z ?? 0;
         const separation = z > 0 ? 0 : SEPARATE;
         bodies.flags[i] = ACTIVE | (dead ? 0 : pairs | separation) | (impact ? DYNAMIC : 0) | (z > 0 ? VERTICAL : 0);
@@ -5359,7 +5464,7 @@ function projectileImpact(state, rt, shot, target) {
             kind: lob ? 'artillery' : 'missile', blastRadius: weapon.splashRadius,
             damage: shot.damage, impulse: weapon.impulse, launch: lob, impactMs: weapon.impactMs,
         }, shot, shot.sourceId);
-    } else if (target && target.hp > 0) {
+    } else if (target && target.hp > 0 && hostile(shot, target)) {
         damage(state, target, shot.damage, shot, { kind: 'projectile' });
         if (shot.turret)
             effect(state, 'turret-impact', target.x, target.y, {
@@ -5933,7 +6038,7 @@ function updateCombat(state, rt, dtMs) {
             const v = fieldBoss ? null : villageOf(state, unit);
             if (
                 t &&
-                !hostile(unit, t) &&
+                unit.factionId === t.factionId &&
                 t.hp < t.maxHp &&
                 (v ? v.resources.energy >= def.heal.energy && TIME.done(v.recallRemaining) : sameFieldGroup(unit, t)) &&
                 TIME.charged(unit.fireAcc, def.attackIntervalMs) &&
@@ -6185,9 +6290,12 @@ const boardSystems = Object.entries({
         const { state } = frame;
         beginPresentationTick(state);
         if (!hasBoardEcology(state)) return;
-        frame.chunks = activateNeighborhood(state);
+        frame.chunks = simulationChunks(state);
+        if (frame.rules.roamingVillages)
+            frame.remote = remoteEncounter(boardRecord(state), frame.chunks, state.elapsedMs);
+        activateNeighborhood(state, frame.remote, frame.chunks);
         serviceOpenBoard(state, false, frame.chunks);
-        deploySettlements(state, frame.chunks);
+        deploySettlements(state, frame.chunks, frame.remote);
     },
     simTimers({ state, dtMs, stopped }) {
         for (const v of state.villages) v.recallRemaining = TIME.advance(v.recallRemaining);
@@ -6208,9 +6316,11 @@ const boardSystems = Object.entries({
     simEconomy({ state, chunks, rules }) {
         if (rules.fieldStudy) stepFieldStudy(state);
         if ((chunks || rules.expedition) && periodDue(state, TIMING.depositIntervalMs))
-            refillDeposits(state, chunks);
+            refillDeposits(state, rules.roamingVillages ? null : chunks);
+        if (rules.roamingVillages) advanceDistantVillages(state);
         for (const v of state.villages) {
             if (rules.multiplayer && playerOwned(v) && v.status === 'defeat') continue;
+            if (rules.roamingVillages && v.villageSlot != null) v.lastFieldTick = state.tick;
             updateEconomy(v);
             if (v.brain && !playerOwned(v))
                 v.policyAcc = TIME.every(v.policyAcc, TIMING.settlementPolicyMs, () => settlementPolicy(v));
@@ -6238,13 +6348,13 @@ const boardSystems = Object.entries({
         updateCombat(state, rt, dtMs);
         updateBossPatterns(state, rt);
     },
-    simCleanup({ state, rt, dtMs, stopped, chunks, rules }) {
+    simCleanup({ state, rt, dtMs, stopped, chunks, rules, remote }) {
         // Newly hit units retain the full stop into the next step.
         for (const unit of stopped) unit.hitStopMs = Math.max(0, unit.hitStopMs - dtMs);
         for (const hazard of rules.hazards) hazard.update(state);
         cleanDeaths(state, rt);
         finishFights(getBattleReport(state), state);
-        if (chunks) settleNeighborhood(state, u => assignWorkerNode(state, u));
+        if (chunks) settleNeighborhood(state, u => assignWorkerNode(state, u), false, remote);
     },
 });
 
@@ -6616,7 +6726,7 @@ function validateFacilityState(building) {
     assertFinite(weapon.dir, 'building.weapon.dir', -Math.PI, Math.PI);
 }
 
-function validateRadarScan(building, board, world) {
+function validateRadarScan(building, board, world, owner) {
     const { scan, nextScanTick } = building;
     if (scan === undefined && nextScanTick === undefined) return;
     const def = CONFIG.buildings[building.type];
@@ -6647,16 +6757,26 @@ function validateRadarScan(building, board, world) {
     }
     if (rulesOf(world).soloExpedition) {
         const seen = new Set();
-        for (const { id, cols, rows, style, layout } of scan.villages) {
+        for (const point of scan.villages) {
+            const { id, cols, rows, style, layout, villageSlot, fighting } = point;
+            if (!Number.isSafeInteger(id) || id < 0 || id > world.nextId || id === owner.id ||
+                seen.has(id) || !inScanRange(scan, point))
+                throw new Error('저장된 레이더 마을 정보가 잘못되었습니다.');
+            seen.add(id);
+            if (owner.villageSlot != null) {
+                assertFinite(point.power, 'radar.power', 0, Number.MAX_SAFE_INTEGER);
+                continue;
+            }
+            if ((villageSlot !== undefined && (!Number.isSafeInteger(villageSlot) ||
+                !boardDefinition(world, boardId).villages[villageSlot])) ||
+                (fighting !== undefined && fighting !== true))
+                throw new Error('저장된 레이더 관측 정보가 잘못되었습니다.');
             if (!Object.hasOwn(SETTLEMENT_STYLES, style) || !Array.isArray(layout) ||
                 !Number.isSafeInteger(cols) || !Number.isSafeInteger(rows) ||
                 layout.length > cols * rows || layout.some(b => b?.progress !== 1))
                 throw new Error('저장된 마을 정찰 정보가 잘못되었습니다.');
             const base = { cols, rows, compactGrid: true, stage: villageGrid(getVillageLevel({cols})).stage };
             validateFacilityLayout({ base, buildings: layout }, true);
-            if (!Number.isSafeInteger(id) || id <= 0 || id > world.nextId || seen.has(id))
-                throw new Error('저장된 레이더 마을 정보가 잘못되었습니다.');
-            seen.add(id);
         }
     }
     if (scan.threats.some(signal => typeof signal.boss !== 'boolean'))
@@ -6751,10 +6871,26 @@ function validateStudyDeck({ cols, rows, buildings }) {
     validateFacilityLayout({ base, buildings: layout }, true);
 }
 
+function validBoardFaction(id, board) {
+    return id === WILD_FACTION || id === GUARD_FACTION || MULTIPLAYER_PLAYER_FACTIONS.includes(id) ||
+        (Number.isSafeInteger(id) && id >= villageFaction(0) &&
+            id < villageFaction(board?.ecology?.villageSlots.length ?? 0));
+}
 function validateSquads(villages, units, shots, board, world, partialBoard = false) {
     const facilities = new Map();
     const players = new Set(boardPlayerIds(world));
+    const factions = new Set();
     for (const village of villages) {
+        const id = village.factionId;
+        const validOwner = players.has(village.id)
+            ? MULTIPLAYER_PLAYER_FACTIONS.includes(id)
+            : village.stronghold
+                ? id === GUARD_FACTION && village.villageSlot == null
+                : Number.isSafeInteger(village.villageSlot) && id === villageFaction(village.villageSlot) &&
+                    board.ecology.villageSlots[village.villageSlot]?.entityId === village.id;
+        if (!validOwner || factions.has(id) || village.base?.factionId !== id)
+            throw new Error('저장된 마을 소속이 잘못되었습니다.');
+        factions.add(id);
         validateFacilityLayout(village);
         validateVillageMotion(village);
         if (players.has(village.id) ? village.brain !== undefined : !validBrain(village.brain, village.base))
@@ -6767,7 +6903,7 @@ function validateSquads(villages, units, shots, board, world, partialBoard = fal
             if (!Number.isSafeInteger(building.id) || building.id <= 0 || facilities.has(building.id))
                 throw new Error('저장된 시설 정보가 잘못되었습니다.');
             validateFacilityState(building);
-            validateRadarScan(building, board, world);
+            validateRadarScan(building, board, world, village);
             if (building.lastPickupTick !== undefined && (building.type !== 'magnet' || building.progress !== 1 ||
                 !Number.isSafeInteger(building.lastPickupTick) || building.lastPickupTick < 0 ||
                 building.lastPickupTick > world.tick))
@@ -6788,6 +6924,8 @@ function validateSquads(villages, units, shots, board, world, partialBoard = fal
     }
     // A turret transformed after firing must not retain the old type's projectiles.
     for (const shot of shots) {
+        if (!validBoardFaction(shot.factionId, board))
+            throw new Error('저장된 발사체 소속이 잘못되었습니다.');
         if (shot.turret === undefined) {
             if (shot.buildingId !== undefined || shot.salvoId !== undefined || shot.slot !== undefined)
                 throw new Error('소속 시설이 없는 포탑 발사체입니다.');
@@ -6804,6 +6942,8 @@ function validateSquads(villages, units, shots, board, world, partialBoard = fal
     }
     let deposits;
     for (const unit of units) {
+        if (!validBoardFaction(unit.factionId, board) || unit.side !== (unit.factionId === 0 ? 0 : 1))
+            throw new Error('저장된 유닛 소속이 잘못되었습니다.');
         if (unit.miningAcc !== undefined) {
             deposits ??= new Map(board.nodes.filter(n => n.deposit != null).map(n => [n.id, n]));
             const node = deposits.get(unit.nodeId);
@@ -6922,7 +7062,7 @@ function validateSnapshot(snapshot) {
                 throw new Error('저장된 감속 시간이 잘못되었습니다.');
         }
         if ((unit.boss !== undefined || unit.bossAction !== undefined || unit.bossCooldowns !== undefined) && (
-            unit.boss !== true || !snapshot.openWorld || unit.villageId !== null || unit.factionId !== 1 ||
+            unit.boss !== true || !snapshot.openWorld || unit.villageId !== null || unit.factionId !== WILD_FACTION ||
             !CAMPAIGN_BOSS.types.includes(unit.type) ||
             (unit.type === 'worker' && (unit.nodeId != null || unit.carry !== 0)) ||
             unit.radius !== CONFIG.units[unit.type].radius * unitBodyScale(unitLevelOf(unit), true) ||
@@ -7040,7 +7180,7 @@ function validateCombatAlerts(world) {
         const known = key.startsWith('camp:') ? Object.hasOwn(CONFIG.camps, key.slice(5))
             : /^loose:[0-5]$/.test(key) || (key.startsWith('village:') && (record ? savedBoardVillages(record) : world.villages).some(v => 'village:' + v.id === key))
                 || (record && key.startsWith('spawn:') && Number.isInteger(Number(key.slice(6))) && !!record.ecology.groups[Number(key.slice(6))]);
-        if (!known || !alert || !FACTIONS[alert.factionId] ||
+        if (!known || !alert || !validBoardFaction(alert.factionId, record) ||
             (alert.sourceId !== null && (!Number.isSafeInteger(alert.sourceId) || alert.sourceId < 0 || alert.sourceId > world.nextId)) ||
             !Number.isSafeInteger(alert.expiresMs) || alert.expiresMs < 0 ||
             alert.expiresMs > world.elapsedMs + COMBAT_AI.responseMs)
@@ -7082,7 +7222,7 @@ function restoreOpenCampaign(snapshot) {
             !Array.isArray(record.villages) || !Array.isArray(record.projectiles) ||
             !ec || !Array.isArray(ec.groups) || ec.groups.length !== def.groups.length ||
             !Array.isArray(ec.villageSlots) || ec.villageSlots.length !== def.villages.length ||
-            !ec.sleeping || typeof ec.sleeping !== 'object' || Array.isArray(ec.sleeping) ||
+            !validEncounter(ec, state.elapsedMs) || !ec.sleeping || typeof ec.sleeping !== 'object' || Array.isArray(ec.sleeping) ||
             !Array.isArray(ec.dormantVillages) || !Array.isArray(ec.dormantProjectiles) ||
             ec.dormantVillages.some((entry) => !entry?.village || entry.village.id === 0 ||
                 !Array.isArray(entry.units) || entry.units.some((u) => u.villageId !== entry.village.id ||
@@ -7101,6 +7241,7 @@ function restoreOpenCampaign(snapshot) {
             register(v.id);
             if (!v.base.compactGrid) fail();
             if (v !== player) {
+                if (v.lastFieldTick !== undefined && (!deadline(v.lastFieldTick) || v.lastFieldTick > state.tick)) fail();
                 if (v.stronghold ? v.villageSlot != null : !def.villages[v.villageSlot]) fail();
                 const profile = settlementProfile(id, v.stronghold ? 3 : def.villages[v.villageSlot].rank,
                     v.villageSlot ?? 0, state.seed);
@@ -7114,7 +7255,7 @@ function restoreOpenCampaign(snapshot) {
             }
             if ((v.id===0)!==(v===player) || (v.id===0 && id!==data.currentBoardId) ||
                 v.boardId!==id || v.base.boardId!==id || v.base.id!==v.id ||
-                !FACTIONS[v.factionId] || !Array.isArray(v.buildings) ||
+                (v === player && v.factionId !== 0) || !Array.isArray(v.buildings) ||
                 VILLAGE_FIELDS.some(k=>!Object.hasOwn(v,k))) fail();
             if (v.villageSlot !== undefined) {
                 const slot=ec.villageSlots[v.villageSlot];
@@ -7129,10 +7270,10 @@ function restoreOpenCampaign(snapshot) {
             register(u.id);
             const owner=owners.get(u.villageId);
             const detachedCorpse = isAirborneCorpse(u) && !u.spawnOrigin;
-            if (u.boardId!==id || u.hp>u.maxHp || !FACTIONS[u.factionId] ||
+            if (u.boardId!==id || u.hp>u.maxHp ||
                 (u.villageId!==null
                     ? (!owner || owner.factionId!==u.factionId || u.spawnOrigin)
-                    : (!detachedCorpse && (!u.spawnOrigin || u.factionId!==1)))) fail();
+                    : (!detachedCorpse && (!u.spawnOrigin || u.factionId!==WILD_FACTION)))) fail();
         }
         for (const [key,list] of Object.entries(ec.sleeping)) {
             if (!Array.isArray(list)) fail();

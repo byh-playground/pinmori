@@ -2,6 +2,7 @@ import { SeededPRNG, statelessRandom } from './simulation-sdk.js';
 import { BARRACKS_SHAPES, nextBarracks } from './barracks.js';
 import { SOCKET_SHAPES, nextSocket } from './sockets.js';
 import { combatPower } from './combat-power.js';
+import { rulesOf } from './mode-rules.js';
 import { SETTLEMENT_STYLES, aiTraits } from './settlement-profile.js';
 import { CORE_REPAIR_COST, getBuildingAtCell, getBuildPreview, getVillageExpansion } from './sim.js';
 
@@ -25,6 +26,7 @@ const shapes = { ...BARRACKS_SHAPES, ...SOCKET_SHAPES };
 const patterns = Object.fromEntries(Object.entries(shapes).map(([type, shape]) => [type, variants(shape)]));
 const planning = { attempts: 5, desired: 0.92, closeEnough: 0.99, samplesPerFamily: 4 };
 const firstChoiceBoost = 3;
+const scouting = { weight: 10, minimumBudgetRatio: 1.5 };
 const attributeCache = new WeakMap();
 
 function attributes(config) {
@@ -110,7 +112,14 @@ function decision(state, profile, rng, stats, biases, last, live) {
     }
 
     const lowPower = live && (net < 0 || state.resources.energy < live.energyFloor);
-    const weights = lowPower ? { ...preference, generator: 8 } : preference;
+    // Value a legal path to the first scanner, including its one-to-three
+    // tile prefixes. Small starting budgets need room for combat squads.
+    // Once active, the village can save real income for the final conversion.
+    const weights = { ...preference };
+    const canScout = profile.roaming && (live ? !live.threat :
+        profile.partsBudget >= scouting.minimumBudgetRatio * state.config.buildings.radar.cost.parts);
+    if (lowPower) weights.generator = 8;
+    else if (canScout && !counts.radar) weights.radar = scouting.weight;
     const candidates = sampleTiles(state, occupied, rng, last);
     let total = 0, winner;
     for (const key of candidates) {
@@ -163,7 +172,7 @@ function decision(state, profile, rng, stats, biases, last, live) {
         if (family && !squads) weight *= 0.3;
         if (!live && remaining < (profile.targetPower - newPower) * 12 && newPower - power < cost.parts / 12)
             weight *= 0.04;
-        if (result === 'radar') weight *= 0.05;
+        if (result === 'radar' && !weights.radar) weight *= 0.05;
         if (lowPower && newNet < net) weight *= 0.25;
         if (live?.threat && newPower > power) weight *= 4;
         if (old && old === last) weight *= 2;
@@ -315,7 +324,8 @@ export function economyCommand(village, config, brain, { threat, retreat }) {
     const rng = new SeededPRNG(statelessRandom(brain.seed, brain.turn));
     const last = brain.lastCell && getBuildingAtCell(village, brain.lastCell.col, brain.lastCell.row);
     const state = { config, buildings, base, resources };
-    const move = decision(state, { style: brain.style, targetPower: brain.limit }, rng, stats,
+    const roaming = village.villageSlot != null && rulesOf(village).roamingVillages;
+    const move = decision(state, { style: brain.style, targetPower: brain.limit, roaming }, rng, stats,
         preferences(rng), last, { threat, canSave, energyFloor: village.energyCap * economy.reserveEnergy });
     if (!move) return null;
     if (move.cost.parts > resources.parts) {

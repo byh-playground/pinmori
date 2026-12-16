@@ -84,6 +84,16 @@ const shrinkingZone = {
     },
 };
 
+// Attribute a loss and a kill to the actual villages even if neither belongs
+// to a player. Player casualties only drop loot in a player vs player kill.
+function fieldKillOutcome(state, unit) {
+    const victim = state.villages.find(v => v.id === unit.villageId) ?? null;
+    const killer = unit.zoneDeath || unit.lastHitFaction == null ? null :
+        state.villages.find(v => v.factionId === unit.lastHitFaction && hostile(v, unit)) ?? null;
+    const loot = !unit.zoneDeath && (!victim || !playerOwned(victim) || !!(killer && playerOwned(killer)));
+    return { victim, killer, loot };
+}
+
 export const BASE_RULES = Object.freeze({
     // 명령 한 건을 상태에 반영한다.
     command: applyCommand,
@@ -96,11 +106,7 @@ export const BASE_RULES = Object.freeze({
         return false;
     },
     // 죽은 유닛의 손실·처치 기록 대상과 전리품 여부. victim·killer는 마을 또는 null이다.
-    killOutcome(state, unit) {
-        if (unit.side === 1)
-            return { victim: null, killer: unit.lastHitFaction === 0 ? state : null, loot: true };
-        return { victim: state, killer: null, loot: false };
-    },
+    killOutcome: fieldKillOutcome,
     // 중립 마을이 파괴되었을 때 부품 더미를 남기는가.
     dropsVillageLoot: () => true,
     // 지역 코어 격파로 지역이 열리는가.
@@ -122,6 +128,7 @@ export const BASE_RULES = Object.freeze({
     // 싱글 원정의 호위·방전은 공유 원정과 대전에서 사용하지 않는다.
     soloExpedition: false,
     fieldStudy: false,
+    roamingVillages: false,
     // 경기가 끝난 뒤에도 SDK 틱을 계속 진행하는가.
     ticksAfterFinish: false,
     // 모드가 고정한 목표 문구. 없으면 진행도로 정한다.
@@ -137,12 +144,14 @@ export const CAMPAIGN_RULES = extend(BASE_RULES, {
     expedition: true,
     soloExpedition: true,
     fieldStudy: true,
+    roamingVillages: true,
 });
 
 // A shared expedition never ends because one core is lost.
 export const MULTIPLAYER_RULES = extend(CAMPAIGN_RULES, {
     soloExpedition: false,
     fieldStudy: false,
+    roamingVillages: false,
     command: applyMultiplayerCommand,
     multiplayer: true,
     perPlayerState: true,
@@ -152,11 +161,6 @@ export const MULTIPLAYER_RULES = extend(CAMPAIGN_RULES, {
             if (playerOwned(v) && v.base.hp <= 0 && v.status !== 'defeat') defeatPlayer(v);
         }
         return false;
-    },
-    killOutcome(state, unit) {
-        const victim = state.villages.find(v => v.id === unit.villageId && playerOwned(v)) ?? null;
-        const killer = state.villages.find(v => v.factionId === unit.lastHitFaction && playerOwned(v) && hostile(v, unit)) ?? null;
-        return { victim, killer, loot: !victim || !!killer };
     },
 });
 
@@ -178,16 +182,6 @@ export const DUEL_RULES = extend(BASE_RULES, {
         }
         return false;
     },
-    killOutcome(state, unit) {
-        const victim = state.villages.find((v) => v.id === unit.villageId) ?? null;
-        const killer = unit.zoneDeath
-            ? null
-            : (state.villages.find(
-                  (v) => v.factionId === unit.lastHitFaction && playerOwned(v) && hostile(v, unit),
-              ) ?? null);
-        const loot = !unit.zoneDeath && (!!killer || !victim || !playerOwned(victim));
-        return { victim, killer, loot };
-    },
     dropsVillageLoot: (v) => !v.base.zoneDeath,
     regions: false,
     discovery: false,
@@ -204,6 +198,7 @@ export const DUEL_RULES = extend(BASE_RULES, {
 // escort, movement, reinforcement and combat rules, but no outside economy.
 const BATTLE_RULES = extend(CAMPAIGN_RULES, {
     fieldStudy: false,
+    roamingVillages: false,
     singleBoard: true,
     fieldPressure: false,
     discovery: false,

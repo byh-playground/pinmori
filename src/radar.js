@@ -1,5 +1,6 @@
 import { rulesOf } from './mode-rules.js';
 import { CONFIG, hostile } from './sim.js';
+import { combatPower } from './combat-power.js';
 import { settlementStyle } from './settlement-profile.js';
 import {
     boardDefinition,
@@ -26,7 +27,7 @@ export function surveyedDeposits(world, boardId, center) {
 
 // A scan can outlive several builds, transformations and a deck expansion.
 // Retain only the completed cells needed for a map preview, not the AI's state.
-function scanDesign(village) {
+function scanDesign(village, board, now) {
     const { id, base, buildings, brain } = village;
     const layout = buildings.filter(b => b.progress === 1).map(({ type, col, row, w, h, cells }) => ({
         type, col, row, w, h, progress: 1,
@@ -34,6 +35,8 @@ function scanDesign(village) {
     }));
     return {
         id, cols: base.cols, rows: base.rows, layout,
+        ...(village.villageSlot != null && { villageSlot: village.villageSlot }),
+        ...(board.combatAlerts?.['village:' + id]?.expiresMs > now && { fighting: true }),
         style: settlementStyle(layout, brain.style),
     };
 }
@@ -46,7 +49,8 @@ export function sampleRadar(state) {
     const { x, y } = state.base;
     const radius = CONFIG.buildings.radar.scanRadius;
     const local = (p) => ownsRegion(state, regionZone(boardId, p.x, p.y));
-    const solo = rulesOf(state.world ?? state).soloExpedition;
+    const rules = rulesOf(state);
+    const solo = rules.soloExpedition;
 
     // Deposit locations are generated for the whole board. A distant shard's
     // remaining stock is unknown, even though its fixed position is available.
@@ -60,22 +64,27 @@ export function sampleRadar(state) {
         parts: stocks.get(point.id) ?? null,
     }));
 
-    // Never give away a distant moving player base. Player squads can generate
-    // the same coarse local warning as other groups, but cannot be targeted here.
+    // Private field scans store a contact's last position and completed force
+    // only. Player ID zero competes with every other settlement on equal terms.
+    // Shared sessions never broadcast other players' remote coordinates.
+    const scouting = rules.roamingVillages && state.villageSlot != null;
     const players = boardPlayerIds(state);
     const villages = savedBoardVillages(board)
         .filter(
-            (v) => !players.includes(v.id) && v.base.hp > 0 && hostile(state.base, v.base) && local(v.base) &&
+            (v) => (scouting ? !v.stronghold : !players.includes(v.id)) &&
+                v.base.hp > 0 && hostile(state.base, v.base) && local(v.base) &&
                 (!solo || inScanRange(state.base, v.base)),
         )
         .sort((a, b) => a.id - b.id)
         .slice(0, RADAR_LIMITS.villages)
         .map(v => ({
             x: v.base.x, y: v.base.y,
-            ...(solo && scanDesign(v)),
+            ...(scouting
+                ? { id: v.id, power: combatPower(v, []).full }
+                : solo && scanDesign(v, board, state.elapsedMs)),
         }));
 
-    const threats = groupSignals(state, board.units, p => inScanRange(state.base, p) && local(p),
+    const threats = scouting ? [] : groupSignals(state, board.units, p => inScanRange(state.base, p) && local(p),
         sleepingNear(board.ecology, state.base, radius));
     return { x, y, deposits, villages, threats };
 }

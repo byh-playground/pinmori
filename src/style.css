@@ -2776,6 +2776,7 @@ body.map-open #hud .minimap-wrap:has(#map-radar:not([hidden])) > p { display: no
     font-size: 11px;
     font-style: normal;
 }
+.map-contact[data-kind="village"] em[hidden] { display: none; }
 .map-contact[data-kind="village"] > button span {
     display: block;
     margin-block: 2px;
