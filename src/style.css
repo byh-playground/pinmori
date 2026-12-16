@@ -2036,9 +2036,9 @@ body:has(#hud:not([hidden])) #demo-badge {
 }
 
 /* 첫 원정 안내: 알약 하나와 눌러야 할 곳의 고리. 고리는 입력을 막지 않는다. */
-@media (max-width: 760px) {
+@media (max-width: 1180px) {
     body.objective-visible #toasts {
-        top: max(calc(var(--hud-edge) + 128px), var(--badge-guide-edge, 0px));
+        top: max(calc(var(--hud-edge) + 128px), var(--navigation-bottom, 0px), var(--battle-badge-bottom, 0px));
     }
 }
 #guide[hidden],
@@ -2059,8 +2059,8 @@ body:has(#hud:not([hidden])) #demo-badge {
     background: var(--surface);
     color: var(--ink);
     box-shadow: var(--shadow);
-    /* 알약은 아래를 가려도 입력은 막지 않는다. 눌리는 것은 건너뛰기뿐이다. */
-    pointer-events: none;
+    /* 카드 안을 눌러도 뒤의 전장 명령은 발동하지 않는다. */
+    pointer-events: auto;
     border: 1px solid var(--line);
     border-left: 4px solid var(--primary);
 }
@@ -2089,29 +2089,32 @@ body:has(#hud:not([hidden])) #demo-badge {
     color: var(--muted);
     pointer-events: auto;
 }
-/* The text locates a known objective; it never issues a map command. */
+/* The same action button serves the lesson and the current field objective. */
 .guide-copy {
-    position: relative;
-    display: grid;
+    display: flex;
     align-items: center;
+    gap: 8px;
     min-width: 0;
     min-height: 44px;
 }
-.guide-copy:has(#guide-hunt-focus:not([hidden])) { padding-right: 28px; }
-#guide-hunt-focus:not([hidden]) {
-    display: flex;
-    position: absolute;
-    inset: 0;
-    align-items: center;
-    justify-content: flex-end;
-    padding: 0 2px 0 0;
-    border-radius: 6px;
+.guide-copy > div { min-width: 0; }
+#guide-action:not([hidden]) {
+    display: grid;
+    place-items: center;
+    min-width: 44px;
+    min-height: 44px;
+    flex: none;
+    padding: 4px 8px;
     color: var(--primary);
-    background: transparent;
+    background: var(--surface-soft);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 700;
     pointer-events: auto;
 }
-#guide-hunt-focus svg { width: 19px; height: 19px; }
-#guide-hunt-focus:focus-visible { outline: 2px solid var(--primary); }
+#guide-action[data-action="advance"] { color: var(--danger); }
+#guide-action:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 #map-stronghold[data-tracked="true"] { outline: 2px solid var(--primary); outline-offset: -2px; }
 [data-map-stronghold][data-tracked="true"] path:first-child { stroke: #ffe39a; stroke-width: .9; }
 
@@ -2397,7 +2400,7 @@ body:has(#hud:not([hidden])) #demo-badge {
     #multiplayer-hud {
         --gk-status-font-size: 0.455em;
         position: fixed;
-        top: max(calc(var(--hud-edge) + 56px), var(--badge-guide-edge, 0px));
+        top: max(calc(var(--hud-edge) + 56px), var(--navigation-bottom, 0px));
         left: max(8px, env(safe-area-inset-left));
         max-width: calc(100% - max(64px, env(safe-area-inset-right)));
     }
@@ -2477,49 +2480,71 @@ body:has(#hud:not([hidden])) #demo-badge {
 /* Campaign portal navigation. */
 .world-label.portal { color: #d7f4ff; border-color: #9ce3f1; background: #243e4b; }
 
-/* Reuse the board SVG in compact and expanded mode. */
+/* Map and goal share the same top-left anchor. The map is optional, not a step in the objective. */
+body.board-map {
+    --navigation-map-width: 86px;
+    --navigation-top: calc(var(--hud-edge) + 50px);
+}
+body.board-map.objective-visible:not(.growth-open):not(.placement-mode) .guide-pill {
+    left: calc(16px + var(--navigation-map-width));
+    max-width: min(350px, calc(100vw - var(--navigation-map-width) - 70px));
+}
 body.board-map:not(.map-open) #hud .minimap-wrap {
-    width: 104px;
+    inset: var(--navigation-top) auto auto 8px;
+    display: flex;
+    flex-direction: column;
+    width: var(--navigation-map-width);
     height: auto;
-    padding: 5px;
+    padding: 3px;
     color: var(--ink);
     background: var(--surface);
     border-radius: 12px;
 }
-body.board-map:not(.map-open) #hud .minimap-heading {
-    display: block;
-    margin: 0 0 3px;
-    font-size: 10px;
-    text-align: center;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-}
-body.board-map:not(.map-open) #hud .minimap-heading b { display: none; }
 body.board-map:not(.map-open) #hud #minimap {
     display: block;
     width: 100%;
-    height: 92px;
+    height: 66px;
     border-radius: 6px;
     pointer-events: none;
 }
-body.board-map:not(.map-open) #hud .map-tools { position: absolute; inset: 0; z-index: 1; }
+body.board-map:not(.map-open) #hud .map-tools { order: 1; }
 body.board-map:not(.map-open) #hud #minimap-toggle {
+    justify-content: center;
     width: 100%;
-    height: 100%;
-    opacity: 0;
+    min-height: 44px;
+    padding: 0 3px;
+    gap: 4px;
+    font-size: 11px;
 }
+body.board-map:not(.map-open) #hud #minimap-toggle::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+}
+body.board-map:not(.map-open) #hud #minimap-toggle span { display: inline; }
 body.board-map:not(.map-open) #hud #minimap-toggle:focus-visible {
-    opacity: 1;
     outline: 2px solid var(--primary);
-    background: transparent;
-    align-items: flex-end;
+    outline-offset: -2px;
 }
 body.board-map:not(.map-open) .time-controls {
-    bottom: calc(var(--hud-floor) + 190px);
+    bottom: calc(var(--hud-floor) + 66px);
     flex-direction: row;
 }
+body.board-map.growth-open:not(.map-open) #hud .minimap-wrap,
+body.board-map.placement-mode:not(.map-open) #hud .minimap-wrap { display: none; }
+@media (max-width: 460px) {
+    body.board-map { --navigation-map-width: 60px; }
+    body.board-map:not(.map-open) #hud #minimap { height: 45px; }
+    .guide-copy { flex-wrap: wrap; gap: 2px 6px; }
+    .guide-copy > div { flex: 1 0 94px; }
+    .guide-pill { flex-wrap: wrap; column-gap: 5px; row-gap: 0; }
+    .guide-copy { flex: 1 0 100%; }
+}
+@media (max-width: 350px), (max-height: 420px) {
+    body.board-map:not(.map-open) #hud #minimap { display: none; }
+}
 body.board-map.map-open #hud .minimap-wrap {
+    inset: var(--navigation-top) auto auto 8px;
     display: grid;
     grid-template-columns: minmax(0, 1fr) 44px;
     grid-template-rows: 44px auto auto minmax(0, 1fr);
@@ -2768,10 +2793,6 @@ body.map-open #hud .minimap-wrap:has(#map-radar:not([hidden])) > p { display: no
 .map-contact > button b { color: var(--signal); }
 .map-contact small { display: block; margin-top: 1px; color: #d0eeeb; font-size: 11px; }
 .map-contact [data-contact-go] { min-width: 60px; background: var(--signal); color: #123c40; }
-.guide-survey #contact-list .map-contact:first-child [data-contact-go="deposit"]:not(:disabled) {
-    outline: 3px solid #ffd95a;
-    outline-offset: 1px;
-}
 #contact-more { margin-top: 5px; width: 100%; text-align: center; }
 #minimap [data-radar] { pointer-events: none; }
 .map-legend { display: flex; flex-wrap: wrap; gap: 5px 10px; font-size: 10px; color: var(--muted); margin: 6px 0 8px; }
@@ -2799,9 +2820,6 @@ body.map-open #hud .minimap-wrap:has(#map-radar:not([hidden])) > p { display: no
 .map-portal-preview small { font-size: 10px; color: var(--muted); }
 .map-portal-go { background: var(--primary); color: white; min-width: 60px; text-align: center; font-weight: 700; font-size: 12px; }
 .map-portal-go:disabled { opacity: .55; }
-@media (max-height: 480px) {
-    body.board-map:not(.map-open) .time-controls { bottom: calc(var(--hud-floor) + 66px); right: 120px; flex-direction: column; }
-}
 @media (max-height: 540px) and (min-width: 520px) {
     body.board-map.map-open #hud .minimap-wrap {
         width: min(570px, calc(100vw - 16px));
@@ -3192,7 +3210,7 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
         left: 8px;
         transform: none;
     }
-    body.objective-visible #battle-hud { top: var(--badge-guide-edge); }
+    body.objective-visible #battle-hud { top: var(--navigation-bottom); }
 }
 @media (max-width: 380px) {
     .battle-title { font-size: 11px; flex-wrap: wrap; gap: 2px; }
