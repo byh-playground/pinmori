@@ -2,7 +2,7 @@
 
 ## 원본과 실행
 
-GameKit 0.67.57 / dist `25cbd14d03860cb0a84610b9347502e06904c1f6`의 `registerPwa`와 `buildPwa`를 재사용한다. 생성기 `pwa-build.mjs`의 SHA-256은 `36422356cf48f7378eea98c52aacc373fd3618ee5a747bd103c7d7ebb0c84188`다. 저장 스키마 5, 대전 호환 버전은 게임 실행 계약을 따르며 수동 저장 정책은 유지한다.
+브라우저의 `registerPwa`는 게임과 함께 고정한 GameKit 0.67.57/dist `25cbd14d03860cb0a84610b9347502e06904c1f6`을 사용한다. 개발·CI의 공통 생성기 `pwa-build.mjs`는 GameKit 0.67.80/dist `afac57630ebb91363e6a47b2cd4d1c4e40f55912`에서 가져오며 SHA-256은 `7bd796984e64061a8c175bb0233e740b87b5f27434baec6fc532aa1b65859d81`이다. 런타임 SDK·저장·대전 계약은 변경하지 않는다.
 
 - `assets/pwa/icon.svg`: 승인된 B안 IC 마을, 정사각형 전체 배경. 미리 둥글게 자르지 않는다.
 - `assets/pwa/maskable.svg`: 동일한 마을을 중앙 안전 영역에 넣고 배경을 사방으로 연장한 별도 원본. 생성기는 자체 패딩을 추가하지 않는다.
@@ -12,7 +12,7 @@ GameKit 0.67.57 / dist `25cbd14d03860cb0a84610b9347502e06904c1f6`의 `registerPw
 ## 로컬 PWA 생성 및 직접 배포
 
 1. 게임 실행·Pages 게시에는 빌드가 없다. 루트 index.html이 src/ 및 assets/ 원본을 직접 읽는다.
-2. 앱 코드가 바뀌면 `node scripts/pwa-release.mjs`로 import map과 코드 URL을 갱신한다. PWA 아이콘·메타데이터를 수정할 때는 npm ci 및 npx playwright install chromium (Playwright 1.63.0)을 실행한다.
+2. 앱 코드가 바뀌면 `node scripts/pwa.mjs --release`로 import map과 코드 URL을 갱신한다. PWA 아이콘·메타데이터를 수정할 때는 npm ci 및 npx playwright install chromium (Playwright 1.63.0)을 실행한다.
 3. npm run pwa:build — 루트 index.html의 bloom-pwa head 블록과 manifest, sw.js 및 PNG만 갱신한다. npm run pwa:check — 원본과 PWA 생성물 일치 검사. PNG는 동일 Chromium/OS에서 대조한다. 시스템 Chromium을 지정할 때만 PINMORI_CHROMIUM_PATH를 사용한다.
 4. 변경한 원본 및 PWA 산출물을 커밋한다. Pages와 CI에서 게임을 빌드하지 않는다.
 
