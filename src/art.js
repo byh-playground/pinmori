@@ -90,6 +90,8 @@ function chipIcon(x, y, scale, color) {
 
 // 특수 공격의 예고·발사 효과 색과 높이. 병사 크기(scale)가 없으면 기본 크기로 그린다.
 export const SPECIAL_ART = {
+    missile: { accent: '#ff8a32', hot: '#fff6b0', glow: 'glow' },
+    missileDanger: { accent: '#fa444c', hot: '#ffe9ca', glow: 'dangerGlow' },
     artillery: {
         scale: 0.9,
         top: 47,
@@ -309,28 +311,7 @@ export const TURRET_ART = {
     missileTurret: { muzzleHeight: 32, accent: '#ff7b74', hot: '#fff4bf' },
     capacitorTurret: { muzzleHeight: 33, accent: '#ffc35e', hot: '#fff4c0' },
     coilTurret: { muzzleHeight: 49, accent: '#c7a0ff', hot: '#f8e5ff' },
-    pulseTurret: { muzzleHeight: 46, accent: '#ff9b4a', hot: '#fff4c0' },
 };
-// 압착기 추의 높이: 대기, 충전(예고), 내려찍음.
-const STAMP_LIFT = { idle: 8, charge: 22, slam: 0 };
-
-// 앞뒤 순서는 시점(-x, +y)을 따른다: 뒤 기둥, 축, 추, 앞 기둥.
-function stampArt(w, state, primitives = SVG_PRIMITIVES) {
-    const {box3,topSurface,group} = primitives;
-    const lift = STAMP_LIFT[state];
-    const post = (x) => box3(x, 0, 8, 6, 12, 34, '#fff0c8', '#d8b675', '#ae8558');
-    return (
-        box3(0, 0, 8, 26, 26, 3, '#667b87', '#435663', '#374855') +
-        group(w / 2 - 8, 0, () => post(w / 2 - 8)) +
-        group(0, 0, () =>
-            (lift ? box3(0, 0, 11, 8, 8, lift, '#dfe7ea', '#9aa9b2', '#7b8a94') : '') +
-            box3(0, 0, 11 + lift, 24, 24, 12, '#fff0c8', '#e8a438', '#b87a24') +
-            topSurface(0, 0, 23.1 + lift,
-                `<circle r="7" fill="${state === 'idle' ? '#c9884a' : '#fff4c0'}" stroke="#b87a24" stroke-width="2"/>`)) +
-        group(-w / 2 + 8, 0, () => post(-w / 2 + 8))
-    );
-}
-
 const SVG_PRIMITIVES = { box3, topSurface, wallSurface, line3, atWorld, shadow3, dish, group: (_x, _y, draw) => draw() };
 
 function turretArt(type, w, d, state = 'idle', primitives = SVG_PRIMITIVES) {
@@ -355,9 +336,7 @@ function turretArt(type, w, d, state = 'idle', primitives = SVG_PRIMITIVES) {
             ),
         );
 
-    if (type === 'pulseTurret') {
-        result += stampArt(w, state, primitives);
-    } else if (type === 'socket') {
+    if (type === 'socket') {
         // A single luminous glass diode with a brass collar.
         result += box3(0, 0, 8, 17, 17, 4, '#afced0', '#597985', '#426270');
         result += atWorld(0, 0, 12,
@@ -1208,7 +1187,6 @@ async function createFacilityFaces(device) {
     const { captureFacility, prepareFaceAtlas } = await import('./facility-face-probe.js');
     const models = {};
     const statesFor = (type) => {
-        if (type === 'pulseTurret') return ['idle', 'charge', 'slam'];
         if (type === 'missileTurret') return ['idle', 'link', 'empty'];
         return CONFIG.buildings[type].patternOnly ? ['idle', 'link'] : ['idle'];
     };

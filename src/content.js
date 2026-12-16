@@ -93,9 +93,7 @@ export const STARTER_ROUTE = Object.freeze({
     portal: Object.freeze({ x: firstStart.x + 4.25 * ENTRY_OFFSET, y: firstStart.y }),
     mine: Object.freeze({ x: firstStart.x + ENTRY_OFFSET / 3, y: firstStart.y }),
     surveyMine: Object.freeze({ x: firstStart.x + 1.5 * ENTRY_OFFSET, y: firstStart.y + 2 * ENTRY_OFFSET }),
-    guardian: Object.freeze({ hp: UNIT_BASE.hp * 15, parts: 50 }),
     mineParts: 500,
-    patrolForce: 10,
 });
 // Author the stops in world units. Each branch stays within successive radar
 // pulses while leaving the rest of the 40,000-square board open for exploration.
@@ -180,81 +178,15 @@ export const DEPOSITS = [
     { x: 10650, y: 1000, perSecond: 6, max: 500 },
     { x: 11150, y: 1200, perSecond: 6, max: 500 },
 ];
-export const FORMATIONS = [
-    { name: '압축 전열', units: ['shield', 'charger', 'bomber'], turret: 'socket' },
-    { name: '곡사 화망', units: ['artillery', 'shield'], turret: 'capacitorTurret' },
-    { name: '직선 관통대', units: ['piercer', 'charger'], turret: 'socket' },
-    { name: '코일 수리대', units: ['electric', 'repair'], turret: 'coilTurret' },
-    { name: '장갑 보급대', units: ['shield', 'repair'], turret: 'coilTurret' },
-    { name: '축전 포열', units: ['artillery', 'electric'], turret: 'capacitorTurret' },
-];
-// 기판의 연결 버스 앞을 지키는 마을. 자리를 옮기지 않고 일꾼을 두지 않는다.
-export const GATES = [
-    {
-        board: 0, x: 1480, y: 750, factionId: 1, name: '새싹 관문 마을',
-        stage: 0, hp: 3000, parts: 300, loot: 250,
-        mounts: [['core', 2, 1], ['barracks', 0, 0], ['generator', 4, 0], ['pulseTurret', 0, 2]],
-    },
-    {
-        board: 1, x: 3530, y: 750, factionId: 1, name: '메모리 관문 마을',
-        stage: 1, hp: 15000, parts: 1200, loot: 500,
-        mounts: [
-            ['core', 2, 1], ['shieldHall', 0, 0], ['bomberHall', 2, 0], ['generator', 4, 0],
-            ['pulseTurret', 0, 2], ['pulseTurret', 0, 4], ['socket', 5, 3],
-        ],
-    },
-    {
-        board: 2, x: 5630, y: 750, factionId: 1, name: '황금 관문 마을',
-        stage: 2, hp: 50000, parts: 3000, loot: 750,
-        mounts: [
-            ['core', 2, 1], ['barracks', 0, 0], ['range', 2, 0], ['chargerHall', 6, 0], ['generator', 4, 0],
-            ['generator', 8, 0], ['artilleryHall', 6, 2], ['pulseTurret', 0, 2], ['pulseTurret', 0, 4],
-            ['pulseTurret', 8, 4], ['socket', 5, 3],
-        ],
-    },
-];
-export const SETTLEMENTS = [
-    { key: 'press', board: 3, x: 6750, y: 760, factionId: 2, name: '동박 정찰 IC', formation: 0 },
-    { key: 'relay', board: 3, x: 7280, y: 805, factionId: 3, name: '릴레이 원정 IC', formation: 1 },
-    {
-        key: 'copper-core',
-        board: 3,
-        x: 7780,
-        y: 650,
-        factionId: 2,
-        name: '압연 거대 IC',
-        formation: 2,
-        giant: true,
-    },
-    {
-        key: 'capacitor-core',
-        board: 4,
-        x: 9800,
-        y: 820,
-        factionId: 3,
-        name: '축전 거대 IC',
-        formation: 1,
-        giant: true,
-    },
-    {
-        key: 'coil-patrol',
-        board: 4,
-        x: 9300,
-        y: 450,
-        factionId: 4,
-        name: '코일 순찰 IC',
-        formation: 3,
-    },
-    {
-        key: 'power-core',
-        board: 5,
-        x: 11580,
-        y: 795,
-        factionId: 4,
-        name: '변전 거대 IC',
-        formation: 3,
-        giant: true,
-    },
+export const IC_COLLAPSE = Object.freeze({ burstMs: 300, durationMs: 1050 });
+// Regional objectives only supply identity and location.
+export const STRONGHOLDS = [
+    { board: 0, x: 1480, y: 750, factionId: 1, name: '새싹 관문 마을' },
+    { board: 1, x: 3530, y: 750, factionId: 1, name: '메모리 관문 마을' },
+    { board: 2, x: 5630, y: 750, factionId: 1, name: '황금 관문 마을' },
+    { board: 3, x: 7780, y: 650, factionId: 2, name: '압연 거대 IC' },
+    { board: 4, x: 9800, y: 820, factionId: 3, name: '축전 거대 IC' },
+    { board: 5, x: 11580, y: 795, factionId: 4, name: '변전 거대 IC' },
 ];
 export const DUEL_GUEST_FACTION = 5;
 export const MULTIPLAYER_MAX_PLAYERS = 8;

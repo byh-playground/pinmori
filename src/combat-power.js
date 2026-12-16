@@ -50,7 +50,7 @@ function fighterValue(type) {
 
 function facilityValue(weapon) {
     const area = weapon.splashRadius || weapon.blastRadius;
-    const hits = area ? estimate.areaTargets : (weapon.count ?? 1) * chainFactor(weapon);
+    const hits = (weapon.count ?? 1) * (area ? estimate.areaTargets : chainFactor(weapon));
     return ((weapon.damage * hits) / weapon.intervalMs / referenceRate) * reachFactor(weapon.range);
 }
 
@@ -85,12 +85,11 @@ export function combatPower(village, units) {
     const roster = [...squads.values()].sort(
         (a, b) => b.value * b.count - a.value * a.count || b.count - a.count,
     );
-    const levelFactor = unitLevelPower(village.ecologyLevel ?? 1);
     let troops = 0;
     let full = 0;
     for (const role of roster) {
         troops += role.value * role.effective;
-        full += role.value * (role.count * levelFactor);
+        full += role.value * role.count;
     }
     return {
         current: troops + facilities,

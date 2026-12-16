@@ -188,6 +188,13 @@
                 </button>
             </div>
 
+            <div id="battle-hud" hidden>
+                <div>
+                    <div class="battle-title"><b id="battle-name"></b><span id="battle-health"></span></div>
+                    <div class="meter"><span id="battle-bar"></span></div>
+                </div>
+                <button type="button" id="battle-focus"></button>
+            </div>
             <aside class="mission-card collapsed">
                 <div class="mission-top">
                     <span class="eyebrow" id="region">01 / 에메랄드 기판</span
@@ -287,10 +294,14 @@
                     <div class="map-legend"><span><i class="map-dot self"></i><span id="map-legend-self">아군</span></span><span><i class="map-dot portal"></i><span id="map-legend-portal">포털</span></span><span><i class="map-dot enemy"></i><span id="map-legend-enemy">적 마을</span></span><span><i class="map-dot resource"></i><span id="map-legend-resource">광맥</span></span></div>
                     <div class="gate-row">
                     <button id="map-stronghold" type="button" class="map-stronghold" hidden>
-                        <b id="map-stronghold-name"></b><small id="map-stronghold-status"></small>
+                        <b id="map-stronghold-name"></b><span id="map-stronghold-info" hidden></span>
+                        <small id="map-stronghold-status"></small>
                     </button>
                     <button id="map-advance" type="button" hidden></button>
                     </div>
+                    <div id="gate-layout" class="ic-layout" hidden></div>
+                    <button id="last-victory" type="button" aria-controls="victory-layout" aria-expanded="false" hidden></button>
+                    <div id="victory-layout" class="ic-layout" hidden></div>
                     <div class="map-route-heading"><b id="map-connected-heading">연결된 기판</b><button id="map-home" class="small-button" type="button">내 위치</button></div>
                     <p id="map-scout-goal" hidden></p>
                     <div id="map-portal-list" class="map-portal-list"></div>
