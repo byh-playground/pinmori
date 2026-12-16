@@ -43,8 +43,8 @@ function designFacilities(layout) {
         .sort((a,b) => armed(b) - armed(a) || b.count - a.count);
 }
 
-// A growing village only appends new facilities. Do not expose a new mount
-// through fog until the next paid pulse has actually sampled it.
+// Adding a single tile can transform an existing group. Wait for a fresh
+// pulse before displaying its new shape or power.
 function surveyedVillages(state, reading, own, visible) {
     const result = { villages: [], stronghold: null };
     if (!reading?.villages.length) return result;
@@ -54,7 +54,7 @@ function surveyedVillages(state, reading, own, visible) {
     const sites = boardDefinition(state).villages;
     for (const signal of reading.villages) {
         const v = villages.get(signal.id);
-        if (!v?.style || v.base.hp <= 0) continue;
+        if (!v?.style || v.base.hp <= 0 || signal.developed !== Boolean(v.developed)) continue;
         const seen = visible(v.base);
         const { x, y } = seen ? v.base : signal;
         const layout = v.buildings.filter(b => b.progress === 1).slice(0, signal.completed);

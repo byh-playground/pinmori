@@ -3,10 +3,9 @@ import { BARRACKS_SHAPES, nextBarracks } from './barracks.js';
 import { SOCKET_SHAPES, nextSocket } from './sockets.js';
 import { combatPower } from './combat-power.js';
 import { SETTLEMENT_STYLES } from './settlement-profile.js';
-import { MAX_VILLAGE_UNITS } from './sim.js';
+import { getBuildPreview } from './sim.js';
 
-// Each variant keeps the original block order. The first tile is the anchor,
-// including for shapes which grow to its left or above it.
+// Transformed outlines are hints only. No shape is placed as a whole.
 function variants(shape) {
     const result = new Map();
     let cells = shape;
@@ -20,143 +19,204 @@ function variants(shape) {
     return [...result.values()];
 }
 
-const patterns = Object.fromEntries(
-    Object.entries({ ...BARRACKS_SHAPES, ...SOCKET_SHAPES }).map(([type, shape]) => [
-        type,
-        variants(shape),
-    ]),
-);
+const steps = [[0, 1], [0, -1], [1, 0], [-1, 0]];
+const families = ['barracks', 'socket'];
+const shapes = { ...BARRACKS_SHAPES, ...SOCKET_SHAPES };
+const patterns = Object.fromEntries(Object.entries(shapes).map(([type, shape]) => [type, variants(shape)]));
+const planning = { attempts: 5, desired: 0.92, closeEnough: 0.99, samplesPerFamily: 4 };
+const firstChoiceBoost = 3;
+const attributeCache = new WeakMap();
 
-// A valid outline by itself does not prove that placing its cells works.
-// Replay the same connection choices as the player, including older ID ties.
-function joinsAsPlanned(buildings, type, col, row, cells, id) {
-    const next = Object.hasOwn(BARRACKS_SHAPES, type) ? nextBarracks : nextSocket;
-    let list = buildings;
-    for (const [i, cell] of cells.entries()) {
-        const chain = next(list, col + cell.col, row + cell.row);
-        if (chain.buildingId !== (i ? id : null)) return false;
-        if (i === cells.length - 1) return chain.type === type;
-        const group = { id, type: chain.type, col, row, cells: chain.cells };
-        if (!i) list = buildings.concat(group);
-        else list[list.length - 1] = group;
-    }
+function attributes(config) {
+    if (attributeCache.has(config)) return attributeCache.get(config);
+    const values = Object.fromEntries(Object.keys(shapes).map(type => {
+        const def = config.buildings[type];
+        const power = combatPower({ buildings: [{ type, progress: 1 }] }, []).full;
+        const draw = def.weapon ? 1000 * def.weapon.energy / def.weapon.intervalMs :
+            def.energyPerSecond ?? (def.energyPerScan ? 1000 * def.energyPerScan / def.scanIntervalMs : 0);
+        return [type, { power, net: (def.powerPerSecond ?? 0) - draw }];
+    }));
+    attributeCache.set(config, values);
+    return values;
 }
 
-function planner(base, buildings, config, seed) {
-    const { cols, rows } = base;
-    const rng = new SeededPRNG(seed);
-    const occupied = new Uint8Array(cols * rows);
-    function mark(building) {
-        const { col, row, cells } = building;
-        if (cells) {
-            for (const c of cells) occupied[(row + c.row) * cols + col + c.col] = 1;
-        } else {
-            const def = config.buildings[building.type];
-            for (let dy = 0; dy < def.h; dy++)
-                occupied.fill(1, (row + dy) * cols + col, (row + dy) * cols + col + def.w);
+// A shape is a scoring opportunity only. Check whether the actual prefix can
+// still grow into it, including bounds, occupancy and the oldest-neighbour tie.
+function canContinue(state, next, anchor, chain, type, occupied) {
+    const { cols, rows } = state.base;
+    for (const variant of patterns[type]) {
+        if (!chain.cells.every(c => variant.some(v => v.col === c.col && v.row === c.row))) continue;
+        const missing = variant.filter(v => !chain.cells.some(c => c.col === v.col && c.row === v.row));
+        if (missing.some(c => {
+            const x = anchor.col + c.col, y = anchor.row + c.row;
+            return x < 0 || y < 0 || x >= cols || y >= rows || occupied[y * cols + x];
+        })) continue;
+        const group = { ...anchor, cells: chain.cells, type: chain.type };
+        const list = state.buildings.filter(b => b.id !== anchor.id);
+        list.push(group);
+        for (const c of missing) {
+            const result = next(list, anchor.col + c.col, anchor.row + c.row);
+            if (result.buildingId === anchor.id) return true;
         }
     }
-    buildings.forEach(mark);
-    // Arm the front half of the deck and seat ranged squads behind the core.
-    // Start near each half's centre, leaving room for expansion on both edges.
-    const front = Array.from({ length: cols }, (_, i) => i);
-    const distance = col => Math.abs(col + 0.5 - cols * 0.75);
-    front.sort((a, b) => distance(a) - distance(b));
-    const rear = front.map(col => cols - 1 - col);
-    let id = Math.max(...buildings.map(b => b.id)) + 1;
-    return type => {
-        const def = config.buildings[type];
-        if (def.unique && buildings.some(b => b.type === type)) return null;
-        const choices = patterns[type];
-        const first = rng.nextInt(choices.length);
-        const firstRow = rng.nextInt(rows);
-        const forward = def.weapon || def.powerPerSecond || config.units[def.squad?.type]?.frontOffset > 0;
-        for (const col of forward ? front : rear) {
-            for (let j = 0; j < rows; j++) {
-                const row = (firstRow + j) % rows;
-                if (occupied[row * cols + col]) continue;
-                for (let k = 0; k < choices.length; k++) {
-                    const cells = choices[(first + k) % choices.length];
-                    if (cells.some(c => {
-                        const x = col + c.col, y = row + c.row;
-                        return x < 0 || x >= cols || y < 0 || y >= rows || occupied[y * cols + x];
-                    })) continue;
-                    if (!joinsAsPlanned(buildings, type, col, row, cells, id)) continue;
-                    const cost = def.squad ? cells.length * config.buildings.barracks.cost.parts
-                        : def.cost.parts;
-                    const building = {
-                        id: id++, type, col, row, cells: cells.map(c => ({ ...c })),
-                        invested: { parts: cost, energy: 0 },
-                    };
-                    mark(building);
-                    return building;
-                }
+    return false;
+}
+
+function sampleTiles(state, occupied, rng, last) {
+    const { buildings, base: { cols, rows } } = state;
+    // Sample isolated and adjoining tiles, then let the same player preview
+    // decide which group, cost and role each single click would produce.
+    const candidates = new Set();
+    function offer(col, row, family) {
+        if (col < 0 || col >= cols || row < 0 || row >= rows) return;
+        const index = row * cols + col;
+        if (!occupied[index]) candidates.add(index * 2 + family);
+    }
+    for (let family = 0; family < families.length; family++) {
+        for (let i = 0; i < planning.samplesPerFamily; i++) offer(rng.nextInt(cols), rng.nextInt(rows), family);
+        const open = buildings.filter(b => b.cells && b.cells.length < 4 &&
+            Boolean(state.config.buildings[b.type].squad) === (family === 0));
+        if (!open.length) continue;
+        const groups = new Set([open[rng.nextInt(open.length)]]);
+        if (open.includes(last)) groups.add(last);
+        for (const b of groups) for (const c of b.cells)
+            for (const [dx,dy] of steps) offer(b.col + c.col + dx, b.row + c.row + dy, family);
+    }
+
+    return candidates;
+}
+
+function decision(state, profile, rng, stats, biases, last) {
+    const { buildings, base: { cols, rows } } = state;
+    const { weights } = SETTLEMENT_STYLES[profile.style];
+    const counts = {};
+    const occupied = new Uint8Array(rows * cols);
+    let power = 0, net = 0, squads = 0;
+    for (const b of buildings) {
+        counts[b.type] = (counts[b.type] ?? 0) + 1;
+        const def = state.config.buildings[b.type];
+        if (def.squad) squads++;
+        power += stats[b.type]?.power ?? 0;
+        net += stats[b.type]?.net ?? def.powerPerSecond ?? 0;
+        if (b.cells) {
+            for (const cell of b.cells) occupied[(b.row + cell.row) * cols + b.col + cell.col] = 1;
+        } else {
+            for (let dy = 0; dy < def.h; dy++)
+                occupied.fill(1, (b.row + dy) * cols + b.col, (b.row + dy) * cols + b.col + def.w);
+        }
+    }
+
+    const candidates = sampleTiles(state, occupied, rng, last);
+    let total = 0, winner;
+    for (const key of candidates) {
+        const family = key % 2, index = Math.floor(key / 2);
+        const col = index % cols, row = Math.floor(index / cols);
+        const block = families[family];
+        const preview = getBuildPreview(state, block, col, row);
+        if (!preview.ok) continue;
+        const { chain, cost } = preview;
+        const old = chain.buildingId == null ? null : buildings.find(b => b.id === chain.buildingId);
+        const result = chain.type;
+        const newPower = power + stats[result].power - (stats[old?.type]?.power ?? 0);
+        const newNet = net + stats[result].net - (stats[old?.type]?.net ?? 0);
+        const needSquad = family && !squads;
+        const reserve = needSquad ? stats.barracks.power : 0;
+        if (newPower + reserve > profile.targetPower + 1e-8) continue;
+        const remaining = state.resources.parts - cost.parts;
+        if (needSquad && remaining < state.config.buildings.barracks.cost.parts) continue;
+        if (newNet < 0 && newNet < net && remaining < state.config.buildings.generator.cost.parts) continue;
+
+        const anchor = old ?? { col, row, id: buildings.at(-1).id + 1 };
+        let affinity = weights[result] ?? 1;
+        if (affinity > 1 && !counts[result]) affinity *= firstChoiceBoost;
+        const next = family ? nextSocket : nextBarracks;
+        for (const [type, weight] of Object.entries(weights)) {
+            if (shapes[type].length <= chain.cells.length ||
+                Boolean(BARRACKS_SHAPES[type]) !== (family === 0) ||
+                (state.config.buildings[type].unique && counts[type])) continue;
+            if (canContinue(state, next, anchor, chain, type, occupied)) {
+                const bonus = counts[type] ? 1 : firstChoiceBoost;
+                affinity = Math.max(affinity, weight * bonus * chain.cells.length / shapes[type].length);
             }
         }
-        return null;
-    };
+
+        let weight = affinity * biases[family] * (old ? biases.connect : 1);
+        if (old && weights[old.type] && counts[old.type] === 1) weight /= weights[old.type];
+        if (newNet < 0 && newNet < net) weight *= 0.025;
+        if (result === 'generator' && net <= 2) weight *= net < 0 ? 200 : 16;
+        if (net < 0 && newNet <= net && result !== 'orbit' && result !== 'socket') weight *= 0.1;
+        if (old?.type === 'generator' && newNet < 1) weight *= 0.02;
+        if (preview.linked) weight *= 2;
+        if (newPower < power) weight *= newNet > net ? 1 : 0.25;
+        if (family && !squads) weight *= 0.3;
+        if (remaining < (profile.targetPower - newPower) * 12 && newPower - power < cost.parts / 12)
+            weight *= 0.04;
+        if (result === 'radar') weight *= 0.05;
+        if (old && old === last) weight *= 2;
+        // Weighted reservoir sampling holds one candidate, never a queue of future actions.
+        total += weight;
+        if (rng.nextInt(1000000) * total < weight * 1000000)
+            winner = { command: { type: 'build', buildingType: block, col, row },
+                old, chain, cost, power: newPower, net: newNet };
+    }
+    return winner;
 }
 
-// Choose from each style's roster using the same full-strength estimate shown
-// on the map. Extra power comes from real squads and mounts, not level bonuses.
-function buildOrder(profile, config) {
-    const { targetPower } = profile;
-    const style = SETTLEMENT_STYLES[profile.style];
-    const order = [...(style.support ?? [])];
-    const strength = type => combatPower({ buildings: [{ type, progress: 1 }] }, []).full;
-    let demand = 0;
-    let remaining = targetPower;
-    const mounts = Math.ceil(targetPower / 40);
-    for (let i = 0; i < mounts; i++) {
-        const type = style.mounts[i % style.mounts.length];
-        const weapon = config.buildings[type].weapon;
-        order.push(type);
-        demand += weapon.energy * 1000 / weapon.intervalMs;
-        remaining -= strength(type);
-    }
-    for (const type of style.support ?? []) demand += config.buildings[type].energyPerSecond ?? 0;
-    const { core, generator } = config.buildings;
-    for (let supply = core.powerPerSecond; supply < demand; supply += generator.powerPerSecond)
-        order.push('generator');
-
-    let capacity = core.workers.capacity;
-    const values = style.squads.map(type => ({ type, power: strength(type) }));
-    for (let i = 0; remaining > 0; i++) {
-        let next = values[i % values.length];
-        if (remaining < next.power) {
-            for (const candidate of values)
-                if (Math.abs(remaining - candidate.power) < Math.abs(remaining - next.power))
-                    next = candidate;
-            if (i && next.power >= remaining * 2) break;
-        }
-        capacity += config.buildings[next.type].squad.capacity;
-        if (capacity > MAX_VILLAGE_UNITS) break;
-        order.push(next.type);
-        remaining -= next.power;
-    }
-    return order;
+function preferences(rng) {
+    const sockets = (1 + rng.nextInt(8)) / 10;
+    return { 0: 1 - sockets, 1: sockets, connect: (2 + rng.nextInt(15)) / 4 };
 }
 
-export function settlementLayout(profile, config) {
-    const { cols, rows, layoutSeed } = profile;
+function assemble(profile, config, rng, stats) {
+    const { cols, rows, partsBudget } = profile;
+    const biases = preferences(rng);
     const buildings = [{
         id: 0, type: 'core', col: cols / 2 - 1, row: Math.floor(rows / 2) - 1,
-        invested: { parts: 0, energy: 0 },
+        w: 2, h: 2, progress: 1, replenishMs: 0, invested: { parts: 0, energy: 0 },
     }];
-    const place = planner(profile, buildings, config, layoutSeed);
-    for (const type of buildOrder(profile, config)) {
-        const group = place(type);
-        if (!group) throw new Error('Cannot fit settlement facility: ' + type);
-        buildings.push(group);
+    const state = { config, base: profile, buildings, resources: { parts: partsBudget, energy: 0 } };
+    let last, bestPower = 0, best;
+    for (let turn = 0; turn < cols * rows; turn++) {
+        const move = decision(state, profile, rng, stats, biases, last);
+        if (!move) break;
+        const { command, chain, cost, old, power, net } = move;
+        state.resources.parts -= cost.parts;
+        const b = { id: old?.id ?? buildings.length, type: chain.type, cells: chain.cells,
+            col: old?.col ?? command.col, row: old?.row ?? command.row, w: 1, h: 1, progress: 1,
+            invested: { parts: (old?.invested.parts ?? 0) + cost.parts, energy: 0 } };
+        if (old) buildings[old.id] = b;
+        else buildings.push(b);
+        last = b;
+        if (net >= 0 && power >= bestPower && buildings.some(b => config.buildings[b.type].squad)) {
+            bestPower = power;
+            best = buildings.slice();
+        }
+        if (bestPower >= profile.targetPower * planning.closeEnough || state.resources.parts < config.buildings.socket.cost.parts) break;
     }
-    return buildings.map(({ type, col, row, cells, invested }) => ({ type, col, row, cells, invested }));
+    return { buildings: best, power: bestPower };
 }
 
-export function settlementAddition(village, config) {
-    const { mounts } = SETTLEMENT_STYLES[village.style];
-    const place = planner(village.base, village.buildings, config, village.id);
-    const group = place(mounts[0]);
-    if (!group) return null;
-    const { type, col, row, cells, invested } = group;
-    return { type, col, row, cells, invested };
+// Another sequence of individual placements can use space left stranded by an
+// unlucky early connection. All attempts have the same power and parts limits.
+export function settlementLayout(profile, config) {
+    const rng = new SeededPRNG(profile.layoutSeed);
+    const stats = attributes(config);
+    let winner;
+    for (let attempt = 0; attempt < planning.attempts; attempt++) {
+        const plan = assemble(profile, config, rng, stats);
+        if (!winner || plan.power > winner.power) winner = plan;
+        if (winner.power >= profile.targetPower * planning.desired) break;
+    }
+    if (!winner.buildings) throw new Error('IC has no affordable combat squad');
+    return winner.buildings;
+}
+
+export function settlementAddition(village, config, profile) {
+    const rng = new SeededPRNG(village.id);
+    const state = { config, buildings: village.buildings, base: village.base,
+        resources: { parts: Math.min(village.stats.partsCollected, village.resources.parts), energy: 0 } };
+    const current = combatPower(village, []).full;
+    const growth = { ...profile, targetPower: current + config.buildings.barracks.squad.capacity };
+    const move = decision(state, growth, rng, attributes(config), preferences(rng), null);
+    return move && move.net >= 0 && move.power >= current ? move.command : null;
 }

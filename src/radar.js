@@ -55,9 +55,9 @@ export function sampleRadar(state) {
         )
         .sort((a, b) => a.id - b.id)
         .slice(0, RADAR_LIMITS.villages)
-        .map(({ id, base, buildings }) => ({
+        .map(({ id, base, buildings, developed }) => ({
             x: base.x, y: base.y,
-            ...(solo && { id, completed: buildings.filter(b => b.progress === 1).length }),
+            ...(solo && { id, developed: Boolean(developed), completed: buildings.filter(b => b.progress === 1).length }),
         }));
 
     const threats = groupSignals(state, board.units, p => inScanRange(state.base, p) && local(p),
