@@ -140,12 +140,12 @@ compare(
 );
 const shot = live.tick;
 compare(
-    'In-flight shot and pulse',
+    'In-flight shot and village jump',
     600,
-    (s) => (s.tick === shot && getCombatAlert(s)?.nearby ? [{ type: 'discharge' }] : []),
+    (s) => (s.tick === shot ? [{ type: 'village-jump', heldMs: 600 }] : []),
     (s) => s.status === 'defeat',
 );
-assert(live.pulseReadyMs > 0);
+assert(live.base.jumpReadyMs > 0);
 assert(live.stats.kills > 0 && live.stats.losses > 0);
 assert(getBattleReport(live)?.latest?.defeat);
 assert.equal(createForecast(live).advance(10), 0);
@@ -408,3 +408,80 @@ async function checkVillageHistory() {
     console.log('Names, emblems, radar history, rival attribution and respawn PASS');
 }
 await checkVillageHistory();
+
+// The same authoritative movement is used for hop translation, hull contact,
+// landing and presentation. Test real fixed ticks, not synthetic impulses.
+{
+    const { VILLAGE_JUMP } = await import('../src/village-jump.js');
+    const { hullSeparation, villageShape } = await import('../src/village-footprint.js');
+    const seed = 271828;
+    const jump = { type: 'village-jump', heldMs: VILLAGE_JUMP.maxChargeMs };
+    const flightTicks = VILLAGE_JUMP.flightMs / 100;
+    const elapsed = (s, ticks) => { for (let i = 0; i < ticks; i++) stepGame(s); };
+    const charged = createGame({ seed });
+    const x = charged.base.x;
+    stepGame(charged, [{ ...jump, heldMs: 10 }]);
+    assert.equal(charged.base.x, x, 'tap does not leap');
+    stepGame(charged, [jump, jump]);
+    assert(charged.base.jump && charged.base.x > x);
+    assert.deepEqual(snapshotGame(restoreGame(snapshotGame(charged))), snapshotGame(charged), 'in-flight save round-trip');
+    elapsed(charged, flightTicks - 1);
+    assert.equal(Math.round(charged.base.x - x), VILLAGE_JUMP.maxDistance);
+    assert.equal(charged.effects.filter(e => e.type === 'village-landing').length, 1);
+    stepGame(charged, [jump]);
+    assert.equal(charged.base.jump, undefined, 'recovery blocks repeats');
+    const short = createGame({ seed });
+    stepGame(short, [{ ...jump, heldMs: VILLAGE_JUMP.minChargeMs }]);
+    elapsed(short, flightTicks - 1);
+    assert.equal(Math.round(short.base.x - x), VILLAGE_JUMP.minDistance);
+
+    const push = createGame({ seed });
+    const y = push.base.y;
+    const landingX = push.base.x + VILLAGE_JUMP.maxDistance;
+    const half = villageShape(push.base).halfHeight;
+    const ally = push.units.find(u => u.factionId === 0);
+    const enemy = push.units.find(u => u.factionId !== 0);
+    assert(ally && enemy);
+    push.units.splice(0, push.units.length, ally, enemy);
+    for (const [unit, side] of [[ally, -1], [enemy, 1]]) {
+        unit.x = landingX;
+        unit.y = y + side * (half + 25);
+        unit.hitStopMs = VILLAGE_JUMP.flightMs * 2;
+        delete unit.impact;
+        unit.z = 0;
+    }
+    const allyHP = ally.hp, enemyHP = enemy.hp;
+    stepGame(push, [jump]);
+    elapsed(push, flightTicks - 1);
+    assert(ally.impact.vyFP < 0 && enemy.impact.vyFP > 0, 'landing generates real opposing velocity');
+    assert.equal(ally.hp, allyHP);
+    assert.equal(enemy.hp, enemyHP);
+    const ey = enemy.y, ay = ally.y;
+    stepGame(push);
+    assert(enemy.y > ey && ally.y < ay, 'existing contact solver moves both bodies');
+
+    const hit = createGame({ seed });
+    const npc = savedBoardVillages(boardRecord(hit))[1];
+    npc.base.x = hit.base.x + 335;
+    npc.base.y = hit.base.y;
+    npc.base.heading = npc.base.dir = 0;
+    stepGame(hit);
+    hit.units.length = 0;
+    const nx = npc.base.x;
+    stepGame(hit, [jump]);
+    elapsed(hit, 2);
+    const contactX = hit.base.x;
+    assert(hit.base.jump.vx < 0 && npc.base.recoil.vx > 0, 'swept contact exchanges momentum by mass');
+    elapsed(hit, 2);
+    assert(hit.base.x < contactX && npc.base.x > nx, 'both hulls react rather than overlap');
+    assert.equal(hullSeparation(hit.base, npc.base), null);
+    assert(hit.effects.some(e => e.type === 'village-landing'), 'a rebound still lands once');
+
+    const legacy = createGame({ seed });
+    stepGame(legacy, [{ type: 'discharge' }]);
+    assert(!legacy.base.jump && !legacy.effects.some(e => e.type === 'discharge'));
+    const duel = createGame({ mode: 'duel', seed });
+    stepGame(duel, [jump]);
+    assert.equal(duel.base.jump, undefined, 'network and duel rules unchanged');
+    console.log('Village jump charge, cooldown, save, unit impulse and hull rebound PASS');
+}

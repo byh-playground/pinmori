@@ -1,3 +1,5 @@
+import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
+import { VillageJumpInput } from './village-jump-input.js';
 import { makeTerrainPresentation, terrainTile } from './campaign-terrain-render.js';
 import { distanceToTerrainRect } from './campaign-terrain.js';
 import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
@@ -160,6 +162,7 @@ class VillagePose extends RenderObject {
         rows: this.STEP,
         moving: this.STEP,
         overclock: this.LINEAR,
+        'jump.startedMs': this.STATE_KEY,
         'orbit.count': this.STATE_KEY,
         'orbit.phase': this.CYCLE,
         'orbit.clearance': this.LINEAR,
@@ -1068,7 +1071,12 @@ export class GameRenderer {
 
     getDeckHeight(state) {
         const { base, elapsedMs = 0 } = state;
-        return 35 + base.stage * 2 + (base.moving ? Math.cos(elapsedMs / 56) * 1.35 : 0);
+        const deck = 35 + base.stage * 2;
+        if (Number.isFinite(base.jump?.startedMs))
+            return deck + VillageJump.offset(base.jump.startedMs, elapsedMs);
+        const squash = base.villageId === 0 && !this.planning
+            ? VillageJumpInput.compression(this.lastFrameNowMs ?? performance.now()) : 0;
+        return deck - squash * VILLAGE_JUMP.squash + (base.moving ? Math.cos(elapsedMs / 56) * 1.35 : 0);
     }
 
     focusPortalArrival(base) {
@@ -2305,6 +2313,11 @@ export class GameRenderer {
         const back = y - halfHeight;
         const front = y + halfHeight;
         const deck = this.getDeckHeight(state);
+        // Keep the floor-side shell anchored while the deck squashes into it.
+        const charging = base.villageId === 0 && !base.jump && !this.planning &&
+            VillageJumpInput.compression(this.lastFrameNowMs ?? now) > 0;
+        const hullFloor = charging ? Math.max(deck - 20, 15 + base.stage * 2) : deck - 20;
+        const hullSkin = hullFloor + (deck - hullFloor) * 0.4;
         const stationary = this.prepareStationaryDeck(base, heading, deck);
         const top = [
             [left + 8, back, deck],
@@ -2347,12 +2360,12 @@ export class GameRenderer {
             const normalY = a[0] - b[0];
             if (normalX*axes.du+normalY*axes.dv <= 0) continue;
             const color = normalX * axes.ux + normalY * axes.vx < 0 ? '#48526d' : '#222a44';
-            poly([a, b, [b[0], b[1], deck - 20], [a[0], a[1], deck - 20]], '#131d27');
-            poly([a, b, [b[0], b[1], deck - 12], [a[0], a[1], deck - 12]], color);
+            poly([a, b, [b[0], b[1], hullFloor], [a[0], a[1], hullFloor]], '#131d27');
+            poly([a, b, [b[0], b[1], hullSkin], [a[0], a[1], hullSkin]], color);
             line(
                 [
-                    [a[0], a[1], deck - 10],
-                    [b[0], b[1], deck - 10],
+                    [a[0], a[1], (deck + hullFloor) / 2],
+                    [b[0], b[1], (deck + hullFloor) / 2],
                 ],
                 '#495463',
                 1.4,
@@ -3575,7 +3588,7 @@ export class GameRenderer {
             (effect.type === 'turret-arc' ? SPECIAL_ART.electric : null);
         const bossPattern = effect.attackKind === BOSS_PATTERN_EFFECT && bossPatternSpec(effect.patternId);
         const margin = bossPattern ? effect.radius + (bossPattern.width ?? 0) + 40 :
-            effect.type === 'discharge' ? effect.radius : turret ? 320 : 190;
+            effect.type === 'village-landing' ? effect.radius : turret ? 320 : 190;
         if (!this.visible(p.x, p.y, margin)) {
             const beam = ['turret-arc', 'pierce', 'repair-beam'].includes(effect.type);
             const groundWave = effect.attackKind === 'fuse' && height > 0 &&
@@ -3592,12 +3605,11 @@ export class GameRenderer {
             this.drawSpecialEffect(effect, t, p);
         } else if (turret) {
             this.drawTurretEffect(effect, turret, t);
-        } else if (effect.type === 'discharge') {
-            const radius = effect.radius * (this.reducedMotion ? 1 : 1 - fades ** 3);
-            this.ring(effect.x, effect.y, radius, '#123959', 9);
-            this.ring(effect.x, effect.y, radius, '#99fff5', 5);
-            this.ring(effect.x, effect.y, radius * 0.94, '#feffd5', 2, true);
-            if (!this.reducedMotion) this.fxGlow('mintGlow', p.x, p.y, radius, 0.5 * fades, PITCH_SIN);
+        } else if (effect.type === 'village-landing') {
+            const radius = effect.radius * (this.reducedMotion ? 1 : 0.5 + 0.5 * (1 - fades ** 3));
+            this.ring(effect.x, effect.y, radius, '#3c302b', 7);
+            this.ring(effect.x, effect.y, radius, '#e6b679', 3);
+            if (!this.reducedMotion) this.fxGlow('glow', p.x, p.y, radius, 0.35 * fades, PITCH_SIN);
         } else if (effect.type === 'ring') {
             const max = effect.radius || 38;
             const radius = max * (this.reducedMotion ? 1 : Math.max(0.09, t));
