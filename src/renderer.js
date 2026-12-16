@@ -7,6 +7,7 @@ import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { CONFIG, FP, getBuildPreview, getMovePreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, getRegionalStronghold, duelVisible, getPresentationEnds, campaignVisible, campaignDiscovered } from '@game/sim';
 import { OPEN_WORLD } from '@game/world-ecology';
 import { rulesOf } from './mode-rules.js';
+import { insignia } from './village-identity.js';
 import { powerConnection, getChargingPad, getCircuitLane, getVillagePath, getCombatAlert } from '@game/sim';
 import { hullDistance, hullRayDistance } from '@game/village-footprint';
 import { boardDefinition, hasBoardEcology } from '@game/board-runtime';
@@ -144,6 +145,7 @@ class VillagePose extends RenderObject {
     static renderSchema = {
         id: this.STEP,
         villageId: this.STEP,
+        identity: this.STEP,
         factionId: this.STEP,
         radius: this.STEP,
         isCore: this.STEP,
@@ -628,7 +630,10 @@ export class GameRenderer {
         const stepMs = CONFIG.timing.simulationStepMs;
         for (const village of state.villages) {
             if (village.id !== localId && (village.base.hp <= 0 || !this.onScene(state, village.base))) continue;
-            this.queuePose(village.base, VillagePose, 'village:', `village:${village.id}`);
+            // The badge travels with the delayed deck pose. It never samples a
+            // newer victory or an off-screen village from the live world.
+            const deck = village.identity ? { ...village.base, identity: village.identity } : village.base;
+            this.queuePose(deck, VillagePose, 'village:', `village:${village.id}`);
             for (const building of village.buildings) {
                 const buildMs = CONFIG.buildings[building.type].buildMs;
                 const initial = !discontinuity && building.progress > 0 && building.progress < 1 &&
@@ -784,6 +789,7 @@ export class GameRenderer {
             Object.assign(view, {
                 id,
                 base: pose,
+                crest: pose.identity && insignia(pose.identity),
                 factionId: displayFaction(pose.factionId),
                 elapsedMs: frame.timeMs ?? state.elapsedMs,
                 effects: this.displayEffects,
@@ -892,6 +898,15 @@ export class GameRenderer {
                     self: village.id === shown.localVillageId,
                 });
             }
+        }
+        for (const village of shown.villages) {
+            if (!village.crest || village.base.hp <= 0) continue;
+            const { x, y, identity } = village.base;
+            const p = this.worldToScreen(x, y, this.villageBarOffset(village) / PITCH_COS);
+            p.y -= 5;
+            if (inside(p)) markers.push({
+                ...p, id: 'ic-tag:' + village.id, kind: 'ic-tag', identity, crest: village.crest,
+            });
         }
         const target = getRegionalStronghold(state);
         if (target && !target.cleared && (!rulesOf(state).soloExpedition || campaignVisible(state, target))) {
@@ -2265,10 +2280,16 @@ export class GameRenderer {
         box(15, 26, 9, '#e8efb2', '#b5d075', '#86ad54');
     }
 
+    villageBarOffset(village) {
+        // Clear the entire swept deck and flag, even while an expanded IC turns.
+        const { halfWidth, halfHeight } = villageShape(village.base);
+        return Math.hypot(halfWidth, halfHeight) * PITCH_SIN + (this.getDeckHeight(village) + 85) * PITCH_COS;
+    }
+
     drawBase(state, options, now) {
         const base = state.base;
         const hostile = (state.factionId ?? 0) !== 0;
-        const trim = factionColor(state.factionId);
+        const trim = state.crest?.color ?? factionColor(state.factionId);
         const shape = villageShape(base);
         const { x, y, halfWidth, halfHeight } = shape;
         const pose = villageTransform(base);
@@ -2537,11 +2558,24 @@ export class GameRenderer {
             const flag = deckProject(right - 18, back + 18, deck + 70);
             this.line(flag.x, flag.y, flag.x, flag.y + 36, '#eaded0', 2.4);
             this.painter.tri(flag.x, flag.y, flag.x + 22, flag.y + 6, flag.x, flag.y + 14, trim);
+            // Service pennants share the existing solid primitive batch.
+            if (state.crest) {
+                const accent = base.identity.rivalry ? '#ff5757' : '#ffda77';
+                for (let i = 0; i < state.crest.tier; i++) {
+                    const y = flag.y + 16 + i * 6;
+                    this.painter.tri(flag.x, y, flag.x + 16 - i * 3, y + 2, flag.x, y + 5, accent);
+                }
+                if (base.identity.rivalry) {
+                    this.line(flag.x + 3, flag.y + 3, flag.x + 10, flag.y + 9, '#51283c', 2);
+                    this.line(flag.x + 3, flag.y + 10, flag.x + 10, flag.y + 4, '#51283c', 2);
+                }
+            }
         }
         // Local +X is the village front; the mark follows the physical deck.
         poly([[right-4,y,deck+.6],[right-17,y-7,deck+.6],[right-17,y+7,deck+.6]],hostile?trim:'#ffd477');
         if (hostile || (!this.openCampaign && base.hp < base.maxHp))
-            this.bar(p.x, p.y - 100, 89, base.hp / base.maxHp, hostile ? trim : '#83e6a9', 6);
+            this.bar(p.x, p.y - (state.crest ? this.villageBarOffset(state) : 100),
+                89, base.hp / base.maxHp, hostile ? trim : '#83e6a9', 6);
     }
 
     drawRadarSweep(x, y, scale, ageMs) {

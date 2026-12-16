@@ -24,19 +24,23 @@ export function recordVillageHit(report, world, target, enemyId, type, actual, m
     if (incoming && target.isCore) recordCoreDamage(report, world.elapsedMs, target, actual);
     if (enemyId == null) return;
     let fight = report.fights.get(enemyId);
+    const enemy = !fight?.style && world.villages.find(v => v.id === enemyId);
     if (!fight) {
-        const enemy = world.villages.find(v => v.id === enemyId);
         if (!enemy?.style) return;
         fight = {
             boardId: enemy.boardId, stronghold: !!enemy.stronghold,
+            factionId: enemy.factionId,
             damage: new Map(), threats: new Map(), losses: new Map(),
             lost: 0, coreDamage: 0, coreTaken: 0, turretDamage: 0,
         };
-        if (campaignVisible(world, enemy.base)) {
-            fight.name = enemy.name;
-            fight.style = enemy.style;
-        }
         report.fights.set(enemyId, fight);
+    }
+    // Long-range fire can start a fight before the opposing core is visible.
+    // Keep a detached snapshot once we identify the attacker in direct sight.
+    if (enemy && campaignVisible(world, enemy.base)) {
+        fight.name = enemy.name;
+        fight.style = enemy.style;
+        if (enemy.identity) fight.identity = { ...enemy.identity };
     }
     fight.lastHitMs = world.elapsedMs;
     if (incoming) {
@@ -64,8 +68,14 @@ export function finishFights(report, world) {
     for (const [id, fight] of report.fights) {
         if (!fight.drop && !lost && world.elapsedMs - fight.lastHitMs < quietMs) continue;
         report.fights.delete(id);
-        // Simultaneous contacts can end together. Prefer the IC we destroyed.
-        if (report.latest?.endMs === world.elapsedMs && report.latest.drop && !fight.drop) continue;
+        // Several fronts can close on a single tick. Preserve the rival
+        // responsible for the loss, or the IC the player actually destroyed.
+        if (report.latest?.endMs === world.elapsedMs) {
+            if (lost && report.latest.factionId === world.base.lastHitFaction) continue;
+            if (!lost && report.latest.drop && !fight.drop) continue;
+        }
+        if (lost && world.defeatedBy && fight.factionId === world.base.lastHitFaction)
+            fight.identity = { ...world.defeatedBy };
         fight.endMs = world.elapsedMs;
         fight.defeat = lost;
         report.latest = fight;

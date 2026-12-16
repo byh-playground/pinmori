@@ -128,6 +128,7 @@ function surveyedVillages(state, reading, own, visible, closing, fresh) {
         const { power, loot, facilities } = surveyedDesigns.get(signal);
         const point = {
             id: signal.id, x, y, visible: Boolean(live), power, loot, facilities, style, cols, rows, layout,
+            identity: signal.identity,
             approach: fresh ? closing?.get(signal.id) : undefined,
             fighting: fresh && signal.fighting === true,
             artilleryWarning: onlyRanged && power.roles.some(role => role.type === 'artillery'),
@@ -161,7 +162,7 @@ export function battleTarget(state) {
         if (score >= best) continue;
         best = score;
         const { x, y, hp, maxHp } = v.base;
-        target = { id: v.id, x, y, hp, maxHp, style: v.style, name: v.name,
+        target = { id: v.id, x, y, hp, maxHp, style: v.style, name: v.name, identity: v.identity,
             boardId: v.boardId, stronghold: Boolean(v.stronghold) };
     }
     return target ?? null;

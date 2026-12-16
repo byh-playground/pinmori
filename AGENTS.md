@@ -2,7 +2,7 @@
 
 작업 전에 [BLOOM 공통 개발 규칙](https://github.com/byh-playground/bloom-reference/blob/main/AGENTS.md)을 전체 읽고, [GameKit 모듈 색인](https://github.com/byh-playground/bloom-gamekit#하려는-일--모듈)을 확인한다. 이 문서는 핀모리 고유 사항만 기록한다.
 
-- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.53.0`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
+- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.54.0`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
 - 권위 상태와 게임 규칙은 `src/sim.js`, 콘텐츠 수치 및 병종 기준/역할 배율(`UNIT_BASE`/`UNIT_STATS`)은 `src/content.js`, 마을 외곽 계산은 `src/village-footprint.js`가 각각 소유한다. AI-008에 따라 확정된 수치와 내부 물리 정밀도를 보존하고, 사용자 표시 반올림을 시뮬레이션에 적용하지 않는다. 입력과 렌더는 판정을 중복하지 않는다.
 - 실행 원본은 루트 `index.html`, `src/`, `assets/`다. GitHub Pages의 게시 소스는 GitHub Actions다. [Pages 워크플로](.github/workflows/pages.yml)가 `main` 루트의 정적 원본을 그대로 게시한다. 게임 번들·HTML 재생성·배포용 빌드는 없다. [PWA.md](PWA.md)의 `npm run pwa:build` 및 `npm run pwa:check`는 PWA 메타·아이콘·worker만 생성·대조한다.
 - 외부 GameKit은 루트 `index.html` import map의 **고정 배포 SHA**를 사용한다. CDN 의존성을 임의로 최신 브랜치 주소로 바꾸지 않는다.
@@ -25,6 +25,7 @@
 - 대전은 시드로 고른 캠페인 기판 하나에서 양쪽 플레이어 주변의 청크를 활성화한다. 생태 생성은 `src/world-ecology.js`, 활성·휴면 처리는 `src/board-runtime.js`, 대전 시작 배치·자기장·시야는 `src/duel-rules.js`가 소유한다. 전투·성장·이동 판정은 원정과 대전이 `src/sim.js`에서 공유한다.
 
 - 마을과 광맥의 지역 가치는 `src/world-ecology.js`의 위치 기준으로 결정한다. 싱글 일반 마을과 지도 추천은 `src/expedition-value.js`의 공통 비용 계산을 사용한다. 공격 대상을 평가할 때 플레이어 여부를 점수에 넣지 않는다.
+- 싱글 일반 IC의 이름·문양은 `src/village-identity.js`, 관측과 기판별 소식은 `src/village-news.js`에서 관리한다. 소속 슬롯을 재사용해도 세대별 전적은 이어지지 않는다. 전적과 소식은 표시용이며 AI와 보상에 반영하지 않는다. 레이더는 마지막 유료 탐지의 전적을 복사하고, 탐지에서 사라진 것만으로 멸망을 알리지 않는다.
 - 일반 IC는 기판의 생성 슬롯마다 독립 소속이다. `src/content.js`의 villageFaction·factionsHostile을 사용하고 공간 질의용 두 그룹을 소속 판정에 사용하지 않는다. 싱글의 먼 마을은 시야와 독립된 경제 주기로 움직이며 `src/remote-encounter.js`에서 정밀 교전할 쌍을 순환한다. 원격 교전으로 플레이어의 시야나 안개를 열지 않는다.
 - 초기 생성과 실시간 건설은 `src/settlement-layout.js`의 한 칸 선택을 공유한다. `src/village-ai.js`와 `src/village-tactics.js`에서 주변 관측과 경제·전술 결정을 묶는다. 원정 IC의 성향과 전력 한도는 생성 시 고정하며 획득한 부품만 지출한다.
 - AI 대전은 `src/duel-local.js`에서 로컬 경기와 AI를 연결한다. `src/duel-ai.js`는 일반 대전 명령을 선택하고, 지형·시야·자원·전투 판정은 공통 대전 시뮬레이션을 사용한다.
