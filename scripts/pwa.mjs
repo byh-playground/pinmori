@@ -2,6 +2,7 @@
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { versionGameUrls } from './pwa-release.mjs';
 import { buildPwa } from './vendor/gamekit/pwa-build.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -27,5 +28,7 @@ const options = {
     scope: './',
     siteUrl: 'https://byh-playground.github.io/pinmori/',
 };
+const versioned = await versionGameUrls({ check });
 const { changed } = await buildPwa({ ...options, html: 'index.html', out: '.', check });
+if (versioned && !changed.includes('index.html')) changed.push('index.html');
 console.log(changed.length ? 'PWA files written: ' + changed.join(', ') : 'PWA files up to date.');

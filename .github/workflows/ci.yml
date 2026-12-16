@@ -22,6 +22,7 @@ jobs:
       - name: Entry point and PWA generator syntax
         run: |
           node --check scripts/pwa.mjs
+          node scripts/pwa-release.mjs --check
           node --check scripts/multiplayer-ai.mjs
           node --check scripts/lib/multiplayer-ai-peer.mjs
           python3 - <<'PY'
@@ -30,13 +31,14 @@ jobs:
           root = Path('.')
           html = (root / 'index.html').read_text(encoding='utf-8')
           imports = json.loads(re.search(r'<script type="importmap">\s*(.*?)\s*</script>', html, re.S).group(1))['imports']
-          assert 'src="./src/main.js"' in html
-          assert 'href="./src/style.css"' in html
+          assert re.search(r'src="\./src/main\.js\?release=[a-f0-9]{24}"', html)
+          assert re.search(r'href="\./src/style\.css\?release=[a-f0-9]{24}"', html)
           assert not re.search(r'data:text/javascript|__IMPORTMAP__|__MAIN__|__CSS__|GAME_VERSION', html)
           pins = set()
           for key, target in imports.items():
-              if key.startswith('@game/'):
-                  assert target.startswith('./src/') and (root / target).is_file(), (key, target)
+              if key.startswith(('@game/', './src/')):
+                  assert re.fullmatch(r'\./src/[^?]+\?release=[a-f0-9]{24}', target), (key, target)
+                  assert (root / target.split('?')[0]).is_file(), (key, target)
               else:
                   pin = re.fullmatch(r'https://cdn\.jsdelivr\.net/gh/byh-playground/bloom-gamekit@([0-9a-f]{40})/[a-z0-9-]+\.js', target)
                   assert pin, (key, target)

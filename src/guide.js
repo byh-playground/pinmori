@@ -114,8 +114,13 @@ export const GUIDE_STEPS = [
     { id: 'survey', done: reachedDeposit },
 ];
 
-export const createGuide = () => ({
-    step: 0, huntUnitId: null, huntFramed: false, salvage: null, view: null, deposit: null,
+export const createGuide = (completed = false) => ({
+    step: completed === true ? GUIDE_STEPS.length : 0,
+    huntUnitId: null,
+    huntFramed: false,
+    salvage: null,
+    view: null,
+    deposit: null,
 });
 
 export function advanceGuide(guide, state) {

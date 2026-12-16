@@ -625,6 +625,9 @@ const storage = createSave({
     create: defaultSave,
     validate: validateRecord,
 });
+function outdatedCampaignMessage() {
+    return tr(OUTDATED_SAVE, 'Saves from an earlier version cannot be continued. Start a new expedition.');
+}
 function syncSaveNotice() {
     let message = '';
     if (saveIssue === 'conflict')
@@ -643,7 +646,7 @@ function syncSaveNotice() {
             'Saving is unavailable. You can export your expedition in Settings.',
         );
     else if (outdatedSave)
-        message = tr(OUTDATED_SAVE, 'Saves from an earlier version cannot be continued. Start a new expedition.');
+        message = outdatedCampaignMessage();
     $('save-notice').hidden = !message;
     $('save-notice').textContent = message;
     $('storage-note').textContent =
@@ -675,13 +678,10 @@ async function saveGame() {
     manualSaveRequests++;
     frameMetrics.count('manualSave');
     try {
-        const snapshot = campaign ? snapshotGame(campaign) : null;
+        const snapshot = campaign ? campaignSaveRecord() : null;
         const currentSettings = { ...settings };
         await storage.update((draft) => {
-            if (snapshot) {
-                draft.campaign = snapshot;
-                draft.savedAt = Date.now();
-            }
+            if (snapshot) Object.assign(draft, snapshot, { savedAt: Date.now() });
             draft.settings = currentSettings;
         });
         savedCampaign = isOutdatedCampaignSave(storage.data.campaign) ? null : storage.data.campaign;
@@ -961,6 +961,9 @@ function navigate(screen, item) {
 function closeToPlay() {
     navigate(state?.mode === 'showcase' ? 'showcase' : 'play');
 }
+function returnToPriorRoute() {
+    navigation.navigate(priorRoute);
+}
 function setRoute(route) {
     const old = activeScreen;
     const wasPlanning = facilityPlanning();
@@ -994,7 +997,7 @@ function setRoute(route) {
     const campaignRoute =
         activeScreen === 'play' || (old === 'main' && activeScreen === 'build');
     if (campaignRoute && !expeditionMode()) {
-        beginCampaign(campaign || (savedCampaign ? restoreGame(savedCampaign) : createGame()));
+        resumeCampaign();
     } else if (activeScreen === 'showcase' && !preview?.playable) {
         beginPreview(true, previewSize);
     } else if (!state || (activeScreen === 'main' && preview?.playable !== false)) {
@@ -1086,7 +1089,8 @@ function beginPreview(playable = false, size = 100) {
     updateHUD();
 }
 let visitedObjectives;
-function beginCampaign(next) {
+function beginCampaign(next, guideCompleted = false) {
+    syncGuide(next, guideCompleted);
     visitedObjectives = new Set(next.openedRegions);
     setMissionCollapsed(true);
     $('toasts').replaceChildren();
@@ -1127,17 +1131,21 @@ async function startNew() {
     beginCampaign(createGame({ mode: 'campaign' }));
     navigate('play');
 }
+function resumeCampaign() {
+    if (campaign) beginCampaign(campaign);
+    else if (savedCampaign)
+        beginCampaign(restoreGame(savedCampaign), storage.data?.firstExpeditionGuideComplete);
+    else beginCampaign(createGame({ mode: 'campaign' }));
+}
 async function continueGame() {
     await audio.unlock();
-    if (campaign) beginCampaign(campaign);
-    else if (savedCampaign) {
-        try {
-            beginCampaign(restoreGame(savedCampaign));
-        } catch (e) {
-            saveError(e);
-            return;
-        }
-    } else return startNew();
+    if (!campaign && !savedCampaign) return startNew();
+    try {
+        resumeCampaign();
+    } catch (error) {
+        saveError(error);
+        return;
+    }
     navigate('play');
 }
 function syncContinueButton() {
@@ -1584,7 +1592,8 @@ function collectInput() {
             else if (facilityMode === 'manage' && inspectedBuildingId !== null)
                 navigation.replace({ screen: 'build', item: selectedBuilding, query: { stage: 'manage' } });
             else if (facilityPlanning()) navigate('build');
-            else if (['build', 'settings', 'help'].includes(activeScreen)) closeToPlay();
+            else if (activeScreen === 'settings' || activeScreen === 'help') returnToPriorRoute();
+            else if (activeScreen === 'build') closeToPlay();
             else if (activeScreen !== 'main') togglePause();
         } else if (activeScreen !== 'main' && !modalOpen) {
             if (['move', 'attack', 'recall'].includes(name) && !scenePaused()) selectCommand(name);
@@ -2062,15 +2071,30 @@ function locateResource() {
     closeResourceDetails();
 }
 // ---- 첫 원정 안내: 단계 판단은 guide.js, 여기서는 문구와 가리킬 곳을 고른다.
+const guidesByState = new WeakMap();
 let guide = createGuide();
 let guideState = null;
 let guidedGrowthRoute = null;
 let guideFocus = null;
 
-function syncGuide(current) {
-    if (current === guideState) return;
+function syncGuide(current, completed = false) {
+    if (current === guideState || !current) return;
     guideState = current;
-    guide = createGuide();
+    if (!guidesByState.has(current)) guidesByState.set(current, createGuide(completed));
+    guide = guidesByState.get(current);
+}
+
+function campaignSaveRecord() {
+    if (!campaign) {
+        return {
+            campaign: savedCampaign,
+            firstExpeditionGuideComplete: storage.data?.firstExpeditionGuideComplete === true,
+        };
+    }
+    return {
+        campaign: snapshotGame(campaign),
+        firstExpeditionGuideComplete: guidesByState.get(campaign)?.step === GUIDE_STEPS.length,
+    };
 }
 
 function openGuidedGrowth() {
@@ -2146,9 +2170,17 @@ function guideHuntTarget() {
     guide.huntUnitId = camp?.id ?? null;
     return camp;
 }
-function focusGuideHunt() {
-    if (GUIDE_STEPS[guide.step]?.id !== 'hunt' || activeScreen !== 'play' ||
-        scenePaused() || settings.guideOff) return false;
+function focusGuideHunt({ allowPaused = false } = {}) {
+    if (
+        GUIDE_STEPS[guide.step]?.id !== 'hunt' ||
+        activeScreen !== 'play' ||
+        state.status !== 'playing' ||
+        modalOpen ||
+        document.hidden ||
+        (!allowPaused && scenePaused()) ||
+        settings.guideOff
+    )
+        return false;
     const hunt = guideHuntTarget();
     if (!hunt) return false;
     // Leave room above the projected ground point for the raised enemy label.
@@ -2158,7 +2190,7 @@ function focusGuideHunt() {
 function frameFirstHuntOnReturn() {
     if (guide.huntFramed || state.order.type === 'attack' || selectedCommand !== 'attack' ||
         !rulesOf(state).soloExpedition || !state.openWorld) return;
-    guide.huntFramed = focusGuideHunt();
+    guide.huntFramed = focusGuideHunt({ allowPaused: true });
 }
 function frameGuidePoints(targets, headroom = 0) {
     setMapOpen(false);
@@ -4133,7 +4165,11 @@ function frameVillageInPanel() {
     const below = panel.left < innerWidth * 0.1 && panel.right > innerWidth * 0.9;
     const top = bar.bottom + 8;
     const right = below ? innerWidth : panel.left;
-    const bottom = below ? panel.top : controls.height ? controls.top : innerHeight;
+    const panelBottom = below ? panel.top : controls.height ? controls.top : innerHeight;
+    const inManagement = facilityMode === 'manage' || facilityMode === 'move';
+    const bottom = inManagement
+        ? Math.min(panelBottom, $('facility-world-status').getBoundingClientRect().top)
+        : panelBottom;
     const area = {
         left: 8,
         top,
@@ -4147,7 +4183,7 @@ function scheduleVillageFrame() {
     if (frameLayout) cancelAnimationFrame(frameLayout);
     frameLayout = requestAnimationFrame(() => {
         frameLayout = 0;
-        if (activeScreen === 'build' && !facilityPlanning()) {
+        if (activeScreen === 'build') {
             const height = $('growth-panel').getBoundingClientRect().height;
             document.body.style.setProperty('--facility-panel-height', `${height}px`);
         }
@@ -4615,7 +4651,6 @@ function bindButtons() {
     };
     $('start-button').onclick = startNew;
     $('continue-button').onclick = continueGame;
-    const returnToPriorRoute = () => navigation.navigate(priorRoute);
     $('settings-button').onclick = () =>
         activeScreen === 'settings' ? returnToPriorRoute() : navigate('settings');
     $('help-button').onclick = $('settings-help').onclick = () => {
@@ -4763,7 +4798,7 @@ function bindButtons() {
     };
     $('guide-toggle').onchange = ({ target }) => {
         settings.guideOff = !target.checked;
-        guide = createGuide();
+        renderGuide();
     };
     const mapElement = $('minimap');
     const panMap = (event) => {
@@ -4845,7 +4880,7 @@ function bindButtons() {
         const data = {
             game: 'pin-village',
             version: 1,
-            campaign: campaign ? snapshotGame(campaign) : savedCampaign,
+            ...campaignSaveRecord(),
         };
         const link = document.createElement('a');
         const url = URL.createObjectURL(
@@ -4869,8 +4904,9 @@ function bindButtons() {
             const data = JSON.parse(await file.text());
             if (data.game !== 'pin-village' || data.version !== 1)
                 throw new Error(tr('핀모리 기록 파일이 아닙니다.', 'This is not a Pinmori save.'));
+            if (isOutdatedCampaignSave(data.campaign))
+                throw new Error(outdatedCampaignMessage());
             const restored = restoreGame(data.campaign);
-            if (restored.mode !== 'campaign') throw new Error('Not a campaign');
             if (
                 !(await confirmAction(
                     tr('이 기록을 불러올까요?', 'Import this expedition?'),
@@ -4882,7 +4918,7 @@ function bindButtons() {
             )
                 return;
             $('result-overlay').hidden = true;
-            beginCampaign(restored);
+            beginCampaign(restored, data.firstExpeditionGuideComplete);
             navigate('play');
             toast(tr('원정 기록을 불러왔어요.', 'Expedition imported.'));
         } catch (error) {

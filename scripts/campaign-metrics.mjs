@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
-import { serveGame } from './lib/serve-game.mjs';
+import { allowInstrumentedMain, serveGame } from './lib/serve-game.mjs';
 
 const scenes = ['start', 'portal', 'max', 'maxMove'];
 const seed = 271828;
@@ -95,7 +95,7 @@ async function measure(browser, url, mobile) {
     try {
         const errors = [];
         page.on('pageerror', (error) => errors.push(error.message));
-        await page.route(url.origin + '/src/main.js', async (route) => {
+        await page.route((request) => request.origin === url.origin && request.pathname === '/src/main.js', async (route) => {
             const response = await route.fetch();
             const bridge = `
                 window.benchmark = {
@@ -106,6 +106,10 @@ async function measure(browser, url, mobile) {
                         position: [state.base.x,state.base.y] }; }
                 };`;
             await route.fulfill({ response, body: (await response.text()) + '\n' + bridge });
+        });
+        await page.route((url) => url.pathname === '/', async (route) => {
+            const response = await route.fetch();
+            await route.fulfill({ response, body: allowInstrumentedMain(await response.text()) });
         });
         await page.goto(url.href, { waitUntil: 'domcontentloaded' });
         await page.waitForFunction(() => window.__pinVillage && window.benchmark);
