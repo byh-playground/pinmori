@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import { ExpeditionGoal } from '../src/expedition-goal.js';
+
+const stronghold = { id: 8, cleared: false };
+const portal = { to: 1, locked: false };
+const mine = { x: 30, y: 90, parts: 15 };
+const view = { stronghold, portals: [portal], deposits: [mine], boardId: 0 };
+const pin = { kind: 'deposit', boardId: 0, x: mine.x, y: mine.y };
+const portalPin = { kind: 'portal', boardId: 0, to: 1 };
+assert.deepEqual(ExpeditionGoal.resolve(view, [0]), { kind: 'gate', point: stronghold });
+assert.deepEqual(ExpeditionGoal.resolve(view, [0], pin), { kind: 'deposit', point: mine });
+assert.deepEqual(ExpeditionGoal.resolve(view, [0], portalPin), { kind: 'portal', point: portal });
+const travel = { to: 1, held: true };
+assert.deepEqual(ExpeditionGoal.resolve(view, [0], pin, travel), { kind: 'portal', point: portal, travel });
+assert.equal(ExpeditionGoal.resolve({ ...view, deposits: [] }, [0], pin).kind, 'gate');
+assert.equal(ExpeditionGoal.resolve({ ...view, boardId: 2 }, [2], pin).kind, 'gate');
+assert.equal(ExpeditionGoal.resolve({ ...view, portals: [{ ...portal, locked: true }] }, [0], portalPin).kind, 'gate');
+const cleared = { ...view, stronghold: { cleared: true } };
+assert.equal(ExpeditionGoal.resolve(cleared, [0]).kind, 'portal');
+assert.equal(ExpeditionGoal.resolve(cleared, [0, 1]).kind, 'explore');
+console.log('One objective: map pins, travel priority, unavailable targets and cleared board PASS');
