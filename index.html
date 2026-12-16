@@ -197,8 +197,12 @@
             </div>
             <aside class="mission-card collapsed">
                 <div class="mission-top">
-                    <span class="eyebrow" id="region">01 / 에메랄드 기판</span
-                    ><button
+                    <h2>
+                        <button id="world-progress" type="button" aria-controls="minimap">
+                            <i data-icon="map"></i><span id="objective"></span>
+                        </button>
+                    </h2>
+                    <button
                         id="collapse-mission"
                         class="bare-button"
                         aria-label="목표 펼치기"
@@ -206,12 +210,9 @@
                         data-icon="chevron"
                     ></button>
                 </div>
-                <h2 id="objective">유닛 부대의 첫걸음</h2>
+                <span class="eyebrow" id="region"></span>
                 <p id="objective-detail"></p>
                 <div class="route-dots" id="route-dots"></div>
-                <button id="world-progress" class="small-button">
-                    <i data-icon="flag"></i><span data-t="exploration">탐험</span>
-                </button>
             </aside>
             <div class="village-status">
                 <div>
@@ -284,28 +285,30 @@
                     data-aria-key="worldMinimap"
                 ></svg>
                 <p data-t="mapHint">지도를 눌러 둘러보기</p>
-                <section id="map-radar" hidden>
-                    <div class="radar-status"><b id="radar-radius"></b><span id="radar-threat"></span></div>
-                    <div id="radar-comparison" hidden></div>
-                    <div id="contact-list"></div>
-                    <button id="contact-more" type="button" aria-expanded="false" aria-controls="contact-list" hidden></button>
-                </section>
-                <section id="map-portal-controls" hidden>
-                    <div class="map-legend"><span><i class="map-dot self"></i><span id="map-legend-self">아군</span></span><span><i class="map-dot portal"></i><span id="map-legend-portal">포털</span></span><span><i class="map-dot enemy"></i><span id="map-legend-enemy">적 마을</span></span><span><i class="map-dot resource"></i><span id="map-legend-resource">광맥</span></span></div>
-                    <div class="gate-row">
-                    <button id="map-stronghold" type="button" class="map-stronghold" hidden>
-                        <b id="map-stronghold-name"></b><span id="map-stronghold-info" hidden></span>
-                        <small id="map-stronghold-status"></small>
-                    </button>
-                    <button id="map-advance" type="button" hidden></button>
-                    </div>
-                    <div id="gate-layout" class="ic-layout" hidden></div>
-                    <button id="last-victory" type="button" aria-controls="victory-layout" aria-expanded="false" hidden></button>
-                    <div id="victory-layout" class="ic-layout" hidden></div>
-                    <div class="map-route-heading"><b id="map-connected-heading">연결된 기판</b><button id="map-home" class="small-button" type="button">내 위치</button></div>
-                    <p id="map-scout-goal" hidden></p>
-                    <div id="map-portal-list" class="map-portal-list"></div>
-                </section>
+                <div id="map-details">
+                    <section id="map-radar" hidden>
+                        <div class="radar-status"><b id="radar-radius"></b><span id="radar-threat"></span></div>
+                        <div id="radar-comparison" hidden></div>
+                        <div id="contact-list"></div>
+                        <button id="contact-more" type="button" aria-expanded="false" aria-controls="contact-list" hidden></button>
+                    </section>
+                    <section id="map-portal-controls" hidden>
+                        <div class="map-legend"><span><i class="map-dot self"></i><span id="map-legend-self">아군</span></span><span><i class="map-dot portal"></i><span id="map-legend-portal">포털</span></span><span><i class="map-dot enemy"></i><span id="map-legend-enemy">적 마을</span></span><span><i class="map-dot resource"></i><span id="map-legend-resource">광맥</span></span></div>
+                        <div class="gate-row">
+                        <button id="map-stronghold" type="button" class="map-stronghold" hidden>
+                            <b id="map-stronghold-name"></b><span id="map-stronghold-info" hidden></span>
+                            <small id="map-stronghold-status"></small>
+                        </button>
+                        <button id="map-advance" type="button" hidden></button>
+                        </div>
+                        <div id="gate-layout" class="ic-layout" hidden></div>
+                        <button id="last-victory" type="button" aria-controls="victory-layout" aria-expanded="false" hidden></button>
+                        <div id="victory-layout" class="ic-layout" hidden></div>
+                        <div class="map-route-heading"><b id="map-connected-heading">연결된 기판</b><button id="map-home" class="small-button" type="button">내 위치</button></div>
+                        <p id="map-scout-goal" hidden></p>
+                        <div id="map-portal-list" class="map-portal-list"></div>
+                    </section>
+                </div>
             </aside>
             <div class="commandbar">
                 <div class="command-group">

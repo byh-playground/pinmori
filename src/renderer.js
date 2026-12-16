@@ -59,6 +59,9 @@ function buildCell(base, point) {
 
 // sim이 공격 순간에 주는 attackMs. 이 동안 타격 전후 장면을 보인다.
 const ATTACK_SHOWN_MS = 180;
+const QUIET_LOOT_MS = 1000;
+// Repair actions share the attack animation but do not start a fight.
+export const inCombat = unit => unit.hitMs > 0 || (unit.action === 'attack' && !CONFIG.units[unit.type].heal);
 const HIT_SPARK_MS = CONFIG.timing.simulationStepMs;
 function createWorldPresentation(multiplayer = false) {
     if (multiplayer) return pinmoriMultiplayer.createPresentation();
@@ -573,7 +576,7 @@ export class GameRenderer {
         if (this.openBoard && this.sceneryMap !== this.map) {
             this.sceneryMap = this.map;
             this.terrainPresentation = makeTerrainPresentation(this.map, this.viewport.projection);
-            this.boardScenery = this.map.landmarks.filter((item) => !item.terrainKind).map((item) => ({
+            this.boardScenery = this.map.scenery.map((item) => ({
                 kind: 'scenery', item, p: project(item.x, item.y),
             }));
             const definition = boardDefinition(state);
@@ -616,6 +619,7 @@ export class GameRenderer {
             this.presentationEpoch += 1;
             this.lootLabelIds.clear();
             this.carrierLabelIds.clear();
+            this.combatUntilMs = 0;
         }
         // The SDK captures field values synchronously. Stable entity descriptors carry no snapshot data.
         const entities = this.captureEntities;
@@ -911,13 +915,15 @@ export class GameRenderer {
             if (!inside(point)) continue;
             const dx = node.x - shown.base.x;
             const dy = node.y - shown.base.y;
-            visibleLoot.push({ id: node.id, node, x: point.x, y: point.y, distanceSquared: dx * dx + dy * dy });
+            visibleLoot.push({ id: node.id, node, x: point.x, y: point.y,
+                distanceSquared: this.quietLoot && node.coreLoot ? 0 : dx * dx + dy * dy });
         }
-        const limit = this.resourceFocus === 'parts' ? 10 : 4;
+        const limit = this.resourceFocus === 'parts' ? 10 : this.quietLoot ? 1 : 4;
         for (const { node, x, y } of selectNearestMarkers(visibleLoot, limit, this.lootLabelIds))
             markers.push({ id: `parts:${node.id}`, kind: 'parts', x, y, amount: node.parts });
         const visibleCarriers = [];
         for (const unit of this.displayCarriers) {
+            if (this.quietLoot) break;
             const p = this.worldToScreen(unit.x, unit.y, (unit.z ?? 0) + (41 + 7) / PITCH_COS);
             p.y -= 2;
             if (inside(p))
@@ -950,7 +956,7 @@ export class GameRenderer {
             const lift = this.reducedMotion ? 0 : (fx.ageMs / fx.durationMs) * 35;
             const p = this.worldToScreen(fx.x, fx.y, 110 + lift);
             if (!inside(p)) continue;
-            const near = deposits.find((d) => Math.hypot(d.x - p.x, d.y - p.y) < 48);
+            const near = this.quietLoot ? deposits[0] : deposits.find((d) => Math.hypot(d.x - p.x, d.y - p.y) < 48);
             if (near) near.amount += fx.value;
             else deposits.push({ id: `deposit:${fx.id}`, kind: 'deposit', ...p, amount: fx.value });
         }
@@ -1751,7 +1757,7 @@ export class GameRenderer {
         }
         if (kind === 'charger') this.drawChargeLane(special, unit.radius, progress);
         else if (kind === 'artillery')
-            this.drawRadialThreat(targetX, targetY, radius, kind, progress);
+            this.drawRadialThreat(targetX, targetY, radius, kind, progress, false, unit.side);
         else if (kind === 'fuse') {
             const z = unit.z ?? 0;
             // An elevated fuse threatens only the intersection of its blast with the floor.
@@ -2014,17 +2020,17 @@ export class GameRenderer {
         this.ctx.globalAlpha = 1;
     }
 
-    drawRadialThreat(x, y, radius, kind, progress, airborne = false) {
+    drawRadialThreat(x, y, radius, kind, progress, airborne = false, hostile = false) {
         const point = project(x, y);
         if (!this.visible(point.x, point.y, radius)) return;
-        const { accent, hot } = SPECIAL_ART[kind === 'fuse' ? 'bomber' : kind];
+        const { accent, hot } = hostile ? SPECIAL_ART.incomingBlast : SPECIAL_ART[kind === 'fuse' ? 'bomber' : kind];
         const ctx = this.ctx;
         const stroke = 1.9 / this.camera.zoom;
         ctx.save();
         ctx.translate(point.x, point.y);
         ctx.scale(1, PITCH_SIN);
         ctx.fillStyle = accent;
-        ctx.globalAlpha = kind === 'missile' ? 0.08 : airborne ? 0.17 : 0.14 + progress * 0.13;
+        ctx.globalAlpha = kind === 'missile' && !hostile ? 0.08 : airborne ? 0.17 : 0.14 + progress * 0.13;
         ctx.beginPath();
         ctx.arc(0, 0, radius, 0, TAU);
         ctx.fill();
@@ -2882,7 +2888,7 @@ export class GameRenderer {
             this.drawSpecialUnitCue(unit.type, sx, sy, magnitude, windupFraction, flip);
         if (unit.carry > 0) {
             this.sprite('crate', sx + (pose.facingLeft ? 10 : -10), sy - 22, 0.5);
-            this.sprite('partsMark', sx, sy - 41, 0.56);
+            if (!this.quietLoot) this.sprite('partsMark', sx, sy - 41, 0.56);
         }
         if (unit.boss && unit.hp > 0) {
             this.drawBossHealth(sx, sy - (specialArt?.top ?? 46) * magnitude - 17, unit.hp / unit.maxHp);
@@ -3089,6 +3095,10 @@ export class GameRenderer {
         if (!hasSalvage(node)) return;
         const heavy = node.force > 1;
         const scale = heavy ? clamp(0.78 + node.force * 0.042, 0.9, 1.4) : 0.82;
+        if (this.quietLoot && !node.coreLoot) {
+            this.sprite(heavy ? 'heavyCrate' : 'crate', point.x, point.y, scale * 0.5);
+            return;
+        }
         const radius = heavy ? 25 : 18;
         const pulse = this.reducedMotion ? 0 : Math.sin(now / 440 + idPhase(node.id));
         const focus = this.resourceFocus === 'parts';
@@ -3242,7 +3252,8 @@ export class GameRenderer {
     }
 
     drawLobbedShellGround(shot) {
-        this.drawRadialThreat(shot.tx, shot.ty, shot.blastRadius, shot.special, 1, true);
+        this.drawRadialThreat(shot.tx, shot.ty, shot.blastRadius, shot.special,
+            clamp(shot.ageMs / shot.durationMs, 0, 1), true, shot.side);
         const ground = project(shot.x, shot.y);
         if (!this.visible(ground.x, ground.y, 12)) return;
         this.ctx.globalAlpha = 0.57;
@@ -3339,6 +3350,25 @@ export class GameRenderer {
         const from = tip || project(x, y, z);
         const glow = effect.turret === 'capacitorTurret' || effect.turret === 'missileTurret' ? 'glow' : 'mintGlow';
         if (effect.type === 'turret-fire') {
+            if (effect.side) {
+                // Mark the firing mount, then show only the facing portion of
+                // its reach so a battery never covers the whole board in rings.
+                const { range } = CONFIG.buildings[effect.turret].weapon;
+                const direction = project(effect.tx - x, effect.ty - y);
+                const angle = Math.atan2(direction.y / PITCH_SIN, direction.x);
+                const ground = project(x, y);
+                const ctx = this.ctx;
+                ctx.save();
+                ctx.translate(ground.x, ground.y);
+                ctx.scale(1, PITCH_SIN);
+                ctx.beginPath();
+                ctx.arc(0, 0, range, angle - Math.PI / 8, angle + Math.PI / 8);
+                ctx.lineWidth = 2 / this.camera.zoom;
+                ctx.strokeStyle = danger;
+                ctx.stroke();
+                ctx.restore();
+                this.ring(x, y, 16, danger, 2 / this.camera.zoom, false, z);
+            }
             this.fxFlash(glow, from.x, from.y, 26 - t * 12, art.hot);
             if (this.reducedMotion) return;
             for (let i = 0; i < 4; i += 1) {
@@ -3800,8 +3830,9 @@ export class GameRenderer {
             this.drawFuseBurst(effect, point, progress);
             return;
         }
-        const { accent, hot, glow, muzzleHeight = 0 } = SPECIAL_ART[attackKind];
         const launch = type === 'special-launch';
+        const hostileBlast = effect.side && !launch && (attackKind === 'missile' || attackKind === 'artillery');
+        const { accent, hot, glow, muzzleHeight = 0 } = hostileBlast ? SPECIAL_ART.incomingBlast : SPECIAL_ART[attackKind];
         if (attackKind === 'charger') {
             const aim = project(Math.cos(dir), Math.sin(dir));
             const fades = 1 - progress;
@@ -3911,7 +3942,7 @@ export class GameRenderer {
             else if (shot.turret === 'capacitorTurret') {
                 const weapon = CONFIG.buildings[shot.turret].weapon;
                 this.drawRadialThreat(shot.tx, shot.ty, weapon.splashRadius,
-                    'artillery', clamp(shot.ageMs / shot.durationMs, 0, 1), true);
+                    'artillery', clamp(shot.ageMs / shot.durationMs, 0, 1), true, shot.side);
                 const ground = project(shot.x, shot.y);
                 this.sprite('shadow', ground.x, ground.y, .52 + shot.z / weapon.arcHeight * .2);
                 this.painter.ellipse(ground.x, ground.y, 6, 6 * PITCH_SIN, '#2b2038', 12);
@@ -3925,8 +3956,8 @@ export class GameRenderer {
                 const travel = Math.max(shot.z, Math.hypot(shot.tx - shot.x, shot.ty - shot.y));
                 const remainingMs = 1000 * travel / weapon.speed;
                 if (remainingMs <= weapon.warningMs)
-                    this.drawRadialThreat(shot.tx, shot.ty, weapon.splashRadius, shot.side ? 'missileDanger' : 'missile',
-                        1 - remainingMs / weapon.warningMs, true);
+                    this.drawRadialThreat(shot.tx, shot.ty, weapon.splashRadius, 'missile',
+                        1 - remainingMs / weapon.warningMs, true, shot.side);
             }
         }
     }
@@ -3996,11 +4027,16 @@ export class GameRenderer {
             const p = project(unit.x, unit.y);
             const margin = (unit.boss ? 58 : 44) * unitBodyScale(unitLevelOf(unit), unit.boss);
             if (!this.visible(p.x, p.y, margin) && !(height > 0 && this.visible(p.x, p.y - height * PITCH_COS, margin))) continue;
+            if (inCombat(unit)) this.combatUntilMs = now + QUIET_LOOT_MS;
             const pose = this.prepareUnit(unit, p, now);
             if (this.openCampaign && !this.planning) this.queueRolePin(unit, pose, state.base);
             list.push({ kind: 'unit', p, item: unit, pose });
         }
         const visibleUnits = list.length;
+        if (state.base.hitMs > 0) this.combatUntilMs = now + QUIET_LOOT_MS;
+        // Let crates recede between volleys. Inspecting parts always restores
+        // their full presentation, and defeated IC rewards keep their labels.
+        this.quietLoot = now < this.combatUntilMs && this.resourceFocus !== 'parts' && !this.planning;
         this.chainHints.length = 0;
         const family = chainFamilies.get(options.buildType);
         if (family && options.movingBuildingId == null) this.queueChainHints(state, family);

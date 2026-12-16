@@ -91,7 +91,7 @@ function chipIcon(x, y, scale, color) {
 // 특수 공격의 예고·발사 효과 색과 높이. 병사 크기(scale)가 없으면 기본 크기로 그린다.
 export const SPECIAL_ART = {
     missile: { accent: '#ff8a32', hot: '#fff6b0', glow: 'glow' },
-    missileDanger: { accent: '#fa444c', hot: '#ffe9ca', glow: 'dangerGlow' },
+    incomingBlast: { accent: '#fa444c', hot: '#ffe9ca', glow: 'dangerGlow' },
     artillery: {
         scale: 0.9,
         top: 47,

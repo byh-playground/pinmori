@@ -93,7 +93,7 @@ export const GUIDE_STEPS = [
     { id: 'connect', done: state => state.buildings.some(b => Object.hasOwn(BARRACKS_SHAPES, b.type) && b.cells?.length > 1) || hasSeparateOrCompleteSquad(state) },
     { id: 'separate', done: hasSeparateOrCompleteSquad },
     { id: 'hunt', done: state => state.stats.kills > 0 },
-    { id: 'collect', done: (state, guide) => state.resources.parts >= (radarPlan(state, guide)?.cost ?? 0) },
+    // Recovering missing parts is a prompt within the radar step.
     { id: 'radar', done: (state, guide) => radarPlan(state, guide)?.radar?.progress >= 1 },
     { id: 'survey', done: reachedDeposit },
     { id: 'gate', done: state => state.clearedRegions.includes(0) },
@@ -111,7 +111,7 @@ export function advanceGuide(guide, state) {
     }
     if (state.clearedRegions.includes(0)) guide.step = GUIDE_STEPS.length - 1;
     if (GUIDE_STEPS[guide.step]?.id === 'survey' && !radarPlan(state, guide)?.radar) {
-        guide.step = GUIDE_STEPS.findIndex((step) => step.id === 'collect');
+        guide.step = GUIDE_STEPS.findIndex((step) => step.id === 'radar');
         guide.deposit = null;
     }
     if (guide.step === 1 && !GUIDE_STEPS[0].done(state)) guide.step = 0;

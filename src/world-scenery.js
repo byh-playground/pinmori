@@ -94,7 +94,7 @@ export class SurfaceDetails {
     constructor(seed, boardId, map, reserved) {
         this.seed = seed;
         this.boardId = boardId;
-        this.map = map;
+        this.exclusions = [...map.landmarks, ...map.scenery];
         this.reserved = reserved;
         this.cache = new Map();
     }
@@ -127,7 +127,7 @@ export class SurfaceDetails {
                         x,
                         y,
                         this.reserved,
-                        this.map.landmarks,
+                        this.exclusions,
                     );
                     this.cache.set(key, chunk);
                 }
