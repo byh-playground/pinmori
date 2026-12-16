@@ -1,5 +1,3 @@
-import { VillageJumpInput } from './village-jump-input.js';
-import { rulesOf } from './mode-rules.js';
 import { getBattleReport, getCombatAlert } from '@game/sim';
 
 let controls;
@@ -23,18 +21,7 @@ function mountControls(issue) {
     });
     document.getElementById('hud').append(strip, result);
 
-    const jump = document.createElement('button');
-    jump.type = 'button';
-    jump.className = 'command';
-    jump.id = 'village-jump';
-    const icon = document.createElement('b');
-    icon.textContent = '↟';
-    icon.setAttribute('aria-hidden', 'true');
-    const action = document.createElement('span');
-    jump.append(icon, action);
-    const cancelJump = VillageJumpInput.bind(jump, issue);
-    document.querySelector('.command-group').append(jump);
-    return { strip, status, resume, jump, action, cancelJump, result };
+    return { strip, status, resume, result };
 }
 
 function label(element, text) {
@@ -106,21 +93,9 @@ export function updateCombatHUD(state, visible, issue, tr, worldDirection, pause
     const recent = fight && !fight.defeat && state.elapsedMs - fight.endMs < summaryMs;
     const alert = playing && getCombatAlert(state);
     const show = alert && (alert.held || alert.danger || alert.nearby);
-    const canShowJump = playing && rulesOf(state).soloExpedition && Boolean(state.openWorld);
     const approaching = playing && incoming && !surge && !show;
-    if (!show && !controls && !recent && !surge && !approaching && !canShowJump) return;
-    const { strip, status, resume, jump, action, cancelJump, result } = (controls ??= mountControls(issue));
-    jump.hidden = !canShowJump;
-    jump.disabled = !canShowJump || paused || Boolean(state.base.jump || state.base.recoil) ||
-        (state.base.jumpReadyMs ?? 0) > state.elapsedMs;
-    if (jump.disabled) cancelJump();
-    label(action, tr('점프', 'Jump'));
-    const jumpHelp = tr('점프: 길게 눌렀다 떼면 마을이 진행 방향으로 뛰어요',
-        'Jump: hold, then release to leap in the direction the village faces');
-    if (jump.title !== jumpHelp) {
-        jump.title = jumpHelp;
-        jump.setAttribute('aria-label', jumpHelp);
-    }
+    if (!show && !controls && !recent && !surge && !approaching) return;
+    const { strip, status, resume, result } = (controls ??= mountControls(issue));
     strip.hidden = !approaching && !surge && !show;
     result.hidden = !recent || !strip.hidden;
     if (!result.hidden) {

@@ -1,52 +1,58 @@
 import { VILLAGE_JUMP } from './village-jump.js';
 
 export class VillageJumpInput {
-    static #hold = null;
+    #hold = null;
 
-    static compression(now) {
-        if (!this.#hold) return 0;
-        return 0.25 + 0.75 * Math.min(1, Math.max(0, now - this.#hold.started) / VILLAGE_JUMP.maxChargeMs);
+    constructor(aim, launch, cancel) {
+        this.aim = aim;
+        this.launch = launch;
+        this.cancel = cancel;
     }
 
-    static bind(button, issue) {
-        const begin = (id, event) => {
-            if (this.#hold || button.disabled || button.hidden) return false;
-            event.preventDefault();
-            this.#hold = { id, started: event.timeStamp };
-            button.dataset.charging = 'true';
+    begin(id, { x, y, timeStamp }) {
+        this.reset();
+        const hold = { id, x, y, timeStamp, aiming: false };
+        this.#hold = hold;
+        hold.timer = setTimeout(() => this.#beginAim(hold), VILLAGE_JUMP.minChargeMs);
+    }
+
+    #beginAim(hold) {
+        if (this.#hold !== hold || hold.aiming) return;
+        hold.aiming = true;
+        this.aim(hold.x, hold.y);
+    }
+
+    move(id, x, y, dragged) {
+        if (this.#hold?.id !== id) return false;
+        if (dragged && !this.#hold.aiming) {
+            this.reset();
+            return false;
+        }
+        Object.assign(this.#hold, { x, y });
+        if (this.#hold.aiming) this.aim(x, y);
+        return this.#hold.aiming;
+    }
+
+    finish(id, event, canceled) {
+        const hold = this.#hold;
+        if (!hold || hold.id !== id) return false;
+        const heldMs = Math.min(VILLAGE_JUMP.maxChargeMs, Math.round(event.timeStamp - hold.timeStamp));
+        if (!canceled && heldMs >= VILLAGE_JUMP.minChargeMs) {
+            this.#beginAim(hold);
+            this.reset(false);
+            this.launch(heldMs);
             return true;
-        };
-        const finish = (id, releasedAt = null) => {
-            const hold = this.#hold;
-            if (!hold || hold.id !== id) return;
-            this.#hold = null;
-            delete button.dataset.charging;
-            if (releasedAt === null) return;
-            const heldMs = Math.min(VILLAGE_JUMP.maxChargeMs, Math.round(releasedAt - hold.started));
-            if (!button.disabled && !button.hidden && heldMs >= VILLAGE_JUMP.minChargeMs)
-                issue({ type: 'village-jump', heldMs });
-        };
-        const cancel = () => finish(this.#hold?.id);
-        button.addEventListener('pointerdown', event => {
-            if (event.button === 0 && begin(event.pointerId, event)) button.setPointerCapture(event.pointerId);
-        });
-        button.addEventListener('pointerup', event => finish(event.pointerId, event.timeStamp));
-        for (const type of ['pointercancel', 'lostpointercapture'])
-            button.addEventListener(type, event => finish(event.pointerId));
-        const activation = event => event.code === 'Space' || event.key === 'Enter';
-        button.addEventListener('keydown', event => {
-            if (!activation(event)) return;
-            event.preventDefault();
-            if (!event.repeat) begin('keyboard', event);
-        });
-        button.addEventListener('keyup', event => {
-            if (!activation(event)) return;
-            event.preventDefault();
-            finish('keyboard', event.timeStamp);
-        });
-        button.addEventListener('blur', cancel);
-        window.addEventListener('blur', cancel);
-        document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); });
-        return cancel;
+        }
+        this.reset();
+        return false;
     }
+
+    reset(cancelAim = true) {
+        const hold = this.#hold;
+        if (!hold) return;
+        this.#hold = null;
+        clearTimeout(hold.timer);
+        if (cancelAim && hold.aiming) this.cancel();
+    }
+
 }

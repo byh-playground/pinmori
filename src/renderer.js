@@ -1,5 +1,4 @@
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
-import { VillageJumpInput } from './village-jump-input.js';
 import { makeTerrainPresentation, terrainTile } from './campaign-terrain-render.js';
 import { distanceToTerrainRect } from './campaign-terrain.js';
 import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
@@ -163,6 +162,7 @@ class VillagePose extends RenderObject {
         moving: this.STEP,
         overclock: this.LINEAR,
         'jump.startedMs': this.STATE_KEY,
+        'jumpAim.startedMs': this.STATE_KEY,
         'orbit.count': this.STATE_KEY,
         'orbit.phase': this.CYCLE,
         'orbit.clearance': this.LINEAR,
@@ -1069,13 +1069,17 @@ export class GameRenderer {
         return world;
     }
 
+    villageLift(state) {
+        const { base, elapsedMs = 0 } = state;
+        return Number.isFinite(base.jump?.startedMs) ? VillageJump.offset(base.jump.startedMs, elapsedMs) : 0;
+    }
+
     getDeckHeight(state) {
         const { base, elapsedMs = 0 } = state;
         const deck = 35 + base.stage * 2;
-        if (Number.isFinite(base.jump?.startedMs))
-            return deck + VillageJump.offset(base.jump.startedMs, elapsedMs);
-        const squash = base.villageId === 0 && !this.planning
-            ? VillageJumpInput.compression(this.lastFrameNowMs ?? performance.now()) : 0;
+        if (Number.isFinite(base.jump?.startedMs)) return deck + this.villageLift(state);
+        const squash = Number.isFinite(base.jumpAim?.startedMs) && !this.planning
+            ? 0.25 + 0.75 * VillageJump.charge(elapsedMs - base.jumpAim.startedMs + VILLAGE_JUMP.minChargeMs) : 0;
         return deck - squash * VILLAGE_JUMP.squash + (base.moving ? Math.cos(elapsedMs / 56) * 1.35 : 0);
     }
 
@@ -1281,7 +1285,7 @@ export class GameRenderer {
 
     deckProject(pose,x,y,z=0,out={}) {
         const dx=x-pose.x,dy=y-pose.y;
-        return project(pose.x+dx*pose.c-dy*pose.s,pose.y+dx*pose.s+dy*pose.c,z,out);
+        return project(pose.x+dx*pose.c-dy*pose.s,pose.y+dx*pose.s+dy*pose.c,z+(pose.lift ?? 0),out);
     }
 
     // These solid marks use the same analytic primitives as VectorContext's path API.
@@ -2223,7 +2227,7 @@ export class GameRenderer {
             const foot = sections.at(-1);
             const sole = this.deckProject(pose, foot.x, foot.y);
             const pin = retained ? { sole, segments: [] } : null;
-            this.drawPinContact(sole, swing);
+            if (!pose.lift) this.drawPinContact(sole, swing);
             for (let s = 0; s < sections.length - 1; s += 1) {
                 const a = sections[s];
                 const b = sections[s + 1];
@@ -2300,7 +2304,8 @@ export class GameRenderer {
         const trim = state.crest?.color ?? factionColor(state.factionId);
         const shape = villageShape(base);
         const { x, y, halfWidth, halfHeight } = shape;
-        const pose = villageTransform(base);
+        const lift = this.villageLift(state);
+        const pose = { ...villageTransform(base), lift };
         const heading=pose.heading, axes=projectedAxes(heading,project);
         const deckProject=(x,y,z=0)=>this.deckProject(pose,x,y,z);
         const poly=(points,color)=>this.polyWorld(points,color,pose);
@@ -2312,13 +2317,12 @@ export class GameRenderer {
         const right = x + halfWidth;
         const back = y - halfHeight;
         const front = y + halfHeight;
-        const deck = this.getDeckHeight(state);
+        const deck = this.getDeckHeight(state) - lift;
         // Keep the floor-side shell anchored while the deck squashes into it.
-        const charging = base.villageId === 0 && !base.jump && !this.planning &&
-            VillageJumpInput.compression(this.lastFrameNowMs ?? now) > 0;
+        const charging = Number.isFinite(base.jumpAim?.startedMs) && !this.planning;
         const hullFloor = charging ? Math.max(deck - 20, 15 + base.stage * 2) : deck - 20;
         const hullSkin = hullFloor + (deck - hullFloor) * 0.4;
-        const stationary = this.prepareStationaryDeck(base, heading, deck);
+        const stationary = lift ? null : this.prepareStationaryDeck(base, heading, deck);
         const top = [
             [left + 8, back, deck],
             [right - 8, back, deck],
@@ -2332,7 +2336,7 @@ export class GameRenderer {
         const p = project(x, y);
         if (hostile) this.ring(x, y, Math.max(halfWidth, halfHeight) + 24, trim, 2.3, true);
         this.ctx.save();
-        const shade = deckProject(x + 8, y + 12);
+        const shade = project(x + 8 * pose.c - 12 * pose.s, y + 8 * pose.s + 12 * pose.c);
         this.ctx.transform(
             axes.ux, axes.uy, axes.vx, axes.vy,
             shade.x,
@@ -2352,7 +2356,7 @@ export class GameRenderer {
                 this.fxStreak(nozzle.x, nozzle.y, facing, thrust, 4 + 5 * base.overclock, '#509aff', '#cbffff', 'mintGlow');
             }
         }
-        this.drawPinRing(shape, farSide, deck, now, base.moving, pose, axes, stationary);
+        this.drawPinRing(shape, farSide, deck, now, base.moving && !lift, pose, axes, stationary);
         for (let edge = 0; edge < top.length; edge += 1) {
             const a = top[edge];
             const b = top[(edge + 1) % top.length];
@@ -2410,7 +2414,7 @@ export class GameRenderer {
                 }
             }
         }
-        this.drawPinRing(shape, nearSide, deck, now, base.moving, pose, axes, stationary);
+        this.drawPinRing(shape, nearSide, deck, now, base.moving && !lift, pose, axes, stationary);
         if(axes.dv>0)for (let px = left + 22; px < right - 14; px += 21) {
             poly(
                 [
@@ -2467,13 +2471,13 @@ export class GameRenderer {
             const inspected = planning && building.id === focusId;
             const extending = family && family.canExtend(building) && (focusId == null || inspected);
             const opacity = planning && !inspected && !extending ? 0.48 : 1;
-            this.drawBuilding(building, wx, wy, deck + 1, now, opacity, heading, scale, slot);
+            this.drawBuilding(building, wx, wy, deck + lift + 1, now, opacity, heading, scale, slot);
             if (!offset && !planning && building.progress >= 1) {
                 if (building.scan && !this.reducedMotion) {
-                    const tip = project(wx, wy, deck + 1 + (FACILITY_HEIGHTS.radar + 1) * scale);
+                    const tip = project(wx, wy, deck + lift + 1 + (FACILITY_HEIGHTS.radar + 1) * scale);
                     this.drawRadarSweep(tip.x, tip.y - 16 * scale, scale, now - building.scan.tick * CONFIG.timing.simulationStepMs);
                 } else if (building.type === 'engine' && base.overclock && base.moving) {
-                    const tip = project(wx, wy, deck + 1 + (FACILITY_HEIGHTS.engine + 1) * scale);
+                    const tip = project(wx, wy, deck + lift + 1 + (FACILITY_HEIGHTS.engine + 1) * scale);
                     this.fxGlow('mintGlow', tip.x - 8 * scale, tip.y - 6 * scale,
                         (12 + 18 * base.overclock) * scale);
                 }
@@ -2506,7 +2510,7 @@ export class GameRenderer {
                 building.progress >= 1 &&
                 ['core', 'generator'].includes(building.type)
             ) {
-                const pt = project(wx, wy, deck + (FACILITY_HEIGHTS[building.type] + 14) * scale);
+                const pt = project(wx, wy, deck + lift + (FACILITY_HEIGHTS[building.type] + 14) * scale);
                 this.sprite('energyMark', pt.x, pt.y, 0.53 * scale);
                 const pulse = state.effects.find(
                     (fx) =>
@@ -2530,8 +2534,8 @@ export class GameRenderer {
                 const target = source === focus ? other : focus;
                 const a = getBuildingPosition(base, source);
                 const b = getBuildingPosition(base, target);
-                const p = project(a.x, a.y, deck + FACILITY_HEIGHTS[source.type] * scale + 5);
-                const q = project(b.x, b.y, deck + TURRET_ART[target.type].muzzleHeight * scale + 5);
+                const p = project(a.x, a.y, deck + lift + FACILITY_HEIGHTS[source.type] * scale + 5);
+                const q = project(b.x, b.y, deck + lift + TURRET_ART[target.type].muzzleHeight * scale + 5);
                 this.line(p.x, p.y, q.x, q.y, '#144d5a', 4);
                 this.line(p.x, p.y, q.x, q.y, '#76fce2', 2);
                 const t = this.reducedMotion ? 0.5 : (now % 900) / 900;

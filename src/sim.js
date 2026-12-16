@@ -197,7 +197,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.55.0',
+    version: '0.56.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -1283,9 +1283,26 @@ function moveDistantVillage(state, rt, v, ticks) {
     return residents;
 }
 
-function settlementPolicy(v) {
+function settlementPolicy(v, allowJump = false) {
     if (rulesOf(v).hazards.some(hazard => hazard.avoid(v)) || v.stronghold || v.pendingRoster) return;
-    for (const command of villageCommands(v, v.brain)) {
+    const world = worldOf(v);
+    // On the starter board, do not add surprise jump pressure to the first portal trip.
+    // Directly engaging a roaming village there still enables the same combat action.
+    const starterChallenge = world.order?.type === 'attack' && world.order.targetId === v.id;
+    const canChooseJump = allowJump && v.villageSlot != null && rulesOf(v).soloExpedition &&
+        isOpenCampaign(world) && (getCampaignBoard(world) !== 0 || starterChallenge);
+    const options = canChooseJump ? {
+        jumpAllowed: (landing) => {
+            const terrain = villageNavigation(runtime(v), v.base).terrain;
+            const facing = { ...v.base, heading: landing.heading };
+            const out = { x: v.base.x, y: v.base.y, heading: villageHeading(v.base) };
+            terrain.advancePose(v.base, facing, out);
+            if (Math.abs(headingDelta(out.heading, landing.heading)) > 0.01) return false;
+            terrain.advancePose(facing, landing, out);
+            return Math.hypot(landing.x - out.x, landing.y - out.y) < 1;
+        },
+    } : undefined;
+    for (const command of villageCommands(v, v.brain, options)) {
         applyCommand(v, command);
         if (command.type === 'build') {
             v.style = settlementStyle(v.buildings, v.brain.style);
@@ -3158,7 +3175,7 @@ function updatePortalTravel(state) {
         PORTAL_TRAVEL.delete(portalKey(state));
         return;
     }
-    if (portal.held) return;
+    if (portal.held || state.base.jumpAim || state.base.jump) return;
     if (!rulesOf(state).soloExpedition) state.recallRemaining = TIME.start(TIMING.recallDurationMs);
     if (DISTANCE(state.base, portal.approach) > PORTAL.arrivalRadius ||
         portal.nav.stage !== gridStage(state.base)) {
@@ -3273,8 +3290,9 @@ export function applyCommand(state, command) {
         return;
     }
     if (state.status !== 'playing') return;
-    if (command.type === 'village-jump') {
-        if (rulesOf(state).soloExpedition && isOpenCampaign(state) && !state.world) beginVillageJump(state, command.heldMs);
+    if (command.type.startsWith('village-jump-') || command.type === 'village-jump') {
+        if (rulesOf(state).soloExpedition && isOpenCampaign(world) && (!state.world || state.brain))
+            commandVillageJump(state, command);
         return;
     }
     if (command.type === 'moveFacility') {
@@ -3607,19 +3625,42 @@ function scanEscort(state, rt) {
     if (nearby && !TIME.done(state.recallRemaining)) state.recallRemaining = 0;
 }
 
-function beginVillageJump(state, heldMs) {
+function commandVillageJump(state, command) {
     const { base } = state;
-    const { minChargeMs, maxChargeMs, minDistance, maxDistance, flightMs } = VILLAGE_JUMP;
-    if (!Number.isInteger(heldMs) || heldMs < minChargeMs || heldMs > maxChargeMs ||
-        base.jump || base.recoil || base.hp <= 0 || (base.jumpReadyMs ?? 0) > state.elapsedMs) return;
-    const distance = minDistance + (maxDistance - minDistance) * VillageJump.charge(heldMs);
+    if (command.type === 'village-jump-cancel') {
+        delete base.jumpAim;
+        return;
+    }
+    if (command.type === 'village-jump') {
+        if (base.jumpAim && !base.jumpAim.releaseAtMs) beginVillageJump(state, command.heldMs);
+        return;
+    }
+    if (command.type !== 'village-jump-aim' || !VillageJump.ready(base, state.elapsedMs)) return;
+    const { x, y, releaseAfterMs } = command;
+    if (![x, y].every(Number.isFinite) || x < 0 || x > OPEN_WORLD.boardSize || y < 0 || y > OPEN_WORLD.boardSize)
+        return;
+    if (base.jumpAim?.releaseAtMs) return;
+    if (state.brain && !validChargeDuration(releaseAfterMs)) return;
+    const startedMs = base.jumpAim?.startedMs ?? state.elapsedMs;
+    base.jumpAim = {
+        x, y, startedMs,
+        ...(state.brain && { releaseAtMs: startedMs + releaseAfterMs, heldMs: releaseAfterMs }),
+    };
+}
+function validChargeDuration(heldMs) {
+    return Number.isInteger(heldMs) && heldMs >= VILLAGE_JUMP.minChargeMs && heldMs <= VILLAGE_JUMP.maxChargeMs;
+}
+function beginVillageJump(state, heldMs, startedMs = state.elapsedMs) {
+    const { base } = state;
+    delete base.jumpAim;
+    if (!validChargeDuration(heldMs) || !VillageJump.ready(base, state.elapsedMs)) return;
     const heading = villageHeading(base);
-    const speed = distance * 1000 / flightMs;
+    const speed = VillageJump.distance(base, heldMs) * 1000 / VILLAGE_JUMP.flightMs;
     PORTAL_TRAVEL.delete(portalKey(state));
     setBaseDestination(base);
     state.order = { type: 'follow', x: base.x, y: base.y, targetId: null };
     state.recallRemaining = 0;
-    base.jump = { startedMs: state.elapsedMs, vx: speed * Math.cos(heading), vy: speed * Math.sin(heading) };
+    base.jump = { startedMs, vx: speed * Math.cos(heading), vy: speed * Math.sin(heading) };
 }
 
 function landVillageJump(state, rt, base, nowMs) {
@@ -4650,6 +4691,14 @@ function baseGoal(state, rt, dtMs) {
     const attacking = state.order.type === 'attack';
     const wasMoving = base.moving;
     base.moving = false;
+    if (base.jumpAim?.releaseAtMs && base.jumpAim.releaseAtMs <= state.elapsedMs)
+        beginVillageJump(state, base.jumpAim.heldMs, state.elapsedMs - dtMs);
+    if (base.jumpAim) {
+        delete base.overclock;
+        const dx = base.jumpAim.x - base.x, dy = base.jumpAim.y - base.y;
+        return { x: base.x, y: base.y, turnTo: Math.hypot(dx, dy) < 1 / FP
+            ? villageHeading(base) : Math.atan2(dy, dx) };
+    }
     if (!base.target || portalFor(state)?.held) return { x: base.x, y: base.y };
     if (attacking && !rt.playerCombat.some((u) => owned(state, u))) {
         setBaseDestination(base);
@@ -5171,7 +5220,7 @@ function moveBodies(state, rt, dtMs) {
     for (let i = 0; i < bases.length; i++) {
         const v=bases[i],base=v.base,next=motions[i];
         const travel=hullTravelDistance(base,next);
-        if(base.target && travel < 1/FP){
+        if(base.target && !base.jumpAim && travel < 1/FP){
             base.turnBlockedMs=(base.turnBlockedMs??0)+dtMs;
             if(base.turnBlockedMs>=VILLAGE_TURN_STALL_MS){
                 const portal=portalFor(v);
@@ -6429,7 +6478,7 @@ const boardSystems = Object.entries({
             if (rules.roamingVillages && v.villageSlot != null) v.lastFieldTick = state.tick;
             updateEconomy(v);
             if (v.brain && !playerOwned(v))
-                v.policyAcc = TIME.every(v.policyAcc, TIMING.settlementPolicyMs, () => settlementPolicy(v));
+                v.policyAcc = TIME.every(v.policyAcc, TIMING.settlementPolicyMs, () => settlementPolicy(v, true));
         }
     },
     simSpatial(frame) {
@@ -6626,7 +6675,11 @@ export function snapshotGame(state) {
     if (worldOf(state).multiplayer) throw new Error('Multiplayer world is not a campaign save');
     const { effects, events, ...authoritative } = state;
     const snapshot = JSON.parse(JSON.stringify(authoritative));
-    if (snapshot.openWorld) for (const record of snapshot.openWorld.boards) if (record) delete record.effects;
+    if (snapshot.openWorld) for (const record of snapshot.openWorld.boards) if (record) {
+        delete record.effects;
+        const player = record.villages.find(v => v.id === 0);
+        if (player) delete player.base.jumpAim;
+    }
     if (PORTAL_TRAVEL.has(state)) {
         const player = snapshot.openWorld ? snapshot.openWorld.boards[snapshot.openWorld.currentBoardId].villages[0] : snapshot.villages[0];
         setBaseDestination(player.base);
@@ -6952,7 +7005,15 @@ function validateTurretShot(shot, weapon, world) {
 
 // Active and sleeping residents share a single roster per facility.
 function validateVillageMotion({ base, order }) {
-    const speedLimit = 2 * VILLAGE_JUMP.maxDistance * 1000 / VILLAGE_JUMP.flightMs;
+    const speedLimit = 2 * OPEN_WORLD.boardSize * 1000 / VILLAGE_JUMP.flightMs;
+    if (base.jumpAim !== undefined) {
+        const aim = base.jumpAim;
+        assertFinite(aim?.x, 'jumpAim.x', 0, OPEN_WORLD.boardSize);
+        assertFinite(aim?.y, 'jumpAim.y', 0, OPEN_WORLD.boardSize);
+        assertFinite(aim?.startedMs, 'jumpAim.startedMs', 0, Number.MAX_SAFE_INTEGER);
+        if (!validChargeDuration(aim.heldMs) || aim.releaseAtMs !== aim.startedMs + aim.heldMs)
+            throw new Error('저장된 AI 점프 준비가 잘못되었습니다.');
+    }
     for (const motion of [base.jump, base.recoil]) {
         if (motion === undefined) continue;
         assertFinite(motion?.vx, 'base.vx', -speedLimit, speedLimit);

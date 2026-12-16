@@ -22,6 +22,7 @@ registerHooks({
 
 const {
     createGame,
+    applyCommand,
     createBattleWorld,
     restoreGame,
     createMultiplayerWorld,
@@ -142,7 +143,10 @@ const shot = live.tick;
 compare(
     'In-flight shot and village jump',
     600,
-    (s) => (s.tick === shot ? [{ type: 'village-jump', heldMs: 600 }] : []),
+    (s) => (s.tick === shot ? [
+        { type: 'village-jump-aim', x: s.base.x + 1, y: s.base.y },
+        { type: 'village-jump', heldMs: 300 },
+    ] : []),
     (s) => s.status === 'defeat',
 );
 assert(live.base.jumpReadyMs > 0);
@@ -412,7 +416,7 @@ await checkVillageHistory();
 // The same authoritative movement is used for hop translation, hull contact,
 // landing and presentation. Test real fixed ticks, not synthetic impulses.
 {
-    const { VILLAGE_JUMP } = await import('../src/village-jump.js');
+    const { VILLAGE_JUMP, VillageJump } = await import('../src/village-jump.js');
     const { hullSeparation, villageShape } = await import('../src/village-footprint.js');
     const seed = 271828;
     const jump = { type: 'village-jump', heldMs: VILLAGE_JUMP.maxChargeMs };
@@ -420,24 +424,28 @@ await checkVillageHistory();
     const elapsed = (s, ticks) => { for (let i = 0; i < ticks; i++) stepGame(s); };
     const charged = createGame({ seed });
     const x = charged.base.x;
+    const aim = s => ({ type: 'village-jump-aim', x: s.base.x + 1, y: s.base.y });
+    const maximum = VillageJump.distance(charged.base, VILLAGE_JUMP.maxChargeMs);
+    assert.equal(maximum, villageShape(charged.base).halfWidth * 10);
+    const shortDistance = VillageJump.distance(charged.base, VILLAGE_JUMP.minChargeMs);
     stepGame(charged, [{ ...jump, heldMs: 10 }]);
     assert.equal(charged.base.x, x, 'tap does not leap');
-    stepGame(charged, [jump, jump]);
+    stepGame(charged, [aim(charged), jump, jump]);
     assert(charged.base.jump && charged.base.x > x);
     assert.deepEqual(snapshotGame(restoreGame(snapshotGame(charged))), snapshotGame(charged), 'in-flight save round-trip');
     elapsed(charged, flightTicks - 1);
-    assert.equal(Math.round(charged.base.x - x), VILLAGE_JUMP.maxDistance);
+    assert.equal(Math.round(charged.base.x - x), Math.round(maximum));
     assert.equal(charged.effects.filter(e => e.type === 'village-landing').length, 1);
     stepGame(charged, [jump]);
     assert.equal(charged.base.jump, undefined, 'recovery blocks repeats');
     const short = createGame({ seed });
-    stepGame(short, [{ ...jump, heldMs: VILLAGE_JUMP.minChargeMs }]);
+    stepGame(short, [aim(short), { ...jump, heldMs: VILLAGE_JUMP.minChargeMs }]);
     elapsed(short, flightTicks - 1);
-    assert.equal(Math.round(short.base.x - x), VILLAGE_JUMP.minDistance);
+    assert.equal(Math.round(short.base.x - x), Math.round(shortDistance));
 
     const push = createGame({ seed });
     const y = push.base.y;
-    const landingX = push.base.x + VILLAGE_JUMP.maxDistance;
+    const landingX = push.base.x + shortDistance;
     const half = villageShape(push.base).halfHeight;
     const ally = push.units.find(u => u.factionId === 0);
     const enemy = push.units.find(u => u.factionId !== 0);
@@ -451,7 +459,7 @@ await checkVillageHistory();
         unit.z = 0;
     }
     const allyHP = ally.hp, enemyHP = enemy.hp;
-    stepGame(push, [jump]);
+    stepGame(push, [aim(push), { ...jump, heldMs: VILLAGE_JUMP.minChargeMs }]);
     elapsed(push, flightTicks - 1);
     assert(ally.impact.vyFP < 0 && enemy.impact.vyFP > 0, 'landing generates real opposing velocity');
     assert.equal(ally.hp, allyHP);
@@ -468,14 +476,60 @@ await checkVillageHistory();
     stepGame(hit);
     hit.units.length = 0;
     const nx = npc.base.x;
-    stepGame(hit, [jump]);
-    elapsed(hit, 2);
+    stepGame(hit, [aim(hit), jump]);
     const contactX = hit.base.x;
     assert(hit.base.jump.vx < 0 && npc.base.recoil.vx > 0, 'swept contact exchanges momentum by mass');
-    elapsed(hit, 2);
+    elapsed(hit, 4);
     assert(hit.base.x < contactX && npc.base.x > nx, 'both hulls react rather than overlap');
     assert.equal(hullSeparation(hit.base, npc.base), null);
     assert(hit.effects.some(e => e.type === 'village-landing'), 'a rebound still lands once');
+
+    const turning = createGame({ seed });
+    const before = turning.base.heading;
+    stepGame(turning, [{ type: 'village-jump-aim', x: turning.base.x, y: turning.base.y + 800 }]);
+    const heading = turning.base.heading;
+    assert(heading > before && heading < Math.PI / 2, 'charge uses gradual physical rotation');
+    const idleX = turning.base.x, idleY = turning.base.y;
+    assert(!restoreGame(snapshotGame(turning)).base.jumpAim, 'manual hold is not carried over on load');
+    stepGame(turning, [jump]);
+    const dx = turning.base.x - idleX, dy = turning.base.y - idleY;
+    assert(dx > 1 && dy > 1);
+    assert(Math.abs(Math.atan2(dy, dx) - heading) < 0.001, 'release uses actual heading, not target direction');
+
+    const opposing = createGame({ seed });
+    const other = savedBoardVillages(boardRecord(opposing))[1];
+    other.base.x = opposing.base.x + 640;
+    other.base.y = opposing.base.y;
+    other.base.heading = other.base.dir = Math.PI;
+    stepGame(opposing);
+    opposing.units.length = 0;
+    const radiusA = villageShape(opposing.base).halfWidth;
+    const radiusB = villageShape(other.base).halfWidth;
+    const distanceB = VillageJump.distance(other.base, VILLAGE_JUMP.maxChargeMs);
+    assert.notEqual(distanceB, maximum);
+    assert.equal(distanceB, radiusB * 10, 'full charge scales to the other hull size');
+    // Launch two already charged hulls at one another. Their combined movement
+    // in one tick exceeds the open gap, so an endpoint-only test would miss it.
+    applyCommand(opposing, aim(opposing));
+    applyCommand(opposing, jump);
+    other.base.jump = {
+        startedMs: opposing.elapsedMs,
+        vx: -distanceB * 1000 / VILLAGE_JUMP.flightMs, vy: 0,
+    };
+    const relativeStep = (-other.base.jump.vx + opposing.base.jump.vx) * 100 / 1000;
+    assert(relativeStep > other.base.x - opposing.base.x - radiusA - radiusB);
+    stepGame(opposing);
+    assert(opposing.base.jump.vx < 0 && other.base.jump.vx > 0, 'fast unequal moving hulls rebound');
+    assert.equal(hullSeparation(opposing.base, other.base), null);
+    assert(opposing.base.x < other.base.x, 'fast hulls do not tunnel');
+    const boundary = createGame({ seed });
+    boundary.base.x = 160;
+    boundary.base.y = 15000;
+    boundary.base.dir = boundary.base.heading = Math.PI;
+    boundary.units.length = 0;
+    stepGame(boundary, [aim(boundary), jump]);
+    elapsed(boundary, flightTicks - 1);
+    assert(boundary.base.x >= villageShape(boundary.base).halfWidth - 1 && boundary.base.x < 160);
 
     const legacy = createGame({ seed });
     stepGame(legacy, [{ type: 'discharge' }]);
@@ -485,3 +539,5 @@ await checkVillageHistory();
     assert.equal(duel.base.jump, undefined, 'network and duel rules unchanged');
     console.log('Village jump charge, cooldown, save, unit impulse and hull rebound PASS');
 }
+
+await import('./lib/village-jump-ai-smoke.mjs');

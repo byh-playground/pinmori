@@ -1,10 +1,11 @@
+import { villageShape } from './village-footprint.js';
+
 export const VILLAGE_JUMP = Object.freeze({
     minChargeMs: 200,
-    maxChargeMs: 600,
+    maxChargeMs: 1500,
     flightMs: 500,
     recoveryMs: 500,
-    minDistance: 75,
-    maxDistance: 225,
+    fullHullLengths: 5,
     height: 90,
     squash: 16,
     landingMargin: 60,
@@ -14,8 +15,11 @@ export const VILLAGE_JUMP = Object.freeze({
 
 export class VillageJump {
     static charge(ms) {
-        const { minChargeMs, maxChargeMs } = VILLAGE_JUMP;
-        return Math.min(1, Math.max(0, (ms - minChargeMs) / (maxChargeMs - minChargeMs)));
+        return Math.min(1, Math.max(0, ms / VILLAGE_JUMP.maxChargeMs));
+    }
+
+    static distance(base, heldMs) {
+        return 2 * villageShape(base).halfWidth * VILLAGE_JUMP.fullHullLengths * this.charge(heldMs);
     }
 
     static progress(startedMs, nowMs) {
@@ -25,5 +29,9 @@ export class VillageJump {
     static offset(startedMs, nowMs) {
         const t = this.progress(startedMs, nowMs);
         return VILLAGE_JUMP.height * 4 * t * (1 - t);
+    }
+
+    static ready(base, nowMs) {
+        return base.hp > 0 && !base.jump && !base.recoil && (base.jumpReadyMs ?? 0) <= nowMs;
     }
 }
