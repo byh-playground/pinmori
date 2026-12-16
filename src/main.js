@@ -937,7 +937,6 @@ function resetInput() {
 }
 function setMapOpen(open) {
     if (open) fieldJump.reset();
-    else mapOpenedFromGoal = false;
     document.body.classList.toggle('map-open', open);
     $('map-portal-controls').hidden = !open || !state?.openWorld;
     if (!open) {
@@ -957,6 +956,11 @@ function setMapOpen(open) {
         'aria-label',
         open ? tr('회로 지도 닫기', 'Close circuit map') : tr('회로 지도 열기', 'Open circuit map'),
     );
+}
+function closeMapToField() {
+    setMapOpen(false);
+    renderGuide();
+    $('minimap-toggle').focus({ preventScroll: true });
 }
 function navigate(screen, item) {
     if (screen === 'build') item ??= selectedBuilding;
@@ -1093,7 +1097,6 @@ function beginPreview(playable = false, size = 100) {
     updateHUD();
 }
 let trackedObjective = null;
-let mapOpenedFromGoal = false;
 function beginCampaign(next, guideCompleted = false) {
     syncGuide(next, guideCompleted);
     trackedObjective = null;
@@ -1624,7 +1627,7 @@ function collectInput() {
 
             } else if (resourceFocus) {
                 closeResourceDetails();
-            } else if (document.body.classList.contains('map-open')) setMapOpen(false);
+            } else if (document.body.classList.contains('map-open')) closeMapToField();
             else if (facilityMode === 'manage' && inspectedBuildingId !== null)
                 navigation.replace({ screen: 'build', item: selectedBuilding, query: { stage: 'manage' } });
             else if (facilityPlanning()) navigate('build');
@@ -1709,42 +1712,62 @@ function trackExpeditionGoal(kind, point) {
     trackedObjective = { kind, boardId: getCampaignBoard(state), to: point.to, x: point.x, y: point.y };
 }
 
+function goalDirection(point) {
+    const { label, distance } = worldDirection(point);
+    return `${label} · ${distance.toLocaleString()}`;
+}
+
+function movingToGoal(goal) {
+    const { kind, point } = goal;
+    const order = state.order;
+    if (kind === 'gate') return order.type === 'attack' && order.x === point.x && order.y === point.y;
+    const track = trackedObjective;
+    return kind === 'deposit' && track?.kind === 'deposit' && track.x === point.x && track.y === point.y &&
+        Boolean(state.base.target && order.type === 'follow' && order.x === track.moveX && order.y === track.moveY);
+}
+
 function expeditionGoalContent() {
     const view = exploration(state);
     const goal = expeditionGoal(view);
+    const moving = movingToGoal(goal);
+    const action = ExpeditionGoal.action(goal, moving);
+    const use = action && (() => useExpeditionGoal(goal, action));
+    const position = goal.point ? goalDirection(goal.point) : '';
     if (goal.kind === 'portal') {
         const name = boardName(CONFIG.boards[goal.point.to]);
         return {
-            title: goal.travel ? tr(`${name} 이동 중`, `Travelling to ${name}`) : tr(`${name} 이동하기`, `Travel to ${name}`),
-            detail: goal.travel ? travellingHint(goal.travel, getCircuitLane(state)) : tr('지도에서 포털 위치 보기', 'Locate the portal on the map'),
-            goal,
+            title: goal.travel?.held ? tr(`${name} 이동 중단`, `${name}: travel paused`)
+                : goal.travel ? tr(`${name} 이동 중`, `Travelling to ${name}`) : tr(`${name} 포털`, `${name} portal`),
+            detail: goal.travel ? position + ' · ' + travellingHint(goal.travel, getCircuitLane(state)) : position,
+            action, use,
         };
     }
     if (goal.kind === 'deposit') return {
-        title: tr('광맥에서 부품 모으기', 'Gather parts from a deposit'),
-        detail: tr('가까이 가면 일꾼이 채굴해요', 'Workers mine when in reach'), goal,
+        title: moving ? tr('광맥으로 이동 중', 'Travelling to deposit') : tr('광맥에서 부품 모으기', 'Gather parts from a deposit'),
+        detail: position + (goal.point.parts ? ' · ' + tr('부품 ', 'Parts ') + Math.floor(goal.point.parts).toLocaleString() : ''),
+        action, use,
     };
-    if (goal.kind === 'gate') return {
-        title: tr(`${boardName(CONFIG.boards[view.boardId])} 거점 격파`, `Defeat the ${boardName(CONFIG.boards[view.boardId])} stronghold`),
-        detail: tr('지도에서 거점 위치 보기', 'Locate the stronghold on the map'), goal,
-    };
+    if (goal.kind === 'gate') {
+        const board = boardName(CONFIG.boards[view.boardId]);
+        const danger = ['danger', 'extreme'].includes(goal.point.risk) || goal.point.interception;
+        return { title: moving ? tr(`${board} 거점으로 진격 중`, `Advancing on the ${board} stronghold`)
+            : tr(`${board} 거점 격파`, `Defeat the ${board} stronghold`),
+        detail: position + (danger ? tr(' · ⚠ 위험', ' · ⚠ Danger') : !goal.point.power ? tr(' · 정찰 전', ' · Unscouted') : ''), action, use };
+    }
     return { title: tr('주변 기판 탐험하기', 'Explore nearby circuits'),
-        detail: tr('지도에서 연결된 포털을 살펴보세요', 'Check connected portals on the map'), goal };
+        detail: tr('마을을 옮겨 새 신호를 찾으세요', 'Move the village to discover new signals'), action: 'move-mode',
+        use: () => selectCommand('move') };
 }
 
-function locateExpeditionGoal(goal) {
-    setMapOpen(true);
-    mapOpenedFromGoal = true;
-    if (goal.kind === 'portal') minimap.selectedTo = goal.point.to;
-    if (goal.kind === 'deposit' && minimap.radar) minimap.radar.selectedKey = contactKey('deposit', goal.point);
-    updateMinimap();
-    const selected = goal.kind === 'gate' ? $('map-stronghold')
-        : goal.kind === 'portal' ? $('map-portal-list').querySelector(`[data-to="${goal.point.to}"]`)
-        : goal.kind === 'deposit' ? $('contact-list').querySelector('[aria-pressed="true"]') : null;
-    if (selected && !selected.hidden) {
-        selected.scrollIntoView({ block: 'nearest' });
-        (selected.matches('button') ? selected : selected.querySelector('button'))?.focus({ preventScroll: true });
-    } else $('map-close').focus({ preventScroll: true });
+function useExpeditionGoal(presented, action) {
+    const current = expeditionGoal();
+    if (!ExpeditionGoal.same(presented, current) || ExpeditionGoal.action(current, movingToGoal(current)) !== action) {
+        renderGuide();
+        return;
+    }
+    if (current.kind === 'portal') return travelToPortal(current.point.to);
+    if (current.kind === 'gate') return advanceOnGate();
+    if (current.kind === 'deposit') return moveToDeposit(current.point);
 }
 // Manual pan/zoom hands control back to the player. The focus button resumes
 // tracking without issuing another order or changing the player's zoom.
@@ -2327,27 +2350,28 @@ function guideContent(id) {
     if (id === 'survey') {
         if (activeScreen === 'build') return {
             title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
-            detail: tr('미니맵에서 주변을 살펴보세요', 'Check the minimap for nearby sites'),
+            detail: tr('레이더로 찾은 광맥을 조사할 차례예요', 'Next, visit a deposit found by your radar'),
             target: '#close-growth',
         };
-        const { reading, deposits } = exploration(state);
-        if (isMovingToGuideDeposit(state, guide))
-            return {
-                title: tr('광맥으로 이동 중', 'Moving to a deposit'),
-                detail: tr('가까워지면 일꾼이 부품을 캐요', 'Workers will mine when in reach'),
-            };
-        if (reading && deposits.length) return {
-            title: tr('레이더 작동! 광맥으로 이동하세요', 'Radar online! Visit a deposit'),
-            detail: tr('미니맵을 열고 광맥 옆 이동을 누르세요', 'Open the minimap and tap Move by a deposit'),
-            target: '#minimap-toggle',
+        if (isMovingToGuideDeposit(state, guide)) return {
+            title: tr('광맥으로 이동 중', 'Moving to a deposit'),
+            detail: tr('가까워지면 일꾼이 부품을 캐요', 'Workers will mine when in reach'),
         };
         if (!radarPlan(state, guide)?.radar) return radarGuide();
+        const view = exploration(state);
+        const suggestion = view.reading && mapObjective(state, view, true);
+        const deposit = suggestion?.kind === 'deposit' ? suggestion.point : null;
+        if (deposit) return {
+            title: tr('레이더로 찾은 광맥 조사하기', 'Visit a surveyed deposit'),
+            detail: goalDirection(deposit) + tr(' · 가까이 가면 자동 채굴', ' · Workers mine in reach'),
+            action: 'move', use: () => visitGuideDeposit(deposit),
+        };
         return {
-            title: reading ? tr('주변을 더 탐험하세요', 'Explore farther')
+            title: view.reading ? tr('주변을 더 탐험하세요', 'Explore farther')
                 : tr('레이더 탐지 대기', 'Waiting for radar'),
-            detail: reading ? tr('마을을 옮겨 새 신호를 찾으세요', 'Move the village to find new signals')
+            detail: view.reading ? tr('마을을 옮겨 새 신호를 찾으세요', 'Move the village to find new signals')
                 : tr(`탐지에 전류 ${CONFIG.buildings.radar.energyPerScan} 필요`, `Needs ${CONFIG.buildings.radar.energyPerScan} power per scan`),
-            target: '#minimap-toggle',
+            target: view.reading ? '#cmd-move' : null,
         };
     }
     if (id === 'connect' || id === 'separate') {
@@ -2391,12 +2415,38 @@ function guideContent(id) {
         return {
             title: tr('작은 적 무리를 누르세요', 'Tap a small group of enemies'),
             detail: tr('부대가 싸우고 결원은 자동 충원돼요', 'Squads fight and replenish automatically'),
-            target: !hunt && !document.body.classList.contains('map-open') ? '#minimap-toggle' : null,
             point: enemyPoint, enemyPoint,
             focusHunt: Boolean(hunt && !enemyPoint),
         };
     }
 }
+const trackerActions = {
+    advance: ['진격', 'Attack'], move: ['이동', 'Move'], resume: ['이동 재개', 'Resume'],
+    'move-mode': ['이동 선택', 'Select Move'],
+};
+
+function renderTrackerAction(button, content) {
+    const { use, action, target, focusHunt, focusParts, focusCell } = content;
+    let label = action ? tr(...trackerActions[action]) : '';
+    guideFocus = use ?? null;
+    if (!use && (focusHunt || focusParts || focusCell)) {
+        label = focusHunt ? tr('사냥터', 'Hunt site') : focusParts ? tr('부품 위치', 'Find parts') : tr('자리 보기', 'Show cell');
+        guideFocus = focusHunt ? focusGuideHunt : focusParts ? focusGuideParts : focusVillage;
+    }
+    if (!guideFocus && target) {
+        const labels = { '#cmd-attack': tr('진격 선택', 'Select Attack'), '#cmd-move': tr('이동 선택', 'Select Move'),
+            '#close-growth': tr('전장', 'Field'), '#facility-place': tr('배치', 'Place') };
+        label = labels[target] ?? (content.growthRoute === 'radar' && target !== '#facility-mode-manage'
+            ? tr('소켓', 'Socket') : target === '#facility-mode-manage' ? tr('시설 관리', 'Facilities')
+                : tr('병영', 'Barracks'));
+        guideFocus = () => visibleElement(target)?.click();
+    }
+    button.hidden = !guideFocus;
+    setText(button, label);
+    setAttribute(button, 'data-action', action ?? '');
+    if (label) setAttribute(button, 'aria-label', label + ' · ' + content.title);
+}
+
 function renderGuide() {
     const root = $('guide');
     syncGuide(state);
@@ -2406,19 +2456,14 @@ function renderGuide() {
     const step = active && solo && !settings.guideOff ? advanceGuide(guide, state) : GUIDE_STEPS.length;
     const id = GUIDE_STEPS[step]?.id;
     const open = document.body.classList.contains('map-open');
-    if (open && id === 'survey' && !document.body.classList.contains('guide-survey')) {
-        document.querySelector('[data-contact-go="deposit"]')?.scrollIntoView({ block: 'nearest' });
-    }
-    document.body.classList.toggle('guide-survey', open && id === 'survey');
     const teaching = Boolean(id) && !getPortalTravel(state);
     const shown = active && !open && (teaching || activeScreen === 'play');
     let content = {};
     if (shown) content = teaching ? guideContent(id) : solo ? expeditionGoalContent() : {
         title: boardName(CONFIG.boards[getCampaignBoard(state)]),
-        detail: tr('공유 원정 · 회로 지도 보기', 'Shared expedition · Open circuit map'),
-        goal: { kind: 'explore' },
+        detail: tr('공유 원정', 'Shared expedition'),
     };
-    const locate = $('guide-hunt-focus');
+    const locate = $('guide-action');
     if (root.hidden === shown) root.hidden = !shown;
     document.body.classList.toggle('objective-visible', shown);
     if (!shown) {
@@ -2427,18 +2472,9 @@ function renderGuide() {
         guidedGrowthRoute = null;
         return;
     }
-    const { title, detail, target, point, enemyPoint, growthRoute, focusHunt, focusParts, focusCell, goal, progress } = content;
-    guideFocus = goal ? () => locateExpeditionGoal(goal)
-        : focusHunt ? focusGuideHunt : focusParts ? focusGuideParts
-        : focusCell ? () => { focusVillage(); $('world').focus({ preventScroll: true }); }
-        : target === '#minimap-toggle' ? () => setMapOpen(true)
-        : target ? () => visibleElement(target)?.focus({ preventScroll: true }) : null;
-    locate.hidden = !guideFocus;
-    setAttribute(locate, 'aria-label', goal ? tr('지도에서 목표 보기', 'Locate objective on map')
-        : focusHunt ? tr('사냥터 보기', 'View hunting spot') : focusParts ? tr('부품 획득처 보기', 'Show parts source')
-        : focusCell ? tr('소켓 놓을 자리 보기', 'Locate the socket cell')
-        : tr('다음 조작 위치 보기', 'Locate next control'));
+    const { title, detail, target, point, enemyPoint, growthRoute, progress } = content;
     guidedGrowthRoute = growthRoute ?? null;
+    renderTrackerAction(locate, content);
     setText($('guide-title'), title);
     setText($('guide-detail'), detail);
     $('guide-count').hidden = !teaching;
@@ -3439,29 +3475,44 @@ function activateMapContact(event) {
     if (scenePaused()) return;
     const { point, kind } = contact;
     if (kind === 'village') return advanceOnVillage(point, point.visible);
-    const type = kind === 'threat' ? 'attack' : 'move';
-    let destination = point;
-    if (kind === 'deposit') {
-        trackExpeditionGoal('deposit', point);
-        const approach = getSalvageApproach(state, { ...point, force: 1, parts: point.parts ?? 1 });
-        const showGuide = snapshot && !settings.guideOff;
-        if (approach?.point === null) {
-            if (showGuide && !state.base.target && GUIDE_STEPS[guide.step]?.id === 'survey') {
-                selectGuideDeposit(guide, point, null);
-                if (advanceGuide(guide, state) === GUIDE_STEPS.length) {
-                    setMapOpen(false);
-                    return;
-                }
-            }
-            return toast(tr('이미 채굴 범위 안이에요. 다른 광맥을 선택하세요.', 'Already within reach. Choose another deposit.'));
-        }
-        if (approach && showGuide) selectGuideDeposit(guide, point, approach.point);
-        destination = approach?.point ?? point;
-    }
+    if (kind === 'deposit') return moveToDeposit(point);
+    goToFieldPoint(kind === 'threat' ? 'attack' : 'move', point);
+}
+function goToFieldPoint(type, point) {
     setMapOpen(false);
     selectCommand(type);
     follow = true;
-    issue({ type, x: destination.x, y: destination.y });
+    issue({ type, x: point.x, y: point.y });
+}
+function visitGuideDeposit(presented) {
+    const point = exploration(state).deposits.find(p => p.x === presented.x && p.y === presented.y);
+    if (GUIDE_STEPS[guide.step]?.id === 'survey' && !settings.guideOff && point) moveToDeposit(point);
+    else renderGuide();
+}
+function moveToDeposit(point) {
+    if (scenePaused()) return toast(tr('원정을 계속한 뒤 이동하세요.', 'Resume before moving.'), true);
+    const solo = state.openWorld && rulesOf(state).soloExpedition;
+    const survey = solo && !settings.guideOff && GUIDE_STEPS[guide.step]?.id === 'survey';
+    trackExpeditionGoal('deposit', point);
+    const approach = getSalvageApproach(state, { ...point, force: 1, parts: point.parts ?? 1 });
+    if (approach?.point === null) {
+        if (survey && !state.base.target) {
+            selectGuideDeposit(guide, point, null);
+            if (advanceGuide(guide, state) === GUIDE_STEPS.length) {
+                setMapOpen(false);
+                renderGuide();
+                return;
+            }
+        }
+        return toast(tr('이미 채굴 범위 안이에요.', 'The deposit is already within reach.'));
+    }
+    if (approach && survey) selectGuideDeposit(guide, point, approach.point);
+    const destination = approach?.point ?? point;
+    if (solo && trackedObjective?.kind === 'deposit') {
+        trackedObjective.moveX = destination.x;
+        trackedObjective.moveY = destination.y;
+    }
+    goToFieldPoint('move', destination);
 }
 function updateVisibleTerrain(chunks) {
     const key = Array.from(chunks).join(',');
@@ -4770,7 +4821,12 @@ function bindButtons() {
         loop.resetTiming();
         updateCommandBar();
     };
-    $('minimap-toggle').onclick = () => setMapOpen(!document.body.classList.contains('map-open'));
+    $('minimap-toggle').onclick = () => {
+        const opening = !document.body.classList.contains('map-open');
+        setMapOpen(opening);
+        renderGuide();
+        if (opening) $('map-close').focus({ preventScroll: true });
+    };
     $('map-stronghold').onclick = previewStronghold;
     $('last-victory').onclick = () => {
         const { lastVictory } = exploration(state);
@@ -4806,17 +4862,12 @@ function bindButtons() {
         if (preview) previewMapPortal(Number(preview.dataset.portalPreview));
         else if (go && !go.disabled) travelToPortal(Number(go.dataset.portalGo));
     };
-    $('map-close').onclick = () => {
-        const fromGoal = mapOpenedFromGoal;
-        setMapOpen(false);
-        renderGuide();
-        (fromGoal && !$('guide-hunt-focus').hidden ? $('guide-hunt-focus') : $('minimap-toggle')).focus();
-    };
-    $('guide-hunt-focus').onclick = () => guideFocus?.();
+    $('map-close').onclick = closeMapToField;
+    $('guide-action').onclick = () => guideFocus?.();
     $('guide-skip').onclick = () => {
         settings.guideOff = true;
         renderGuide();
-        if (!$('guide-hunt-focus').hidden) $('guide-hunt-focus').focus({ preventScroll: true });
+        if (!$('guide-action').hidden) $('guide-action').focus({ preventScroll: true });
         toast(tr('안내를 껐어요. 설정에서 다시 켤 수 있어요.', 'Guide off. Turn it back on in Settings.'));
     };
     $('guide-toggle').onchange = ({ target }) => {

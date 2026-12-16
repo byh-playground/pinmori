@@ -15,4 +15,19 @@ export class ExpeditionGoal {
         const next = portals.find(p => !p.locked && !opened.includes(p.to));
         return next ? { kind: 'portal', point: next } : { kind: 'explore' };
     }
+    static same(a, b) {
+        if (a.kind !== b.kind) return false;
+        if (a.kind === 'portal') return a.point.to === b.point.to;
+        if (a.kind === 'gate') return a.point.id === b.point.id;
+        if (a.kind === 'deposit') return a.point.x === b.point.x && a.point.y === b.point.y;
+        return true;
+    }
+
+    static action(goal, moving = false) {
+        if (goal.kind === 'portal') return goal.travel ? goal.travel.held ? 'resume' : null : 'move';
+        if (moving) return null;
+        if (goal.kind === 'gate') return 'advance';
+        if (goal.kind === 'deposit') return 'move';
+        return null;
+    }
 }
