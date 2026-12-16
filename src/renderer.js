@@ -162,6 +162,7 @@ class VillagePose extends RenderObject {
         moving: this.STEP,
         overclock: this.LINEAR,
         'jump.startedMs': this.STATE_KEY,
+        'jump.distance': this.STEP,
         'jumpAim.startedMs': this.STATE_KEY,
         'orbit.count': this.STATE_KEY,
         'orbit.phase': this.CYCLE,
@@ -1071,7 +1072,7 @@ export class GameRenderer {
 
     villageLift(state) {
         const { base, elapsedMs = 0 } = state;
-        return Number.isFinite(base.jump?.startedMs) ? VillageJump.offset(base.jump.startedMs, elapsedMs) : 0;
+        return Number.isFinite(base.jump?.startedMs) ? VillageJump.offset(base.jump, elapsedMs) : 0;
     }
 
     getDeckHeight(state) {
