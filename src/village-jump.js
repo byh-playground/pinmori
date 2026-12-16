@@ -34,10 +34,25 @@ export class VillageJump {
         return 2000 * this.launchSpeed(jump) / ActorMotion.gravity;
     }
 
+    static endAt(jump) {
+        const { vertical } = jump;
+        if (!vertical) return jump.startedMs + this.duration(jump);
+        const { atMs, z, vz } = vertical;
+        return atMs + 1000 * (vz + Math.sqrt(vz * vz + 2 * ActorMotion.gravity * z)) / ActorMotion.gravity;
+    }
+
+    static verticalAt(jump, nowMs) {
+        const segment = jump.vertical && nowMs >= jump.vertical.atMs ? jump.vertical : null;
+        const age = Math.max(0, nowMs - (segment?.atMs ?? jump.startedMs));
+        const vz = segment?.vz ?? this.launchSpeed(jump);
+        return {
+            z: Math.max(0, ActorMotion.vertical(segment?.z ?? 0, vz, age)),
+            vz: vz - ActorMotion.gravity * age / 1000,
+        };
+    }
+
     static offset(jump, nowMs) {
-        const age = nowMs - jump.startedMs;
-        if (age <= 0 || age >= this.duration(jump)) return 0;
-        return Math.max(0, ActorMotion.vertical(0, this.launchSpeed(jump), age));
+        return nowMs <= jump.startedMs || nowMs >= this.endAt(jump) ? 0 : this.verticalAt(jump, nowMs).z;
     }
 
     static lift(base, nowMs) {
@@ -45,7 +60,8 @@ export class VillageJump {
     }
 
     static horizontalSeconds(jump, fromMs, toMs, stepMs) {
-        const age = (time) => Math.min(this.duration(jump), Math.max(0, time - jump.startedMs));
+        const duration = this.endAt(jump) - jump.startedMs;
+        const age = (time) => Math.min(duration, Math.max(0, time - jump.startedMs));
         return ActorMotion.airTravel(age(toMs), stepMs) - ActorMotion.airTravel(age(fromMs), stepMs);
     }
 

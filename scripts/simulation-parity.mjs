@@ -149,7 +149,7 @@ compare(
     ] : []),
     (s) => s.status === 'defeat',
 );
-assert(live.base.jumpReadyMs > 0);
+assert(!live.base.jump && !live.base.recoil, 'defeat retires remaining flight/contact momentum');
 assert(live.stats.kills > 0 && live.stats.losses > 0);
 assert(getBattleReport(live)?.latest?.defeat);
 assert.equal(createForecast(live).advance(10), 0);
@@ -159,6 +159,7 @@ assert.equal(createForecast(live).advance(10), 0);
 const rebuilt = createForecast(live);
 rebuilt.step([{ type: 'rebuild' }]);
 assert.equal(rebuilt.state.status, 'playing');
+assert(!rebuilt.state.base.jump && !rebuilt.state.base.recoil, 'rebuilt village starts grounded');
 assert.equal(live.status, 'defeat');
 const sibling = createForecast(rebuilt.state);
 assert.throws(() => sibling.advance(-1), RangeError);
@@ -477,7 +478,7 @@ await checkVillageHistory();
     const hit = createGame({ seed });
     const npc = savedBoardVillages(boardRecord(hit))[1];
     const halfSum = villageShape(hit.base).halfWidth + villageShape(npc.base).halfWidth;
-    npc.base.x = hit.base.x + halfSum + 18;
+    npc.base.x = hit.base.x + halfSum + 6;
     npc.base.y = hit.base.y;
     npc.base.heading = npc.base.dir = 0;
     stepGame(hit);
@@ -571,8 +572,46 @@ await checkVillageHistory();
     stepGame(descent);
     descent.units.length = 0;
     stepGame(descent, [aim(descent), jump]);
-    elapsed(descent, flightTicks(maximum) - 1);
-    assert.equal(hullSeparation(descent.base, down.base), null, 'landing onto a deck resolves horizontal separation');
+    const { VillageCollision } = await import('../src/village-collision.js');
+    let bouncedVertically = false;
+    for (let i = 0; i < 90 && descent.base.jump; i++) {
+        stepGame(descent);
+        bouncedVertically ||= Boolean(descent.base.jump?.vertical);
+        const collision = VillageCollision.roundedContact(descent.base, down.base, descent.elapsedMs);
+        assert(!collision || collision.depth < 4, 'descending bodies do not substantially interpenetrate');
+    }
+    assert(bouncedVertically, 'descending onto a deck uses a vertical impulse');
+    assert(!descent.base.jump && !hullSeparation(descent.base, down.base), 'moving hull slides off and lands');
+
+    function roundedDrop(sign) {
+        const world = createGame({ seed });
+        const lower = savedBoardVillages(boardRecord(world))[1];
+        lower.base.x = world.base.x + 650;
+        lower.base.y = world.base.y;
+        lower.base.dir = lower.base.heading = 0;
+        stepGame(world);
+        world.units.length = 0;
+        const separation = villageShape(world.base).halfWidth + villageShape(lower.base).halfWidth - 8;
+        lower.base.x = world.base.x - sign * separation;
+        lower.base.y = world.base.y;
+        const x = world.base.x, lowerX = lower.base.x;
+        const z = VillageJump.deckHeight(lower.base) + (sign ? 4 : 22);
+        world.base.jump = { startedMs: world.elapsedMs - 50, distance: maximum, vx: 0, vy: 0,
+            vertical: { atMs: world.elapsedMs, z, vz: -180 } };
+        stepGame(world);
+        assert(world.base.jump.vertical.atMs === world.elapsedMs, 'actual contact rebases vertical velocity');
+        if (!sign) {
+            assert.equal(world.base.x, x, 'a centered straight drop does not teleport sideways');
+            assert.equal(lower.base.x, lowerX);
+            assert(world.base.jump.vertical.vz > 0, 'centered contact reflects along the vertical normal');
+        } else {
+            assert(world.base.jump.vx * sign > 0 && lower.base.recoil.vx * sign < 0, 'both edge-contact bodies respond');
+            assert(Math.abs(world.base.x - x) < 15 && Math.abs(lower.base.x - lowerX) < 15, 'response integrates velocity instead of a position snap');
+        }
+    }
+    roundedDrop(0);
+    roundedDrop(-1);
+    roundedDrop(1);
 
     const orbitJump = createGame({ seed });
     orbitJump.resources.parts = 20000;
