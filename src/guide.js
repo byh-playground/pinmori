@@ -90,18 +90,21 @@ function fitsFieldSquad(view, power) {
     return view.power.troops > 0 && (risk === 'favored' || risk === 'even');
 }
 
-function observedPatrols(state, view) {
+export function observedPatrols(state, view) {
     const groups = new Map();
     for (const unit of state.units) {
         const origin = unit.spawnOrigin;
-        if (!origin || unit.side !== 1 || unit.hp <= 0 || !campaignVisible(state, unit)) continue;
+        if (!origin || unit.side !== 1 || unit.hp <= 0 || !view.chunks.has(chunkAt(unit.x, unit.y))) continue;
         if (!groups.has(origin.groupId)) groups.set(origin.groupId, []);
         groups.get(origin.groupId).push(unit);
     }
     return Array.from(groups.values())
-        .filter(units => units.every(unit => !unit.boss) && fitsFieldSquad(view, fieldGroupPower(units)))
-        .map(([unit]) => ({ kind: 'patrol', id: unit.spawnOrigin.groupId, generation: unit.spawnOrigin.generation,
-            x: unit.x, y: unit.y, unitId: unit.id }));
+        .filter(units => units.every(unit => !unit.boss))
+        .map(units => {
+            const [unit] = units;
+            return { kind: 'patrol', id: unit.spawnOrigin.groupId, generation: unit.spawnOrigin.generation,
+                x: unit.x, y: unit.y, unitId: unit.id, strength: fieldGroupPower(units) };
+        });
 }
 
 function nearestScout(state, candidates) {
@@ -112,7 +115,7 @@ function nearestScout(state, candidates) {
 export function scoutRecommendation(state, guide, view) {
     if (!view.reading || guide.scout?.won) return null;
     if (!guide.scout) {
-        const choice = nearestScout(state, observedPatrols(state, view)) ??
+        const choice = nearestScout(state, observedPatrols(state, view).filter(pack => fitsFieldSquad(view, pack.strength))) ??
             nearestScout(state, view.villages
                 .filter(point => !point.fighting && !point.approach && fitsFieldSquad(view, point.power.full))
                 .map(point => ({ kind: 'village', id: point.id, x: point.x, y: point.y })));
