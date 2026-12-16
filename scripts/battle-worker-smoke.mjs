@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { serveGame } from './lib/serve-game.mjs';
+import { allowInstrumentedMain, serveGame } from './lib/serve-game.mjs';
 
 // A worker has its own module graph. Verify a clean page import, then compare
 // two consecutive requests in the same worker against the local simulation.
@@ -14,10 +14,14 @@ try {
     browser = await chromium.launch({ executablePath: process.env.PINMORI_CHROMIUM_PATH });
     const page = await browser.newPage({ serviceWorkers: 'block' });
     // Keep the real import map, but don't let the title preload the engine.
-    await page.route('**/src/main.js', route => route.fulfill({
+    await page.route(/\/src\/main\.js(?:\?|$)/, route => route.fulfill({
         contentType: 'text/javascript',
         body: "globalThis.sdkAnchor = import.meta.resolve('@gamekit/deterministic');",
     }));
+    await page.route((url) => url.pathname === '/', async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, body: allowInstrumentedMain(await response.text()) });
+    });
     await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded' });
     const results = await page.evaluate(async () => {
         const { runBattle } = await import('./src/battle-forecast.js');
