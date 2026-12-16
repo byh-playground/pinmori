@@ -1,3 +1,5 @@
+import { VillageJumpInput } from './village-jump-input.js';
+import { rulesOf } from './mode-rules.js';
 import { getBattleReport, getCombatAlert } from '@game/sim';
 
 let controls;
@@ -21,16 +23,18 @@ function mountControls(issue) {
     });
     document.getElementById('hud').append(strip, result);
 
-    const pulse = document.createElement('button');
-    pulse.type = 'button';
-    pulse.className = 'command';
-    pulse.id = 'escort-pulse';
-    const cost = document.createElement('b');
+    const jump = document.createElement('button');
+    jump.type = 'button';
+    jump.className = 'command';
+    jump.id = 'village-jump';
+    const icon = document.createElement('b');
+    icon.textContent = '↟';
+    icon.setAttribute('aria-hidden', 'true');
     const action = document.createElement('span');
-    pulse.append(cost, action);
-    pulse.addEventListener('click', () => issue({ type: 'discharge' }));
-    document.querySelector('.command-group').append(pulse);
-    return { strip, status, resume, pulse, cost, action, result };
+    jump.append(icon, action);
+    const cancelJump = VillageJumpInput.bind(jump, issue);
+    document.querySelector('.command-group').append(jump);
+    return { strip, status, resume, jump, action, cancelJump, result };
 }
 
 function label(element, text) {
@@ -101,17 +105,27 @@ export function updateCombatHUD(state, visible, issue, tr, worldDirection, pause
     const fight = report?.latest;
     const recent = fight && !fight.defeat && state.elapsedMs - fight.endMs < summaryMs;
     const alert = playing && getCombatAlert(state);
-    const show = alert && (alert.held || alert.danger || alert.nearby || alert.cooldownMs);
-    // A local fight, interrupted portal trip or core warning always takes priority.
+    const show = alert && (alert.held || alert.danger || alert.nearby);
+    const canShowJump = playing && rulesOf(state).soloExpedition && Boolean(state.openWorld);
     const approaching = playing && incoming && !surge && !show;
-    if (!show && !controls && !recent && !surge && !approaching) return;
-    const { strip, status, resume, pulse, cost, action, result } = (controls ??= mountControls(issue));
-    strip.hidden = !approaching && !surge && (!show || (!alert.held && !alert.danger && !alert.nearby));
+    if (!show && !controls && !recent && !surge && !approaching && !canShowJump) return;
+    const { strip, status, resume, jump, action, cancelJump, result } = (controls ??= mountControls(issue));
+    jump.hidden = !canShowJump;
+    jump.disabled = !canShowJump || paused || Boolean(state.base.jump || state.base.recoil) ||
+        (state.base.jumpReadyMs ?? 0) > state.elapsedMs;
+    if (jump.disabled) cancelJump();
+    label(action, tr('점프', 'Jump'));
+    const jumpHelp = tr('점프: 길게 눌렀다 떼면 마을이 진행 방향으로 뛰어요',
+        'Jump: hold, then release to leap in the direction the village faces');
+    if (jump.title !== jumpHelp) {
+        jump.title = jumpHelp;
+        jump.setAttribute('aria-label', jumpHelp);
+    }
+    strip.hidden = !approaching && !surge && !show;
     result.hidden = !recent || !strip.hidden;
     if (!result.hidden) {
         label(result, name(fight) + ' · ' + outcome(fight, tr) + '  ›\n' + summary(fight, tr));
     }
-    pulse.hidden = !show || (!alert.nearby && !alert.cooldownMs);
     const warningText = tr('코어 체력 급락!', 'Core HP falling!');
     if (!show) {
         if (approaching) {
@@ -134,11 +148,7 @@ export function updateCombatHUD(state, visible, issue, tr, worldDirection, pause
     const threat = alert.count
         ? tr(`${direction} · 적 ${alert.count}기`, `${direction} · ${alert.count} hostiles`)
         : surge ? '' : tr('주변 안전', 'Area clear');
-    const waiting = Math.ceil(alert.cooldownMs / 1000);
-    const lack = state.resources.energy < alert.energy;
-    let warning = tr('방전으로 적 밀치기', 'Pulse pushes foes');
-    if (waiting) warning = tr('방전 충전 중', 'Pulse cooling');
-    else if (lack) warning = tr('방전 전류 부족', 'Low power');
+    let warning = tr('근처에 적', 'Hostiles nearby');
     if (alert.danger) warning = tr('위험 · 집결 권장', 'Danger · Rally');
     if (alert.held) warning = tr('포털 이동 멈춤', 'Route stopped');
     if (surge) warning = warningText;
@@ -150,14 +160,4 @@ export function updateCombatHUD(state, visible, issue, tr, worldDirection, pause
         resume.disabled = paused;
         label(resume, tr('계속 이동', 'Proceed'));
     }
-    if (pulse.hidden) return;
-    pulse.disabled = paused || !!waiting || lack || !alert.nearby;
-    label(action, tr('방전', 'Pulse'));
-    label(cost, waiting ? tr(`${waiting}초`, `${waiting}s`) : `⚡${alert.energy}`);
-    const help = tr(
-        `전류 ${alert.energy} · 가까운 적을 밀치고 주변 부품 최대 ${alert.salvage} 회수`,
-        `${alert.energy} power · Push nearby foes back and collect up to ${alert.salvage} loose parts`,
-    );
-    pulse.title = help;
-    pulse.setAttribute('aria-label', action.textContent + ' · ' + cost.textContent + ' · ' + help);
 }

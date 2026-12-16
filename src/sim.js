@@ -1,3 +1,4 @@
+import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
 import { makeIdentity, validIdentity, identityName } from './village-identity.js';
 import { noteVillageScan, noteRival, noteVillageDefeat, validVillageNews } from './village-news.js';
 import { remoteEncounter, validEncounter } from './remote-encounter.js';
@@ -196,7 +197,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.54.4',
+    version: '0.55.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -479,11 +480,9 @@ const { isAirborne } = unitImpact;
 const IMPACT_REMAINDER_SCALE = 10000;
 const FOLLOW = Object.freeze({ arrivalMs: 200, settleDistance: 1, bodyGap: 6, hullClearance: 45, goldenAngle: 2.399963229728653 });
 const ATTACK_ADVANCE = { clearance: 100, startMargin: 25 };
-// The alert is sampled at the existing AI cadence. The pulse is a player action,
-// so its targets are checked again at command time, including after a restore.
+// The escort alert is sampled at the existing AI cadence.
 const ESCORT = Object.freeze({
     scan: 900, guard: 250, dangerFloor: 10, reserveEvery: 4, pathPreview: 20,
-    pulse: { energy: 50, parts: 0, cooldownMs: 10000, durationMs: 600, salvage: 50 },
 });
 export const MARCH = Object.freeze({
     deployment: ESCORT.scan,
@@ -3274,8 +3273,8 @@ export function applyCommand(state, command) {
         return;
     }
     if (state.status !== 'playing') return;
-    if (command.type === 'discharge') {
-        if (rulesOf(state).soloExpedition && !state.world) discharge(state);
+    if (command.type === 'village-jump') {
+        if (rulesOf(state).soloExpedition && isOpenCampaign(state) && !state.world) beginVillageJump(state, command.heldMs);
         return;
     }
     if (command.type === 'moveFacility') {
@@ -3550,7 +3549,7 @@ function guardSlot(unit) {
     return unit.formationSlot % ESCORT.reserveEvery === 0;
 }
 
-function pulseRadius(base) {
+function escortGuardRadius(base) {
     return base.radius + ESCORT.guard;
 }
 
@@ -3563,9 +3562,6 @@ export function getCombatAlert(state) {
         ...(radar ?? { count: 0, nearby: 0, danger: false }),
         held: Boolean(travel?.held),
         to: travel?.to,
-        cooldownMs: Math.max(0, (state.pulseReadyMs ?? 0) - state.elapsedMs),
-        energy: ESCORT.pulse.energy,
-        salvage: ESCORT.pulse.salvage,
     };
 }
 
@@ -3573,7 +3569,7 @@ function scanEscort(state, rt) {
     const base = state.base;
     const travel = portalFor(state);
     const radius = base.radius + ESCORT.scan;
-    const close = pulseRadius(base);
+    const close = escortGuardRadius(base);
     let nearest = null, distance = Infinity, nearby = 0, count = 0, power = 0;
     queryHostileUnits(rt, base, base.x, base.y, radius);
     for (const index of rt.nearby) {
@@ -3611,33 +3607,41 @@ function scanEscort(state, rt) {
     if (nearby && !TIME.done(state.recallRemaining)) state.recallRemaining = 0;
 }
 
-function discharge(state) {
+function beginVillageJump(state, heldMs) {
     const { base } = state;
-    const pulse = ESCORT.pulse;
-    if (state.pulseReadyMs > state.elapsedMs || !costAvailable(state, pulse)) return;
-    const radius = pulseRadius(base);
-    let hits = 0;
-    // A command runs before the tick's spatial rebuild. Never reuse stale indices.
-    for (const unit of state.units) {
-        if (unit.hp <= 0 || !hostile(base, unit) || DISTANCE(base, unit) > radius) continue;
-        // No HP damage or cast cancellation. Use the existing mass/altitude solver.
-        applyStrikeImpact(unit, CONFIG.impact.referenceDamage, base, { kind: 'burst' });
-        hits++;
+    const { minChargeMs, maxChargeMs, minDistance, maxDistance, flightMs } = VILLAGE_JUMP;
+    if (!Number.isInteger(heldMs) || heldMs < minChargeMs || heldMs > maxChargeMs ||
+        base.jump || base.recoil || base.hp <= 0 || (base.jumpReadyMs ?? 0) > state.elapsedMs) return;
+    const distance = minDistance + (maxDistance - minDistance) * VillageJump.charge(heldMs);
+    const heading = villageHeading(base);
+    const speed = distance * 1000 / flightMs;
+    PORTAL_TRAVEL.delete(portalKey(state));
+    setBaseDestination(base);
+    state.order = { type: 'follow', x: base.x, y: base.y, targetId: null };
+    state.recallRemaining = 0;
+    base.jump = { startedMs: state.elapsedMs, vx: speed * Math.cos(heading), vy: speed * Math.sin(heading) };
+}
+
+function landVillageJump(state, rt, base, nowMs) {
+    const { startedMs, vx, vy, bounced } = base.jump;
+    if (VillageJump.progress(startedMs, nowMs) < 1) return;
+    delete base.jump;
+    if (bounced) base.recoil = { vx, vy };
+    base.jumpReadyMs = nowMs + VILLAGE_JUMP.recoveryMs;
+    const radius = VILLAGE_JUMP.landingMargin;
+    for (const unit of rt.live) {
+        const gap = hullDistance(base, unit);
+        if (unit.hp <= 0 || isAirborne(unit) || gap > radius + unit.radius) continue;
+        const edge = hullExterior(base, unit);
+        if (!rt.field.segmentClear(edge.x, edge.y, unit.x, unit.y, 0, null, true, 0)) continue;
+        applyStrikeImpact(unit, CONFIG.impact.referenceDamage * Math.max(0.25, 1 - gap / (radius + unit.radius)),
+            base, { kind: 'burst' });
     }
-    if (!hits) return;
-    spend(state, pulse, 'turret');
-    state.pulseReadyMs = state.elapsedMs + pulse.cooldownMs;
-    let recovered = 0;
-    for (const node of state.nodes) {
-        if (node.coreLoot || node.deposit !== undefined || node.force !== 1 || node.carriers.length ||
-            !hasSalvage(node) || DISTANCE(base, node) > radius) continue;
-        const taken = Math.min(node.parts, pulse.salvage - recovered);
-        node.parts -= taken;
-        recovered += taken;
-        if (recovered >= pulse.salvage) break;
-    }
-    if (recovered) depositParts(state, recovered, false);
-    effect(state, 'discharge', base.x, base.y, { durationMs: pulse.durationMs, side: 0, radius });
+    const { halfWidth, halfHeight } = villageShape(base);
+    effect(state, 'village-landing', base.x, base.y, {
+        durationMs: 350, side: base.side, radius: Math.hypot(halfWidth, halfHeight) + radius,
+    });
+    event(state, 'hit', '', { x: base.x, y: base.y });
 }
 
 function playerTarget(state, rt, unit) {
@@ -4784,7 +4788,48 @@ function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
 }
 
 
-function separateVillagePositions(bases, motions, rt) {
+function villageMomentum(base, desired, dtMs) {
+    const passive = base.recoil;
+    if (!base.jump && !passive) return desired;
+    const motion = base.jump ?? passive;
+    return {
+        x: (base.jump ? base.x : desired.x) + motion.vx * dtMs / 1000,
+        y: (base.jump ? base.y : desired.y) + motion.vy * dtMs / 1000,
+        turnTo: desired.turnTo,
+    };
+}
+
+function exchangeVillageMomentum(a, b, na, nb, dtMs, contact) {
+    if (!a.jump && !b.jump && !a.recoil && !b.recoil) return;
+    const x = contact?.x ?? a.x - b.x;
+    const y = contact?.y ?? a.y - b.y;
+    const length = Math.hypot(x, y);
+    if (length < 1 / FP) return;
+    const nx = x / length, ny = y / length;
+    const avx = (na.x - a.x) * 1000 / dtMs, avy = (na.y - a.y) * 1000 / dtMs;
+    const bvx = (nb.x - b.x) * 1000 / dtMs, bvy = (nb.y - b.y) * 1000 / dtMs;
+    const closing = (bvx - avx) * nx + (bvy - avy) * ny;
+    if (closing <= 0) return;
+    const ma = a.cols * a.rows, mb = b.cols * b.rows;
+    const impulse = collisionImpulse(ma, closing, mb, (1 + VILLAGE_JUMP.restitution) / (1 + CONFIG.impact.restitution));
+    for (const [base, vx, vy, sign, mass] of [[a, avx, avy, 1, ma], [b, bvx, bvy, -1, mb]]) {
+        const speed = sign * impulse / mass;
+        const motion = base.jump ?? (base.recoil ??= {});
+        if (base.jump) motion.bounced = true;
+        motion.vx = Math.round((vx + nx * speed) * FP) / FP;
+        motion.vy = Math.round((vy + ny * speed) * FP) / FP;
+    }
+}
+
+function decayVillageMomentum(base, dtMs) {
+    if (!base.recoil) return;
+    const k = 2 ** (-dtMs / VILLAGE_JUMP.momentumHalfLifeMs);
+    base.recoil.vx *= k;
+    base.recoil.vy *= k;
+    if (Math.hypot(base.recoil.vx, base.recoil.vy) < 1) delete base.recoil;
+}
+
+function separateVillagePositions(bases, motions, rt, dtMs) {
     for (let i=0;i<bases.length;i++) for(let j=i+1;j<bases.length;j++){
         const a=bases[i].base,b=bases[j].base;
         const existing=hullSeparation(a,b);
@@ -4793,6 +4838,7 @@ function separateVillagePositions(bases, motions, rt) {
             // finish normally; only correct the actual remaining penetration.
             const overlap=hullSeparation({...a,...motions[i]},{...b,...motions[j]});
             if(!overlap)continue;
+            exchangeVillageMomentum(a,b,motions[i],motions[j],dtMs,overlap);
             const first=hullTravelDistance(a,motions[i])>0?i:j;
             for(const k of [first,first===i?j:i]){
                 const sign=k===i?1:-1,base=bases[k].base;
@@ -4809,6 +4855,8 @@ function separateVillagePositions(bases, motions, rt) {
             if(hullMotionClear(a,interpolateVillageMotion(a,na,mid),b,interpolateVillageMotion(b,nb,mid)))low=mid;
             else high=mid;
         }
+        const ca=interpolateVillageMotion(a,na,high), cb=interpolateVillageMotion(b,nb,high);
+        exchangeVillageMomentum(a,b,na,nb,dtMs,hullSeparation({...a,...ca},{...b,...cb}));
         motions[i]=interpolateVillageMotion(a,na,low);
         motions[j]=interpolateVillageMotion(b,nb,low);
     }
@@ -5007,7 +5055,8 @@ function moveBodies(state, rt, dtMs) {
             pose.rows = base.rows;
             pose.compactGrid = base.compactGrid;
         }
-        const desired = baseGoal(v, rt, dtMs);
+        decayVillageMomentum(base, dtMs);
+        const desired = villageMomentum(base, baseGoal(v, rt, dtMs), dtMs);
         const terrain = villageNavigation(rt, base).terrain;
         const moving = desired.x !== base.x || desired.y !== base.y;
         let motion = { x:base.x,y:base.y,heading:villageHeading(base) };
@@ -5018,7 +5067,7 @@ function moveBodies(state, rt, dtMs) {
         }
         motions.push(motion);
     }
-    separateVillagePositions(bases, motions, rt);
+    separateVillagePositions(bases, motions, rt, dtMs);
     for (const [i, village] of bases.entries()) {
         const base = village.base;
         if (!base.moving || !base.overclock || DISTANCE(base, motions[i]) <= 1 / FP) {
@@ -5143,6 +5192,7 @@ function moveBodies(state, rt, dtMs) {
         base.x=next.x;
         base.y=next.y;
         base.heading=next.heading??villageHeading(base);
+        if (base.jump) landVillageJump(state, rt, base, state.elapsedMs);
     }
     flushRamContacts(state, rt);
 }
@@ -6566,7 +6616,7 @@ export function forkGame(state) {
     }
     attachPlayerFields(world);
     if (crossing) attachPortalTravel(world, crossing);
-    // Command policies can read this before the next AI scan (e.g. discharge).
+    // Escort status remains available before the next AI scan.
     const alert = COMBAT_RADAR.get(state);
     if (alert) COMBAT_RADAR.set(world, { ...alert });
     return world;
@@ -6902,6 +6952,16 @@ function validateTurretShot(shot, weapon, world) {
 
 // Active and sleeping residents share a single roster per facility.
 function validateVillageMotion({ base, order }) {
+    const speedLimit = 2 * VILLAGE_JUMP.maxDistance * 1000 / VILLAGE_JUMP.flightMs;
+    for (const motion of [base.jump, base.recoil]) {
+        if (motion === undefined) continue;
+        assertFinite(motion?.vx, 'base.vx', -speedLimit, speedLimit);
+        assertFinite(motion?.vy, 'base.vy', -speedLimit, speedLimit);
+    }
+    if (base.jump !== undefined)
+        assertFinite(base.jump.startedMs, 'base.jump.startedMs', 0, Number.MAX_SAFE_INTEGER);
+    if (base.jumpReadyMs !== undefined)
+        assertFinite(base.jumpReadyMs, 'base.jumpReadyMs', 0, Number.MAX_SAFE_INTEGER);
     if (base.turnBlockedMs !== undefined)
         assertFinite(base.turnBlockedMs, 'base.turnBlockedMs', 0, VILLAGE_TURN_STALL_MS);
     if (base.target?.march !== undefined && (base.target.march !== true || order.type !== 'attack'))
@@ -7254,8 +7314,6 @@ function validateCombatAlerts(world) {
 function restoreOpenCampaign(snapshot) {
     const state = JSON.parse(JSON.stringify(snapshot)), data = state.openWorld;
     const fail = () => { throw new Error('대형 원정 저장 데이터 오류'); };
-    if (state.pulseReadyMs !== undefined)
-        assertFinite(state.pulseReadyMs, 'pulseReadyMs', 0, state.elapsedMs + ESCORT.pulse.cooldownMs);
     if (state.mode !== 'campaign' || data?.generationVersion !== CAMPAIGN_TERRAIN_GENERATION ||
         !Array.isArray(data.boards) || data.boards.length !== CONFIG.boards.length ||
         !Number.isInteger(data.currentBoardId) || !data.boards[data.currentBoardId] ||

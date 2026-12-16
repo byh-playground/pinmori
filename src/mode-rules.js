@@ -125,7 +125,7 @@ export const BASE_RULES = Object.freeze({
     fieldPressure: false,
     // 포털로 기판을 오가고 재건·재생 광맥이 있는 원정 세계인가.
     expedition: false,
-    // 싱글 원정의 호위·방전은 공유 원정과 대전에서 사용하지 않는다.
+    // 싱글 원정의 호위·마을 점프는 공유 원정과 대전에서 사용하지 않는다.
     soloExpedition: false,
     fieldStudy: false,
     roamingVillages: false,

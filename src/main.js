@@ -2357,7 +2357,7 @@ function guideContent(id) {
         };
         if (state.order.type === 'attack') return {
             title: tr('부대가 진격 중이에요', 'Squads advancing'),
-            detail: tr('위험하면 집결로 불러오세요', 'Rally to call them back if needed'),
+            detail: tr('점프를 길게 눌렀다 떼면 마을 정면으로 뛰어요', 'Hold Jump, then release to hop forward'),
         };
         const hunt = guideHuntTarget();
         const enemyPoint = hunt && screenPoint(hunt.x, hunt.y);
@@ -4278,9 +4278,11 @@ function updateHelp() {
         ],
         [
             'energy',
-            tr('첫 원정의 가속 회로와 방전', 'Speed lane and pulse'),
-            tr('새싹 회로에서 금빛 화살표 위를 걸으면 빨라지고 청록 패드에서 전류가 충전돼요. 적이 붙으면 방전으로 밀어내며 주변 부품을 회수하세요. 집결은 이동을 멈춰요.',
-                'In the first circuit, follow gold arrows for speed and recharge on the cyan pad. Pulse pushes nearby foes back and retrieves loose parts. Rally stops travel.'),
+            tr('첫 원정의 가속 회로와 마을 점프', 'Speed lane and village jump'),
+            tr(
+                '금빛 화살표를 따라가면 빨라지고 청록 패드에서 전류를 충전해요. 점프 버튼을 길게 눌렀다 떼면 마을이 바라보는 방향으로 뛰어요. 착지하면 가까운 아군과 적을 피해 없이 밀어내요. 집결은 이동을 멈춰요.',
+                'Follow gold arrows for speed and recharge on the cyan pad. Hold Jump and release to hop the way your village faces. Landing pushes nearby allies and enemies without hurting them. Rally stops travel.',
+            ),
         ],
         [
             'chip',
