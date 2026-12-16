@@ -25,9 +25,13 @@ export function surveyedDeposits(world, boardId, center) {
     return rulesOf(world).soloExpedition ? spots.filter(p => inScanRange(center, p)) : spots;
 }
 
+export function recentlyFighting(board, id, now) {
+    return board.combatAlerts?.['village:' + id]?.expiresMs > now;
+}
+
 // A scan can outlive several builds, transformations and a deck expansion.
 // Retain only the completed cells needed for a map preview, not the AI's state.
-function scanDesign(village, board, now) {
+function scanDesign(village) {
     const { id, base, buildings, brain } = village;
     const layout = buildings.filter(b => b.progress === 1).map(({ type, col, row, w, h, cells }) => ({
         type, col, row, w, h, progress: 1,
@@ -36,7 +40,6 @@ function scanDesign(village, board, now) {
     return {
         id, cols: base.cols, rows: base.rows, layout,
         ...(village.villageSlot != null && { villageSlot: village.villageSlot }),
-        ...(board.combatAlerts?.['village:' + id]?.expiresMs > now && { fighting: true }),
         style: settlementStyle(layout, brain.style),
     };
 }
@@ -79,9 +82,8 @@ export function sampleRadar(state) {
         .slice(0, RADAR_LIMITS.villages)
         .map(v => ({
             x: v.base.x, y: v.base.y,
-            ...(scouting
-                ? { id: v.id, power: combatPower(v, []).full }
-                : solo && scanDesign(v, board, state.elapsedMs)),
+            ...(scouting ? { id: v.id, power: combatPower(v, []).full } : solo && scanDesign(v)),
+            ...(solo && recentlyFighting(board, v.id, state.elapsedMs) && { fighting: true }),
         }));
 
     const threats = scouting ? [] : groupSignals(state, board.units, p => inScanRange(state.base, p) && local(p),

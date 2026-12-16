@@ -2513,7 +2513,8 @@ function updateStrongholdControls() {
     const layout = $('gate-layout');
     analysis.hidden = !target.power;
     if (target.power) {
-        const summary = [fieldICName(target), squadSummary(target.power), facilitySummary(target), contactActivity(target)];
+        const summary = [fieldICName(target), squadSummary(target.power), facilitySummary(target), contactActivity(target),
+            target.interception && tr('⚠ 다른 마을 개입 주의', '⚠ Other villages nearby')];
         setText(analysis, summary.filter(Boolean).join(' · '));
     }
     showForecast($('gate-forecast'), target.power && minimap.radar?.forecasts.get(target));
@@ -3094,8 +3095,12 @@ function updateContactList(radar) {
             const inspect = row.querySelector('.ic-preview');
             setText(inspect, panel.hidden ? tr('배치 보기', 'Layout') : tr('접기', 'Hide'));
             setAttribute(inspect, 'aria-expanded', !panel.hidden);
-            warning.hidden = !contact.point.artilleryWarning;
-            if (!warning.hidden) setText(warning, tr('⚠ 곡사포에 취약', '⚠ Vulnerable to artillery'));
+            const warnings = [
+                contact.point.interception && tr('다른 마을 개입 주의', 'Other villages nearby'),
+                contact.point.artilleryWarning && tr('곡사포에 취약', 'Vulnerable to artillery'),
+            ].filter(Boolean);
+            warning.hidden = !warnings.length;
+            if (!warning.hidden) setText(warning, '⚠ ' + warnings.join(' · '));
             detail += ' · ' + tr('부품 ', 'Parts ') + loot.toLocaleString();
         }
         setText(preview.firstElementChild, name);
@@ -4092,8 +4097,8 @@ function updateHelp() {
             'flag',
             tr('새 기판을 자유롭게 탐험하세요', 'Explore connected circuits freely'),
             tr(
-                '소켓 2×2로 레이더를 지으면 안개 속 마을과 광맥, 포털을 탐지해요. 지도에서 마을을 눌러 배치와 전력을 확인하세요. 진격하면 선발대를 따라가요. 화면을 끌면 직접 둘러볼 수 있어요.',
-                'Build a 2×2 radar to find villages, deposits and portals in fog. Tap a village to inspect its layout and strength. Advance follows your vanguard. Drag to take over the camera.',
+                '소켓 4개를 2×2로 이으면 레이더가 마을과 광맥, 포털을 탐지해요. 외곽에서 기판 안쪽으로 갈수록 풍부한 광맥과 강한 마을이 많아요. 지도에서 목표와 진격 경로 주변의 마을을 함께 확인하세요.',
+                'Build a 2×2 radar to find villages, deposits and portals in fog. Richer deposits and stronger villages tend to cluster inland. Check the target and nearby villages along your route.',
             ),
         ],
         [

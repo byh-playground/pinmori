@@ -74,15 +74,15 @@ export function settlementStyle(buildings, preference) {
     return leaders.length === 1 ? leaders[0][0] : 'mixed';
 }
 
-// Field ranks and the regional objective have fixed budgets. The two middle
-// routes emphasize different squads at comparable strength.
+// Adjacent boards share part of their strength range. Only field budgets
+// vary around the regional anchor. A gate keeps its advertised target.
 const regions = [
-    { power: [10, 22, 37, 11], gate: 'mixed' },
-    { power: [21, 48, 92, 75], gate: 'artillery' },
-    { power: [48, 92, 160, 135], gate: 'missile' },
-    { power: [53, 105, 180, 150], gate: 'rotor' },
-    { power: [92, 180, 225, 200], gate: 'electric' },
-    { power: [160, 220, 300, 265], gate: 'hybrid' },
+    { power: [10, 22, 37, 27], gate: 'mixed' },
+    { power: [20, 37, 65, 60], gate: 'artillery' },
+    { power: [37, 65, 110, 100], gate: 'missile' },
+    { power: [55, 100, 160, 150], gate: 'rotor' },
+    { power: [90, 150, 230, 210], gate: 'electric' },
+    { power: [140, 220, 320, 300], gate: 'hybrid' },
 ];
 const fieldStyles = ['artillery', 'missile', 'rotor', 'electric', 'repair', 'mixed', 'mining'];
 const starterStyles = ['mixed', 'repair'];
@@ -92,8 +92,10 @@ const strongholdLoot = 1500;
 export function settlementProfile(boardId, rank, slotId = 0, seed = 0) {
     const region = regions[boardId];
     const guard = rank === rewards.length;
-    const targetPower = region.power[rank];
+    const anchor = region.power[rank];
     const layoutSeed = statelessRandom(statelessRandom(seed, boardId), slotId + (guard ? 1 << 16 : 0));
+    const variation = guard ? 0 : (statelessRandom(layoutSeed, 71) % 11 - 5) / 100;
+    const targetPower = Math.max(10, Math.round(anchor * (1 + variation)));
     const choices = targetPower < 30 ? starterStyles : fieldStyles;
     const rare = rank === 2 && targetPower >= 75 && layoutSeed % 10 === 0;
     const style = guard ? region.gate : rare ? 'hybrid' : choices[layoutSeed % choices.length];

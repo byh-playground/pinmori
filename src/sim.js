@@ -194,7 +194,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.52.0',
+    version: '0.53.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -454,8 +454,8 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const DUEL_FORMAT = 19;
-export const MULTIPLAYER_FORMAT = 23;
+export const DUEL_FORMAT = 20;
+export const MULTIPLAYER_FORMAT = 24;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -483,7 +483,7 @@ const ESCORT = Object.freeze({
     scan: 900, guard: 250, dangerFloor: 10, reserveEvery: 4, pathPreview: 20,
     pulse: { energy: 50, parts: 0, cooldownMs: 10000, durationMs: 600, salvage: 50 },
 });
-const MARCH = Object.freeze({
+export const MARCH = Object.freeze({
     deployment: ESCORT.scan,
     speedMultiplier: 2,
     approach: ESCORT.guard,
@@ -3166,6 +3166,7 @@ function transferOpenPortal(state, to, army, plan) {
     const travelers = new Set(army);
     source.units = source.units.filter(u=>!travelers.has(u));
     source.villages = source.villages.filter(v=>v!==player);
+    if (source.combatAlerts) delete source.combatAlerts['village:' + player.id];
     player.boardId=player.base.boardId=to;
     for (const unit of army) unit.boardId=to;
     target.villages.unshift(player);
@@ -3347,8 +3348,8 @@ export function applyCommand(state, command) {
             return;
         }
         spend(state, cost, 'repair');
-        state.base.hp = Math.min(state.base.maxHp, state.base.hp + 500);
-        event(state, 'repair', '코어 체력 +500');
+        state.base.hp = Math.min(state.base.maxHp, state.base.hp + CORE_REPAIR_HP);
+        event(state, 'repair', '코어 체력 +' + CORE_REPAIR_HP);
     }
 }
 
@@ -3362,6 +3363,9 @@ function updateEconomy(state, tick = state.tick) {
             1 - TIME.remainingMs(building.buildRemaining) / CONFIG.buildings[building.type].buildMs;
         if (TIME.done(building.buildRemaining)) {
             building.progress = 1;
+            // A distant group may finish a rotor before its next combat tick.
+            // Do not retain contacts indexed for a smaller set of mounts.
+            if (building.type === 'orbit') delete state.base.orbit;
             if (CONFIG.buildings[building.type].storageCapacity) syncStorage(state);
             const squad = squadOf(building);
             if (squad) state.stats.produced += staffFacility(state, building, initialSquadSize(squad));
@@ -3403,6 +3407,7 @@ function updateEconomy(state, tick = state.tick) {
     collectMagneticPickup(state, tick);
 }
 
+export const CORE_REPAIR_HP = 500;
 export const CORE_REPAIR_COST = Object.freeze({ parts: 25, energy: 10 });
 
 // The SDK allocates one board-sized bucket array per spatial group. Keep
@@ -3676,7 +3681,10 @@ function responseLeash(post) {
 function recordCombatAlert(state, target, source) {
     const world = worldOf(state);
     if (!source || !hostile(target, source)) return;
-    const key = responseKey(world, target);
+    // The player directs its own response, but its recent combat is observable
+    // on exactly the same terms as any other village's.
+    const key = rulesOf(world).roamingVillages && target.villageId != null
+        ? 'village:' + target.villageId : responseKey(world, target);
     if (key == null) return;
     let sourceId = source.sourceId ?? ((source.isCore || Object.hasOwn(CONFIG.units, source.type)) ? source.id : null);
     if (sourceId == null && source.buildingId != null)
@@ -6760,16 +6768,15 @@ function validateRadarScan(building, board, world, owner) {
         for (const point of scan.villages) {
             const { id, cols, rows, style, layout, villageSlot, fighting } = point;
             if (!Number.isSafeInteger(id) || id < 0 || id > world.nextId || id === owner.id ||
-                seen.has(id) || !inScanRange(scan, point))
+                seen.has(id) || !inScanRange(scan, point) || (fighting !== undefined && fighting !== true))
                 throw new Error('저장된 레이더 마을 정보가 잘못되었습니다.');
             seen.add(id);
             if (owner.villageSlot != null) {
                 assertFinite(point.power, 'radar.power', 0, Number.MAX_SAFE_INTEGER);
                 continue;
             }
-            if ((villageSlot !== undefined && (!Number.isSafeInteger(villageSlot) ||
-                !boardDefinition(world, boardId).villages[villageSlot])) ||
-                (fighting !== undefined && fighting !== true))
+            if (villageSlot !== undefined && (!Number.isSafeInteger(villageSlot) ||
+                !boardDefinition(world, boardId).villages[villageSlot]))
                 throw new Error('저장된 레이더 관측 정보가 잘못되었습니다.');
             if (!Object.hasOwn(SETTLEMENT_STYLES, style) || !Array.isArray(layout) ||
                 !Number.isSafeInteger(cols) || !Number.isSafeInteger(rows) ||

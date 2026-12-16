@@ -257,12 +257,18 @@ for (const v of settlements) {
 }
 assert(hostile(guard, idle.base));
 const positions = new Map(settlements.map(v => [v.id, { x: v.base.x, y: v.base.y }]));
-for (let i = 0; i < 125; i++) stepGame(idle);
+// Villages may choose a nearby deposit first. Observe a full minute rather
+// than requiring a raid on the exact frame of the first resource pickup.
+let sawRaid = false;
+for (let i = 0; i < 600 && !sawRaid; i++) {
+    stepGame(idle);
+    sawRaid = settlements.some(v => v.brain.tactics?.intent === 'attack' && v.brain.tactics.targetId > 0);
+}
 const moved = settlements.filter(v => Math.hypot(v.base.x - positions.get(v.id).x, v.base.y - positions.get(v.id).y) > 50);
 assert(moved.some(v => !campaignVisible(idle, v.base)));
 assert(settlements.some(v => v.buildings.some(b => b.type === 'radar' &&
     b.scan?.villages.some(signal => signal.id !== v.id && signal.power > 0))));
-assert(settlements.some(v => v.brain.tactics?.intent === 'attack' && v.brain.tactics.targetId > 0));
+assert(sawRaid, 'No independent raid during the opening minute');
 assert.equal(idle.base.hp, idle.base.maxHp);
 assert.equal(idle.stats.kills, 0);
 assert.deepEqual(idle.clearedRegions, []);
@@ -273,3 +279,36 @@ for (let i = 0; i < 30; i++) {
 }
 assert.deepEqual(snapshotGame(loaded), snapshotGame(idle));
 console.log('Independent ownership, offscreen scouting, fog and replay PASS');
+
+// Same observations, same tradeoff, regardless of who controls the opponent.
+const { expeditionValue } = await import('../src/expedition-value.js');
+const ore = { x: 1000, y: 1200, parts: 500 };
+const actor = {
+    base: { x: 1000, y: 2000, hp: 4500, maxHp: 4500 },
+    power: { current: 65, full: 65 },
+    parts: 0, deposits: [ore],
+};
+const rival = { id: 0, x: 2500, y: 2000, power: { full: 35 } };
+const remote = { ...rival, x: 6800 };
+const third = { id: 1, x: 1950, y: 2000, power: { full: 90 } };
+const valueFor = (...rivals) => expeditionValue({ ...actor, rivals });
+const close = valueFor(rival), far = valueFor(remote);
+const sameNPC = { target: { x: rival.x, y: rival.y, id: 77 }, strength: 35 };
+assert.equal(close.attack(rival), valueFor(sameNPC).attack(sameNPC));
+assert(close.attack(rival) > close.gather(ore));
+assert(far.attack(remote) < far.gather(ore));
+assert(valueFor(rival, third).attack(rival) < close.attack(rival));
+assert(close.attack({ ...rival, fighting: true }) > close.attack(rival));
+assert(close.attack({ ...rival, caution: true }) < close.attack(rival));
+const damaged = expeditionValue({ ...actor, base: { ...actor.base, hp: 1500 }, rivals: [rival] });
+assert(damaged.attack(rival) < damaged.gather(ore));
+const clusters = [0, 1, 2].map(() => []);
+const board = (await import('@game/board-runtime')).boardDefinition(idle);
+for (const site of board.villages) {
+    const veins = board.deposits.filter(d => d.clusterId === site.id);
+    clusters[site.rank].push(veins.reduce((sum, vein) => sum + vein.perSecond, 0));
+}
+assert.deepEqual(clusters.map(group => group.length), [8, 16, 8]);
+assert(Math.max(...clusters[0]) < Math.min(...clusters[1]));
+assert(Math.max(...clusters[1]) < Math.min(...clusters[2]));
+console.log('Regional resource gradient and shared raid economics PASS');

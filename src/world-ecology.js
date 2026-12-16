@@ -13,7 +13,7 @@ import {
 export const OPEN_WORLD = Object.freeze({
     generationVersion: 3,
     terrainGenerationVersion: 1,
-    schema: 21,
+    schema: 22,
     boardSize: BOARD_SIZE,
     zoneSize: ECOLOGY_ZONE_SIZE,
     patrolsPerVillage: 0.75,
@@ -332,6 +332,15 @@ function assignGuardHomes(def, field) {
     }
 }
 
+// Distance into the interior determines local wealth. Every portal is a
+// second edge, regardless of who entered it or where the armies now stand.
+function regionalDepth({ x, y }, portals) {
+    const edge = Math.min(x, y, C.boardSize - x, C.boardSize - y);
+    const portal = Math.min(...portals.map(p => Math.hypot(x - p.x, y - p.y)));
+    // A portal remains an outer edge a little farther inland than a wall.
+    return Math.min(edge, portal * 0.72);
+}
+
 export function makeBoardDefinition(
     seed, boardId, boards, links, rosters, fixedSites = [], generationVersion = C.generationVersion,
     { terrain = makeBoardTerrain(seed, boardId, boards, links, fixedSites, generationVersion), openings } = {},
@@ -435,23 +444,37 @@ export function makeBoardDefinition(
                 throw new Error('World cluster has no safe placement');
             home = p;
         }
-        return { id, zoneId: z.id, home, tier: z.tier, rank: Math.min(z.tier, 2) };
+        return { id, zoneId: z.id, home };
     });
-    for (const { x, y, rank } of sites) {
+    for (const { x, y } of sites) {
         const zoneId = zoneAt(x, y);
-        villages.push({ id: villages.length, zoneId, home: { x, y }, tier: zones[zoneId].tier, rank });
+        villages.push({ id: villages.length, zoneId, home: { x, y } });
     }
+    // Rank the fixed homes, not the roaming villages. Respawns reuse the
+    // same slot. Keep the total number of deposits even on unusual terrain.
+    const byDepth = villages.map(v => ({ v, depth: regionalDepth(v.home, portals) }))
+        .sort((a, b) => a.depth - b.depth || statelessRandom(seed, a.v.id) - statelessRandom(seed, b.v.id));
+    byDepth.forEach(({ v }, index) => {
+        v.tier = Math.floor(index * C.depositProfiles.length / villageCount);
+        v.rank = v.tier === 0 ? 0 : v.tier === C.depositProfiles.length - 1 ? 2 : 1;
+    });
+    const tierAt = point => {
+        const depth = regionalDepth(point, portals);
+        const next = byDepth.find(site => site.depth >= depth);
+        return next ? next.v.tier : C.depositProfiles.length - 1;
+    };
     const deposits = [];
     function addDeposit(p, tier, clusterId = null) {
         const profile = C.depositProfiles[tier];
         deposits.push({ id: deposits.length, x: Math.round(p.x), y: Math.round(p.y), clusterId, max: profile.max, perSecond: profile.perSecond });
     }
     for (const { supply } of openings ?? []) addDeposit(supply, 0);
-    for (const v of villages) {
+    const baseVeins = Math.floor(C.clusteredDeposits / villages.length);
+    for (const [index, { v }] of byDepth.entries()) {
         const rng = rand(seed, boardId, 306, v.id);
         // Keep the same vein budget when villages become more numerous.
-        const count = Math.floor(C.clusteredDeposits / villages.length) +
-            Number(v.id < C.clusteredDeposits % villages.length);
+        const count = baseVeins +
+            Number(index >= villages.length - C.clusteredDeposits % villages.length);
         for (let i = 0; i < count; i++) {
             let p;
             for (let attempt = 0; attempt < C.attempts; attempt++) {
@@ -460,7 +483,7 @@ export function makeBoardDefinition(
                 if (field.pointClear(candidate.x, candidate.y, 25) && away(candidate, deposits, 150)) { p = candidate; break; }
             }
             if (!p) throw new Error('World deposit has no safe placement');
-            addDeposit(p, v.tier, v.id);
+            addDeposit(p, i < baseVeins ? v.tier : 0, v.id);
         }
     }
     // Route mines replace random neutral slots, sharing their stock and
@@ -491,7 +514,7 @@ export function makeBoardDefinition(
             (p) => away(p, deposits, 150) && field.pointClear(p.x, p.y, 25),
         );
         if (!point) throw new Error('World neutral deposit has no safe placement');
-        addDeposit(point, zones[zoneAt(point.x, point.y)].tier);
+        addDeposit(point, tierAt(point));
     }
     const landing = route && portals.find((p) => p.arrival === 'distributed');
     const protectedSites = [...reserved];
