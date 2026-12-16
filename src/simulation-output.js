@@ -1,0 +1,124 @@
+// Local output is a property of an isolated world, never a game mode or a
+// serialized rule. Two branches can run interleaved without changing the live UI.
+import { boardRuntimeKey } from '@game/board-runtime';
+import { rulesOf } from './mode-rules.js';
+import { SETTLEMENT_STYLES } from './settlement-profile.js';
+import { recordVillageHit } from './encounters.js';
+
+const worldOf = state => state.world ?? state;
+const silent = new WeakSet();
+export const hasOutput = state => !silent.has(worldOf(state));
+export function suppressOutput(branch) {
+    silent.add(branch);
+}
+
+// Presentation samples belong to the completed tick, not to gameplay snapshots.
+// An object may finish between two live snapshots; its actual endpoints must survive that tick.
+const PRESENTATION_ENDS = new WeakMap();
+const NO_PRESENTATION_ENDS = Object.freeze([]);
+export function beginPresentationTick(state) {
+    if (!hasOutput(state)) return;
+    const world = worldOf(state);
+    const key = boardRuntimeKey(world);
+    let record = PRESENTATION_ENDS.get(key);
+    if (!record) {
+        record = { tick: world.tick, samples: [] };
+        PRESENTATION_ENDS.set(key, record);
+    }
+    record.tick = world.tick;
+    record.samples.length = 0;
+}
+export function recordPresentationEnd(state, kind, source, initialSource, initialTimeMs, endTimeMs) {
+    if (!hasOutput(state)) return;
+    const world = worldOf(state);
+    const record = PRESENTATION_ENDS.get(boardRuntimeKey(state));
+    if (!record || record.tick !== world.tick || initialTimeMs >= endTimeMs)
+        throw new Error('Invalid presentation lifetime');
+    record.samples.push({ kind, source, initialSource, initialTimeMs, endTimeMs });
+}
+export function getPresentationEnds(state) {
+    const record = PRESENTATION_ENDS.get(boardRuntimeKey(state));
+    return record?.tick === state.tick ? record.samples : NO_PRESENTATION_ENDS;
+}
+
+export function advanceEffects(state, dtMs) {
+    if (!state.effects.length) return;
+    for (const fx of state.effects) {
+        const ageMs = fx.ageMs;
+        fx.ageMs += dtMs;
+        if (fx.ageMs >= fx.durationMs && ageMs < fx.durationMs) {
+            recordPresentationEnd(
+                state, 'effect', { ...fx, ageMs: fx.durationMs }, { ...fx, ageMs },
+                state.elapsedMs - dtMs, state.elapsedMs - dtMs + fx.durationMs - ageMs,
+            );
+        }
+    }
+    state.effects = state.effects.filter((fx) => fx.ageMs < fx.durationMs);
+}
+
+// Local presentation data only. A load starts a new session. No actor references,
+// new projectile fields, replay inputs or changes to the campaign save format.
+const sessionReports = new WeakMap();
+const projectileShooters = new WeakMap();
+export function getBattleReport(state) {
+    return sessionReports.get(worldOf(state));
+}
+export function battleReport(state) {
+    const world = worldOf(state);
+    if (!hasOutput(world) || !rulesOf(world).soloExpedition) return null;
+    if (!sessionReports.has(world)) {
+        sessionReports.set(world, {
+            damage: new Map(), blocked: 0, healed: 0, chain: 0, lastHit: null,
+            fights: new Map(), coreHits: [],
+        });
+    }
+    return sessionReports.get(world);
+}
+export function recordStrike(state, target, source, actual, blocked, turret) {
+    if (!source || (source.side !== 0 && target.side !== 0)) return;
+    const report = battleReport(state);
+    if (!report) return;
+    const shooter = projectileShooters.get(source);
+    const mounted = turret ?? source.turret;
+    const type = mounted ?? source.type ?? shooter?.type;
+    const enemyId = target.side !== 0 ? target.villageId :
+        source.villageId ?? shooter?.villageId ?? (mounted ? source.sourceId : null);
+    recordVillageHit(report, worldOf(state), target, enemyId, type, actual, mounted);
+    if (target.side === 0) {
+        report.blocked += blocked;
+        if (target.isCore) report.lastHit = type;
+    } else if (type) {
+        report.damage.set(type, (report.damage.get(type) ?? 0) + actual);
+    }
+}
+
+export function recordShooter(world, source, shot) {
+    if (source.type && hasOutput(world) && rulesOf(world).soloExpedition)
+        projectileShooters.set(shot, { type: source.type, villageId: source.villageId });
+}
+
+export function recordDrop(state, v, parts) {
+    const fight = sessionReports.get(state)?.fights.get(v.id);
+    if (fight && v.base.lastHitFaction === state.base.factionId) {
+        fight.drop = parts;
+        fight.name = v.name;
+        fight.style = v.style;
+    }
+}
+
+const recentDesign = new WeakMap();
+export const lastDefeatedDesign = state => recentDesign.get(state) ?? null;
+export const clearDefeatedDesign = state => recentDesign.delete(worldOf(state));
+
+export function recordDefeatedDesign(state, v) {
+    if (hasOutput(state) && rulesOf(state).soloExpedition && v.base.lastHitFaction === state.base.factionId) {
+        const radar = state.buildings.find(b => b.type === 'radar' && b.progress === 1);
+        const contact = radar?.scan?.villages.find(point => point.id === v.id);
+        if (contact) {
+            recentDesign.set(state, {
+                ...contact, name: v.stronghold ? v.name : SETTLEMENT_STYLES[contact.style].label[0],
+                stronghold: !!v.stronghold, boardId: v.boardId, visible: false,
+            });
+        }
+    }
+}

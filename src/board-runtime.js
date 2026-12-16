@@ -113,7 +113,10 @@ function preparedDuelBoard(state) {
 }
 export const duelBoardLayout = (state) => preparedDuelBoard(state).layout;
 
-export function attachCampaignRuntime(state, config) {
+export function attachCampaignRuntime(state, config, source) {
+    // Board definitions and their terrain graphs are immutable simulation inputs.
+    // Copy the cache itself so opening a new board only affects this branch.
+    if (source) campaignDefinitions.set(state, new Map(campaignDefinitions.get(source)));
     configByWorld.set(state, config);
     for (const key of localFields) {
         delete state[key];

@@ -7,6 +7,7 @@
         "prepare:relay": "node scripts/prepare-relay.mjs",
         "smoke:relay": "node scripts/smoke-relay.mjs",
         "metrics:campaign": "node scripts/campaign-metrics.mjs",
+        "test:simulation": "node scripts/simulation-parity.mjs",
         "smoke:startup": "node scripts/startup-smoke.mjs",
         "smoke:multiplayer": "node scripts/multiplayer-smoke.mjs",
         "server:multiplayer": "node server/multiplayer-relay.mjs",

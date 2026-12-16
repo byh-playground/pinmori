@@ -46,3 +46,7 @@ jobs:
               for name in re.findall(r"from ['\"](@game(?:kit)?/[^'\"]+)['\"]", file.read_text(encoding='utf-8')):
                   assert name in imports, (file, name)
           PY
+      - name: Check live and forecast simulation parity
+        run: |
+          npm run prepare:relay
+          npm run test:simulation

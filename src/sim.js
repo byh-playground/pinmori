@@ -1,7 +1,12 @@
 import { aiTraits, settlementLoot, settlementProfile, settlementStyle, SETTLEMENT_STYLES, villageGrid } from './settlement-profile.js';
 import { combatPower } from './combat-power.js';
 import { settlementLayout } from './settlement-layout.js';
-import { recordVillageHit, finishFights } from './encounters.js';
+import { finishFights } from './encounters.js';
+import {
+    hasOutput, advanceEffects, beginPresentationTick, recordPresentationEnd, battleReport,
+    getBattleReport, recordStrike, recordShooter, recordDrop, recordDefeatedDesign, clearDefeatedDesign,
+} from './simulation-output.js';
+export { getBattleReport, getPresentationEnds, lastDefeatedDesign } from './simulation-output.js';
 import { createBrain, validBrain, villageCommands } from './village-ai.js';
 import { CAMPAIGN_TERRAIN_GENERATION } from './campaign-terrain.js';
 import {
@@ -201,7 +206,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.50.0',
+    version: '0.50.1',
     villageSpeed: 60,
     units: {
         worker: {
@@ -697,6 +702,7 @@ const spend = (state, cost, category) => {
     if (cost.energy && category) recordPower(state, category, cost.energy);
 };
 function recordPower(state, category, value) {
+    if (!hasOutput(state)) return;
     // UI telemetry uses a fixed set of one-second totals and is reconstructed after loading.
     const { energySampleMs, energyWindowMs } = CONFIG.economy;
     const second = Math.floor(state.elapsedMs / energySampleMs);
@@ -723,37 +729,8 @@ const VILLAGE_FIELDS = [
     'stats',
 ];
 const PORTAL_TRAVEL = new WeakMap();
-const recentDesign = new WeakMap();
-export const lastDefeatedDesign = state => recentDesign.get(state) ?? null;
 
 const worldOf = (state) => state.world ?? state;
-
-// Presentation samples belong to the completed tick, not to gameplay snapshots.
-// An object may finish between two live snapshots; its actual endpoints must survive that tick.
-const PRESENTATION_ENDS = new WeakMap();
-const NO_PRESENTATION_ENDS = Object.freeze([]);
-function beginPresentationTick(state) {
-    const world = worldOf(state);
-    const key = boardRuntimeKey(world);
-    let record = PRESENTATION_ENDS.get(key);
-    if (!record) {
-        record = { tick: world.tick, samples: [] };
-        PRESENTATION_ENDS.set(key, record);
-    }
-    record.tick = world.tick;
-    record.samples.length = 0;
-}
-function recordPresentationEnd(state, kind, source, initialSource, initialTimeMs, endTimeMs) {
-    const world = worldOf(state);
-    const record = PRESENTATION_ENDS.get(boardRuntimeKey(state));
-    if (!record || record.tick !== world.tick || initialTimeMs >= endTimeMs)
-        throw new Error('Invalid presentation lifetime');
-    record.samples.push({ kind, source, initialSource, initialTimeMs, endTimeMs });
-}
-export function getPresentationEnds(state) {
-    const record = PRESENTATION_ENDS.get(boardRuntimeKey(state));
-    return record?.tick === state.tick ? record.samples : NO_PRESENTATION_ENDS;
-}
 
 function launchDeckPose(state, timeMs = state.elapsedMs) {
     const { stage, moving, compactGrid, cols, rows } = state.base;
@@ -1227,15 +1204,19 @@ function unitRange(unit) {
 
 
 function event(state, type, text, details = {}) {
-    if (!onPlayerBoard(state)) return;
+    if (!hasOutput(state) || !onPlayerBoard(state)) return;
     const { perPlayerState } = rulesOf(state);
     if (state.world && (state.id !== 0 || rulesOf(state).multiplayer) && !(perPlayerState && playerOwned(state))) return;
     state.events.push({ type, text, ...(perPlayerState && { villageId: ownerId(state) }), ...details });
     if (state.events.length > 100) state.events.splice(0, state.events.length - 100);
 }
 function effect(state, type, x, y, details = {}) {
+    // Effects share the entity sequence. A quiet branch must consume the same
+    // ID even when it does not allocate a visual record.
+    const id = nextId(state);
+    if (!hasOutput(state)) return;
     state.effects.push({
-        id: nextId(state),
+        id,
         ...entityRegion(worldOf(state), state.world ? state : null, {boardId:processingBoardId(state),x,y}),
         ...(hasBoardEcology(state) && { boardId: processingBoardId(state) }),
         type,
@@ -1862,9 +1843,7 @@ export function restoreMultiplayer(snapshot) {
     for (const {id,data} of travels) {
         const player=multiplayerPlayer(world,id);
         if (!player || !data.navSpec || !Array.isArray(data.yielding)) throw new Error('Invalid portal transfer');
-        const spec=data.navSpec;
-        const nav=withBoard(world,player.boardId,()=>createVillageNavigation(runtime(world),spec.base,spec.blockers,spec.axis));
-        PORTAL_TRAVEL.set(player,{...data,nav,yielding:new Set(data.yielding)});
+        attachPortalTravel(player, data);
     }
     return world;
 }
@@ -2819,6 +2798,14 @@ function portalRoute(state, portal) {
     }
     return null;
 }
+function attachPortalTravel(state, data) {
+    const { base, blockers, axis } = data.navSpec;
+    const world = worldOf(state);
+    const nav = withBoard(world, state.boardId ?? getCampaignBoard(state), () =>
+        createVillageNavigation(runtime(world), base, blockers, axis),
+    );
+    PORTAL_TRAVEL.set(portalKey(state), { ...data, nav, yielding: new Set(data.yielding) });
+}
 function setPortalRoute(state, travel, plan) {
     travel.approach = plan.approach;
     travel.nav = plan.nav;
@@ -3045,7 +3032,7 @@ function transferOpenPortal(state, to, army, plan) {
 }
 
 function relocatePortalArmy(state, army, plan) {
-    recentDesign.delete(worldOf(state));
+    clearDefeatedDesign(state);
     delete state.base.orbit;
     for (const b of state.buildings) if (b.type === 'radar') {
         delete b.scan;
@@ -4792,6 +4779,7 @@ function moveBodies(state, rt, dtMs) {
     prepareFormationLayouts(state, rt);
     const live = rt.live;
     const movers = rt.deadImpacts.length ? live.concat(rt.deadImpacts) : live;
+    const captureEndpoints = hasOutput(state);
     rt.landings.clear();
     rt.landedThisTick.clear();
     rt.fuseFlightStarts.clear();
@@ -4849,10 +4837,10 @@ function moveBodies(state, rt, dtMs) {
         if (inFlight) {
             const { z, impact } = unit;
             const vzFP = impact.vzFP;
-            if (awaitingFuseBurst(unit)) rt.fuseFlightStarts.set(unit.id, { ...unit, impact: { ...impact } });
+            if (captureEndpoints && awaitingFuseBurst(unit)) rt.fuseFlightStarts.set(unit.id, { ...unit, impact: { ...impact } });
             if (unitImpact.advanceHeight(unit, dtMs)) {
                 rt.landedThisTick.add(unit.id);
-                if (dead) rt.landings.set(unit.id, { ...unit, z, impact: { ...impact, vzFP } });
+                if (captureEndpoints && dead) rt.landings.set(unit.id, { ...unit, z, impact: { ...impact, vzFP } });
             }
         }
         let desired = unit;
@@ -4955,42 +4943,6 @@ function moveBodies(state, rt, dtMs) {
     }
     flushRamContacts(state, rt);
 }
-// Local presentation data only. A load starts a new session. No actor references,
-// new projectile fields, replay inputs or changes to the campaign save format.
-const sessionReports = new WeakMap();
-const projectileShooters = new WeakMap();
-export function getBattleReport(state) {
-    return sessionReports.get(worldOf(state));
-}
-function battleReport(state) {
-    const world = worldOf(state);
-    if (!rulesOf(world).soloExpedition) return null;
-    if (!sessionReports.has(world)) {
-        sessionReports.set(world, {
-            damage: new Map(), blocked: 0, healed: 0, chain: 0, lastHit: null,
-            fights: new Map(), coreHits: [],
-        });
-    }
-    return sessionReports.get(world);
-}
-function recordStrike(state, target, source, actual, blocked, turret) {
-    if (!source || (source.side !== 0 && target.side !== 0)) return;
-    const report = battleReport(state);
-    if (!report) return;
-    const shooter = projectileShooters.get(source);
-    const mounted = turret ?? source.turret;
-    const type = mounted ?? source.type ?? shooter?.type;
-    const enemyId = target.side !== 0 ? target.villageId :
-        source.villageId ?? shooter?.villageId ?? (mounted ? source.sourceId : null);
-    recordVillageHit(report, worldOf(state), target, enemyId, type, actual, mounted);
-    if (target.side === 0) {
-        report.blocked += blocked;
-        if (target.isCore) report.lastHit = type;
-    } else if (type) {
-        report.damage.set(type, (report.damage.get(type) ?? 0) + actual);
-    }
-}
-
 function damage(state, target, amount, source, contact = null) {
     if (!target || target.hp <= 0) return;
     const incoming = amount;
@@ -5061,8 +5013,7 @@ function launchProjectile(state, source, target, amount, profile, details = {}) 
         durationMs: profile.durationMs,
         ...details,
     });
-    if (source.type && rulesOf(world).soloExpedition)
-        projectileShooters.set(state.projectiles.at(-1), { type: source.type, villageId: source.villageId });
+    recordShooter(world, source, state.projectiles.at(-1));
 }
 
 function fire(state, unit, target) {
@@ -5896,7 +5847,7 @@ function advanceSwarm(state, rt, shot, weapon, dtMs) {
 }
 
 function advanceFacilityShot(state, rt, shot, weapon, dtMs) {
-    const initial = { ...shot };
+    const initial = hasOutput(state) && { ...shot };
     shot.ageMs += dtMs;
     let landed = weapon.kind === 'lob';
     if (landed) {
@@ -5908,7 +5859,7 @@ function advanceFacilityShot(state, rt, shot, weapon, dtMs) {
         landed = advanceSwarm(state, rt, shot, weapon, dtMs);
     }
     if (shot.ageMs < shot.durationMs) return;
-    recordPresentationEnd(state, 'shot', { ...shot, ageMs: initial.ageMs + dtMs },
+    if (initial) recordPresentationEnd(state, 'shot', { ...shot, ageMs: initial.ageMs + dtMs },
         initial, state.elapsedMs - dtMs, state.elapsedMs);
     if (landed) projectileImpact(state, rt, shot);
 }
@@ -6006,7 +5957,7 @@ function updateCombat(state, rt, dtMs) {
             projectile.x += ((projectile.tx - projectile.x) / distance) * travel;
             projectile.y += ((projectile.ty - projectile.y) / distance) * travel;
         }
-        if (hit || projectile.ageMs >= projectile.durationMs) {
+        if ((hit || projectile.ageMs >= projectile.durationMs) && hasOutput(state)) {
             // The combat rule resolves hits on this tick boundary. The presentation ends at
             // its resolved aim point (core hull or unit); never mutate the gameplay source before damage.
             const end = hit ? { ...projectile, x: projectile.tx, y: projectile.ty } : { ...projectile };
@@ -6098,28 +6049,14 @@ function cleanDeaths(state, rt) {
         if (v.base.hp > 0) continue;
         if (ecology && v.villageSlot != null)
             villageDeath(boardDefinition(state), ecology, v.villageSlot, v.id, state.elapsedMs);
-        if (rules.soloExpedition && v.base.lastHitFaction === state.base.factionId) {
-            const radar = state.buildings.find(b => b.type === 'radar' && b.progress === 1);
-            const contact = radar?.scan?.villages.find(point => point.id === v.id);
-            if (contact) {
-                recentDesign.set(state, {
-                    ...contact, name: v.stronghold ? v.name : SETTLEMENT_STYLES[contact.style].label[0],
-                    stronghold: !!v.stronghold, boardId: v.boardId, visible: false,
-                });
-            }
-        }
+        recordDefeatedDesign(state, v);
         effect(state, 'ic-collapse', v.base.x, v.base.y, {
             durationMs: IC_COLLAPSE.durationMs, side: 1, radius: v.base.radius,
             dir: villageHeading(v.base), halfHeight: villageShape(v.base).halfHeight,
         });
         if (rules.dropsVillageLoot(v)) {
             const parts = villageLoot(state, v);
-            const fight = sessionReports.get(state)?.fights.get(v.id);
-            if (fight && v.base.lastHitFaction === state.base.factionId) {
-                fight.drop = parts;
-                fight.name = v.name;
-                fight.style = v.style;
-            }
+            recordDrop(state, v, parts);
             addNode(state, v.base.x, v.base.y, parts, 1, rules.soloExpedition ? { coreLoot: true } : null);
             if (rules.soloExpedition && v.villageSlot != null && v.base.lastHitFaction === state.base.factionId)
                 event(state, 'fieldVictory', '필드 IC 격파', { parts });
@@ -6192,79 +6129,87 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs, profile = nul
     return state;
 }
 
+// One ordered set of systems for every board, including speculative branches.
+// Scratch references live for one tick only. No system receives a clock or a
+// forecast flag. Mode-specific behavior belongs to rulesOf(state).
+const boardSystems = Object.entries({
+    simWake(frame) {
+        const { state } = frame;
+        beginPresentationTick(state);
+        if (!hasBoardEcology(state)) return;
+        frame.chunks = activateNeighborhood(state);
+        serviceOpenBoard(state, false, frame.chunks);
+        deploySettlements(state, frame.chunks);
+    },
+    simTimers({ state, dtMs, stopped }) {
+        for (const v of state.villages) v.recallRemaining = TIME.advance(v.recallRemaining);
+        for (const unit of state.units) {
+            if (unit.hitStopMs > 0) stopped.push(unit);
+            else {
+                unit.hitMs = Math.max(0, unit.hitMs - dtMs);
+                unit.attackMs = Math.max(0, unit.attackMs - dtMs);
+            }
+            if (unit.hitStopCooldownMs > 0) unit.hitStopCooldownMs = Math.max(0, unit.hitStopCooldownMs - dtMs);
+            if (unit.slowRemaining) unit.slowRemaining = TIME.advance(unit.slowRemaining);
+        }
+        if (hasBoardEcology(state)) {
+            for (const v of state.villages) v.base.hitMs = Math.max(0, (v.base.hitMs || 0) - dtMs);
+        } else state.base.hitMs = Math.max(0, (state.base.hitMs || 0) - dtMs);
+        advanceEffects(state, dtMs);
+    },
+    simEconomy({ state, chunks, rules }) {
+        if ((chunks || rules.expedition) && periodDue(state, TIMING.depositIntervalMs))
+            refillDeposits(state, chunks);
+        for (const v of state.villages) {
+            if (rules.multiplayer && playerOwned(v) && v.status === 'defeat') continue;
+            updateEconomy(v);
+            if (v.brain && !playerOwned(v))
+                v.policyAcc = TIME.every(v.policyAcc, TIMING.settlementPolicyMs, () => settlementPolicy(v));
+        }
+    },
+    simSpatial(frame) {
+        frame.rt = runtime(frame.state);
+        buildSpatial(frame.state, frame.rt);
+    },
+    simAI({ state, rt, rules }) {
+        const updateAI = () => {
+            think(state, rt);
+            for (const v of state.villages) if (v.order.type === 'attack') planAttackAdvance(v, rt);
+            discoverVillages(state);
+        };
+        if (rules.multiplayer) {
+            if (periodDue(state, TIMING.aiIntervalMs)) updateAI();
+        } else state.aiAcc = TIME.every(state.aiAcc, TIMING.aiIntervalMs, updateAI);
+    },
+    simMovement({ state, rt, dtMs }) {
+        heavyCargo(state, rt, dtMs);
+        moveBodies(state, rt, dtMs);
+    },
+    simCombat({ state, rt, dtMs }) {
+        updateCombat(state, rt, dtMs);
+        updateBossPatterns(state, rt);
+    },
+    simCleanup({ state, rt, dtMs, stopped, chunks, rules }) {
+        // Newly hit units retain the full stop into the next step.
+        for (const unit of stopped) unit.hitStopMs = Math.max(0, unit.hitStopMs - dtMs);
+        for (const hazard of rules.hazards) hazard.update(state);
+        cleanDeaths(state, rt);
+        finishFights(getBattleReport(state), state);
+        if (chunks) settleNeighborhood(state, u => assignWorkerNode(state, u));
+    },
+});
+
 function stepBoard(state, dtMs, profile) {
-    // Injected observation only. Clock readings never enter authoritative state.
+    const frame = { state, dtMs, rules: rulesOf(state), chunks: null, rt: null, stopped: [] };
     let stamp = profile?.now();
-    const mark = (name) => {
-        if (!profile) return;
-        const now = profile.now();
-        profile.stage(name, now - stamp);
-        stamp = now;
-    };
-    beginPresentationTick(state);
-    let chunks = null;
-    if (hasBoardEcology(state)) {
-        chunks = activateNeighborhood(state);
-        serviceOpenBoard(state, false, chunks);
-        deploySettlements(state, chunks);
-    }
-    mark('simWake');
-    for (const v of state.villages) v.recallRemaining = TIME.advance(v.recallRemaining);
-    const stopped = [];
-    for (const unit of state.units) {
-        if (unit.hitStopMs > 0) stopped.push(unit);
-        else {
-            unit.hitMs = Math.max(0, unit.hitMs - dtMs);
-            unit.attackMs = Math.max(0, unit.attackMs - dtMs);
-        }
-        if (unit.hitStopCooldownMs > 0) unit.hitStopCooldownMs = Math.max(0, unit.hitStopCooldownMs - dtMs);
-        if (unit.slowRemaining) unit.slowRemaining = TIME.advance(unit.slowRemaining);
-    }
-    if (hasBoardEcology(state)) for (const v of state.villages) v.base.hitMs = Math.max(0, (v.base.hitMs || 0) - dtMs);
-    else state.base.hitMs = Math.max(0, (state.base.hitMs || 0) - dtMs);
-    for (const fx of state.effects) {
-        const ageMs = fx.ageMs;
-        fx.ageMs += dtMs;
-        if (fx.ageMs >= fx.durationMs && ageMs < fx.durationMs) {
-            recordPresentationEnd(
-                state, 'effect', { ...fx, ageMs: fx.durationMs }, { ...fx, ageMs },
-                state.elapsedMs - dtMs, state.elapsedMs - dtMs + fx.durationMs - ageMs,
-            );
+    for (const [name, run] of boardSystems) {
+        run(frame);
+        if (profile) {
+            const now = profile.now();
+            profile.stage(name, now - stamp);
+            stamp = now;
         }
     }
-    state.effects = state.effects.filter((fx) => fx.ageMs < fx.durationMs);
-    mark('simTimers');
-    if ((chunks || rulesOf(state).expedition) && periodDue(state,TIMING.depositIntervalMs)) refillDeposits(state, chunks);
-    for (const v of state.villages) {
-        if (rulesOf(state).multiplayer && playerOwned(v) && v.status === 'defeat') continue;
-        updateEconomy(v);
-        if (v.brain && !playerOwned(v)) v.policyAcc = TIME.every(v.policyAcc, TIMING.settlementPolicyMs, () => settlementPolicy(v));
-    }
-    mark('simEconomy');
-    const rt = runtime(state);
-    buildSpatial(state, rt);
-    mark('simSpatial');
-    const updateAI=()=> {
-        think(state, rt);
-        for (const v of state.villages) if (v.order.type === 'attack') planAttackAdvance(v, rt);
-        discoverVillages(state);
-    };
-    if(rulesOf(state).multiplayer) { if(periodDue(state,TIMING.aiIntervalMs))updateAI(); }
-    else state.aiAcc=TIME.every(state.aiAcc,TIMING.aiIntervalMs,updateAI);
-    mark('simAI');
-    heavyCargo(state, rt, dtMs);
-    moveBodies(state, rt, dtMs);
-    mark('simMovement');
-    updateCombat(state, rt, dtMs);
-    updateBossPatterns(state, rt);
-    mark('simCombat');
-    // Newly hit units retain the full stop into the next step.
-    for (const unit of stopped) unit.hitStopMs = Math.max(0, unit.hitStopMs - dtMs);
-    for (const hazard of rulesOf(state).hazards) hazard.update(state);
-    cleanDeaths(state, rt);
-    finishFights(sessionReports.get(state), state);
-    if (chunks) settleNeighborhood(state, (u) => assignWorkerNode(state, u));
-    mark('simCleanup');
 }
 
 function turretTarget(runtime, building) {
@@ -6373,6 +6318,43 @@ export function getView(state) {
             ? hostile(state, unit) && visibleInDuel(unit, duelViewer, duelObservers)
             : unit.side === 1 && (!rulesOf(state).expedition || getCampaignBoard(state, unit.x) === getCampaignBoard(state)))).length,
     };
+}
+
+// Branch a trusted live world between ticks, preserving pending movement and
+// dormant actors. Save files have different semantics and must use restoreGame.
+export function forkGame(state) {
+    if (!state || state.world || state.multiplayer || !state.villages ||
+        state.schema !== rulesOf(state).schema(state))
+        throw new TypeError('Expected a local simulation world');
+
+    const source = { ...state, events: [] };
+    if (state.openWorld) {
+        source.openWorld = {
+            ...state.openWorld,
+            boards: state.openWorld.boards.map(board => board && { ...board, effects: [] }),
+        };
+    } else source.effects = [];
+
+    // Keep aliases between the route and its target. The pathfinder is derived
+    // from navSpec and owns mutable scratch space, so never clone/share it.
+    const travel = PORTAL_TRAVEL.get(state);
+    const { world, crossing } = structuredClone({
+        world: source,
+        crossing: travel && { ...travel, nav: undefined },
+    });
+    if (world.openWorld) attachCampaignRuntime(world, CONFIG, state);
+    if (world.duel) prepareDuelBoard(world, CONFIG);
+    for (const board of world.openWorld?.boards ?? [world]) {
+        if (!board) continue;
+        const villages = board.ecology ? savedBoardVillages(board) : board.villages;
+        for (const village of villages) attachVillage(world, village);
+    }
+    attachPlayerFields(world);
+    if (crossing) attachPortalTravel(world, crossing);
+    // Command policies can read this before the next AI scan (e.g. discharge).
+    const alert = COMBAT_RADAR.get(state);
+    if (alert) COMBAT_RADAR.set(world, { ...alert });
+    return world;
 }
 
 export function snapshotGame(state) {

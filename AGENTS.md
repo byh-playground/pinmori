@@ -2,7 +2,7 @@
 
 작업 전에 [BLOOM 공통 개발 규칙](https://github.com/byh-playground/bloom-reference/blob/main/AGENTS.md)을 전체 읽고, [GameKit 모듈 색인](https://github.com/byh-playground/bloom-gamekit#하려는-일--모듈)을 확인한다. 이 문서는 핀모리 고유 사항만 기록한다.
 
-- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.50.0`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
+- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.50.1`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
 - 권위 상태와 게임 규칙은 `src/sim.js`, 콘텐츠 수치 및 병종 기준/역할 배율(`UNIT_BASE`/`UNIT_STATS`)은 `src/content.js`, 마을 외곽 계산은 `src/village-footprint.js`가 각각 소유한다. AI-008에 따라 확정된 수치와 내부 물리 정밀도를 보존하고, 사용자 표시 반올림을 시뮬레이션에 적용하지 않는다. 입력과 렌더는 판정을 중복하지 않는다.
 - 실행 원본은 루트 `index.html`, `src/`, `assets/`다. GitHub Pages의 게시 소스는 GitHub Actions다. [Pages 워크플로](.github/workflows/pages.yml)가 `main` 루트의 정적 원본을 그대로 게시한다. 게임 번들·HTML 재생성·배포용 빌드는 없다. [PWA.md](PWA.md)의 `npm run pwa:build` 및 `npm run pwa:check`는 PWA 메타·아이콘·worker만 생성·대조한다.
 - 외부 GameKit은 루트 `index.html` import map의 **고정 배포 SHA**를 사용한다. CDN 의존성을 임의로 최신 브랜치 주소로 바꾸지 않는다.
@@ -14,10 +14,11 @@
 - 건설 패널은 휴대폰 세로에서 아래 절반만 쓰고 병영·소켓 탭은 스크롤 없이 담는다. 병사와 시설은 글 설명 전에 게임 속 그림과 효과 기호로 알아볼 수 있어야 한다.
 - 첫 원정 안내는 `src/guide.js`의 단계 선언이 원본이다. 병영 연결 또는 분산, 두 부대 또는 네 칸 완성, 첫 사냥, 부품 회수와 레이더 완공, 광맥 이동, 거점 격파와 포털 이동 순으로 현재 상태에서 판단한다. 안내는 입력을 막지 않고 건너뛸 수 있으며 저장 형식을 바꾸지 않는다.
 - 병종 10종 그림의 원본은 `assets/units/<병종>/<파츠>.png`, 배치와 동작은 `src/unit-rig.js`다. `art.js`가 시작할 때 동작 장면을 아틀라스에 굽는다. 병사는 사이드 뷰 원본을 사용한다. unit-materials.js에서 파츠별 재질을 만들고 unit-lighting.js에서 양 방향의 자세별 PBR 결과를 공유한다. 기판은 board-materials.js와 board-lighting.js가 담당한다. 쿼터뷰로 그리지 않고 병사에만 외곽선을 두르지 않는다. 파츠 원본은 이미지 생성 도구가 만든 파츠 시트라 SVG 대신 투명 PNG를 쓴다.
-- 작업 브랜치 → PR → 검증 → `main` 머지 순서를 적용한다. 기존 CI는 정적·문법 검사만 실행한다. Pages 워크플로 변경 PR에서는 게시 파일을 패키징하고, 실제 게시는 main에서만 수행한다. 릴리즈 태그는 공통 규칙의 불변 태그 정책을 따른다.
+- 작업 브랜치 → PR → 검증 → `main` 머지 순서를 적용한다. CI에서 정적 검사와 실시간·예측 시뮬레이션 정합성 검사를 실행한다. Pages 워크플로 변경 PR에서는 게시 파일을 패키징하고, 실제 게시는 main에서만 수행한다. 릴리즈 태그는 공통 규칙의 불변 태그 정책을 따른다.
 - 전장 렌더링·시뮬레이션·카메라 변경은 같은 환경에서 기준본과 변경본의 성능 메트릭을 측정해 보고한다. 싱글 원정은 [원정 성능 측정](docs/campaign-metrics.md)의 `npm run metrics:campaign`을 사용하고, 변경한 장면이 빠졌다면 해당 장면도 비교한다. 시간 측정은 정합성 CI와 분리한다.
 - 공개 반영 전에 `npm run smoke:startup`으로 일반 타이틀 시연이 첫 공격을 지난 뒤 새 원정이 계속 실행되는지 Chromium에서 확인한다.
 
+- 실시간 실행과 예측은 `src/sim.js`의 `stepGame`과 같은 순서의 `boardSystems`를 공유한다. 예측 전용 전투 수치나 병종 분기를 만들지 않는다. 출력 처리는 `src/simulation-output.js`, 독립 실행의 입력과 종료 조건은 `src/forecast.js`를 사용한다. 별도 런타임 상태가 다음 판정이나 입력에 영향을 주면 `forkGame` 복제와 `npm run test:simulation`에서 함께 검증한다.
 - 캠페인·대전·체험의 모드별 차이는 `src/mode-rules.js`의 규칙 객체(`rulesOf(state)`)가 소유한다. 공통 규칙은 `BASE_RULES` 한 곳에 두고 모드는 다른 항목만 얹는다. `sim.js`와 다른 모듈은 모드 이름(`'duel'` 등)을 비교하지 않고 규칙 값을 읽는다. 새 모드 차이는 규칙 항목을 추가해 표현한다.
 
 - 대전은 시드로 고른 캠페인 기판 하나에서 양쪽 플레이어 주변의 청크를 활성화한다. 생태 생성은 `src/world-ecology.js`, 활성·휴면 처리는 `src/board-runtime.js`, 대전 시작 배치·자기장·시야는 `src/duel-rules.js`가 소유한다. 전투·성장·이동 판정은 원정과 대전이 `src/sim.js`에서 공유한다.
@@ -36,6 +37,6 @@
 
 - 모바일 그래픽 복구는 GameKit WebGLDevice의 `retainImagePixels` 및 기존 context loss/restored 경로를 사용한다. 별도 게임 내 텍스처 재생성이나 권위 상태 초기화를 하지 않는다. 현재 복구 상태는 끊김 진단에서 확인한다.
 
-- 첫 원정 FTUE 및 시작 필드 분포는 CONTRACT.md 0.13.0을 따른다. 0.50.0부터 새 싱글 원정에 생성 버전 9과 고밀도 마을 격자를 쓴다. 이전 캠페인 저장은 비호환으로 안내하며 자동 삭제·변환하지 않는다.
+- 첫 원정 FTUE 및 시작 필드 분포는 CONTRACT.md 0.13.0을 따른다. 0.50.0부터 새 싱글 원정에 생성 버전 9와 고밀도 마을 격자를 쓴다. 이전 캠페인 저장은 비호환으로 안내하며 자동 삭제·변환하지 않는다.
 
 - 마을 회전과 회전기 공통 궤도는 `village-footprint.js`의 로컬↔월드 변환과 OBB 권위 판정을 공유한다. 판의 로컬 +X는 정면이다. 시설 면 투영을 기존 아틀라스/스트림에 제출하며 회전 때문에 개별 드로우콜을 만들지 않는다. 검수: [마을 회전](docs/village-rotation-0.14.0.md).

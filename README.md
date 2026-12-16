@@ -67,6 +67,7 @@ python -m http.server 8000
 
 - [제품 기획](PRD.md)
 - [실행·호환 계약](CONTRACT.md)
+- [같은 엔진으로 전투 시나리오 비교하기](docs/simulation.md)
 - [PWA](PWA.md)
 - [개발 이력](HISTORY.md)
 - [개발 지침](AGENTS.md)
