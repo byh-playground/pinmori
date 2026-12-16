@@ -1380,7 +1380,10 @@ function eventEnglish(event) {
     if (event.type === 'transform')
         return socketLabel(event.previousType) + ' → ' + socketLabel(event.buildingType);
     if (event.type === 'moveFacility') return 'Facility repositioned.';
-    if (event.type === 'rebuild') return 'Village rebuilt.';
+    if (event.type === 'rebuild')
+        return event.protectionSeconds
+            ? `Village rebuilt · Core protected for ${event.protectionSeconds}s`
+            : 'Village rebuilt.';
     if (event.type === 'warning' && event.text?.startsWith('일꾼이 없어'))
         return 'No workers left. A new worker is on the way.';
     return event.text;

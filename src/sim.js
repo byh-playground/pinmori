@@ -196,7 +196,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.54.0',
+    version: '0.54.1',
     villageSpeed: 60,
     units: {
         worker: {
@@ -1082,26 +1082,51 @@ function planMultiplayerRebuild(state, definition) {
     return null;
 }
 
+const REBUILD_ESCAPE_MS = 4000;
+
+function soloRebuildPositions(state, definition) {
+    const opening = campaignOpening(definition);
+    const record = boardRecord(state);
+    const radius = OPEN_WORLD.starter.protectedRadius;
+    const extent = (base) => {
+        const shape = villageShape(base);
+        return Math.hypot(shape.halfWidth, shape.halfHeight);
+    };
+    const deck = extent(state.base);
+    const threats = [];
+    function add(actor, reach) {
+        if (actor.hp <= 0 || !hostile(state.base, actor)) return;
+        const margin = deck + reach;
+        if (DISTANCE(actor, opening) <= radius + margin + OPEN_WORLD.exclusion)
+            threats.push({ actor, margin });
+    }
+    for (const { base } of savedBoardVillages(record)) add(base, extent(base) + MAX_TURRET_RANGE);
+    for (const unit of savedBoardUnits(record)) add(unit, unit.radius + unitRange(unit));
+
+    // Prefer the usual opening when clear. In a crowded area maximize the
+    // shortest gap to enemy fire, keeping nearer points first on ties.
+    function clearance(point) {
+        let gap = OPEN_WORLD.exclusion;
+        for (const { actor, margin } of threats)
+            gap = Math.min(gap, DISTANCE(actor, point) - margin);
+        return gap;
+    }
+    return portalPositions(opening, radius)
+        .map((point) => ({ point, gap: clearance(point) }))
+        .sort((a, b) => b.gap - a.gap)
+        .map(({ point }) => point);
+}
+
 function rebuild(state) {
     const rules = rulesOf(state);
     if (state.status !== 'defeat' || !rules.expedition) return;
     const definition = isOpenCampaign(state) ? boardDefinition(state) : null;
     const plan = rules.multiplayer ? planMultiplayerRebuild(state,definition) : null;
     let start = rules.multiplayer ? plan?.base : definition?.start ?? {x:400,y:850};
-    if (rules.soloExpedition && definition?.starter) {
-        // Use the same mine-side origin as the opening. The deck may have grown since then.
+    if (rules.soloExpedition && definition) {
         const deck = { ...state.base, heading: 0, dir: 0 };
-        const opening = campaignOpening(definition);
-        const clearance = OPEN_WORLD.exclusion / 2;
-        const safe = point => state.units.every(unit =>
-            unit.hp <= 0 || !hostile(deck, unit) || DISTANCE(point, unit) >= clearance);
-        start = planLocalArrival(state, opening, [], deck, 0, safe)?.base;
-        if (!start) {
-            // A defeat can freeze a horde right on top of the mine. Search the whole
-            // starting clearing instead of retrying the same blocked landing forever.
-            start = planLocalArrival(state, definition.start, [], deck, 0, safe,
-                OPEN_WORLD.starter.protectedRadius)?.base;
-        }
+        start = planLocalArrival(state, definition.start, [], deck, 0, undefined,
+            soloRebuildPositions(state, definition))?.base;
     }
     if (!start) { event(state,'warning','재건할 안전 지점이 없습니다.'); return; }
     state.resources.parts = Math.floor(state.resources.parts * 0.75);
@@ -1113,6 +1138,7 @@ function rebuild(state) {
     if (isOpenCampaign(state)) boardRecord(state).ecology.dormantProjectiles =
         boardRecord(state).ecology.dormantProjectiles.filter((p) => p.targetId !== ownerId(state) && (rulesOf(state).multiplayer ? p.factionId !== state.factionId : p.side !== 0));
     Object.assign(state.base, { ...start, hp: state.base.maxHp, hitMs: 0, dir: 0, heading: 0, turnBlockedMs: 0 });
+    if (rules.soloExpedition) state.base.rebuildUntilMs = state.elapsedMs + REBUILD_ESCAPE_MS;
     COMBAT_RADAR.delete(state);
     if (isOpenCampaign(state)) {
         settleNeighborhood(state, (u) => assignWorkerNode(state, u), true);
@@ -1127,7 +1153,10 @@ function rebuild(state) {
     if (plan) state.lastMultiplayerRebuild = {...start,boardId:state.boardId};
     state.status = 'playing';
     delete state.defeatedBy;
-    event(state, 'rebuild', '안전 지점에서 마을을 재건했습니다.');
+    if (rules.soloExpedition) {
+        const protectionSeconds = REBUILD_ESCAPE_MS / 1000;
+        event(state, 'rebuild', `마을 재건 · 코어 보호 ${protectionSeconds}초`, { protectionSeconds });
+    } else event(state, 'rebuild', '안전 지점에서 마을을 재건했습니다.');
 }
 export function defeatPlayer(state) {
     if (state.openWorld && rulesOf(state).roamingVillages && state.status !== 'defeat')
@@ -3016,7 +3045,7 @@ function portalPositions(origin, maxRadius) {
 // 이동 전에 모든 목적 위치를 계산한다. 실패해도 플레이어의 상태는 바뀌지 않는다.
 // Use a bounded local placement search around the entry, not a sort of millions of board cells.
 function planLocalArrival(state, exit, army, movingBase = state.base, movingOwner = 0,
-    landingClear = () => true, searchRadius = PORTAL.exitSearchRadius) {
+    landingClear = () => true, landingPoints = portalPositions(exit, PORTAL.exitSearchRadius)) {
     const rt = runtime(state), ec = boardRecord(state).ecology;
     const villages = savedBoardVillages(boardRecord(state)).filter(v => v.id !== movingOwner && v.base.hp > 0);
     const terrain = villageNavigation(rt, movingBase).terrain;
@@ -3028,10 +3057,13 @@ function planLocalArrival(state, exit, army, movingBase = state.base, movingOwne
         grid.queryCircle(point.x, point.y, reach, nearby);
         return [...nearby,...sleepingNear(ec,point,reach)];
     };
-    const base = portalPositions(exit, searchRadius).map(p => ({...movingBase,...p})).find(p =>
-        landingClear(p) && terrain.poseClear(p) && villages.every(v=>!hullSeparation(v.base,p)) &&
-        candidates(p).every(u=>u.hp<=0 || hullDistance(p,u)>=u.radius));
-    if (!base) return null;
+    const landing = landingPoints.find((point) => {
+        const p = { ...movingBase, ...point };
+        return landingClear(p) && terrain.poseClear(p) && villages.every(v=>!hullSeparation(v.base,p)) &&
+            candidates(p).every(u=>u.hp<=0 || hullDistance(p,u)>=u.radius);
+    });
+    if (!landing) return null;
+    const base = { ...movingBase, ...landing };
     if (!army.length) return {base:{x:base.x,y:base.y},positions:[]};
     const spacing = Math.max(24,2*army.reduce((r,u)=>Math.max(r,u.radius),0)+4);
     const points = [];
@@ -5116,6 +5148,8 @@ function moveBodies(state, rt, dtMs) {
 }
 function damage(state, target, amount, source, contact = null) {
     if (!target || target.hp <= 0) return;
+    const coreHit = target.isCore && target.villageId === 0 && rulesOf(state).soloExpedition;
+    if (coreHit && target.rebuildUntilMs > state.elapsedMs) return;
     const incoming = amount;
     const hitOrigin = contact?.origin ?? source;
     if (
@@ -5143,7 +5177,6 @@ function damage(state, target, amount, source, contact = null) {
     }
     if (target === state.base) state.base.hitMs = 150;
     else target.hitMs = 120;
-    const coreHit = target.isCore && target.villageId === 0 && rulesOf(state).soloExpedition;
     const hitX = source?.originX ?? source?.x;
     const hitY = source?.originY ?? source?.y;
     effect(state, 'hit', target.x, target.y, {
@@ -7233,6 +7266,8 @@ function restoreOpenCampaign(snapshot) {
     const player = data.boards[data.currentBoardId].villages?.find(v => v.id === 0);
     if (!player || state.identity !== undefined || (state.defeatedBy !== undefined &&
         (state.status !== 'defeat' || !validIdentity(state.defeatedBy) || !state.defeatedBy.rivalry))) fail();
+    if (player.base?.rebuildUntilMs !== undefined)
+        assertFinite(player.base.rebuildUntilMs, 'base.rebuildUntilMs', 0, state.elapsedMs + REBUILD_ESCAPE_MS);
     const initialized = data.boards.flatMap((record,id) => record ? [id] : []);
     if (!Array.isArray(state.openedRegions) || state.openedRegions.length !== initialized.length ||
         initialized.some(id => !state.openedRegions.includes(id)) ||
