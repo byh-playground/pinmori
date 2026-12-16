@@ -2145,7 +2145,7 @@ function focusGuideHunt() {
     const hunt = guideHuntTarget();
     if (!hunt) return false;
     // Leave room above the projected ground point for the raised enemy label.
-    frameGuidePoints([hunt], 28);
+    frameGuidePoints([hunt], 64);
     return true;
 }
 function frameFirstHuntOnReturn() {
