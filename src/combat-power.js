@@ -100,6 +100,11 @@ export function combatPower(village, units) {
     };
 }
 
+export function fieldGroupPower(units) {
+    return units.reduce((power, unit) => power + fighterValue(unit.type)
+        * unitLevelPower(unitLevelOf(unit)) * Math.sqrt(unit.hp / unit.maxHp), 0);
+}
+
 export function riskBand(own, enemy) {
     if (enemy <= 0) return own > 0 ? 'favored' : 'even';
     if (enemy < own * 0.7) return 'favored';

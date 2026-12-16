@@ -56,9 +56,9 @@ import {
     GUIDE_STEPS,
     advanceGuide,
     createGuide,
-    isMovingToGuideDeposit,
     radarPlan,
-    selectGuideDeposit,
+    scoutRecommendation,
+    scoutOrderMatches,
 } from '@game/guide';
 import { BARRACKS_SHAPES, canExtendBarracks } from './barracks.js';
 import { SOCKET_SHAPES, canExtendSocket } from './sockets.js';
@@ -1755,7 +1755,7 @@ function expeditionGoalContent() {
         detail: position + (danger ? tr(' · ⚠ 위험', ' · ⚠ Danger') : !goal.point.power ? tr(' · 정찰 전', ' · Unscouted') : ''), action, use };
     }
     return { title: tr('주변 기판 탐험하기', 'Explore nearby circuits'),
-        detail: tr('마을을 옮겨 새 신호를 찾으세요', 'Move the village to discover new signals'), action: 'move-mode',
+        detail: tr('마을을 옮겨 더 강한 적을 찾아보세요', 'Move the village to find stronger enemies'), action: 'move-mode',
         use: () => selectCommand('move') };
 }
 
@@ -2349,35 +2349,59 @@ function radarGuide() {
         point, target, focusCell: placing, growthRoute: 'radar',
     };
 }
+function scoutFightContent() {
+    if (activeScreen === 'build') return {
+        title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
+        detail: tr('레이더로 찾은 적을 확인할 차례예요', 'See what the radar has found'),
+        target: '#close-growth',
+    };
+    const view = guide.scoutView ?? exploration(state);
+    if (!view.reading) return {
+        title: tr('레이더 탐지 대기', 'Waiting for radar'),
+        detail: tr(`탐지에 전류 ${CONFIG.buildings.radar.energyPerScan} 필요`,
+            `Needs ${CONFIG.buildings.radar.energyPerScan} power per scan`),
+    };
+    const target = scoutRecommendation(state, guide, view);
+    if (!target) return {
+        title: tr('싸울 만한 적을 찾아보세요', 'Find a fight your squad can take'),
+        detail: view.power.troops > 0 ? tr('마을을 옮기면 레이더가 새 적을 찾아요', 'Move to scan for more enemies')
+            : tr('병영에서 병력이 충원되면 적을 추천해요', 'Wait for squads to replenish'),
+        target: view.power.troops > 0 && selectedCommand !== 'move' ? '#cmd-move' : null,
+    };
+    const name = target.kind === 'village'
+        ? tr('정찰한 적 마을', 'Scouted village')
+        : tr('정찰한 적 무리', 'Scouted enemy group');
+    const advancing = scoutOrderMatches(state, target);
+    const marker = screenPoint(target.x, target.y);
+    return {
+        title: advancing ? tr(`${name}로 진격 중`, 'Advancing to the scouted enemy') : tr(`${name} 공략`, `Attack: ${name}`),
+        detail: goalDirection(target),
+        enemyPoint: marker,
+        point: marker,
+        action: advancing ? null : 'advance',
+        use: advancing ? null : () => advanceScoutFight(target),
+    };
+}
+
+function advanceScoutFight(presented) {
+    if (scenePaused()) return toast(tr('원정을 계속한 뒤 진격하세요.', 'Resume first to advance.'), true);
+    if (GUIDE_STEPS[guide.step]?.id !== 'scout-fight' || settings.guideOff) return;
+    const view = exploration(state);
+    const target = scoutRecommendation(state, guide, view);
+    if (!target || target !== presented) return renderGuide();
+    if (view.power.troops <= 0) return toast(tr('병영에서 충원 중이에요.', 'Waiting for reinforcements.'), true);
+    const id = target.kind === 'patrol' ? target.unitId : target.id;
+    const point = { x: target.x, y: target.y };
+    if (!target.order) target.kills = state.stats.kills;
+    target.order = point;
+    selectCommand('attack');
+    follow = true;
+    issue({ type: 'attack', ...point, targetId: sees(point) ? id : null });
+}
+
 function guideContent(id) {
     if (id === 'radar') return radarGuide();
-    if (id === 'survey') {
-        if (activeScreen === 'build') return {
-            title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
-            detail: tr('레이더로 찾은 광맥을 조사할 차례예요', 'Next, visit a deposit found by your radar'),
-            target: '#close-growth',
-        };
-        if (isMovingToGuideDeposit(state, guide)) return {
-            title: tr('광맥으로 이동 중', 'Moving to a deposit'),
-            detail: tr('가까워지면 일꾼이 부품을 캐요', 'Workers will mine when in reach'),
-        };
-        if (!radarPlan(state, guide)?.radar) return radarGuide();
-        const view = exploration(state);
-        const suggestion = view.reading && mapObjective(state, view, true);
-        const deposit = suggestion?.kind === 'deposit' ? suggestion.point : null;
-        if (deposit) return {
-            title: tr('레이더로 찾은 광맥 조사하기', 'Visit a surveyed deposit'),
-            detail: goalDirection(deposit) + tr(' · 가까이 가면 자동 채굴', ' · Workers mine in reach'),
-            action: 'move', use: () => visitGuideDeposit(deposit),
-        };
-        return {
-            title: view.reading ? tr('주변을 더 탐험하세요', 'Explore farther')
-                : tr('레이더 탐지 대기', 'Waiting for radar'),
-            detail: view.reading ? tr('마을을 옮겨 새 신호를 찾으세요', 'Move the village to find new signals')
-                : tr(`탐지에 전류 ${CONFIG.buildings.radar.energyPerScan} 필요`, `Needs ${CONFIG.buildings.radar.energyPerScan} power per scan`),
-            target: view.reading ? '#cmd-move' : null,
-        };
-    }
+    if (id === 'scout-fight') return scoutFightContent();
     if (id === 'connect' || id === 'separate') {
         const cost = CONFIG.buildings.barracks.cost.parts;
         if (state.resources.parts < cost)
@@ -2457,7 +2481,13 @@ function renderGuide() {
     const solo = rulesOf(state).soloExpedition;
     const active = state.openWorld && state.status === 'playing' && (solo || multiplayerMode()) &&
         (activeScreen === 'play' || activeScreen === 'build') && !modalOpen && !resourceFocus;
+    const wasScoutFight = GUIDE_STEPS[guide.step]?.id === 'scout-fight';
+    if (active && solo && !settings.guideOff && wasScoutFight) guide.scoutView = exploration(state);
     const step = active && solo && !settings.guideOff ? advanceGuide(guide, state) : GUIDE_STEPS.length;
+    if (wasScoutFight && guide.scout?.won && step === GUIDE_STEPS.length && !guide.scout.announced) {
+        guide.scout.announced = true;
+        toast(tr('다음엔 더 강한 적을 찾아 이동하세요.', 'Move on and look for a stronger enemy.'));
+    }
     const id = GUIDE_STEPS[step]?.id;
     const open = document.body.classList.contains('map-open');
     const teaching = Boolean(id) && !getPortalTravel(state);
@@ -2488,7 +2518,7 @@ function renderGuide() {
     const enemyLabel = $('guide-enemy');
     enemyLabel.hidden = !enemyPoint;
     if (enemyPoint) {
-        setText(enemyLabel.lastElementChild, tr('적 무리', 'Enemy group'));
+        setText(enemyLabel.lastElementChild, id === 'scout-fight' ? tr('추천 대상', 'Recommended target') : tr('적 무리', 'Enemy group'));
         const x = Math.round(enemyPoint.x);
         const y = Math.round(enemyPoint.y - 8);
         enemyLabel.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
@@ -3195,12 +3225,11 @@ function showBoardNews(radar, snapshot) {
 // Query the original top choice even after a warning disqualifies it. Otherwise
 // each response would schedule another simulation and reorder a held target.
 function forecastObjective(radar, snapshot, stale) {
-    const survey = !settings.guideOff && GUIDE_STEPS[guide.step]?.id === 'survey';
     if (stale || !snapshot.reading || state.status !== 'playing') {
         pruneRadarForecast([]);
-        return mapObjective(state, snapshot, survey, () => true);
+        return mapObjective(state, snapshot, () => true);
     }
-    const primary = mapObjective(state, snapshot, survey);
+    const primary = mapObjective(state, snapshot);
     const gate = snapshot.stronghold;
     const selected = !$('gate-layout').hidden ? gate :
         snapshot.villages.find(point => contactKey('village', point) === radar.selectedKey);
@@ -3215,7 +3244,7 @@ function forecastObjective(radar, snapshot, stale) {
     if (radar.forecasts.get(top)?.verdict !== 'unfavorable') return primary;
     // A recently inspected alternative may already carry its own warning.
     // Keep that warning after closing its layout, without starting a third job.
-    return mapObjective(state, snapshot, survey, point => {
+    return mapObjective(state, snapshot, point => {
         const result = radar.forecasts.get(point) ?? radarForecast(state, point, { cachedOnly: true });
         if (result?.verdict !== 'unfavorable') return false;
         radar.forecasts.set(point, result);
@@ -3488,31 +3517,13 @@ function goToFieldPoint(type, point) {
     follow = true;
     issue({ type, x: point.x, y: point.y });
 }
-function visitGuideDeposit(presented) {
-    const point = exploration(state).deposits.find(p => p.x === presented.x && p.y === presented.y);
-    if (GUIDE_STEPS[guide.step]?.id === 'survey' && !settings.guideOff && point) moveToDeposit(point);
-    else renderGuide();
-}
 function moveToDeposit(point) {
     if (scenePaused()) return toast(tr('원정을 계속한 뒤 이동하세요.', 'Resume before moving.'), true);
-    const solo = state.openWorld && rulesOf(state).soloExpedition;
-    const survey = solo && !settings.guideOff && GUIDE_STEPS[guide.step]?.id === 'survey';
-    trackExpeditionGoal('deposit', point);
     const approach = getSalvageApproach(state, { ...point, force: 1, parts: point.parts ?? 1 });
-    if (approach?.point === null) {
-        if (survey && !state.base.target) {
-            selectGuideDeposit(guide, point, null);
-            if (advanceGuide(guide, state) === GUIDE_STEPS.length) {
-                setMapOpen(false);
-                renderGuide();
-                return;
-            }
-        }
-        return toast(tr('이미 채굴 범위 안이에요.', 'The deposit is already within reach.'));
-    }
-    if (approach && survey) selectGuideDeposit(guide, point, approach.point);
+    if (approach?.point === null) return toast(tr('이미 채굴 범위 안이에요.', 'The deposit is already within reach.'));
+    trackExpeditionGoal('deposit', point);
     const destination = approach?.point ?? point;
-    if (solo && trackedObjective?.kind === 'deposit') {
+    if (state.openWorld && rulesOf(state).soloExpedition && trackedObjective?.kind === 'deposit') {
         trackedObjective.moveX = destination.x;
         trackedObjective.moveY = destination.y;
     }
