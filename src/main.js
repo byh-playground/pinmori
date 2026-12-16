@@ -49,7 +49,14 @@ import { BATTLE_HORIZON_MS } from './battle-forecast.js';
 import { SETTLEMENT_STYLES } from './settlement-profile.js';
 import { identityName, insignia, isChampion } from './village-identity.js';
 import { newsText, villageNews } from './village-news.js';
-import { GUIDE_STEPS, advanceGuide, createGuide, radarPlan } from '@game/guide';
+import {
+    GUIDE_STEPS,
+    advanceGuide,
+    createGuide,
+    isMovingToGuideDeposit,
+    radarPlan,
+    selectGuideDeposit,
+} from '@game/guide';
 import { BARRACKS_SHAPES, canExtendBarracks } from './barracks.js';
 import { SOCKET_SHAPES, canExtendSocket } from './sockets.js';
 import { createLoop } from '@gamekit/simloop';
@@ -2265,7 +2272,7 @@ function guideContent(id) {
             target: '#close-growth',
         };
         const { reading, deposits } = exploration(state);
-        if (guide.deposit && state.base.target && state.order.type === 'follow')
+        if (isMovingToGuideDeposit(state, guide))
             return {
                 title: tr('광맥으로 이동 중', 'Moving to a deposit'),
                 detail: tr('가까워지면 일꾼이 부품을 캐요', 'Workers will mine when in reach'),
@@ -3369,15 +3376,18 @@ function activateMapContact(event) {
     let destination = point;
     if (kind === 'deposit') {
         const approach = getSalvageApproach(state, { ...point, force: 1, parts: point.parts ?? 1 });
-        if (snapshot) guide.deposit = { x: point.x, y: point.y };
-        if (approach && !approach.point) {
-            if (snapshot && !settings.guideOff && GUIDE_STEPS[guide.step]?.id === 'survey' &&
-                advanceGuide(guide, state) === GUIDE_STEPS.length) {
-                setMapOpen(false);
-                return;
+        const showGuide = snapshot && !settings.guideOff;
+        if (approach?.point === null) {
+            if (showGuide && !state.base.target && GUIDE_STEPS[guide.step]?.id === 'survey') {
+                selectGuideDeposit(guide, point, null);
+                if (advanceGuide(guide, state) === GUIDE_STEPS.length) {
+                    setMapOpen(false);
+                    return;
+                }
             }
             return toast(tr('이미 채굴 범위 안이에요. 다른 광맥을 선택하세요.', 'Already within reach. Choose another deposit.'));
         }
+        if (approach && showGuide) selectGuideDeposit(guide, point, approach.point);
         destination = approach?.point ?? point;
     }
     setMapOpen(false);

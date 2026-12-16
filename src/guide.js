@@ -82,8 +82,24 @@ export function radarPlan(state, guide) {
     return guide.plan;
 }
 
+function matchesDepositOrder(state, destination) {
+    const { type, x, y } = state.order;
+    return type === 'follow' && x === destination.x && y === destination.y;
+}
+
+export function isMovingToGuideDeposit(state, guide) {
+    const destination = guide.deposit?.destination;
+    return Boolean(destination && state.base.target && matchesDepositOrder(state, destination));
+}
+
+export function selectGuideDeposit(guide, { x, y }, destination) {
+    if (GUIDE_STEPS[guide.step]?.id === 'survey') guide.deposit = { x, y, destination };
+}
+
 function reachedDeposit(state, guide) {
     if (!guide.deposit || state.base.target) return false;
+    const { destination } = guide.deposit;
+    if (destination && !matchesDepositOrder(state, destination)) return false;
     const { x, y } = guide.deposit;
     const node = state.nodes.find((n) => n.deposit != null && n.x === x && n.y === y);
     return node && getSalvageApproach(state, node)?.point === null;
