@@ -54,14 +54,14 @@ function surveyedVillages(state, reading, own, visible) {
     const sites = boardDefinition(state).villages;
     for (const signal of reading.villages) {
         const v = villages.get(signal.id);
-        if (!v?.style || v.base.hp <= 0 || signal.developed !== Boolean(v.developed)) continue;
+        if (!v?.style || v.base.hp <= 0) continue;
         const seen = visible(v.base);
         const { x, y } = seen ? v.base : signal;
-        const layout = v.buildings.filter(b => b.progress === 1).slice(0, signal.completed);
+        const { layout, cols, rows, style } = signal;
         const power = combatPower({ buildings: layout }, []);
         const point = {
             id: v.id, x, y, visible: seen, power, loot: villageLoot(state, v),
-            style: v.style, cols: v.base.cols, rows: v.base.rows, layout,
+            style, cols, rows, layout,
             facilities: designFacilities(layout),
             artilleryWarning: onlyRanged && power.roles.some(role => role.type === 'artillery'),
             risk: riskBand(own.current, power.full),

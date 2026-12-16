@@ -1,135 +1,27 @@
-import { BARRACKS_SHAPES, nextBarracks } from './barracks.js';
-import { SOCKET_SHAPES, nextSocket } from './sockets.js';
-import {
-    duelPlayer, duelVisible, getBuildPreview, getBuildingAtCell,
-    getWorldMap, getVillageExpansion, getVillageLevel,
-} from '@game/sim';
-import { duelZone } from '@game/duel-rules';
-import { hasSalvage } from '@game/salvage';
+import { statelessRandom } from '@gamekit/deterministic';
+import { CONFIG, duelPlayer, duelVisible, getWorldMap } from '@game/sim';
+import { DUEL, duelZone } from '@game/duel-rules';
 import { hullFarthestDistance } from '@game/village-footprint';
+import { createBrain, villageCommands } from './village-ai.js';
+import { SETTLEMENT_STYLES, aiTraits } from './settlement-profile.js';
 
 const AI_PLAYER = 1;
 const TACTICS = {
     intervalMs: 1000,
     openingMs: 30000,
-    openingSupplyRadius: 650,
-    stormLookaheadMs: 20000,
+    scoutMs: 150000,
+    stormLookaheadMs: 60000,
     stormMargin: 100,
     moveLeg: 2000,
     holdRadius: 100,
     movementSampleDistance: 25,
     retryAfterMs: 8000,
     retryAngles: [0, Math.PI / 6, -Math.PI / 6, Math.PI / 3, -Math.PI / 3],
-    unitPursuitRadius: 1300,
     neutralLaneHalfWidth: 650,
     neutralBypass: 2000,
-    neutralStandOff: 500,
+    bypassAdvance: 500,
 };
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-
-function findBuildSite(player, buildingType, front, accepts = () => true) {
-    for (let i = 0; i < player.base.cols; i++) {
-        const col = front ? player.base.cols - 1 - i : i;
-        for (let row = 0; row < player.base.rows; row++) {
-            const preview = getBuildPreview(player, buildingType, col, row);
-            if (preview.ok && accepts(preview.chain, col, row))
-                return { type: 'build', buildingType, col, row };
-        }
-    }
-    return null;
-}
-
-// A clear footprint alone is insufficient: a smaller neighboring squad can
-// claim a later tile. Check the full plan with the same resolver as placement.
-function nextPatternCell(player, group, shape, nextGroup) {
-    if (group.cells.length >= shape.length) return null;
-    const candidate = { ...group };
-    const buildings = player.buildings.filter(b => b.id !== group.id);
-    buildings.push(candidate);
-    // Mirroring at an edge lets the AI start on the free side and grow inward.
-    for (const sx of [1, -1]) for (const sy of [1, -1]) {
-        if (!group.cells.every((cell, i) =>
-            cell.col === sx * shape[i].col && cell.row === sy * shape[i].row)) continue;
-        candidate.type = group.type;
-        candidate.cells = group.cells;
-        let first = null;
-        for (let i = group.cells.length; i < shape.length; i++) {
-            const col = group.col + sx * shape[i].col;
-            const row = group.row + sy * shape[i].row;
-            if (col < 0 || row < 0 || col >= player.base.cols || row >= player.base.rows ||
-                getBuildingAtCell(player, col, row)) break;
-            const next = nextGroup(buildings, col, row);
-            if (next.buildingId !== candidate.id) break;
-            first ??= { col, row };
-            candidate.type = next.type;
-            candidate.cells = next.cells;
-        }
-        if (candidate.cells.length === shape.length) return first;
-    }
-    return null;
-}
-
-// A socket chain and a barracks chain each take one place in this build order.
-const buildPlan = ['range', 'orbit', 'shieldHall', 'generator', 'piercerHall', 'barracks', 'repairHall'];
-function economyCommand(player) {
-    const groups = player.buildings.filter((building) => building.cells);
-    const current = groups.at(-1);
-    if (!current) return findBuildSite(player, 'barracks', true);
-    if (groups.length === 1 && current.type === 'barracks') {
-        return findBuildSite(player, 'barracks', true, (chain) => chain.type === 'range');
-    }
-
-    const complete = current.type === buildPlan[groups.length - 1];
-    const goal = buildPlan[complete ? groups.length : groups.length - 1];
-    if (goal && (goal !== 'repairHall' || !complete || player.base.hp < player.base.maxHp)) {
-        const socket = Object.hasOwn(SOCKET_SHAPES, goal);
-        const buildingType = socket ? 'socket' : 'barracks';
-        const shape = socket ? SOCKET_SHAPES[goal] : BARRACKS_SHAPES[goal];
-        const nextGroup = socket ? nextSocket : nextBarracks;
-        if (!complete) {
-            const next = nextPatternCell(player, current, shape, nextGroup);
-            if (!next) return null;
-            const preview = getBuildPreview(player, buildingType, next.col, next.row);
-            if (preview.ok && preview.chain.buildingId === current.id)
-                return { type: 'build', buildingType, ...next };
-            return null;
-        }
-        const site = findBuildSite(player, buildingType, goal === 'shieldHall', (chain, col, row) => {
-            if (chain.buildingId !== null) return false;
-            // A future building loses all ties to existing IDs.
-            const first = { id: Number.MAX_SAFE_INTEGER, col, row, type: chain.type, cells: chain.cells };
-            return shape.length === 1 || nextPatternCell(player, first, shape, nextGroup);
-        });
-        if (site) return site;
-    }
-    if (getVillageLevel(player.base) < 2) {
-        const plan = getVillageExpansion(player);
-        if (plan.ok) return { type: 'expand-village', level: plan.level };
-    }
-    return null;
-}
-
-function attackTarget(world, player) {
-    const hasFighters = world.units.some(
-        (unit) => unit.villageId === player.id && unit.hp > 0 && unit.type !== 'worker',
-    );
-    if (!hasFighters) return null;
-    const opponent = duelPlayer(world, 0);
-    if (!opponent) return null;
-    const canTarget = (target) => target.hp > 0 && duelVisible(world, AI_PLAYER, target);
-    if (canTarget(opponent.base)) return opponent.base;
-    let closest = null;
-    let nearest = TACTICS.unitPursuitRadius;
-    for (const unit of world.units) {
-        if (unit.villageId !== opponent.id || !canTarget(unit)) continue;
-        const range = distance(player.base, unit);
-        if (range < nearest) {
-            closest = unit;
-            nearest = range;
-        }
-    }
-    return closest;
-}
 
 function neutralBypass(world, base, zone, towardCenter) {
     const left = { x: -towardCenter.y, y: towardCenter.x };
@@ -155,12 +47,12 @@ function neutralBypass(world, base, zone, towardCenter) {
     const destination = {
         x:
             base.x +
-            left.x * side * TACTICS.neutralBypass -
-            towardCenter.x * TACTICS.neutralStandOff,
+            left.x * side * TACTICS.neutralBypass +
+            towardCenter.x * TACTICS.bypassAdvance,
         y:
             base.y +
-            left.y * side * TACTICS.neutralBypass -
-            towardCenter.y * TACTICS.neutralStandOff,
+            left.y * side * TACTICS.neutralBypass +
+            towardCenter.y * TACTICS.bypassAdvance,
     };
     return hullFarthestDistance({ ...base, ...destination }, zone) <=
         zone.radius - TACTICS.stormMargin
@@ -171,18 +63,30 @@ function neutralBypass(world, base, zone, towardCenter) {
 export function createDuelAI() {
     let nextDecisionMs = 0;
     let movement = null;
+    let brain;
+    let scout;
 
     function advanceToCenter(world, player, center, atRisk) {
         const { elapsedMs } = world;
         const { base, order } = player;
-        const remaining = distance(base, center);
+        // A side approach searches a second strip of ground on the way in.
+        // Pick its direction from the match seed, never from unseen deposits.
+        if (scout && (atRisk || elapsedMs >= TACTICS.scoutMs ||
+            world.villages.some(other => other !== player && duelVisible(world, AI_PLAYER, other.base)) ||
+            distance(base, scout) < TACTICS.holdRadius ||
+            distance(base, center) < distance(scout, center))) {
+            scout = null;
+            movement = null;
+        }
+        const waypoint = scout ?? center;
+        const remaining = distance(base, waypoint);
         if (remaining <= TACTICS.holdRadius)
             return order.type === 'attack' || (movement?.bypass && base.target)
                 ? { type: 'recall' }
                 : null;
         const towardCenter = {
-            x: (center.x - base.x) / remaining,
-            y: (center.y - base.y) / remaining,
+            x: (waypoint.x - base.x) / remaining,
+            y: (waypoint.y - base.y) / remaining,
         };
         const followingPlan =
             movement &&
@@ -205,7 +109,7 @@ export function createDuelAI() {
         const angleIndex =
             movement && !arrived ? (movement.angleIndex + 1) % TACTICS.retryAngles.length : 0;
         const angle =
-            Math.atan2(center.y - base.y, center.x - base.x) + TACTICS.retryAngles[angleIndex];
+            Math.atan2(waypoint.y - base.y, waypoint.x - base.x) + TACTICS.retryAngles[angleIndex];
         const stride = Math.min(remaining, TACTICS.moveLeg);
         const destination = bypass ?? {
             x: base.x + Math.cos(angle) * stride,
@@ -227,29 +131,38 @@ export function createDuelAI() {
         const player = duelPlayer(world, AI_PLAYER);
         if (!player || player.base.hp <= 0) return [];
         nextDecisionMs = elapsedMs + TACTICS.intervalMs;
-        const commands = [];
-        const economy = economyCommand(player);
-        if (economy) commands.push(economy);
-
-        const futureZone = duelZone(elapsedMs + TACTICS.stormLookaheadMs, getWorldMap(world));
-        const atRisk =
-            hullFarthestDistance(player.base, futureZone) > futureZone.radius - TACTICS.stormMargin;
-        const target = atRisk ? null : attackTarget(world, player);
-        const gathering =
-            elapsedMs < TACTICS.openingMs &&
-            world.nodes.some(
-                (node) => hasSalvage(node) && distance(node, player.base) <= TACTICS.openingSupplyRadius,
-            );
-        if (target) {
-            movement = null;
-            if (player.order.type !== 'attack' || player.order.targetId !== target.id)
-                commands.push({ type: 'attack', x: target.x, y: target.y, targetId: target.id });
-            return commands;
+        const center = duelZone(elapsedMs + TACTICS.stormLookaheadMs, getWorldMap(world));
+        if (!brain) {
+            const seed = statelessRandom(world.seed, AI_PLAYER);
+            const styles = Object.keys(SETTLEMENT_STYLES);
+            brain = createBrain(styles[seed % styles.length], seed);
+            const { x, y } = player.base;
+            const side = statelessRandom(world.seed, 2) % 2 ? 1 : -1;
+            const investment = aiTraits(brain.style).investment;
+            const angle = Math.atan2(center.y - y, center.x - x) + side * Math.PI / 4;
+            const length = Math.min(distance(player.base, center) / 2, DUEL.villageSight * 2 * investment);
+            // Investors are more willing to detour. The style seed also
+            // supplies a stable per-opponent willingness to take the side route.
+            if ((seed / 4294967296) * investment > 0.5) {
+                scout = { x: x + Math.cos(angle) * length, y: y + Math.sin(angle) * length };
+            }
         }
-        if (atRisk || !gathering || player.order.type === 'attack') {
-            const move = advanceToCenter(world, player, futureZone, atRisk);
-            if (move) commands.push(move);
-        }
+        const atRisk = hullFarthestDistance(player.base, center) > center.radius - TACTICS.stormMargin;
+        // Reserve enough travel time to contest the centre before the late
+        // contractions. Don't repeatedly attack the same neutral on the way.
+        const remaining = distance(player.base, center);
+        const travelMs = 1000 * remaining / CONFIG.villageSpeed;
+        const arrivalMs = DUEL.zone.stages.at(-1).endMs / 2 + DUEL.zone.warningMs;
+        const transit = remaining > DUEL.villageSight && elapsedMs + travelMs >= arrivalMs;
+        const commands = villageCommands(player, brain, {
+            duel: true,
+            opponentId: world.duel.playerIds[0],
+            center,
+            atRisk, transit,
+            leaveOpening: elapsedMs >= TACTICS.openingMs * aiTraits(brain.style).investment,
+            advanceToCenter: () => advanceToCenter(world, player, center, atRisk),
+        });
+        if (brain.tactics?.intent !== 'center') movement = null;
         return commands;
     };
 }

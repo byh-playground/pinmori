@@ -5,34 +5,51 @@ export function villageGrid(level) {
     return { cols: 4 + 2 * level, rows: 3 + level, stage: Math.min(level - 1, 2) };
 }
 
+// Fixed for a village's lifetime. The radar label may change after a build.
+// Growth caps full strength, aggression weights fights, investment brings
+// forward the point where a village starts saving for a larger deck.
+const traits = (growth, aggression, investment = 1) =>
+    Object.freeze({ growth, aggression, investment });
+
+export function aiTraits(style) {
+    return SETTLEMENT_STYLES[style].traits;
+}
+
 // Preferences are odds on legal next cells. They never prescribe a roster.
 export const SETTLEMENT_STYLES = Object.freeze({
     mining: {
+        traits: traits(5, 0.6, 1.6),
         label: ['채굴 마을', 'Mining camp'],
         weights: { magnet: 6, generator: 2, range: 2 },
     },
     artillery: {
+        traits: traits(1.5, 1),
         label: ['포격 요새', 'Mortar fort'],
         weights: { capacitorTurret: 6, artilleryHall: 3, shieldHall: 2 },
     },
     missile: {
+        traits: traits(2, 1.1),
         label: ['미사일 기지', 'Missile base'],
         weights: { missileTurret: 8, range: 2, piercerHall: 2 },
     },
     rotor: {
+        traits: traits(1.75, 1.35, 0.9),
         label: ['회전 돌격대', 'Rotor raiders'],
         weights: { orbit: 5, engine: 4, chargerHall: 3, bomberHall: 2 },
     },
     electric: {
+        traits: traits(1.75, 1.1),
         label: ['전격 마을', 'Arc village'],
         weights: { coilTurret: 7, electricHall: 3, shieldHall: 2 },
     },
     repair: {
+        traits: traits(1.5, 0.8, 1.1),
         label: ['수리 요새', 'Repair fort'],
         weights: { repairHall: 6, shieldHall: 3, generator: 2 },
     },
-    mixed: { label: ['혼합 마을', 'Combined forces'], weights: {} },
+    mixed: { traits: traits(2, 1), label: ['혼합 마을', 'Combined forces'], weights: {} },
     hybrid: {
+        traits: traits(1.5, 1.1),
         label: ['복합 요새', 'Hybrid fort'],
         weights: { missileTurret: 4, coilTurret: 4, capacitorTurret: 4 },
     },

@@ -1,9 +1,9 @@
-import { SeededPRNG } from '@gamekit/deterministic';
+import { SeededPRNG, statelessRandom } from '@gamekit/deterministic';
 import { BARRACKS_SHAPES, nextBarracks } from './barracks.js';
 import { SOCKET_SHAPES, nextSocket } from './sockets.js';
 import { combatPower } from './combat-power.js';
-import { SETTLEMENT_STYLES } from './settlement-profile.js';
-import { getBuildPreview } from './sim.js';
+import { SETTLEMENT_STYLES, aiTraits } from './settlement-profile.js';
+import { CORE_REPAIR_COST, getBuildingAtCell, getBuildPreview, getVillageExpansion } from './sim.js';
 
 // Transformed outlines are hints only. No shape is placed as a whole.
 function variants(shape) {
@@ -86,16 +86,19 @@ function sampleTiles(state, occupied, rng, last) {
     return candidates;
 }
 
-function decision(state, profile, rng, stats, biases, last) {
+function decision(state, profile, rng, stats, biases, last, live) {
     const { buildings, base: { cols, rows } } = state;
-    const { weights } = SETTLEMENT_STYLES[profile.style];
+    const preference = SETTLEMENT_STYLES[profile.style].weights;
     const counts = {};
     const occupied = new Uint8Array(rows * cols);
-    let power = 0, net = 0, squads = 0;
+    let power = 0, net = 0, squads = 0, attackers = 0;
     for (const b of buildings) {
         counts[b.type] = (counts[b.type] ?? 0) + 1;
         const def = state.config.buildings[b.type];
-        if (def.squad) squads++;
+        if (def.squad) {
+            squads++;
+            if (!state.config.units[def.squad.type].heal) attackers++;
+        }
         power += stats[b.type]?.power ?? 0;
         net += stats[b.type]?.net ?? def.powerPerSecond ?? 0;
         if (b.cells) {
@@ -106,6 +109,8 @@ function decision(state, profile, rng, stats, biases, last) {
         }
     }
 
+    const lowPower = live && (net < 0 || state.resources.energy < live.energyFloor);
+    const weights = lowPower ? { ...preference, generator: 8 } : preference;
     const candidates = sampleTiles(state, occupied, rng, last);
     let total = 0, winner;
     for (const key of candidates) {
@@ -113,7 +118,9 @@ function decision(state, profile, rng, stats, biases, last) {
         const col = index % cols, row = Math.floor(index / cols);
         const block = families[family];
         const preview = getBuildPreview(state, block, col, row);
-        if (!preview.ok) continue;
+        // A live village can plan a legal placement before it has the funds.
+        // The command still requires a successful preview before execution.
+        if (!preview.ok && !(live?.canSave && preview.code === 'parts')) continue;
         const { chain, cost } = preview;
         const old = chain.buildingId == null ? null : buildings.find(b => b.id === chain.buildingId);
         const result = chain.type;
@@ -124,7 +131,12 @@ function decision(state, profile, rng, stats, biases, last) {
         if (newPower + reserve > profile.targetPower + 1e-8) continue;
         const remaining = state.resources.parts - cost.parts;
         if (needSquad && remaining < state.config.buildings.barracks.cost.parts) continue;
-        if (newNet < 0 && newNet < net && remaining < state.config.buildings.generator.cost.parts) continue;
+        // Stay within the initial operating budget. In live play a village
+        // can earn more parts and must be able to start a new power chain.
+        if (!live && newNet < 0 && newNet < net && remaining < state.config.buildings.generator.cost.parts) continue;
+        // Converting the last offensive squad into healers strands the IC.
+        // Other conversions can trade a little headline strength for utility.
+        if (live && attackers <= 1 && state.config.units[state.config.buildings[result].squad?.type]?.heal) continue;
 
         const anchor = old ?? { col, row, id: buildings.at(-1).id + 1 };
         let affinity = weights[result] ?? 1;
@@ -147,11 +159,13 @@ function decision(state, profile, rng, stats, biases, last) {
         if (net < 0 && newNet <= net && result !== 'orbit' && result !== 'socket') weight *= 0.1;
         if (old?.type === 'generator' && newNet < 1) weight *= 0.02;
         if (preview.linked) weight *= 2;
-        if (newPower < power) weight *= newNet > net ? 1 : 0.25;
+        if (newPower < power && newNet <= net && !(live && weights[result])) weight *= 0.25;
         if (family && !squads) weight *= 0.3;
-        if (remaining < (profile.targetPower - newPower) * 12 && newPower - power < cost.parts / 12)
+        if (!live && remaining < (profile.targetPower - newPower) * 12 && newPower - power < cost.parts / 12)
             weight *= 0.04;
         if (result === 'radar') weight *= 0.05;
+        if (lowPower && newNet < net) weight *= 0.25;
+        if (live?.threat && newPower > power) weight *= 4;
         if (old && old === last) weight *= 2;
         // Weighted reservoir sampling holds one candidate, never a queue of future actions.
         total += weight;
@@ -211,12 +225,103 @@ export function settlementLayout(profile, config) {
     return winner.buildings;
 }
 
-export function settlementAddition(village, config, profile) {
-    const rng = new SeededPRNG(village.id);
-    const state = { config, buildings: village.buildings, base: village.base,
-        resources: { parts: Math.min(village.stats.partsCollected, village.resources.parts), energy: 0 } };
-    const current = combatPower(village, []).full;
-    const growth = { ...profile, targetPower: current + config.buildings.barracks.squad.capacity };
-    const move = decision(state, growth, rng, attributes(config), preferences(rng), null);
-    return move && move.net >= 0 && move.power >= current ? move.command : null;
+const economy = Object.freeze({
+    repairCooldownMs: 6000,
+    repairHealth: 0.75,
+    reserveEnergy: 0.25,
+    incomeTimeoutMs: 12000,
+    expansionFill: 0.8,
+});
+
+// Treat unfinished facilities as committed spending and strength. This keeps
+// several fast clicks from exceeding the budget before construction completes.
+function committedPower(buildings, stats) {
+    return buildings.reduce((total, b) => total + (stats[b.type]?.power ?? 0), 0);
+}
+
+function clearSavings(brain) {
+    delete brain.plan;
+    delete brain.savingLevel;
+    delete brain.savingParts;
+    delete brain.savingSinceMs;
+}
+
+function trackSavings(brain, parts, nowMs) {
+    if (brain.savingParts === undefined || parts > brain.savingParts) brain.savingSinceMs = nowMs;
+    brain.savingParts = parts;
+}
+
+function startBuild(brain, command) {
+    clearSavings(brain);
+    brain.lastCell = { col: command.col, row: command.row };
+    return { type: 'build', buildingType: command.buildingType, ...brain.lastCell };
+}
+
+export function economyCommand(village, config, brain, { threat, retreat }) {
+    const { base, resources, buildings, elapsedMs } = village;
+    const damaged = base.hp < base.maxHp;
+    const urgent = retreat || base.hp < base.maxHp * economy.repairHealth;
+    if (damaged && (urgent || !threat) && elapsedMs >= (brain.repairAtMs ?? 0) &&
+        resources.parts >= CORE_REPAIR_COST.parts && resources.energy >= CORE_REPAIR_COST.energy) {
+        brain.repairAtMs = elapsedMs + economy.repairCooldownMs;
+        return { type: 'repair' };
+    }
+    if (retreat || resources.parts < config.buildings.barracks.cost.parts) return null;
+
+    const stats = attributes(config);
+    const power = committedPower(buildings, stats);
+    if (power >= brain.limit) {
+        clearSavings(brain);
+        return null;
+    }
+
+    // Keep a worthwhile project through normal deliveries. A depleted source
+    // or a new threat allows an affordable alternative on this turn.
+    if (brain.plan || brain.savingLevel) trackSavings(brain, resources.parts, elapsedMs);
+    const stalled = brain.savingSinceMs != null &&
+        elapsedMs - brain.savingSinceMs >= economy.incomeTimeoutMs;
+    const canSave = !threat && !stalled;
+    if (brain.plan) {
+        const { buildingType, col, row } = brain.plan;
+        const check = getBuildPreview(village, buildingType, col, row);
+        if (check.ok) {
+            const prior = buildings.find(b => b.id === check.chain.buildingId);
+            const gain = stats[check.chain.type].power - (stats[prior?.type]?.power ?? 0);
+            if (power + gain <= brain.limit + 1e-8) return startBuild(brain, brain.plan);
+        }
+        if (check.code === 'parts' && canSave) return null;
+        clearSavings(brain);
+    }
+
+    if (canSave && brain.limit - power >= stats.barracks.power) {
+        const expansion = getVillageExpansion(village);
+        const fill = expansion.used / expansion.cells;
+        const { investment } = aiTraits(brain.style);
+        if (brain.savingLevel === expansion.level || fill * investment >= economy.expansionFill) {
+            if (expansion.ok) {
+                clearSavings(brain);
+                delete brain.lastCell;
+                return { type: 'expand-village', level: expansion.level };
+            }
+            if (expansion.code === 'parts') {
+                brain.savingLevel = expansion.level;
+                trackSavings(brain, resources.parts, elapsedMs);
+                return null;
+            }
+        }
+    }
+    clearSavings(brain);
+
+    const rng = new SeededPRNG(statelessRandom(brain.seed, brain.turn));
+    const last = brain.lastCell && getBuildingAtCell(village, brain.lastCell.col, brain.lastCell.row);
+    const state = { config, buildings, base, resources };
+    const move = decision(state, { style: brain.style, targetPower: brain.limit }, rng, stats,
+        preferences(rng), last, { threat, canSave, energyFloor: village.energyCap * economy.reserveEnergy });
+    if (!move) return null;
+    if (move.cost.parts > resources.parts) {
+        brain.plan = move.command;
+        trackSavings(brain, resources.parts, elapsedMs);
+        return null;
+    }
+    return startBuild(brain, move.command);
 }
