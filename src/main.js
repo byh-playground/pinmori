@@ -1,3 +1,5 @@
+import { VillageJumpInput } from './village-jump-input.js';
+import { VillageJump } from './village-jump.js';
 import {
     CONFIG,
     MAX_VILLAGE_UNITS,
@@ -919,6 +921,7 @@ function scenePaused() {
 function releaseControls() {
     hoveredCell = null;
     hoverWorld = null;
+    fieldJump.reset();
     device.releaseAll();
     actions.consume();
 }
@@ -933,6 +936,7 @@ function resetInput() {
     loop?.resetTiming();
 }
 function setMapOpen(open) {
+    if (open) fieldJump.reset();
     document.body.classList.toggle('map-open', open);
     $('map-portal-controls').hidden = !open || !state?.openWorld;
     if (!open) {
@@ -1184,6 +1188,10 @@ function issue(command) {
             return;
         if (['expand-village', 'moveFacility'].includes(command.type) &&
             pending.some((next) => next.type === command.type)) return;
+        if (command.type === 'village-jump-aim') {
+            const last = pending.at(-1);
+            if (last?.type === command.type) { pending[pending.length - 1] = command; return; }
+        }
         pending.push(command);
     }
 }
@@ -1461,8 +1469,32 @@ function pointCommand(x, y, selectDeck = false) {
         issue({ type: 'move', x: point.x, y: point.y });
     }
 }
+function fieldJumpAllowed(x, y) {
+    return Boolean(activeScreen === 'play' && state?.openWorld && rulesOf(state).soloExpedition &&
+        !resourceFocus && !document.body.classList.contains('map-open') && !scenePaused() &&
+        document.elementFromPoint(x, y) === $('world') && VillageJump.ready(state.base, state.elapsedMs));
+}
+const fieldJump = new VillageJumpInput(
+    (x, y) => {
+        if (!fieldJumpAllowed(x, y)) return;
+        const point = renderer.screenToWorld(x, y);
+        issue({ type: 'village-jump-aim', ...point });
+    },
+    heldMs => {
+        if (activeScreen !== 'play' || scenePaused()) return;
+        follow = true;
+        issue({ type: 'village-jump', heldMs });
+    },
+    () => {
+        for (let i = pending.length - 1; i >= 0; i--)
+            if (pending[i].type === 'village-jump-aim') pending.splice(i, 1);
+        if (state?.base?.jumpAim && rulesOf(state).soloExpedition)
+            applyCommand(state, { type: 'village-jump-cancel' });
+    },
+);
 const actions = new ActionState();
 const points = new Map();
+let suppressTap = null;
 let pinchDistance = 0,
     pinchCenter = null;
 const keySample = {};
@@ -1489,6 +1521,7 @@ const device = createDOMInput({
     },
     gestures: { tap: 'point', tapMs: 500, dragSlop: 10 },
     onGesture: (event) => {
+        if (suppressTap === event.pointerId) { suppressTap = null; return; }
         if (placingFacility()) placeOnVillage(event.x, event.y);
         else if (facilityMode === 'manage') manageOnVillage(event.x, event.y);
         else pointCommand(event.x, event.y, true);
@@ -1496,6 +1529,7 @@ const device = createDOMInput({
     onPointer: (event) => {
         const { type, pointerId, x, y } = event;
         if (type === 'down') {
+            suppressTap = null;
             points.set(pointerId, {
                 x,
                 y,
@@ -1507,6 +1541,9 @@ const device = createDOMInput({
             pinchDistance = 0;
             pinchCenter = null;
             audio.unlock();
+            if (points.size > 1) fieldJump.reset();
+            else if (event.originalEvent.button === 0 && fieldJumpAllowed(x, y))
+                fieldJump.begin(pointerId, { x, y, timeStamp: event.originalEvent.timeStamp });
         }
         // GameKit cancels the tap after 500 ms. Touch-and-hold lets players
         // inspect the exact cell price without committing the placement.
@@ -1527,6 +1564,7 @@ const device = createDOMInput({
             old.y = y;
             if (Math.hypot(x - old.startX, y - old.startY) > 10) old.dragged = true;
             if (!fieldRoutes.includes(activeScreen) || modalOpen) return;
+            if (points.size === 1 && fieldJump.move(pointerId, x, y, old.dragged)) return;
             if (points.size === 2) {
                 const [a, b] = [...points.values()];
                 const distance = Math.hypot(a.x - b.x, a.y - b.y);
@@ -1544,6 +1582,8 @@ const device = createDOMInput({
         }
         if (type === 'up' || type === 'cancel') {
             const old = points.get(pointerId);
+            if (fieldJump.finish(pointerId, event.originalEvent, type !== 'up' || !fieldJumpAllowed(x, y)))
+                suppressTap = pointerId;
             if (type === 'up' && old?.button === 2 && !old.dragged && activeScreen !== 'build')
                 pointCommand(x, y);
             points.delete(pointerId);
@@ -1552,6 +1592,7 @@ const device = createDOMInput({
         }
     },
     onRelease: () => {
+        fieldJump.reset();
         points.clear();
         pinchDistance = 0;
         pinchCenter = null;
@@ -2357,7 +2398,7 @@ function guideContent(id) {
         };
         if (state.order.type === 'attack') return {
             title: tr('부대가 진격 중이에요', 'Squads advancing'),
-            detail: tr('점프를 길게 눌렀다 떼면 마을 정면으로 뛰어요', 'Hold Jump, then release to hop forward'),
+            detail: tr('뛸 방향의 바닥을 길게 눌러 마을을 돌린 뒤 떼세요', 'Hold the ground to turn, then release to jump'),
         };
         const hunt = guideHuntTarget();
         const enemyPoint = hunt && screenPoint(hunt.x, hunt.y);
@@ -4280,8 +4321,8 @@ function updateHelp() {
             'energy',
             tr('첫 원정의 가속 회로와 마을 점프', 'Speed lane and village jump'),
             tr(
-                '금빛 화살표를 따라가면 빨라지고 청록 패드에서 전류를 충전해요. 점프 버튼을 길게 눌렀다 떼면 마을이 바라보는 방향으로 뛰어요. 착지하면 가까운 아군과 적을 피해 없이 밀어내요. 집결은 이동을 멈춰요.',
-                'Follow gold arrows for speed and recharge on the cyan pad. Hold Jump and release to hop the way your village faces. Landing pushes nearby allies and enemies without hurting them. Rally stops travel.',
+                '금빛 화살표를 따라가면 빨라지고 청록 패드에서 전류를 충전해요. 뛰고 싶은 방향의 바닥을 길게 누르면 마을이 서서히 돌아요. 손을 떼는 순간 마을이 실제로 바라보는 방향으로 뛰어요. 최대 1.5초까지 오래 누를수록 멀리 뛰고, 착지하면 가까운 아군과 적을 피해 없이 밀어내요.',
+                'Follow gold arrows for speed and recharge on the cyan pad. Hold a point on the ground to turn the village toward it. Release to jump the way the village is actually facing. Hold for up to 1.5 seconds to jump farther. Landing pushes nearby allies and enemies without hurting them.',
             ),
         ],
         [

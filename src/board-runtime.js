@@ -233,7 +233,8 @@ export function settleNeighborhood(state, releaseWorker, initial = false, remote
     const chunks = simulationChunks(state, !initial);
     const playerIds = boardPlayerIds(state);
     const activeOwners = new Set([...playerIds, ...remote]);
-    for (const v of record.villages) if (contains(chunks, v.base)) activeOwners.add(v.id);
+    for (const v of record.villages)
+        if (contains(chunks, v.base) || v.base.jump || v.base.jumpAim || v.base.recoil) activeOwners.add(v.id);
     for (const unit of record.units) if (unit.villageId != null && contains(chunks, unit))
         activeOwners.add(unit.villageId);
     const dormant = new Map();

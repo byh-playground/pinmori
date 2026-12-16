@@ -34,29 +34,7 @@
     font-weight: 700;
     white-space: nowrap;
 }
-#village-jump {
-    touch-action: none;
-    user-select: none;
-    background: #ffe595;
-    color: #49340a;
-    border-color: #dba635;
-}
-#village-jump[data-charging='true'] {
-    background: #ffd060;
-    box-shadow: inset 0 3px 0 #9152205e;
-}
-#village-jump b {
-    font-size: 19px;
-    line-height: 20px;
-}
-#village-jump:disabled {
-    color: #405167;
-    background: #dce7ef;
-    border-color: #c8d8e4;
-    opacity: 1;
-}
 #escort-alert[hidden],
-#village-jump[hidden],
 .map-open #escort-alert,
 .growth-open #escort-alert {
     display: none;
