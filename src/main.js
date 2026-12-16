@@ -38,12 +38,13 @@ import { connectMultiplayer } from './multiplayer-net.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { createMultiplayerAvailability, createHttpMultiplayerProbe, createGuestProfile } from '@gamekit/transport';
 import { villageHeading } from '@game/village-footprint';
-import { PORTAL, WORLD_ROSTERS } from '@game/content';
+import { IC_COLLAPSE, PORTAL, WORLD_ROSTERS } from '@game/content';
 import { GameRenderer } from '@game/renderer';
 import { createMinimapSpace, minimapViewBox } from '@game/minimap-projection';
 import { menuPictures } from '@game/art';
 import { rulesOf } from './mode-rules.js';
-import { exploration } from './exploration.js';
+import { exploration, battleTarget } from './exploration.js';
+import { SETTLEMENT_STYLES } from './settlement-profile.js';
 import { GUIDE_STEPS, advanceGuide, createGuide, radarPlan } from '@game/guide';
 import { BARRACKS_SHAPES, canExtendBarracks } from './barracks.js';
 import { SOCKET_SHAPES, canExtendSocket } from './sockets.js';
@@ -237,9 +238,9 @@ const englishDescriptions = {
     bomber: 'Lights its fuse next to enemies and explodes. The blast pushes both sides.',
     electric: 'Chains a shock between nearby enemies.',
     repairUnit: 'Uses power to repair damaged allies and the core.',
-    orbit: 'Two orbs circle the village. Nearby enemies trigger powered rotation and knockback.',
+    orbit: 'Two orbs adjust their path to nearby enemies and knock them back on contact.',
     capacitorTurret: 'Marks a crowd and fires at the ground. Moving enemies can dodge.',
-    missileTurret: 'Four missiles split among enemies. Spare shots focus on the same target.',
+    missileTurret: 'Four homing missiles deal damage in small circles. Spare shots focus on one target.',
     coilTurret: 'Chain lightning slows enemies.',
 };
 const tr = (ko, en) => (settings.language === 'en' ? en : ko);
@@ -523,6 +524,7 @@ const managementCommands = new Set([
     'repair',
 ]);
 const worldLabels = { elements: new Map(), frame: 0 };
+let raidView = null;
 const minimap = {
     visible: false,
     board: null,
@@ -688,6 +690,9 @@ async function saveGame() {
 const soundCategories = {
     ui: { volume: 0.8, max: 2, gapMs: 70, priority: 3 },
     combat: { volume: 0.65, max: 5, gapMs: 85, priority: 1 },
+    launches: { volume: 0.52, max: 3, gapMs: 45, priority: 2 },
+    blasts: { volume: 0.68, max: 4, gapMs: 42, priority: 3 },
+    collapse: { volume: 0.7, max: 1, gapMs: 350, priority: 4 },
     reward: { volume: 0.8, max: 3, gapMs: 160, priority: 2 },
     movement: { volume: 0.56, max: 1, gapMs: 200, priority: 1 },
 };
@@ -722,6 +727,50 @@ const audio = new AudioPlayer({
         shoot: {
             category: 'combat',
             layers: [{ kind: 'tone', type: 'sine', hz: 780, end: 180, ms: 95, gain: 0.2 }],
+        },
+        rotorContact: {
+            category: 'combat',
+            layers: [
+                { kind: 'noise', hz: 3400, ms: 58, gain: 0.17 },
+                { kind: 'tone', type: 'triangle', hz: 820, end: 190, ms: 90, gain: 0.23 },
+            ],
+        },
+        spark: {
+            category: 'combat',
+            layers: [{ kind: 'tone', type: 'sine', hz: 1270, end: 450, ms: 68, gain: 0.12 }],
+        },
+        ignition: {
+            category: 'launches',
+            layers: [
+                { kind: 'noise', hz: 2100, ms: 110, gain: 0.20 },
+                { kind: 'tone', type: 'sine', hz: 210, end: 810, ms: 130, gain: 0.14 },
+            ],
+        },
+        detonation: {
+            category: 'blasts',
+            layers: [
+                { kind: 'noise', hz: 2400, ms: 60, gain: 0.3 },
+                { kind: 'tone', type: 'triangle', hz: 250, end: 55, ms: 145, gain: 0.48 },
+                { kind: 'noise', hz: 690, ms: 135, gain: 0.22, delay: 15 },
+            ],
+        },
+        bombardment: {
+            category: 'blasts',
+            gapMs: 110,
+            layers: [
+                { kind: 'noise', hz: 1300, ms: 145, gain: 0.36 },
+                { kind: 'tone', type: 'sine', hz: 154, end: 44, ms: 270, gain: 0.62 },
+            ],
+        },
+        collapse: {
+            category: 'collapse',
+            layers: [
+                { kind: 'tone', type: 'triangle', hz: 760, end: 88, ms: 245, gain: 0.25 },
+                { kind: 'noise', hz: 3800, ms: 75, gain: 0.36 },
+                { kind: 'noise', hz: 970, ms: 355, gain: 0.52, delay: IC_COLLAPSE.burstMs },
+                { kind: 'tone', type: 'sine', hz: 155, end: 42, ms: 405, gain: 0.75, delay: IC_COLLAPSE.burstMs },
+                { kind: 'noise', hz: 2100, ms: 145, gain: 0.21, delay: IC_COLLAPSE.burstMs + 175 },
+            ],
         },
         kill: {
             category: 'combat',
@@ -873,8 +922,11 @@ function resetInput() {
 function setMapOpen(open) {
     document.body.classList.toggle('map-open', open);
     $('map-portal-controls').hidden = !open || !state?.openWorld;
-    if (!open) $('map-scout-goal').hidden = true;
-    else if (rulesOf(state).soloExpedition) {
+    if (!open) {
+        $('map-scout-goal').hidden = true;
+        $('gate-layout').hidden = true;
+        $('victory-layout').hidden = true;
+    } else if (rulesOf(state).soloExpedition) {
         // The map replaces the preceding location/clear banner, not new command feedback.
         $('toasts').querySelectorAll('.milestone').forEach(el => el.remove());
     }
@@ -970,6 +1022,7 @@ function setRoute(route) {
     if (growth) scheduleVillageFrame();
 }
 function beginPreview(playable = false, size = 100) {
+    raidView = null;
     buildReturnView = null;
     inspectedBuildingId = null;
     previewSize = size;
@@ -1015,6 +1068,7 @@ function beginPreview(playable = false, size = 100) {
     updateHUD();
 }
 function beginCampaign(next) {
+    raidView = null;
     resetPerformanceWindow = true;
     preview?.scenario.dispose();
     preview = null;
@@ -1079,6 +1133,7 @@ function issue(command) {
         document.hidden
     )
         return;
+    if (['recall', 'move', 'portal', 'attack'].includes(command.type)) raidView = null;
     if (multiplayerMode()) {
         if (!scenePaused()) multiplayer?.command(command);
         return;
@@ -1129,6 +1184,7 @@ function handleEvents(current) {
         if (activeScreen !== 'main' && event.type === 'energy') pulseResource('energy');
         if (activeScreen === 'main') continue;
         if (event.type === 'portal' || event.type === 'rebuild') {
+            raidView = null;
             renderer.invalidatePresentation();
             renderer.setWorld(current);
             if (event.type === 'portal' && current.base.compactGrid) renderer.focusPortalArrival(current.base);
@@ -1210,15 +1266,25 @@ function handleEvents(current) {
 const EFFECT_SOUND = {
     'turret-arc': 'arc',
     'turret-fire': 'shoot',
-    'turret-impact': 'hit',
+    'turret-impact': 'spark',
     'special-launch': 'shoot',
     'special-impact': 'hit',
     'shield-block': 'hit',
     pierce: 'shoot',
-    pulse: 'hit',
+    'ic-collapse': 'collapse',
+    'orbit-hit': 'rotorContact',
     hit: 'hit',
     kill: 'kill',
 };
+function effectSound(effect) {
+    if (effect.type === 'turret-fire' && effect.turret === 'missileTurret') return 'ignition';
+    if (effect.type === 'special-impact') {
+        if (effect.attackKind === 'missile') return 'detonation';
+        if (effect.attackKind === 'artillery') return 'bombardment';
+    }
+    return EFFECT_SOUND[effect.type];
+}
+
 let cueOwner = null, cueQueue = null, cueStepPhase = -1;
 function playWorldCues(current, shown, frame) {
     if (activeScreen === 'main' || debugMode || document.hidden) {
@@ -1241,7 +1307,7 @@ function playWorldCues(current, shown, frame) {
     // Only visible, confirmed effects enter the one-shot journal. Predicted sounds cannot be unplayed.
     if (confirmed >= 0) {
         for (const effect of shown.effects) {
-            const sound = EFFECT_SOUND[effect.type];
+            const sound = effectSound(effect);
             if (!sound || effect.ageMs > stepMs * 2) continue;
             const tick = Math.max(0, Math.round((frame.timeMs - effect.ageMs) / stepMs));
             if (tick > confirmed) continue;
@@ -1279,8 +1345,6 @@ function eventEnglish(event) {
         return socketLabel(event.previousType) + ' → ' + socketLabel(event.buildingType);
     if (event.type === 'moveFacility') return 'Facility repositioned.';
     if (event.type === 'rebuild') return 'Village rebuilt.';
-    if (event.type === 'warning' && event.text?.startsWith('충격 압착기'))
-        return 'Stamp tower is about to strike. Pull your units back!';
     if (event.type === 'warning' && event.text?.startsWith('일꾼이 없어'))
         return 'No workers left. A new worker is on the way.';
     return event.text;
@@ -1328,6 +1392,8 @@ function pointCommand(x, y, selectDeck = false) {
     }
     if (selectedCommand === 'attack') {
         const nearest = renderer.pickHostile(state, x, y);
+        if (nearest?.isCore && rulesOf(state).soloExpedition)
+            return advanceOnVillage(nearest, true);
         issue(
             nearest
                 ? { type: 'attack', x: nearest.x, y: nearest.y, targetId: nearest.id }
@@ -1567,7 +1633,7 @@ function updateMission(view) {
             : tr('◆ 지도에 표시된 거점의 코어를 파괴하세요.', 'Destroy the core at the ◆ map marker.')
         : rulesOf(state).soloExpedition
             ? hasFacility(state, 'radar')
-                ? tr('회로 지도에서 대형 광맥과 충전소를 따라 탐색하세요.', 'Follow large deposits and charging pads on the map.')
+                ? tr('지도에서 마을의 전력과 시설을 비교해 진격하세요.', 'Compare village strength and defenses on the map, then advance.')
                 : tr('소켓을 2×2로 연결해 주변을 탐지하세요.', 'Connect a 2×2 socket square to scan nearby.')
             : detail;
     const hint = travel ? travellingHint(travel, lane)
@@ -1588,6 +1654,53 @@ function updateMission(view) {
         else el.removeAttribute('aria-current');
     });
     setText($('map-region'), boardName(board));
+}
+// Manual pan/zoom hands control back to the player. The focus button resumes
+// tracking without issuing another order or changing the player's zoom.
+function watchBattle(point) {
+    follow = true;
+    raidView = { id: point.id, x: point.x, y: point.y };
+}
+function updateBattleView() {
+    const hud = $('battle-hud');
+    const playing = activeScreen === 'play' && rulesOf(state).soloExpedition &&
+        state.openWorld && state.status === 'playing';
+    if (!follow) raidView = null;
+    const target = playing && battleTarget(state);
+    hud.hidden = !target || document.body.classList.contains('map-open') || Boolean(resourceFocus);
+    if (!hud.hidden) {
+        const name = target.stronghold ? strongholdLabel(target) : styleName(target);
+        setText($('battle-name'), name);
+        setText($('battle-health'), Math.ceil(target.hp).toLocaleString() + ' / ' + target.maxHp.toLocaleString());
+        $('battle-bar').style.width = Math.max(0, 100 * target.hp / target.maxHp) + '%';
+        setText($('battle-focus'), tr('전투 보기', 'View fight'));
+    }
+    if (!playing || !raidView) return;
+    if (target?.id === raidView.id) {
+        raidView.x = target.x;
+        raidView.y = target.y;
+    } else if (sees(raidView) && !state.villages.some(v => v.id === raidView.id && v.base.hp > 0)) {
+        // Hold the last visible impact in frame while the IC powers down.
+        raidView.releaseMs ??= state.elapsedMs + IC_COLLAPSE.durationMs;
+        if (state.elapsedMs < raidView.releaseMs) renderer.focus(raidView.x, raidView.y);
+        else raidView = null;
+        return;
+    }
+    // Before contact, follow our lead fighter rather than looking into the fog.
+    // Near contact, keep the approach and the opposing core together in frame.
+    let lead = state.base;
+    let distance = Math.hypot(lead.x - raidView.x, lead.y - raidView.y);
+    for (const u of state.units) {
+        if (u.villageId !== 0 || u.hp <= 0 || u.type === 'worker') continue;
+        const gap = Math.hypot(u.x - raidView.x, u.y - raidView.y);
+        if (gap < distance) {
+            lead = u;
+            distance = gap;
+        }
+    }
+    const lookAhead = Math.min(innerWidth, innerHeight) / (4 * renderer.camera.zoom);
+    const ratio = Math.min(0.6, lookAhead / Math.max(1, distance));
+    renderer.focus(lead.x + (raidView.x - lead.x) * ratio, lead.y + (raidView.y - lead.y) * ratio);
 }
 function updateVillageStatus() {
     const hp = Math.max(0, state.base.hp / state.base.maxHp),
@@ -1642,6 +1755,7 @@ function updateHUD() {
     updateResourceUI(view);
     updateMission(view);
     updateVillageStatus();
+    updateBattleView();
     updateCombatHUD(state, activeScreen === 'play' && !document.body.classList.contains('map-open'),
         issue, tr, worldDirection, scenePaused());
     if (facilityPlanning()) updateFacilityPlanning();
@@ -2359,11 +2473,25 @@ function updateStrongholdControls() {
     const advance = $('map-advance');
     advance.hidden = !campaignPlay || target.cleared || !rulesOf(state).soloExpedition;
     if (!advance.hidden) setText(advance, tr('진격', 'Attack'));
-    if (!campaignPlay || !renderer) return;
+    if (!campaignPlay || !renderer) {
+        $('gate-layout').hidden = true;
+        return;
+    }
     const name = strongholdLabel(target);
+    const analysis = $('map-stronghold-info');
+    const layout = $('gate-layout');
+    analysis.hidden = !target.power;
+    if (target.power) {
+        const summary = [fieldICName(target), squadSummary(target.power), facilitySummary(target)];
+        setText(analysis, summary.filter(Boolean).join(' · '));
+    }
+    if (!target.layout || layout.dataset.village !== String(target.id)) layout.hidden = true;
+    if (!layout.hidden) renderLayout(layout, target);
+    setAttribute(button, 'aria-expanded', !layout.hidden);
     const direction = worldDirection(target);
     const status = target.cleared ? tr('격파 완료', 'Defeated') : direction.label + ' · ' + direction.distance.toLocaleString();
-    setText($('map-stronghold-name'), '◆ ' + name);
+    const inspect = target.layout ? layout.hidden ? tr(' · 배치 보기', ' · Layout') : tr(' · 접기', ' · Hide') : '';
+    setText($('map-stronghold-name'), '◆ ' + name + inspect);
     setText($('map-stronghold-status'), target.cleared ? status : status + ' · ' + gateReward(target));
     setAttribute(button, 'data-cleared', target.cleared);
 }
@@ -2378,12 +2506,20 @@ function advanceOnVillage(target, visible) {
         return toast(tr('병영을 짓고 충원을 기다리세요.', 'Build barracks and wait for reinforcements.'), true);
     setMapOpen(false);
     selectCommand('attack');
-    follow = true;
     issue({ type: 'attack', x: target.x, y: target.y, targetId: visible ? target.id : null });
+    watchBattle(target);
 }
 function previewStronghold() {
     const target = exploration(state).stronghold;
     if (!target) return;
+    if (target.layout) {
+        const panel = $('gate-layout');
+        panel.hidden = !panel.hidden;
+        if (!panel.hidden) renderLayout(panel, target);
+        updateStrongholdControls();
+        if (!panel.hidden) panel.scrollIntoView({ block: 'nearest' });
+        return;
+    }
     follow = false;
     if (campaignDiscovered(state, target.x, target.y)) renderer.focus(target.x, target.y, true);
     else {
@@ -2419,7 +2555,17 @@ function travelToPortal(to) {
 function updateMapPortalControls() {
     if (!state?.openWorld || activeScreen !== 'play' || !renderer ||
         !document.body.classList.contains('map-open')) return;
-    const { portals } = exploration(state);
+    const { portals, lastVictory } = exploration(state);
+    const archive = $('last-victory');
+    const layout = $('victory-layout');
+    archive.hidden = !lastVictory;
+    if (!lastVictory || layout.dataset.village !== String(lastVictory.id)) layout.hidden = true;
+    if (lastVictory) {
+        const label = lastVictory.stronghold ? strongholdLabel(lastVictory) : styleName(lastVictory);
+        setText(archive, tr('최근 격파 설계도 · ', 'Last defeated · ') + label);
+        setAttribute(archive, 'aria-expanded', !layout.hidden);
+        if (!layout.hidden) renderLayout(layout, lastVictory);
+    }
     const travel = getPortalTravel(state);
     if (minimap.portalSource !== state || minimap.portalBoard !== getCampaignBoard(state)) {
         minimap.portalSource = state;
@@ -2571,9 +2717,77 @@ const RISK_LABELS = {
     danger: ['위험', 'Danger'],
     extreme: ['매우 위험', 'Extreme'],
 };
+function styleName(point) {
+    return tr(...SETTLEMENT_STYLES[point.style].label);
+}
 function fieldICName(point) {
-    return tr('필드 IC · 전투력 ', 'Field IC · STR ') + displayForce(point.power.full) +
+    return styleName(point) + tr(' · 전력 ', ' · STR ') + displayForce(point.power.full) +
         ' · ' + tr(...RISK_LABELS[point.risk]);
+}
+function squadSummary(power) {
+    const visible = power.roles.slice(0, 2).map(({ type, count }) => unitName(type) + ' ' + count);
+    const remaining = power.roles.length - visible.length;
+    return visible.join(' · ') + (remaining ? tr(` 외 ${remaining}종`, ` +${remaining}`) : '');
+}
+function facilitySummary(point) {
+    return point.facilities.slice(0, 2).map(({type, count}) => socketLabel(type) + ' ×' + count)
+        .join(' · ');
+}
+
+// One number per facility type links the scanner's rotated tiles to its legend.
+// Render only after selection. Map updates must not move focus during inspection.
+function renderLayout(panel, point) {
+    const key = [point.id, settings.language, point.cols, point.rows, point.layout.length].join('/');
+    if (panel.dataset.layout !== key) {
+        panel.dataset.layout = key;
+        panel.dataset.village = point.id;
+        const grid = document.createElement('div');
+        grid.className = 'ic-grid';
+        grid.style.setProperty('--cols', point.cols);
+        grid.style.setProperty('--rows', point.rows);
+        const legend = document.createElement('div');
+        legend.className = 'ic-legend';
+        const types = new Map();
+        for (const building of point.layout) {
+            const { type, col, row, cells, w, h } = building;
+            const def = CONFIG.buildings[type];
+            if (!types.has(type)) {
+                const name = type === 'core' ? tr('코어', 'Core') :
+                    def.squad ? unitName(def.squad.type) : socketLabel(type);
+                const key = document.createElement('span');
+                const code = String(types.size + 1);
+                const badge = document.createElement('b');
+                badge.textContent = code;
+                badge.style.backgroundColor = def.color;
+                key.append(badge, name);
+                legend.append(key);
+                types.set(type, code);
+            }
+            for (const tile of cells ?? [{ col: 0, row: 0 }]) {
+                const block = document.createElement('span');
+                block.style.gridColumn = (col + tile.col + 1) + ' / span ' + (cells ? 1 : w);
+                block.style.gridRow = (row + tile.row + 1) + ' / span ' + (cells ? 1 : h);
+                block.style.backgroundColor = def.color;
+                block.textContent = types.get(type);
+                grid.append(block);
+            }
+        }
+        const title = document.createElement('b');
+        title.textContent = tr('마을 배치', 'Village layout') + ' · ' + point.cols + '×' + point.rows;
+        const inspect = document.createElement('button');
+        inspect.type = 'button';
+        inspect.textContent = tr('전장에서 보기', 'View on field');
+        inspect.onclick = () => {
+            const { stronghold, villages } = exploration(state);
+            const current = stronghold?.id === point.id ? stronghold : villages.find(v => v.id === point.id);
+            if (!current?.visible) return;
+            setMapOpen(false);
+            follow = false;
+            renderer.focus(current.x, current.y, true);
+        };
+        panel.replaceChildren(title, grid, legend, inspect);
+    }
+    panel.lastElementChild.hidden = !point.visible;
 }
 function drawFieldVillages(layer, villages, expanded) {
     const size = minimap.dotScale * (expanded ? 1 : 0.4);
@@ -2674,13 +2888,23 @@ function contactRow(contact) {
     preview.type = 'button';
     preview.append(document.createElement('b'));
     if (contact.kind === 'village') {
-        preview.append(document.createElement('span'), document.createElement('em'));
+        preview.append(document.createElement('span'), document.createElement('span'), document.createElement('em'));
     }
     preview.append(document.createElement('small'));
     const go = document.createElement('button');
     go.type = 'button';
     go.dataset.contactGo = contact.kind;
-    row.append(preview, go);
+    if (contact.kind === 'village') {
+        const actions = document.createElement('div');
+        const inspect = document.createElement('button');
+        inspect.type = 'button';
+        inspect.className = 'ic-preview';
+        const layout = document.createElement('div');
+        layout.className = 'ic-layout';
+        layout.hidden = true;
+        actions.append(go, inspect);
+        row.append(preview, actions, layout);
+    } else row.append(preview, go);
     return row;
 }
 function updateContactList(radar) {
@@ -2714,7 +2938,7 @@ function updateContactList(radar) {
     visible.forEach((contact, index) => {
         const row = rows.get(contact.key) ?? contactRow(contact);
         const preview = row.firstElementChild;
-        const go = row.lastElementChild;
+        const go = row.querySelector('[data-contact-go]');
         const name = contactName(contact);
         const direction = contact.label + ' · ' + contact.distance.toLocaleString();
         const village = contact.kind === 'village';
@@ -2722,13 +2946,16 @@ function updateContactList(radar) {
         if (village) {
             const { power, loot, risk } = contact.point;
             setAttribute(row, 'data-risk', risk);
-            const mainUnits = power.roles.slice(0, 2).map(({ type, count }) =>
-                unitName(type) + ' ' + count,
-            );
-            const remaining = power.roles.length - mainUnits.length;
-            const others = remaining ? tr(` 외 ${remaining}종`, ` +${remaining}`) : '';
-            setText(preview.children[1], mainUnits.join(' · ') + others || tr('수비대 없음', 'No squads'));
-            const warning = preview.children[2];
+            setText(preview.children[1], squadSummary(power) || tr('수비대 없음', 'No squads'));
+            setText(preview.children[2], facilitySummary(contact.point));
+            preview.children[2].hidden = !contact.point.facilities.length;
+            const warning = preview.children[3];
+            const panel = row.lastElementChild;
+            panel.hidden = contact !== selected;
+            if (!panel.hidden) renderLayout(panel, contact.point);
+            const inspect = row.querySelector('.ic-preview');
+            setText(inspect, panel.hidden ? tr('배치 보기', 'Layout') : tr('접기', 'Hide'));
+            setAttribute(inspect, 'aria-expanded', !panel.hidden);
             warning.hidden = !contact.point.artilleryWarning;
             if (!warning.hidden) setText(warning, tr('⚠ 곡사포에 취약', '⚠ Vulnerable to artillery'));
             detail += ' · ' + tr('부품 ', 'Parts ') + loot.toLocaleString();
@@ -2842,14 +3069,16 @@ function selectMapContact(event) {
 function activateMapContact(event) {
     const row = event.target.closest('.map-contact');
     const radar = minimap.radar;
-    if (!row || !radar || minimap.source !== state || minimap.board !== minimapBoardId()) return;
+    if (!row || !radar || event.target.closest('.ic-layout') ||
+        minimap.source !== state || minimap.board !== minimapBoardId()) return;
     // Re-check the live view: a radar can be dismantled and contacts can leave sight mid-tap.
     const snapshot = state.openWorld && rulesOf(state).soloExpedition ? exploration(state) : null;
     const contact = mapContacts(snapshot, radarReading()).find(c => c.key === row.dataset.key);
     if (!contact) return updateMinimap();
     if (!event.target.closest('[data-contact-go]')) {
-        radar.selectedKey = contact.key;
+        radar.selectedKey = radar.selectedKey === contact.key ? null : contact.key;
         updateContactList(radar);
+        if (contact.kind === 'village' && radar.selectedKey) row.scrollIntoView({ block: 'nearest' });
         return;
     }
     if (scenePaused()) return;
@@ -3381,15 +3610,16 @@ function turretStatsText(weapon) {
     const damage = weapon.damage.toLocaleString(settings.language, { maximumFractionDigits: 2 });
     if (weapon.kind === 'orbit')
         return tr(
-            '구체 ' + weapon.count + '개 · 접촉 피해 ' + damage + ' · 고속 전류 ' + powerRate(weapon.energy * 1000 / weapon.intervalMs),
-            weapon.count + ' orbs · ' + damage + ' contact dmg · Boost ' + powerRate(weapon.energy * 1000 / weapon.intervalMs),
+            '외곽 ' + weapon.range + ' 이내 자동 추적 · 접촉 피해 ' + damage + ' · 고속 전류 ' + powerRate(weapon.energy * 1000 / weapon.intervalMs),
+            'Tracks within ' + weapon.range + ' of deck · ' + damage + ' contact dmg · Boost ' + powerRate(weapon.energy * 1000 / weapon.intervalMs),
         );
     const range = weapon.minRange ? weapon.minRange + '–' + weapon.range : weapon.range;
     const interval = weapon.intervalMs % 1000 === 0
         ? (weapon.intervalMs / 1000) + tr('초', 's')
         : weapon.intervalMs + 'ms';
     const volley = weapon.kind === 'swarm';
-    const hit = damage + (volley ? '×' + weapon.count : '');
+    const hit = damage + (volley ? '×' + weapon.count : '') +
+        (weapon.splashRadius ? tr(' · 반경 ', ' · Radius ') + weapon.splashRadius : '');
     return tr(
         '사거리 ' + range + ' · 피해 ' + hit + ' · ' + interval + ' 간격 · ' + (volley ? '일제' : '발당') + ' 전류 ' + weapon.energy,
         'Range ' + range + ' · ' + hit + ' dmg · ' + interval + ' · ' + weapon.energy + ' power/' + (volley ? 'volley' : 'shot'),
@@ -3628,6 +3858,7 @@ function scheduleVillageFrame() {
     });
 }
 function focusVillage() {
+    raidView = null;
     follow = true;
     if (activeScreen === 'build') frameVillageInPanel();
     else renderer.focus(state.base.x + (renderer.narrow ? 112 : 240), state.base.y - 10, true);
@@ -3708,8 +3939,8 @@ function updateHelp() {
             'flag',
             tr('새 기판을 자유롭게 탐험하세요', 'Explore connected circuits freely'),
             tr(
-                '원정 지도에는 지금 보이는 곳만 표시돼요. 소켓 2×2로 레이더를 지으면 안개 속 광맥과 거점, 포털도 탐지해요.',
-                'The expedition map shows current sight. Build a 2×2 radar to locate deposits, strongholds and portals in fog.',
+                '소켓 2×2로 레이더를 지으면 안개 속 마을과 광맥, 포털을 탐지해요. 지도에서 마을을 눌러 배치와 전력을 확인하세요. 진격하면 선발대를 따라가요. 화면을 끌면 직접 둘러볼 수 있어요.',
+                'Build a 2×2 radar to find villages, deposits and portals in fog. Tap a village to inspect its layout and strength. Advance follows your vanguard. Drag to take over the camera.',
             ),
         ],
         [
@@ -3733,8 +3964,8 @@ function updateHelp() {
             'threat',
             tr('적의 공격 예고를 읽어요', 'Watch for enemy attack warnings.'),
             tr(
-                '돌파병의 직선, 곡사포병과 충격 압착기의 표적 원을 피하세요. 적 무리 속 자폭병은 멀리서 공격하세요. 폭발은 자폭병과 다른 편에만 피해와 밀림을 주고, 그 편의 자폭병을 점화해요.',
-                'Step out of a charger’s lane and the target circles of artillery and stamp towers. Attack bombers inside enemy packs from a distance. A blast only damages and knocks back the bomber’s enemies. It can also light the fuses of enemy bombers.',
+                '돌파병의 직선과 포격·미사일의 착탄 원을 피하세요. 적 회전기는 접근한 부대까지 궤도를 조절해요. 자폭병은 멀리서 공격하세요.',
+                'Avoid charge lanes and the impact circles of shells and missiles. Enemy rotors adjust to nearby squads. Pick off bombers from afar.',
             ),
         ],
     ];
@@ -3998,6 +4229,7 @@ function syncMultiplayerReturnOverlay() {
 }
 let lastMultiplayerNetwork=null;
 function beginMultiplayer(active) {
+    raidView = null;
     const first=!multiplayerMode();
     preview?.scenario.dispose();preview=null;
     state=active.player;
@@ -4175,6 +4407,24 @@ function bindButtons() {
     };
     $('minimap-toggle').onclick = () => setMapOpen(!document.body.classList.contains('map-open'));
     $('map-stronghold').onclick = previewStronghold;
+    $('last-victory').onclick = () => {
+        const { lastVictory } = exploration(state);
+        if (!lastVictory) return;
+        const layout = $('victory-layout');
+        layout.hidden = !layout.hidden;
+        if (!layout.hidden) {
+            renderLayout(layout, lastVictory);
+            layout.scrollIntoView({ block: 'nearest' });
+        }
+        setAttribute($('last-victory'), 'aria-expanded', !layout.hidden);
+    };
+    $('battle-focus').onclick = () => {
+        const target = battleTarget(state);
+        if (target) {
+            watchBattle(target);
+            updateBattleView();
+        }
+    };
     $('map-advance').onclick = $('guide-advance').onclick = advanceOnGate;
     $('contact-list').onclick = activateMapContact;
     $('contact-more').onclick = () => {
@@ -4379,7 +4629,7 @@ function render(frameTimeMs) {
         planning: facilityPlanning(),
         growthOpen: activeScreen === 'build',
         resourceFocus,
-        follow: activeScreen === 'main' ? false : follow,
+        follow: follow && activeScreen !== 'main' && !(raidView && activeScreen === 'play'),
         showcase: state.mode === 'showcase',
         title: activeScreen === 'main',
         reducedMotion: settings.reducedMotion,

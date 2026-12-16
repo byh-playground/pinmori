@@ -9,21 +9,6 @@ export function fighterPower(definition, maxHp, damageMultiplier) {
     return (maxHp / reference.hp + attack * damageMultiplier / reference.damage) / 2;
 }
 
-function pressureBand(count, maxBosses, bossPackSize = count) {
-    return Object.freeze({
-        count: Object.freeze(count),
-        maxBosses,
-        bossPackSize: Object.freeze(bossPackSize),
-    });
-}
-
-export const ENCOUNTER_PRESSURE = Object.freeze([
-    null,
-    pressureBand([8, 14], 1, [1, 1]),
-    pressureBand([14, 26], 1),
-    pressureBand([25, 44], 3),
-]);
-
 // All growth inputs are expressed in base melee-equivalent points. Initial tuning, not UI rounding.
 export const GROWTH_WEIGHTS = Object.freeze({
     army: 1,
@@ -46,49 +31,6 @@ export function campaignGrowthScore({
     // Squad facilities contribute through their surviving members, never twice.
     return armyPower * w.army + supportCount * w.support + facilities +
         Math.max(0, villageLevel - 1) * w.villageLevel;
-}
-
-// Old pressure bands are retained only for existing save validation and size anchors.
-export const ENCOUNTER_COMPOSITION = Object.freeze({
-    forceAnchors: Object.freeze([1, 20, 60, 180]),
-    lateHalfForce: 500,
-    maxBossRatio: 0.03,
-});
-
-export function encounterGroupSize(force, baseSize, lateSize) {
-    const { forceAnchors, lateHalfForce } = ENCOUNTER_COMPOSITION;
-    const score = Math.max(forceAnchors[0], force);
-    const last = forceAnchors.length - 1;
-    let lo, hi, fraction;
-    if (score >= forceAnchors[last]) {
-        lo = ENCOUNTER_PRESSURE[last].count;
-        hi = lateSize;
-        const excess = score - forceAnchors[last];
-        fraction = excess / (excess + lateHalfForce - forceAnchors[last]);
-    } else {
-        const next = forceAnchors.findIndex((anchor) => anchor > score);
-        lo = ENCOUNTER_PRESSURE[next - 1]?.count ?? [1, 1];
-        hi = ENCOUNTER_PRESSURE[next].count;
-        fraction = (score - forceAnchors[next - 1]) /
-            (forceAnchors[next] - forceAnchors[next - 1]);
-    }
-    return lo.map((value, i) => Math.max(baseSize[i], value + (hi[i] - value) * fraction));
-}
-
-export function encounterBossRatio(force) {
-    const { forceAnchors, maxBossRatio } = ENCOUNTER_COMPOSITION;
-    const excess = Math.max(0, force - forceAnchors[1]);
-    const halfSpan = forceAnchors[3] - forceAnchors[1];
-    return maxBossRatio * (excess / (excess + halfSpan));
-}
-
-export function encounterBossQuota(force, count, roll) {
-    const expected = count * encounterBossRatio(force);
-    return Math.floor(expected) + Number(roll < expected % 1);
-}
-
-export function encounterBossLimit(force, count) {
-    return Math.ceil(count * encounterBossRatio(force));
 }
 
 // Preserve the established level boundaries but interpolate the population mix

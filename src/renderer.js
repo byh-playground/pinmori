@@ -7,7 +7,7 @@ import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { CONFIG, FP, getBuildPreview, getMovePreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, getRegionalStronghold, duelVisible, getPresentationEnds, campaignVisible, campaignDiscovered } from '@game/sim';
 import { OPEN_WORLD } from '@game/world-ecology';
 import { rulesOf } from './mode-rules.js';
-import { getChargingPad, getCircuitLane, getVillagePath, getCombatAlert } from '@game/sim';
+import { powerConnection, getChargingPad, getCircuitLane, getVillagePath, getCombatAlert } from '@game/sim';
 import { hullDistance, hullRayDistance } from '@game/village-footprint';
 import { boardDefinition, hasBoardEcology } from '@game/board-runtime';
 import { BoardLighting } from './board-lighting.js';
@@ -19,7 +19,7 @@ import { canExtendBarracks, nextBarracks } from './barracks.js';
 import { SOCKET_SHAPES, canExtendSocket, nextSocket } from './sockets.js';
 import { occupiesCell } from './grid-patterns.js';
 import { orbitGeometry, orbitLength } from './orbit.js';
-import { DEPOSITS, PORTAL } from '@game/content';
+import { DEPOSITS, IC_COLLAPSE, PORTAL } from '@game/content';
 import { unitLevelOf, unitLevelSize } from '@game/unit-growth';
 import { villageCellSize, villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
 import { createFacePainter, projectedAxes, visibleSides } from './facility-face-probe.js';
@@ -66,6 +66,8 @@ function createWorldPresentation(multiplayer = false) {
     return new PresentationRuntime({ stepMs, delayMs:stepMs, clock:'bounded' });
 }
 const KILL_SPARK_MS = HIT_SPARK_MS * 2;
+const COLLAPSE_FADE_MS = 200;
+const COLLAPSE_DECK_END_MS = IC_COLLAPSE.burstMs + COLLAPSE_FADE_MS;
 const FUSE_WAVE_MS = 360;
 const FUSE_WAVE_CELL = CONFIG.units.bomber.special.blastRadius * 0.7;
 const MAX_MAGNET_TRAILS = 8;
@@ -155,6 +157,7 @@ class VillagePose extends RenderObject {
         overclock: this.LINEAR,
         'orbit.count': this.STATE_KEY,
         'orbit.phase': this.CYCLE,
+        'orbit.clearance': this.LINEAR,
         'orbit.fast': this.STEP,
         'orbit.powered': this.STEP,
         heading: this.ANGLE,
@@ -173,12 +176,6 @@ class BuildingPose extends RenderObject {
         progress: this.LINEAR,
         'scan.tick': this.STEP,
         'weapon.dir': this.ANGLE,
-        'weapon.slam': this.STEP,
-        'weapon.telegraph.x': this.STEP,
-        'weapon.telegraph.y': this.STEP,
-        'weapon.telegraph.radius': this.STEP,
-        'weapon.telegraph.durationMs': this.STEP,
-        'weapon.telegraph.remainingMs': this.COUNTDOWN_MS,
     };
 }
 class UnitPose extends RenderObject {
@@ -248,6 +245,7 @@ function unitPoseType(unit) {
 class LootPose extends RenderObject {
     static renderSchema = {
         id: this.STEP,
+        coreLoot: this.STEP,
         x: this.POSITION_X,
         y: this.POSITION_Y,
         parts: this.STEP,
@@ -289,6 +287,7 @@ class ShotPose extends RenderObject {
 }
 class EffectPose extends RenderObject {
     static renderSchema = {
+        halfHeight: this.STEP,
         sourceId: this.STEP,
         id: this.STEP,
         x: this.POSITION_X,
@@ -458,6 +457,7 @@ export class GameRenderer {
         this.orbitTips = [];
         this.orbitTails = [];
         this.orbitPool = [];
+        this.orbitRange = [];
         this.launchedCells = new Map();
         this.overlayEffects = [];
         this.bossWarnings = [];
@@ -749,6 +749,15 @@ export class GameRenderer {
             this.frameVisibility.begin(localId, this.villagePoses.get(localId), this.displayUnits);
         for (const items of [this.displayUnits, this.displayNodes, this.displayShots, this.displayEffects])
             retainVisible(items, visible);
+        // Uncover the crate and its label as the ruined deck fades. Workers
+        // and magnets can already claim it on the authoritative board.
+        if (!this.reducedMotion) {
+            for (const fx of this.displayEffects) {
+                if (fx.type !== 'ic-collapse' || fx.ageMs >= COLLAPSE_DECK_END_MS) continue;
+                retainVisible(this.displayNodes, node =>
+                    !node.coreLoot || node.x !== fx.x || node.y !== fx.y);
+            }
+        }
         if (this.duelMode || this.multiplayerMode) for (const items of [this.displayUnits, this.displayShots, this.displayEffects]) {
             for (let i = 0; i < items.length; i++) {
                 const model = items[i];
@@ -1726,117 +1735,6 @@ export class GameRenderer {
         }
     }
 
-    // 충격 압착기의 예고: 붉게 차오르는 원. 안쪽 면이 가장자리에 닿으면 내려찍는다.
-    drawWarning(source) {
-        const { x, y, radius, durationMs, remainingMs } = source.telegraph;
-        const point = project(x, y);
-        if (!this.visible(point.x, point.y, radius)) return;
-        const fraction = clamp(1 - remainingMs / durationMs, 0, 1);
-        const ctx = this.ctx;
-        const beat = this.reducedMotion ? 0 : Math.sin(fraction * fraction * TAU * 6);
-        ctx.save();
-        ctx.translate(point.x, point.y);
-        ctx.scale(1, PITCH_SIN);
-        ctx.fillStyle = [1, 0.16, 0.2, 0.2 + fraction * 0.14 + beat * 0.04];
-        ctx.beginPath();
-        ctx.arc(0, 0, radius, 0, TAU);
-        ctx.fill();
-        ctx.strokeStyle = '#7b2535';
-        ctx.lineWidth = 2 / this.camera.zoom;
-        ctx.stroke();
-        ctx.fillStyle = [1, 0.3, 0.16, 0.18 + fraction * 0.16];
-        ctx.beginPath();
-        ctx.arc(0, 0, Math.max(1, radius * fraction), 0, TAU);
-        ctx.fill();
-        ctx.lineWidth = 5;
-        ctx.strokeStyle = '#fff0c7';
-        ctx.beginPath();
-        ctx.arc(0, 0, radius * 0.95, -Math.PI / 2, -Math.PI / 2 + TAU * fraction);
-        ctx.stroke();
-        ctx.restore();
-        this.line(point.x - 11, point.y, point.x + 11, point.y, '#fff0c7', 3);
-        this.line(point.x, point.y - 7, point.x, point.y + 7, '#fff0c7', 3);
-    }
-
-    // 내려찍은 충격: 번쩍이는 면, 두 겹의 고리, 튀어 오르는 파편.
-    drawShockwave(effect, t) {
-        const { x, y, radius } = effect;
-        const point = project(x, y);
-        const fades = 1 - t;
-        const front = radius * Math.min(1, 0.45 + t * 1.3);
-        const ctx = this.ctx;
-        ctx.save();
-        ctx.translate(point.x, point.y);
-        ctx.scale(1, PITCH_SIN);
-        ctx.fillStyle = [1, 0.72, 0.3, 0.36 * fades * fades];
-        ctx.beginPath();
-        ctx.arc(0, 0, front, 0, TAU);
-        ctx.fill();
-        ctx.restore();
-        this.fxGlow('glow', point.x, point.y, front, 0.65, PITCH_SIN);
-        // 맞은 자리의 균열. 서서히 사라진다.
-        const phase = idPhase(effect.id);
-        if (effect.type === 'pulse') {
-            this.ctx.globalAlpha = Math.min(0.7, fades);
-            for (let i = 0; i < 7; i++) {
-                const angle = phase + (i * TAU) / 7;
-                const near = radius * 0.34;
-                let from = project(x + Math.cos(angle) * near, y + Math.sin(angle) * near);
-                for (let step = 2; step <= 3; step++) {
-                    const bend = angle + (step % 2 ? 0.22 : -0.22);
-                    const reach = radius * (0.16 + step * 0.13 + (i % 3) * 0.04);
-                    const to = project(x + Math.cos(bend) * reach, y + Math.sin(bend) * reach);
-                    this.line(from.x, from.y, to.x, to.y, '#3d1c14', 4.6 - step * 1.1);
-                    from = to;
-                }
-            }
-        }
-        // 압착기 위의 낙하선.
-        if (!this.reducedMotion && effect.type === 'stamp' && t < 0.45) {
-            this.ctx.globalAlpha = 1 - t / 0.45;
-            for (const [dx, high, wide] of [[-17, 92, 3], [0, 108, 5], [17, 84, 3]])
-                this.line(point.x + dx, point.y - high, point.x + dx, point.y - 36, '#fff8e0', wide);
-        }
-        // 때리는 순간의 섬광.
-        if (!this.reducedMotion && t < 0.2) {
-            const flash = radius * 0.3;
-            this.painter.ellipse(
-                point.x,
-                point.y,
-                flash,
-                flash * PITCH_SIN,
-                [1, 0.98, 0.9, 0.6 * (1 - t / 0.2)],
-                24,
-            );
-        }
-        this.ctx.globalAlpha = fades;
-        this.ring(x, y, front, '#7a2b24', 3 + 3 * fades);
-        this.ring(x, y, front, '#ff9b4a', 1.6 + 2.4 * fades);
-        this.ring(x, y, front * 0.68, '#fff4c0', 1 + 2 * fades);
-        if (this.reducedMotion) return;
-        const count = effect.type === 'pulse' ? 12 : 8;
-        for (let i = 0; i < count; i++) {
-            const angle = phase + (i * TAU) / count;
-            const distance = radius * (0.25 + t * (0.75 + (i % 3) * 0.1));
-            const height = 6 + Math.sin(t * Math.PI) * (24 + (i % 3) * 10);
-            const q = project(
-                x + Math.cos(angle) * distance,
-                y + Math.sin(angle) * distance,
-                height,
-            );
-            const size = (i % 2 ? 3.5 : 5) * (1 - t * 0.5);
-            this.painter.tri(
-                q.x - size,
-                q.y + size * 0.5,
-                q.x,
-                q.y - size,
-                q.x + size,
-                q.y + size * 0.7,
-                i % 2 ? '#fff4c0' : '#ff9b4a',
-            );
-        }
-    }
-
     drawSpecialWarning(unit) {
         const special = unit.special;
         const { kind, targetX, targetY, radius } = special;
@@ -2126,7 +2024,7 @@ export class GameRenderer {
         ctx.translate(point.x, point.y);
         ctx.scale(1, PITCH_SIN);
         ctx.fillStyle = accent;
-        ctx.globalAlpha = airborne ? 0.17 : 0.14 + progress * 0.13;
+        ctx.globalAlpha = kind === 'missile' ? 0.08 : airborne ? 0.17 : 0.14 + progress * 0.13;
         ctx.beginPath();
         ctx.arc(0, 0, radius, 0, TAU);
         ctx.fill();
@@ -2222,9 +2120,8 @@ export class GameRenderer {
         const done = building.progress >= 1;
         this.ctx.globalAlpha = opacity * (done ? 1 : 0.32 + building.progress * 0.53);
         const empty = this.launchedCells.get(building.id) & (1 << slot);
-        const stamp = empty ? ':empty' : slot ? ':link' :
-            building.weapon?.telegraph ? ':charge' : building.weapon?.slam ? ':slam' : '';
-        this.paintFacility(building.type + stamp, pt.x, pt.y, heading, scale);
+        const variant = empty ? ':empty' : slot ? ':link' : '';
+        this.paintFacility(building.type + variant, pt.x, pt.y, heading, scale);
         this.ctx.globalAlpha = 1;
         if (!done && !slot) {
             this.ctx.globalAlpha = 1;
@@ -2537,7 +2434,8 @@ export class GameRenderer {
                     this.drawRadarSweep(tip.x, tip.y - 16 * scale, scale, now - building.scan.tick * CONFIG.timing.simulationStepMs);
                 } else if (building.type === 'engine' && base.overclock && base.moving) {
                     const tip = project(wx, wy, deck + 1 + (FACILITY_HEIGHTS.engine + 1) * scale);
-                    this.fxGlow('mintGlow', tip.x - 8 * scale, tip.y - 6 * scale, 18 * scale);
+                    this.fxGlow('mintGlow', tip.x - 8 * scale, tip.y - 6 * scale,
+                        (12 + 18 * base.overclock) * scale);
                 }
             }
             if (building.cells?.length > 1) {
@@ -2581,6 +2479,23 @@ export class GameRenderer {
                     this.sprite('mintGlow', pt.x, pt.y, 0.8 * scale);
                     this.ctx.globalAlpha = 1;
                 }
+            }
+        }
+        // Show the exact generator discount links while inspecting a facility.
+        if (planning && focusId != null) {
+            const focus = state.buildings.find(b => b.id === focusId);
+            if (focus?.progress === 1) for (const other of state.buildings) {
+                if (!powerConnection(focus, other)) continue;
+                const source = CONFIG.buildings[focus.type].storageCapacity ? focus : other;
+                const target = source === focus ? other : focus;
+                const a = getBuildingPosition(base, source);
+                const b = getBuildingPosition(base, target);
+                const p = project(a.x, a.y, deck + FACILITY_HEIGHTS[source.type] * scale + 5);
+                const q = project(b.x, b.y, deck + TURRET_ART[target.type].muzzleHeight * scale + 5);
+                this.line(p.x, p.y, q.x, q.y, '#144d5a', 4);
+                this.line(p.x, p.y, q.x, q.y, '#76fce2', 2);
+                const t = this.reducedMotion ? 0.5 : (now % 900) / 900;
+                this.fxFlash('mintGlow', p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t, 12, '#ffffda');
             }
         }
         for (const { left, top, right, bottom, ok, type, linked } of placements) {
@@ -3227,14 +3142,13 @@ export class GameRenderer {
     // the contact point. Each orb remains in the chip's normal depth order.
     queueOrbitBodies(state, list) {
         let index = 0;
-        const weapon = CONFIG.buildings.orbit.weapon;
         for (const { base, factionId } of state.villages) {
             const orbit = base.orbit;
             if (!orbit?.count || base.hp <= 0) continue;
-            const { count, phase, fast, powered } = orbit;
-            const tail = (fast ? 44 : 16) / orbitLength(base, weapon);
-            orbitGeometry(base, weapon, phase, count, this.orbitTips);
-            orbitGeometry(base, weapon, (phase + 1 - tail) % 1, count, this.orbitTails);
+            const { count, phase, clearance, fast, powered } = orbit;
+            const tail = (fast ? 44 : 16) / orbitLength(base, clearance);
+            orbitGeometry(base, clearance, phase, count, this.orbitTips);
+            orbitGeometry(base, clearance, (phase + 1 - tail) % 1, count, this.orbitTails);
             for (let i = 0; i < count; i++) {
                 const tip = this.orbitTips[i];
                 const entry = this.orbitPool[index] ??= { kind: 'orb', p: {}, item: { z: 15 }, tail: {} };
@@ -3256,7 +3170,7 @@ export class GameRenderer {
     drawOrbitBody({ p, item, tail }) {
         const { active, enemy, z } = item;
         const art = CONFIG.buildings.orbit;
-        const r = art.weapon.orbRadius * (active ? .9 : .65);
+        const r = art.weapon.orbRadius * (active ? 1 : .65);
         const glow = enemy ? 'dangerGlow' : 'mintGlow';
         const tint = enemy ? '#ff677b' : art.color;
         this.ctx.globalAlpha = this.planning ? .4 : active ? 1 : .78;
@@ -3401,8 +3315,17 @@ export class GameRenderer {
         const flame = Math.max(.4, Math.abs(2 * turn - 1));
         const backX = p.x - Math.cos(heading) * 10 * scale;
         const backY = p.y - Math.sin(heading) * 10 * scale;
-        this.fxStreak(backX, backY, heading, (7 + 20 * flame) * scale, 3.5 * scale,
-            art.accent, art.hot, glow);
+        const thrust = (8 + 20 * flame + 22 * turn) * scale;
+        this.fxStreak(backX, backY, heading, thrust, 4 * scale, art.accent, art.hot, glow);
+        if (!this.reducedMotion && turn > 0) {
+            const dx = Math.cos(heading), dy = Math.sin(heading);
+            for (let i = 1; i <= 3; i++) {
+                const gap = (i + (age % 120) / 120) * thrust * .24;
+                const drift = Math.sin(age * .027 + i + shot.slot) * scale * i;
+                this.painter.circle(backX - dx * gap - dy * drift, backY - dy * gap + dx * drift,
+                    (2.4 - .45 * i) * scale, i === 1 ? art.hot : art.accent, 6);
+            }
+        }
         this.sprite('comet', p.x, p.y, scale, scale, false, heading + Math.PI / 2);
     }
 
@@ -3434,9 +3357,8 @@ export class GameRenderer {
             return;
         }
         if (effect.type === 'turret-impact') {
-            const comet = effect.turret === 'missileTurret';
-            this.fxFlash(glow, from.x, from.y, (comet ? 36 : 20) * (1 - t * .5), art.hot);
-            if (comet) this.ring(x, y, 8 + t * 20, art.accent, 2.4 * (1 - t));
+            this.fxFlash(glow, from.x, from.y, 25 * (1 - t * .5), art.hot);
+            this.ring(x, y, 5 + 11 * t, art.accent, 2 * (1 - t), false, targetZ);
             return;
         }
         const to = project(effect.tx, effect.ty, targetZ);
@@ -3460,16 +3382,122 @@ export class GameRenderer {
         }
         this.fxFlash(glow, to.x, to.y, 24, art.hot);
         this.ring(effect.tx, effect.ty, 9 + 5 * t, art.accent, 1.5);
+        if (effect.turret && !this.reducedMotion) {
+            for (let i = 0; i < 3; i++) {
+                const angle = phase + TAU * i / 3;
+                const radius = 9 + 11 * t;
+                this.line(to.x, to.y, to.x + Math.cos(angle) * radius, to.y + Math.sin(angle) * radius,
+                    art.accent, 1.8);
+            }
+        }
+    }
+
+    // Keep the last hull pose while power drains. The shell goes behind units
+    // and loot, so even an overlapping village never hides its reward.
+    drawCollapseDeck(effect) {
+        const { x, y, radius: w, halfHeight: h, dir, ageMs } = effect;
+        if (ageMs >= COLLAPSE_DECK_END_MS || this.reducedMotion) return;
+        const p = project(x, y);
+        if (!this.visible(p.x, p.y, w + h)) return;
+        const pose = { x, y, c: Math.cos(dir), s: Math.sin(dir) };
+        const drain = clamp(ageMs / IC_COLLAPSE.burstMs, 0, 1);
+        const fade = 1 - clamp((ageMs - IC_COLLAPSE.burstMs) / COLLAPSE_FADE_MS, 0, 1);
+        const z = 34 * fade;
+        const ctx = this.ctx;
+        ctx.globalAlpha = fade;
+        this.worldRect(x - w, y - h, x + w, y + h, z - 13, '#0e182b', pose);
+        this.worldRect(x - w, y - h, x + w, y + h, z, '#586479', pose);
+        this.worldRect(x - w + 4, y - h + 4, x + w - 4, y + h - 4, z, '#202b43', pose);
+        for (const sign of [-1, 1]) {
+            for (let i = -4; i <= 4; i++) {
+                const u = x + i * w / 5;
+                const edge = y + sign * h;
+                this.lineWorld([[u, edge, z], [u, edge + sign * 13, z - 9]], '#f2ca80', 5, pose);
+                const bend = y + sign * (h * 0.3 + Math.abs(i) * 4);
+                const trace = [[u, edge, z], [u, bend, z], [x + (u - x) * .45, y, z]];
+                this.lineWorld(trace, Math.abs(i) < 5 * (1 - drain) ? cyan : '#495770', 2, pose);
+            }
+            for (const d of [-1, 1]) {
+                const dx = sign * w * drain, dy = d * h * drain;
+                const crack = [[x, y, z], [x + dx * .49, y + dy * .33, z],
+                    [x + dx * .37, y + dy * .62, z], [x + dx * .87, y + dy, z]];
+                this.lineWorld(crack, '#ff7935', 6, pose);
+                this.lineWorld(crack, '#fff3bb', 2.6, pose);
+            }
+        }
+        const center = project(x, y, z);
+        this.fxFlash('glow', center.x, center.y, w * (.24 + .54 * drain), '#fff7bf');
+        ctx.globalAlpha = 1;
+    }
+
+    drawCollapseBurst(effect, t) {
+        const { x, y, ageMs, durationMs, radius } = effect;
+        const p = project(x, y, 25);
+        if (!this.visible(p.x, p.y, radius * 2)) return;
+        if (this.reducedMotion) {
+            this.ctx.globalAlpha = 1 - t;
+            this.ring(x, y, radius * .65, sunlight, 4);
+            this.ctx.globalAlpha = 1;
+            return;
+        }
+        if (ageMs < IC_COLLAPSE.burstMs) return;
+        const u = (ageMs - IC_COLLAPSE.burstMs) / (durationMs - IC_COLLAPSE.burstMs);
+        const flash = Math.max(0, 1 - u * 3);
+        this.ctx.globalAlpha = (1 - u) ** 2;
+        this.ring(x, y, radius * (.4 + 1.25 * Math.sqrt(u)), '#ffdd88', 6);
+        if (flash) {
+            this.fxGlow('dangerGlow', p.x, p.y, radius * 1.6, flash, PITCH_SIN);
+            this.fxFlash('glow', p.x, p.y, radius * flash, '#fff8de');
+        }
+        // Reuse the event seed and its presentation clock for ballistic fragments.
+        // Drop the hot tails first, leaving copper pins and dark chip fragments.
+        this.ctx.globalAlpha = Math.min(1, (1 - u) * 3);
+        const phase = idPhase(effect.id);
+        for (let i = 0; i < 18; i++) {
+            const angle = phase + i * 2.399;
+            const dx = Math.cos(angle), dy = Math.sin(angle);
+            const travel = radius * (.75 + (i % 5) * .2);
+            const arc = 210 + (i % 4) * 70;
+            const distance = radius * .16 + u * travel;
+            const lift = (1 - u) * (25 + u * arc);
+            const tip = project(x + distance * dx, y + distance * dy, lift);
+            if (i % 3 === 0) {
+                const spin = angle + u * (i % 2 ? 7 : -9);
+                const a = Math.cos(spin) * 7, b = Math.sin(spin) * 7;
+                this.painter.quad(tip.x + a, tip.y + b, tip.x - b, tip.y + a,
+                    tip.x - a, tip.y - b, tip.x + b, tip.y - a, '#293753');
+                this.line(tip.x + a, tip.y + b, tip.x - b, tip.y + a, sunlight, 2);
+            } else {
+                const velocity = project(travel * dx, travel * dy, (1 - 2 * u) * arc - 25);
+                const heading = Math.atan2(velocity.y, velocity.x);
+                this.fxStreak(tip.x, tip.y, heading, 28 - 20 * u, 3.2, '#ff942c', '#fff6c4', 'glow');
+            }
+        }
+        this.ctx.globalAlpha = 1;
     }
 
     drawEffect(effect) {
         const t = clamp(effect.ageMs / effectDuration(effect), 0, 1);
         if (t >= 1) return;
+        if (effect.type === 'ic-collapse') return this.drawCollapseBurst(effect, t);
         if (effect.type === 'orbit-hit') {
             const tip = project(effect.x, effect.y, 15);
             if (!this.visible(tip.x, tip.y, 48)) return;
-            this.fxFlash('mintGlow', tip.x, tip.y, 33 * (1 - t), '#d6ffff');
-            this.ring(effect.x, effect.y, 12 + 20 * t, '#81f3ff', 2.5 * (1 - t), false, 15);
+            const tint = effect.side ? '#ff8690' : '#81f3ff';
+            const glow = effect.side ? 'dangerGlow' : 'mintGlow';
+            this.fxFlash(glow, tip.x, tip.y, 42 * (1 - t), '#fff7d1');
+            this.ring(effect.x, effect.y, 12 + 22 * t, tint, 3 * (1 - t), false, 15);
+            if (!this.reducedMotion) {
+                const target = project(effect.tx, effect.ty, 15);
+                const angle = Math.atan2(target.y - tip.y, target.x - tip.x);
+                for (let i = -1; i <= 1; i++) {
+                    const dx = Math.cos(angle + i * .75), dy = Math.sin(angle + i * .75);
+                    const distance = 9 + t * (i ? 29 : 42);
+                    const end = distance + (1 - t) * 14;
+                    this.line(tip.x + dx * distance, tip.y + dy * distance,
+                        tip.x + dx * end, tip.y + dy * end, i ? tint : '#fff7d1', 3 * (1 - t));
+                }
+            }
             return;
         }
         if (effect.type === 'magnet') {
@@ -3500,15 +3528,6 @@ export class GameRenderer {
             this.drawSpecialEffect(effect, t, p);
         } else if (turret) {
             this.drawTurretEffect(effect, turret, t);
-        } else if (effect.type === 'pulse') {
-            this.drawShockwave(effect, t);
-        } else if (effect.type === 'stamp') {
-            // 압착기는 마을 판 위에 있다.
-            const village = this.villageFrame(effect.villageId);
-            this.ctx.save();
-            if (village) this.ctx.translate(0, -this.getDeckHeight(village) * PITCH_COS);
-            this.drawShockwave(effect, t);
-            this.ctx.restore();
         } else if (effect.type === 'discharge') {
             const radius = effect.radius * (this.reducedMotion ? 1 : 1 - fades ** 3);
             this.ring(effect.x, effect.y, radius, '#123959', 9);
@@ -3582,6 +3601,10 @@ export class GameRenderer {
         const angle = Math.atan2(tip.y - p.y, tip.x - p.x);
         this.ctx.globalAlpha = Math.min(1, (1 - t) * 5);
         this.fxStreak(p.x, p.y, angle, 12 + 18 * t, 3, '#ffc65f', '#fff4cc', 'glow');
+        if (u > .55) {
+            const pull = (u - .55) / .45;
+            this.fxGlow('mintGlow', tip.x, tip.y, 12 + 20 * pull, pull);
+        }
         this.sprite('crate', p.x, p.y, .55 - .28 * u);
         this.ctx.globalAlpha = 1;
     }
@@ -3799,6 +3822,28 @@ export class GameRenderer {
                 29 - progress * 10, hot);
             return;
         }
+        if (attackKind === 'missile') {
+            const front = this.reducedMotion ? 1 : 1 - (1 - progress) ** 4;
+            const rim = radius * (.35 + front * .65);
+            this.ring(x, y, rim, '#98332d', 5 - 2 * progress);
+            this.ring(x, y, rim, accent, 3 - 1.5 * progress);
+            this.ring(x, y, rim * .74, hot, 1.8);
+            this.fxGlow(glow, point.x, point.y, radius, .86, PITCH_SIN);
+            this.fxFlash(glow, point.x, point.y - 6, radius * (1.2 - .9 * progress), hot);
+            if (this.reducedMotion) return;
+            const phase = idPhase(effect.id);
+            for (let i = 0; i < 6; i++) {
+                const angle = phase + TAU * i / 6;
+                const dx = Math.cos(angle) * radius, dy = Math.sin(angle) * radius;
+                const reach = (.6 + .17 * (i % 3)) * front;
+                const height = Math.sin(progress * Math.PI) * (i % 2 ? 20 : 34);
+                const tip = project(x + dx * reach, y + dy * reach, height);
+                const tail = project(x + dx * reach * .7, y + dy * reach * .7, height * .6);
+                this.line(tail.x, tail.y, tip.x, tip.y, accent, 3.2);
+                this.painter.circle(tip.x, tip.y, 2.3, hot, 6);
+            }
+            return;
+        }
         const front = Math.min(1, 0.27 + progress * 1.8);
         this.ring(x, y, radius * front, accent, 2.1 + (1 - progress) * 1.6, false, z);
         this.fxGlow(glow, point.x, point.y, radius * front, 0.56, PITCH_SIN);
@@ -3831,6 +3876,20 @@ export class GameRenderer {
     drawTurretRange(state, buildingId) {
         if (buildingId == null) return;
         const building = state.buildings.find((item) => item.id === buildingId);
+        if (building?.type === 'orbit') {
+            const { weapon, color } = CONFIG.buildings.orbit;
+            const path = orbitGeometry(state.base, weapon.range, 0, 80, this.orbitRange);
+            for (const point of path) project(point.x, point.y, 0, point);
+            this.ctx.globalAlpha = 0.8;
+            let prev = path[path.length - 1];
+            for (const p of path) {
+                this.line(prev.x, prev.y, p.x, p.y, '#16374e', 4 / this.camera.zoom);
+                this.line(prev.x, prev.y, p.x, p.y, color, 2.3 / this.camera.zoom);
+                prev = p;
+            }
+            this.ctx.globalAlpha = 1;
+            return;
+        }
         const art = TURRET_ART[building?.type];
         if (!art) return;
         const { x, y } = getBuildingPosition(state.base, building, this.buildingPoint);
@@ -3847,9 +3906,6 @@ export class GameRenderer {
             if (unit.special?.phase !== 'warning' || groundThreat(unit.special)) continue;
             this.drawSpecialWarning(unit);
         }
-        for (const village of state.villages ?? [])
-            for (const building of village.buildings ?? [])
-                if (building.weapon?.telegraph) this.drawWarning(building.weapon);
         for (const shot of state.projectiles) {
             if (shot.special === 'artillery') this.drawLobbedShellGround(shot);
             else if (shot.turret === 'capacitorTurret') {
@@ -3862,6 +3918,15 @@ export class GameRenderer {
             } else if (shot.turret === 'missileTurret' && shot.ageMs >= shot.delayMs) {
                 const ground = project(shot.x, shot.y);
                 this.sprite('shadow', ground.x, ground.y, .36);
+                // Track the live aim point, not the missile's shadow. Limit the
+                // ground cue to the terminal approach so volleys stay readable.
+                const weapon = CONFIG.buildings[shot.turret].weapon;
+                if (shot.ageMs - shot.delayMs < weapon.riseMs) continue;
+                const travel = Math.max(shot.z, Math.hypot(shot.tx - shot.x, shot.ty - shot.y));
+                const remainingMs = 1000 * travel / weapon.speed;
+                if (remainingMs <= weapon.warningMs)
+                    this.drawRadialThreat(shot.tx, shot.ty, weapon.splashRadius, shot.side ? 'missileDanger' : 'missile',
+                        1 - remainingMs / weapon.warningMs, true);
             }
         }
     }
@@ -3961,6 +4026,7 @@ export class GameRenderer {
         let magnetTrails = 0;
         for (const effect of state.effects) {
             if (effect.type === 'magnet' && ++magnetTrails > MAX_MAGNET_TRAILS) continue;
+            if (effect.type === 'ic-collapse') this.drawCollapseDeck(effect);
             if (battleUnderlay(effect)) this.drawEffect(effect);
             else this.overlayEffects.push(effect);
         }

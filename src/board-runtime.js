@@ -1,6 +1,6 @@
 // Board storage and runtime selection are independent of the presentation camera.
 // Campaign selects a board record. A duel owns the same arrays directly for its one board.
-import { WORLD_LINKS, WORLD_ROSTERS, SETTLEMENTS, GATES } from '@game/content';
+import { WORLD_LINKS, WORLD_ROSTERS, STRONGHOLDS } from '@game/content';
 import { createDuelLayout } from '@game/duel-rules';
 import { ObstacleField } from '@gamekit/geometry';
 import {
@@ -28,10 +28,6 @@ const recentDuelBoards = new WeakMap();
 // rollback restores without keeping the previous round's graphs after rematch.
 const DUEL_BOARD_CACHE_SIZE = 1;
 const CAMPAIGN_PLAYER_IDS = Object.freeze([0]);
-const fixedSites = [
-    ...GATES.map((s, gate) => ({ ...s, gate, key: 'gate-' + gate })),
-    ...SETTLEMENTS.filter((s) => s.giant),
-];
 const localFields = ['units', 'nodes', 'villages', 'projectiles', 'effects', 'combatAlerts', 'aiAcc'];
 const worldOf = (state) => state?.world ?? state;
 export const isOpenCampaign = (state) => Boolean(worldOf(state)?.openWorld);
@@ -70,7 +66,7 @@ export function boardDefinition(state, id = processingBoardId(state)) {
     if (!definition) {
         const config = configByWorld.get(root);
         if (!config) throw new Error('Campaign runtime not attached');
-        definition = makeBoardDefinition(root.seed, id, config.boards, WORLD_LINKS, WORLD_ROSTERS, fixedSites, root.openWorld.generationVersion);
+        definition = makeBoardDefinition(root.seed, id, config.boards, WORLD_LINKS, WORLD_ROSTERS, STRONGHOLDS, root.openWorld.generationVersion);
         cache.set(id, definition);
     }
     return definition;
@@ -86,7 +82,7 @@ export function prepareDuelBoard(state, config) {
     const key = root.seed + ':' + id;
     let board = cache.get(key);
     if (!board) {
-        const terrain = makeBoardTerrain(root.seed, id, config.boards, WORLD_LINKS, fixedSites);
+        const terrain = makeBoardTerrain(root.seed, id, config.boards, WORLD_LINKS, STRONGHOLDS);
         const { width, height, landmarks } = terrain.map;
         const field = new ObstacleField({ width, height, fixedPoint: 100, circles: landmarks });
         const layout = createDuelLayout(root.seed, terrain.map, field);
@@ -97,7 +93,7 @@ export function prepareDuelBoard(state, config) {
             config.boards,
             WORLD_LINKS,
             WORLD_ROSTERS,
-            fixedSites,
+            STRONGHOLDS,
             OPEN_WORLD.generationVersion,
             { terrain, openings },
         );

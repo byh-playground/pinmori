@@ -1,5 +1,5 @@
 import {
-    SALVAGE, getCampaignBoard, getChargingPad, getRegionalStronghold, getWorldPortals, villageLoot,
+    CONFIG, SALVAGE, lastDefeatedDesign, getCampaignBoard, getChargingPad, getRegionalStronghold, getWorldPortals, villageLoot,
 } from '@game/sim';
 import { combatPower, riskBand } from './combat-power.js';
 import { boardDefinition, boardRecord, savedBoardVillages, simulationChunks } from '@game/board-runtime';
@@ -32,29 +32,66 @@ function recommendMine(state, boardId, deposits) {
     if (best) best.recommended = true;
 }
 
-// Only the last pulse can identify a field IC. Its roster stays fixed for the
-// lifetime of its ID, even while asleep. Never follow a hidden moving target.
+function designFacilities(layout) {
+    const counts = new Map();
+    for (const { type } of layout) {
+        if (type === 'core' || CONFIG.buildings[type].squad) continue;
+        counts.set(type, (counts.get(type) ?? 0) + 1);
+    }
+    const armed = entry => Number(!!CONFIG.buildings[entry.type].weapon);
+    return Array.from(counts, ([type, count]) => ({ type, count }))
+        .sort((a,b) => armed(b) - armed(a) || b.count - a.count);
+}
+
+// A growing village only appends new facilities. Do not expose a new mount
+// through fog until the next paid pulse has actually sampled it.
 function surveyedVillages(state, reading, own, visible) {
-    if (!reading?.villages.length) return [];
+    const result = { villages: [], stronghold: null };
+    if (!reading?.villages.length) return result;
     const villages = new Map(savedBoardVillages(boardRecord(state)).map(v => [v.id, v]));
     const activeRoles = own.roles.filter(role => role.currentCount > 0);
     const onlyRanged = activeRoles.length === 1 && activeRoles[0].type === 'ranged';
     const sites = boardDefinition(state).villages;
-    const result = [];
     for (const signal of reading.villages) {
         const v = villages.get(signal.id);
-        if (v?.villageSlot == null || v.base.hp <= 0) continue;
+        if (!v?.style || v.base.hp <= 0) continue;
         const seen = visible(v.base);
         const { x, y } = seen ? v.base : signal;
-        const power = combatPower(v, []);
-        result.push({
+        const layout = v.buildings.filter(b => b.progress === 1).slice(0, signal.completed);
+        const power = combatPower({ buildings: layout }, []);
+        const point = {
             id: v.id, x, y, visible: seen, power, loot: villageLoot(state, v),
-            rank: sites[v.villageSlot].rank,
+            style: v.style, cols: v.base.cols, rows: v.base.rows, layout,
+            facilities: designFacilities(layout),
             artilleryWarning: onlyRanged && power.roles.some(role => role.type === 'artillery'),
             risk: riskBand(own.current, power.full),
-        });
+        };
+        if (v.stronghold) result.stronghold = point;
+        else result.villages.push({ ...point, rank: sites[v.villageSlot].rank });
     }
     return result;
+}
+
+export function battleTarget(state) {
+    if (!state?.openWorld || !rulesOf(state).soloExpedition || state.status !== 'playing') return null;
+    const { chunks } = exploration(state);
+    const order = state.order.type === 'attack' ? state.order : null;
+    let target, best = Infinity;
+    for (const v of state.villages) {
+        if (!v.style || v.base.hp <= 0 || !chunks.has(chunkAt(v.base.x, v.base.y))) continue;
+        const alert = state.combatAlerts?.['village:' + v.id];
+        const engaged = alert?.factionId === state.base.factionId && alert.expiresMs > state.elapsedMs;
+        const gap = distance(state.base, v.base);
+        const selected = order && (order.targetId === v.id || distance(order, v.base) <= v.base.radius + 300);
+        if (!selected && !engaged && gap > v.base.radius + state.base.radius + 500) continue;
+        const score = selected ? 0 : engaged ? 1 : gap;
+        if (score >= best) continue;
+        best = score;
+        const { x, y, hp, maxHp } = v.base;
+        target = { id: v.id, x, y, hp, maxHp, style: v.style, name: v.name,
+            boardId: v.boardId, stronghold: Boolean(v.stronghold) };
+    }
+    return target ?? null;
 }
 
 // The map, mission, tutorial and click handlers share a view of the same tick.
@@ -94,14 +131,20 @@ export function exploration(state) {
         if (!threats.get(key)?.boss) threats.set(key, signal);
     }
     const power = combatPower(state, state.units.filter(u => u.villageId === 0 && u.hp > 0));
+    const survey = surveyedVillages(state, reading, power, visible);
+    const design = lastDefeatedDesign(state);
     const result = {
-        power, villages: surveyedVillages(state, reading, power, visible),
+        power, villages: survey.villages,
+        lastVictory: design && {
+            ...design, power: combatPower({buildings: design.layout}, []),
+            facilities: designFacilities(design.layout),
+        },
         tick: state.tick, revision: state.revision, boardId, reading, chunks,
         deposits: Array.from(deposits, ([key, point]) => ({ ...point, large: large.has(key) }))
             .filter(point => point.parts > 0),
         threats: Array.from(threats.values()),
         pads: pad && known(pad) ? [pad] : [],
-        stronghold: gate && known(gate) ? gate : null,
+        stronghold: gate && known(gate) ? { ...gate, ...survey.stronghold } : null,
         portals: getWorldPortals(state).filter(known),
     };
     if (reading) recommendMine(state, boardId, result.deposits);

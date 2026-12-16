@@ -51,11 +51,14 @@ export function sampleRadar(state) {
     const villages = savedBoardVillages(board)
         .filter(
             (v) => !players.includes(v.id) && v.base.hp > 0 && hostile(state.base, v.base) && local(v.base) &&
-                (!solo || (v.villageSlot != null && inScanRange(state.base, v.base))),
+                (!solo || inScanRange(state.base, v.base)),
         )
         .sort((a, b) => a.id - b.id)
         .slice(0, RADAR_LIMITS.villages)
-        .map(({ id, base }) => ({ x: base.x, y: base.y, ...(solo && { id }) }));
+        .map(({ id, base, buildings }) => ({
+            x: base.x, y: base.y,
+            ...(solo && { id, completed: buildings.filter(b => b.progress === 1).length }),
+        }));
 
     const threats = groupSignals(state, board.units, p => inScanRange(state.base, p) && local(p),
         sleepingNear(board.ecology, state.base, radius));
@@ -64,9 +67,10 @@ export function sampleRadar(state) {
 
 export function groupSignals(state, units, contains, sleeping = []) {
     const groups = new Map();
+    const solo = rulesOf(state.world ?? state).soloExpedition;
     function observe(unit) {
         if (unit.hp <= 0 || unit.type === 'worker' || !hostile(state.base, unit)) return;
-        if (!contains(unit)) return;
+        if ((solo && unit.villageId != null) || !contains(unit)) return;
         const distance = (unit.x - state.base.x) ** 2 + (unit.y - state.base.y) ** 2;
         if (unit.villageId == null && !unit.spawnOrigin) return;
         const key = unit.villageId ?? -(unit.spawnOrigin.groupId + 1);

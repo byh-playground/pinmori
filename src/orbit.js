@@ -1,17 +1,17 @@
-import { localToWorld, villageShape } from './village-footprint.js';
+import { hullDistance, localToWorld, villageShape } from './village-footprint.js';
 
 const HALF_PI = Math.PI / 2;
 
 // Rounded rectangle parallel to the body, not its bounding circle. Arc length
 // gives each orb the same world speed on a long edge and around a corner.
-export function orbitLength(base, weapon) {
+export function orbitLength(base, clearance) {
     const { halfWidth, halfHeight } = villageShape(base);
-    return 4 * (halfWidth + halfHeight) + 2 * Math.PI * weapon.clearance;
+    return 4 * (halfWidth + halfHeight) + 2 * Math.PI * clearance;
 }
 
-export function orbitGeometry(base, weapon, phase, count, out = []) {
+export function orbitGeometry(base, clearance, phase, count, out = []) {
     const { halfWidth: w, halfHeight: h } = villageShape(base);
-    const r = weapon.clearance;
+    const r = clearance;
     const corner = HALF_PI * r;
     const half = 2 * (w + h + corner);
     out.length = count;
@@ -38,4 +38,25 @@ export function orbitGeometry(base, weapon, phase, count, out = []) {
         localToWorld(base, x * sign, y * sign, out[i] ??= {});
     }
     return out;
+}
+
+// For two separated rectangular decks, at least one of the nearest points is
+// a corner. Project both sets of corners so rotations cannot hide a close edge.
+function cornerGap(from, to, shape, point) {
+    let gap = Infinity;
+    for (let i = 0; i < 4; i++) {
+        const x = i & 1 ? shape.halfWidth : -shape.halfWidth;
+        const y = i & 2 ? shape.halfHeight : -shape.halfHeight;
+        gap = Math.min(gap, hullDistance(to, localToWorld(from, x, y, point)));
+    }
+    return gap;
+}
+
+export function orbitGap(base, enemy, range) {
+    if (!enemy.isCore) return hullDistance(base, enemy) - enemy.radius;
+    const a = villageShape(base), b = villageShape(enemy);
+    const reach = Math.hypot(a.halfWidth, a.halfHeight) + Math.hypot(b.halfWidth, b.halfHeight) + range;
+    if ((base.x - enemy.x) ** 2 + (base.y - enemy.y) ** 2 > reach ** 2) return Infinity;
+    const point = {};
+    return Math.min(cornerGap(base, enemy, a, point), cornerGap(enemy, base, b, point));
 }
