@@ -1287,9 +1287,6 @@ input[type='range']::-moz-range-thumb {
         right: 8px;
     }
 
-    .growth-open .mission-card {
-        max-width: 200px;
-    }
     .resource-details {
         top: 60px;
         bottom: 8px;
@@ -1436,7 +1433,6 @@ input[type='range']::-moz-range-thumb {
     #quick-build img { width: 22px; height: 24px; }
     #quick-build button { font-size: 10px; gap: 1px; }
 }
-.placement-mode .mission-card,
 .placement-mode .minimap-wrap,
 .placement-mode .village-status,
 .placement-mode .commandbar {
@@ -1624,104 +1620,6 @@ body:has(#hud:not([hidden])) #settings-button {
     font-size: 11px;
     font-weight: 400;
     color: var(--muted);
-}
-
-.mission-card {
-    position: absolute;
-    top: calc(var(--hud-edge) + 50px);
-    left: 8px;
-    max-width: min(300px, calc(100% - 68px));
-    padding: 0 4px 0 12px;
-    border-radius: 12px;
-    background: var(--surface);
-    color: var(--hud-ink);
-    border: 1px solid var(--line);
-    box-shadow: var(--shadow);
-}
-.mission-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-}
-.mission-card .eyebrow {
-    color: var(--muted);
-    letter-spacing: 0;
-    text-transform: none;
-}
-.mission-top .bare-button {
-    width: 44px;
-    height: 44px;
-    flex: none;
-}
-.mission-card h2 {
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.4;
-}
-.mission-card > p {
-    margin: 4px 8px 0 0;
-    font-size: 12px;
-    line-height: 1.5;
-    color: var(--muted);
-}
-.route-dots {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    margin-top: 8px;
-}
-.route-dots span {
-    display: grid;
-    place-items: center;
-    width: 20px;
-    height: 20px;
-    border: 1px solid var(--line);
-    border-radius: 50%;
-    font: 10px 'Outfit';
-    color: var(--muted);
-}
-.route-dots span.active {
-    border-color: var(--primary);
-    background: var(--primary);
-    color: #fff;
-}
-.route-dots span.complete {
-    border-color: var(--primary);
-    color: var(--primary);
-}
-.route-dots i {
-    width: 14px;
-    height: 1px;
-    background: var(--line);
-}
-body.map-open #hud .mission-card {
-    display: none;
-}
-#world-progress {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 44px;
-    padding: 0 6px 0 0;
-    background: transparent;
-    text-align: left;
-    color: var(--primary);
-}
-#world-progress svg {
-    width: 17px;
-    height: 17px;
-}
-#world-progress:hover {
-    text-decoration: underline;
-}
-/* 접힌 목표는 한 줄 알약이다. */
-.mission-card.collapsed .eyebrow,
-.mission-card.collapsed > p,
-.mission-card.collapsed .route-dots {
-    display: none;
-}
-.mission-card:not(.collapsed) {
-    padding-bottom: 10px;
 }
 
 .camera-actions {
@@ -2139,12 +2037,9 @@ body:has(#hud:not([hidden])) #demo-badge {
 
 /* 첫 원정 안내: 알약 하나와 눌러야 할 곳의 고리. 고리는 입력을 막지 않는다. */
 @media (max-width: 760px) {
-    body.guiding #toasts {
+    body.objective-visible #toasts {
         top: max(calc(var(--hud-edge) + 128px), var(--badge-guide-edge, 0px));
     }
-}
-body.guiding .mission-card {
-    display: none;
 }
 #guide[hidden],
 #guide-ring[hidden] {
@@ -2194,30 +2089,32 @@ body.guiding .mission-card {
     color: var(--muted);
     pointer-events: auto;
 }
-.guide-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 4px;
-}
-.guide-actions button {
-    display: block;
+/* The text locates a known objective; it never issues a map command. */
+.guide-copy {
+    position: relative;
+    display: grid;
+    align-items: center;
+    min-width: 0;
     min-height: 44px;
-    margin-top: 4px;
-    padding: 4px 10px;
-    font-size: 12px;
-    font-weight: 700;
+}
+.guide-copy:has(#guide-hunt-focus:not([hidden])) { padding-right: 28px; }
+#guide-hunt-focus:not([hidden]) {
+    display: flex;
+    position: absolute;
+    inset: 0;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0 2px 0 0;
+    border-radius: 6px;
     color: var(--primary);
-    background: var(--surface-soft);
-    border: 1px solid var(--line);
-    border-radius: 8px;
+    background: transparent;
     pointer-events: auto;
 }
-#map-scout-goal {
-    margin: 2px 0 6px;
-    color: var(--ink);
-    font-size: 12px;
-    line-height: 1.4;
-}
+#guide-hunt-focus svg { width: 19px; height: 19px; }
+#guide-hunt-focus:focus-visible { outline: 2px solid var(--primary); }
+#map-stronghold[data-tracked="true"] { outline: 2px solid var(--primary); outline-offset: -2px; }
+[data-map-stronghold][data-tracked="true"] path:first-child { stroke: #ffe39a; stroke-width: .9; }
+
 #guide-enemy {
     position: fixed;
     z-index: 29;
@@ -2656,7 +2553,7 @@ body.board-map.map-open #map-details {
 #map-details #map-portal-controls { display: contents; }
 #map-details :is(#map-radar, #map-portal-controls > *) { flex: none; }
 #map-details[data-goal="gate"] :is(.gate-row, #gate-layout),
-#map-details[data-goal="portal"] :is(.map-route-heading, #map-scout-goal, #map-portal-list) { order: -1; }
+#map-details[data-goal="portal"] :is(.map-route-heading, #map-portal-list) { order: -1; }
 body.board-map.map-open #hud [data-portal-to] { cursor: pointer; }
 body:not(.map-open) #map-radar,
 body.map-open #hud .minimap-wrap:has(#map-radar:not([hidden])) > p { display: none; }
@@ -3295,8 +3192,7 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
         left: 8px;
         transform: none;
     }
-    body.guiding #battle-hud { top: var(--badge-guide-edge); }
-    #hud:has(#battle-hud:not([hidden])) .mission-card { display: none; }
+    body.objective-visible #battle-hud { top: var(--badge-guide-edge); }
 }
 @media (max-width: 380px) {
     .battle-title { font-size: 11px; flex-wrap: wrap; gap: 2px; }

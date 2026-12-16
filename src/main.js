@@ -46,6 +46,7 @@ import { createMinimapSpace, minimapViewBox } from '@game/minimap-projection';
 import { menuPictures } from '@game/art';
 import { rulesOf } from './mode-rules.js';
 import { exploration, battleTarget, mapObjective } from './exploration.js';
+import { ExpeditionGoal } from './expedition-goal.js';
 import { radarForecast, pruneRadarForecast, resetRadarForecast } from './radar-forecast.js';
 import { BATTLE_HORIZON_MS } from './battle-forecast.js';
 import { SETTLEMENT_STYLES } from './settlement-profile.js';
@@ -292,7 +293,6 @@ function translate() {
     renderMultiplayerEntry();
     syncSettings();
     setMapOpen(document.body.classList.contains('map-open'));
-    syncMissionToggle();
     $('demo-badge').textContent = tr('전투 체험 · 저장 안 함', 'Battle demo · not saved');
     $('parts-info').setAttribute('aria-label', tr('부품 획득 경로 보기', 'Show parts sources'));
     $('energy-info').setAttribute('aria-label', tr('전류 수급 보기', 'Show power balance'));
@@ -937,12 +937,12 @@ function resetInput() {
 }
 function setMapOpen(open) {
     if (open) fieldJump.reset();
+    else mapOpenedFromGoal = false;
     document.body.classList.toggle('map-open', open);
     $('map-portal-controls').hidden = !open || !state?.openWorld;
     if (!open) {
         resetRadarForecast();
         $('board-news').open = false;
-        $('map-scout-goal').hidden = true;
         $('gate-layout').hidden = true;
         $('victory-layout').hidden = true;
     } else if (rulesOf(state).soloExpedition) {
@@ -1092,11 +1092,11 @@ function beginPreview(playable = false, size = 100) {
     updateCommandBar();
     updateHUD();
 }
-let visitedObjectives;
+let trackedObjective = null;
+let mapOpenedFromGoal = false;
 function beginCampaign(next, guideCompleted = false) {
     syncGuide(next, guideCompleted);
-    visitedObjectives = new Set(next.openedRegions);
-    setMissionCollapsed(true);
+    trackedObjective = null;
     $('toasts').replaceChildren();
     raidView = null;
     resetPerformanceWindow = true;
@@ -1252,15 +1252,10 @@ function handleEvents(current) {
             follow = true;
             hoverWorld = null;
             if (event.type === 'portal' && !current.multiplayer) {
-                if (!visitedObjectives.has(event.board)) {
-                    visitedObjectives.add(event.board);
-                    setMissionCollapsed(false);
-                }
+                trackedObjective = null;
                 $('toasts').replaceChildren();
-                if ($('collapse-mission').getAttribute('aria-expanded') === 'false') {
-                    const name = boardName(CONFIG.boards[event.board]);
-                    toast(tr(`${name} 도착`, `Arrived in ${name}`), false, true);
-                }
+                const name = boardName(CONFIG.boards[event.board]);
+                toast(tr(`${name} 도착`, `Arrived in ${name}`), false, true);
                 continue;
             }
         }
@@ -1705,59 +1700,51 @@ function travellingHint(travel, lane) {
     if (active?.speedMultiplier > 1) return tr(`가속 회로 ×${active.speedMultiplier} · 집결로 정지`, `Boost ×${active.speedMultiplier} · Rally to stop`);
     return lane ? laneHint(lane) : tr('집결을 누르면 멈춰요', 'Rally to stop');
 }
-function updateMission(view) {
-    $('route-dots').hidden = expeditionMode();
-    const board = state.openWorld ? CONFIG.boards[getCampaignBoard(state)] :
-        CONFIG.boards.find((b) => state.base.x >= b.x && state.base.x <= b.x + b.w) || CONFIG.boards[state.unlockedBoard];
-    const stage = expeditionMode() ? getCampaignBoard(state) : state.unlockedBoard;
-    const { stronghold, portals } = exploration(state);
-    const heading = state.mode === 'showcase'
-        ? tr(`100기와 ${MAX_VILLAGE_UNITS}기의 대규모 전투`, `Large battles with 100 or ${MAX_VILLAGE_UNITS} units`)
-        : stronghold && !stronghold.cleared
-          ? tr(`${stronghold.name} 격파`, `Defeat the ${boardName(board)} stronghold`)
-          : tr(`${boardName(board)} 탐험`, `Explore ${boardName(board)}`);
-    const detail = tr(view.objective, 'Build squads and explore through portals.');
-    const travel = getPortalTravel(state);
-    const lane = getCircuitLane(state);
-    const next = lane && stronghold?.cleared && portals.some(p => p.to === lane.destination) && !state.openedRegions.includes(lane.destination);
-    const destination = travel && getWorldPortals(state).find(p => p.to === travel.to);
-    const mission = destination
-        ? boardName(CONFIG.boards[destination.to]) + ' · ' + worldDirection(destination).distance.toLocaleString()
-        : next ? tr('메모리 정원으로 이동하세요', 'Travel to Memory gardens')
-        : lane && stronghold && !stronghold.cleared ? '◆ ' + strongholdLabel(stronghold) : heading;
-    const region = rulesOf(state).soloExpedition && !destination && !next && !stronghold
-        ? tr('출현 병종 · ', 'Enemies · ') + WORLD_ROSTERS[stage].map(unitName).join(' · ')
-        : boardName(board);
-    setText($('region'), region);
-    setText($('objective'), mission);
-    setAttribute($('world-progress'), 'aria-label', mission + tr(' · 회로 지도 열기', ' · Open circuit map'));
-    const objectiveDetail = stronghold
-        ? stronghold.cleared
-            ? tr('거점 격파 완료 · 자유롭게 탐험하세요.', 'Stronghold defeated · explore freely.')
-            : tr('◆ 지도에 표시된 거점의 코어를 파괴하세요.', 'Destroy the core at the ◆ map marker.')
-        : rulesOf(state).soloExpedition
-            ? hasFacility(state, 'radar')
-                ? tr('지도에서 마을의 전력과 시설을 비교해 진격하세요.', 'Compare village strength and defenses on the map, then advance.')
-                : tr('소켓을 2×2로 연결해 주변을 탐지하세요.', 'Connect a 2×2 socket square to scan nearby.')
-            : detail;
-    const hint = travel ? travellingHint(travel, lane)
-        : next ? laneHint(lane)
-        : stronghold && !stronghold.cleared ? objectiveDetail + ' · ' + gateReward(stronghold)
-        : objectiveDetail;
-    setText($('objective-detail'), hint);
-    const dots = $('route-dots');
-    if (!dots.childElementCount) {
-        dots.innerHTML = CONFIG.boards
-            .map((item) => `<span>${String(item.id + 1).padStart(2, '0')}</span>`)
-            .join('');
+function expeditionGoal(view = exploration(state)) {
+    return ExpeditionGoal.resolve(view, state.openedRegions, trackedObjective, getPortalTravel(state));
+}
+
+function trackExpeditionGoal(kind, point) {
+    if (!state.openWorld || !rulesOf(state).soloExpedition) return;
+    trackedObjective = { kind, boardId: getCampaignBoard(state), to: point.to, x: point.x, y: point.y };
+}
+
+function expeditionGoalContent() {
+    const view = exploration(state);
+    const goal = expeditionGoal(view);
+    if (goal.kind === 'portal') {
+        const name = boardName(CONFIG.boards[goal.point.to]);
+        return {
+            title: goal.travel ? tr(`${name} 이동 중`, `Travelling to ${name}`) : tr(`${name} 이동하기`, `Travel to ${name}`),
+            detail: goal.travel ? travellingHint(goal.travel, getCircuitLane(state)) : tr('지도에서 포털 위치 보기', 'Locate the portal on the map'),
+            goal,
+        };
     }
-    document.querySelectorAll('.route-dots span').forEach((el, i) => {
-        el.classList.toggle('active', i === stage);
-        el.classList.toggle('complete', state.clearedRegions.includes(i));
-        if (i === stage) setAttribute(el, 'aria-current', 'step');
-        else el.removeAttribute('aria-current');
-    });
-    setText($('map-region'), boardName(board));
+    if (goal.kind === 'deposit') return {
+        title: tr('광맥에서 부품 모으기', 'Gather parts from a deposit'),
+        detail: tr('가까이 가면 일꾼이 채굴해요', 'Workers mine when in reach'), goal,
+    };
+    if (goal.kind === 'gate') return {
+        title: tr(`${boardName(CONFIG.boards[view.boardId])} 거점 격파`, `Defeat the ${boardName(CONFIG.boards[view.boardId])} stronghold`),
+        detail: tr('지도에서 거점 위치 보기', 'Locate the stronghold on the map'), goal,
+    };
+    return { title: tr('주변 기판 탐험하기', 'Explore nearby circuits'),
+        detail: tr('지도에서 연결된 포털을 살펴보세요', 'Check connected portals on the map'), goal };
+}
+
+function locateExpeditionGoal(goal) {
+    setMapOpen(true);
+    mapOpenedFromGoal = true;
+    if (goal.kind === 'portal') minimap.selectedTo = goal.point.to;
+    if (goal.kind === 'deposit' && minimap.radar) minimap.radar.selectedKey = contactKey('deposit', goal.point);
+    updateMinimap();
+    const selected = goal.kind === 'gate' ? $('map-stronghold')
+        : goal.kind === 'portal' ? $('map-portal-list').querySelector(`[data-to="${goal.point.to}"]`)
+        : goal.kind === 'deposit' ? $('contact-list').querySelector('[aria-pressed="true"]') : null;
+    if (selected && !selected.hidden) {
+        selected.scrollIntoView({ block: 'nearest' });
+        (selected.matches('button') ? selected : selected.querySelector('button'))?.focus({ preventScroll: true });
+    } else $('map-close').focus({ preventScroll: true });
 }
 // Manual pan/zoom hands control back to the player. The focus button resumes
 // tracking without issuing another order or changing the player's zoom.
@@ -1849,13 +1836,10 @@ function updateVillageStatus() {
 }
 pinmoriMultiplayer.mountBadge($('multiplayer-hud'));
 const badgeGuide = document.querySelector('.guide-pill');
-const missionCard = document.querySelector('.mission-card');
 const badgeGuideObserver = new ResizeObserver(() => {
     document.body.style.setProperty('--badge-guide-edge', Math.ceil(badgeGuide.getBoundingClientRect().bottom + 8) + 'px');
-    document.body.style.setProperty('--mission-edge', Math.ceil(missionCard.getBoundingClientRect().bottom + 8) + 'px');
 });
 badgeGuideObserver.observe(badgeGuide);
-badgeGuideObserver.observe(missionCard);
 
 function updateMultiplayerBadge(now) {
     pinmoriMultiplayer.updateBadge({
@@ -1880,7 +1864,8 @@ function updateHUD() {
     setText($('energy'), Math.floor(state.resources.energy).toLocaleString());
     setText($('energy-cap'), ` / ${state.energyCap}`);
     updateResourceUI(view);
-    updateMission(view);
+    const board = state.openWorld ? getCampaignBoard(state) : state.unlockedBoard;
+    setText($('map-region'), boardName(CONFIG.boards[board]));
     updateVillageStatus();
     updateBattleView();
     const incoming = state.openWorld && rulesOf(state).soloExpedition && exploration(state).incoming;
@@ -2313,6 +2298,7 @@ function radarGuide() {
     if (plan.radar) return {
         title: tr('레이더 건설 중', 'Building radar'),
         detail: tr('완성되면 주변을 탐지해요', 'It scans the area once built'),
+        progress: '4/4',
     };
     if (state.resources.parts < plan.cost)
         return gatheringGuide(tr('레이더에 쓸 부품을 모으세요', 'Gather parts for the radar'), plan.cost);
@@ -2331,9 +2317,9 @@ function radarGuide() {
     }
     return {
         title: tr('소켓 2×2로 레이더를 만드세요', 'Build a 2×2 socket radar'),
-        detail: tr(`소켓 ${plan.count}/4 · 남은 비용 ${plan.cost} · 주변 탐지`,
-            `${plan.count}/4 sockets · ${plan.cost} more parts · Area scan`),
-        point, target, growthRoute: 'radar',
+        detail: tr(`남은 비용 ${plan.cost} · 주변 탐지`, `${plan.cost} more parts · Area scan`),
+        progress: `${plan.count}/4`,
+        point, target, focusCell: placing, growthRoute: 'radar',
     };
 }
 function guideContent(id) {
@@ -2414,42 +2400,50 @@ function guideContent(id) {
 function renderGuide() {
     const root = $('guide');
     syncGuide(state);
-    const active =
-        rulesOf(state).soloExpedition &&
-        state.openWorld &&
-        state.status === 'playing' &&
-        fieldRoutes.includes(activeScreen) &&
-        !modalOpen &&
-        !resourceFocus &&
-        !settings.guideOff;
-    const step = active ? advanceGuide(guide, state) : GUIDE_STEPS.length;
+    const solo = rulesOf(state).soloExpedition;
+    const active = state.openWorld && state.status === 'playing' && (solo || multiplayerMode()) &&
+        (activeScreen === 'play' || activeScreen === 'build') && !modalOpen && !resourceFocus;
+    const step = active && solo && !settings.guideOff ? advanceGuide(guide, state) : GUIDE_STEPS.length;
     const id = GUIDE_STEPS[step]?.id;
     const open = document.body.classList.contains('map-open');
     if (open && id === 'survey' && !document.body.classList.contains('guide-survey')) {
         document.querySelector('[data-contact-go="deposit"]')?.scrollIntoView({ block: 'nearest' });
     }
     document.body.classList.toggle('guide-survey', open && id === 'survey');
-    const shown = Boolean(id) && !getPortalTravel(state) && !open;
-    const content = shown ? guideContent(id) : {};
-    const huntFocus = $('guide-hunt-focus');
+    const teaching = Boolean(id) && !getPortalTravel(state);
+    const shown = active && !open && (teaching || activeScreen === 'play');
+    let content = {};
+    if (shown) content = teaching ? guideContent(id) : solo ? expeditionGoalContent() : {
+        title: boardName(CONFIG.boards[getCampaignBoard(state)]),
+        detail: tr('공유 원정 · 회로 지도 보기', 'Shared expedition · Open circuit map'),
+        goal: { kind: 'explore' },
+    };
+    const locate = $('guide-hunt-focus');
     if (root.hidden === shown) root.hidden = !shown;
-    document.body.classList.toggle('guiding', shown);
+    document.body.classList.toggle('objective-visible', shown);
     if (!shown) {
         guideFocus = null;
-        huntFocus.hidden = true;
+        locate.hidden = true;
         guidedGrowthRoute = null;
         return;
     }
-    const { title, detail, target, point, enemyPoint, growthRoute, focusHunt, focusParts } = content;
-    guideFocus = focusHunt ? focusGuideHunt : focusParts ? focusGuideParts : null;
-    huntFocus.hidden = !guideFocus;
-    if (focusHunt) setText(huntFocus, tr('사냥터 보기', 'View hunting spot'));
-    if (focusParts) setText(huntFocus, tr('부품 획득처 보기', 'Show parts source'));
+    const { title, detail, target, point, enemyPoint, growthRoute, focusHunt, focusParts, focusCell, goal, progress } = content;
+    guideFocus = goal ? () => locateExpeditionGoal(goal)
+        : focusHunt ? focusGuideHunt : focusParts ? focusGuideParts
+        : focusCell ? () => { focusVillage(); $('world').focus({ preventScroll: true }); }
+        : target === '#minimap-toggle' ? () => setMapOpen(true)
+        : target ? () => visibleElement(target)?.focus({ preventScroll: true }) : null;
+    locate.hidden = !guideFocus;
+    setAttribute(locate, 'aria-label', goal ? tr('지도에서 목표 보기', 'Locate objective on map')
+        : focusHunt ? tr('사냥터 보기', 'View hunting spot') : focusParts ? tr('부품 획득처 보기', 'Show parts source')
+        : focusCell ? tr('소켓 놓을 자리 보기', 'Locate the socket cell')
+        : tr('다음 조작 위치 보기', 'Locate next control'));
     guidedGrowthRoute = growthRoute ?? null;
     setText($('guide-title'), title);
     setText($('guide-detail'), detail);
-    $('guide-count').hidden = !id;
-    if (id) setText($('guide-count'), `${step + 1}/${GUIDE_STEPS.length}`);
+    $('guide-count').hidden = !teaching;
+    if (teaching) setText($('guide-count'), progress ?? `${step + 1}/${GUIDE_STEPS.length}`);
+    $('guide-skip').hidden = !teaching;
     setText($('guide-skip'), tr('건너뛰기', 'Skip'));
     const enemyLabel = $('guide-enemy');
     enemyLabel.hidden = !enemyPoint;
@@ -2635,8 +2629,10 @@ function updateStrongholdControls() {
     const direction = worldDirection(target);
     const status = target.cleared ? tr('격파 완료', 'Defeated') : direction.label + ' · ' + direction.distance.toLocaleString();
     const inspect = target.layout ? layout.hidden ? tr(' · 배치 보기', ' · Layout') : tr(' · 접기', ' · Hide') : '';
-    const recommended = minimap.radar?.objective?.kind === 'gate';
-    setText($('map-stronghold-name'), (recommended ? tr('추천 · ', 'Top · ') : '') + '◆ ' + name + inspect);
+    const tracked = rulesOf(state).soloExpedition && expeditionGoal().kind === 'gate';
+    setAttribute(button, 'data-tracked', tracked);
+    if (minimap.stronghold) setAttribute(minimap.stronghold, 'data-tracked', tracked);
+    setText($('map-stronghold-name'), '◆ ' + name + inspect);
     setText($('map-stronghold-status'), target.cleared ? status : status + ' · ' + gateReward(target));
     setAttribute(button, 'data-cleared', target.cleared);
 }
@@ -2657,6 +2653,7 @@ function advanceOnVillage(target, visible) {
 function previewStronghold() {
     const target = exploration(state).stronghold;
     if (!target) return;
+    if (!target.cleared) trackExpeditionGoal('gate', target);
     if (target.layout) {
         const panel = $('gate-layout');
         panel.hidden = !panel.hidden;
@@ -2670,22 +2667,17 @@ function previewStronghold() {
     }
     follow = false;
     if (campaignDiscovered(state, target.x, target.y)) renderer.focus(target.x, target.y, true);
-    else {
-        focusVillage();
-        setText($('map-scout-goal'), tr('◆ 미탐사 지역 · 진격하면 거점으로 이동해요.', '◆ Unexplored · Attack to advance toward the stronghold.'));
-        $('map-scout-goal').hidden = false;
-    }
+    else focusVillage();
     updateMinimapPose(displayedWorld(), true);
 }
 function previewMapPortal(to) {
     const portal = exploration(state).portals.find((p) => p.to === to);
     if (!portal) return;
     minimap.selectedTo = to;
+    if (!portal.locked) trackExpeditionGoal('portal', portal);
     follow = false;
     if (campaignDiscovered(state, portal.x, portal.y)) renderer.focus(portal.x, portal.y, true);
     else focusVillage();
-    setText($('map-scout-goal'), boardName(CONFIG.boards[to]) + ' · ' + WORLD_ROSTERS[to].map(unitName).join(' / '));
-    $('map-scout-goal').hidden = false;
     updateMinimapPose(displayedWorld(), true);
     updateMapPortalControls();
 }
@@ -2729,7 +2721,6 @@ function updateMapPortalControls() {
     const list = $('map-portal-list');
     if (minimap.portalKey !== key) {
         minimap.portalKey = key;
-        $('map-scout-goal').hidden = true;
         list.replaceChildren(...portals.map((p) => {
             const row = document.createElement('div');
             row.className = 'map-portal-row';
@@ -2753,9 +2744,11 @@ function updateMapPortalControls() {
         if (!portal) continue;
         const d = worldDirection(portal);
         const moving = travel?.to === portal.to;
-        row.dataset.selected = String(selected.to===portal.to);
+        const chosen = selected?.to === portal.to;
+        row.dataset.selected = String(chosen);
+        const roster = portal.to === minimap.selectedTo ? ' · ' + WORLD_ROSTERS[portal.to].map(unitName).join(' / ') : '';
         setText(row.firstElementChild.lastElementChild, d.label+' · '+d.distance.toLocaleString()+
-            (state.openedRegions.includes(portal.to)?' · '+tr('방문','Visited'):''));
+            (state.openedRegions.includes(portal.to)?' · '+tr('방문','Visited'):'') + roster);
         const go = row.lastElementChild;
         setText(go, moving && travel.held ? tr('계속 이동', 'Resume') :
             moving ? (travel.waiting?tr('대기 중','Waiting'):tr('이동 중','Travelling')) : tr('이동','Go'));
@@ -3263,7 +3256,7 @@ function updateContactList(radar) {
         const row = rows.get(contact.key) ?? contactRow(contact);
         const preview = row.firstElementChild;
         const go = row.querySelector('[data-contact-go]');
-        const name = (contact.recommended ? tr('추천 · ', 'Top · ') : '') + contactName(contact);
+        const name = contactName(contact);
         const direction = contact.label + ' · ' + contact.distance.toLocaleString();
         const village = contact.kind === 'village';
         let detail = direction;
@@ -3365,8 +3358,7 @@ function updateRadar(snapshot, expanded) {
         const caveat = radar.forecasts.size
             ? tr(`\n평지 최대 ${seconds}초 · 추가 건설·수리 명령 제외`,
                 `\nUp to ${seconds}s on open ground · no build or repair orders`) : '';
-        setText(comparison, message + caveat + (goal === 'build'
-            ? tr('\n추천 · 부품으로 마을을 강화하세요', '\nTop · Invest parts in your village') : ''));
+        setText(comparison, message + caveat);
     }
     const previous = new Map(radar.contacts.map((c, i) => [c.key, i]));
     const rank = c => previous.get(c.key) ?? previous.size;
@@ -3375,7 +3367,7 @@ function updateRadar(snapshot, expanded) {
         : !reading ? tr('탐지 대기', 'Waiting')
         : stale ? tr('지난 탐지', 'Last scan') : tr('레이더', 'Radar');
     setText($('radar-radius'), status + ' · ' + radar.contacts.length);
-    setText($('radar-threat'), !facility ? tr('레이더로 더 멀리 탐지', 'Build radar to scan')
+    setText($('radar-threat'), !facility ? tr('레이더 미설치', 'No radar installed')
         : !reading ? tr('필요 전류 ', 'Power needed ') + CONFIG.buildings.radar.energyPerScan
         : stale ? tr('전류 부족', 'Low power')
         : !snapshot && reading.threats.length ? tr('적 신호 ', 'Threats ') + reading.threats.length
@@ -3419,6 +3411,7 @@ function selectMapContact(event) {
     }
     if (!selected) return false;
     radar.selectedKey = selected.key;
+    if (selected.kind === 'deposit') trackExpeditionGoal('deposit', selected.point);
     radar.showAll = false;
     $('gate-layout').hidden = true;
     updateMinimap();
@@ -3437,6 +3430,7 @@ function activateMapContact(event) {
     if (!contact) return updateMinimap();
     if (!event.target.closest('[data-contact-go]')) {
         radar.selectedKey = radar.selectedKey === contact.key ? null : contact.key;
+        if (contact.kind === 'deposit' && radar.selectedKey) trackExpeditionGoal('deposit', contact.point);
         $('gate-layout').hidden = true;
         updateMinimap();
         if (contact.kind === 'village' && radar.selectedKey) row.scrollIntoView({ block: 'nearest' });
@@ -3448,6 +3442,7 @@ function activateMapContact(event) {
     const type = kind === 'threat' ? 'attack' : 'move';
     let destination = point;
     if (kind === 'deposit') {
+        trackExpeditionGoal('deposit', point);
         const approach = getSalvageApproach(state, { ...point, force: 1, parts: point.parts ?? 1 });
         const showGuide = snapshot && !settings.guideOff;
         if (approach?.point === null) {
@@ -4498,20 +4493,6 @@ function showResult() {
     $('result-overlay').hidden = false;
     $('result-primary').focus();
 }
-function setMissionCollapsed(collapsed) {
-    $('collapse-mission').closest('.mission-card').classList.toggle('collapsed', collapsed);
-    syncMissionToggle();
-}
-function syncMissionToggle() {
-    const button = $('collapse-mission');
-    const collapsed = button.closest('.mission-card').classList.contains('collapsed');
-    setAttribute(button, 'aria-expanded', !collapsed);
-    setAttribute(
-        button,
-        'aria-label',
-        collapsed ? tr('목표 펼치기', 'Expand objective') : tr('목표 접기', 'Collapse objective'),
-    );
-}
 let multiplayerAvailability = null;
 let multiplayerEndpoint = null;
 let joinAttempt = 0;
@@ -4789,11 +4770,7 @@ function bindButtons() {
         loop.resetTiming();
         updateCommandBar();
     };
-    $('collapse-mission').onclick = () => {
-        setMissionCollapsed($('collapse-mission').getAttribute('aria-expanded') === 'true');
-    };
-    $('world-progress').onclick = $('minimap-toggle').onclick = () =>
-        setMapOpen(!document.body.classList.contains('map-open'));
+    $('minimap-toggle').onclick = () => setMapOpen(!document.body.classList.contains('map-open'));
     $('map-stronghold').onclick = previewStronghold;
     $('last-victory').onclick = () => {
         const { lastVictory } = exploration(state);
@@ -4830,13 +4807,16 @@ function bindButtons() {
         else if (go && !go.disabled) travelToPortal(Number(go.dataset.portalGo));
     };
     $('map-close').onclick = () => {
+        const fromGoal = mapOpenedFromGoal;
         setMapOpen(false);
-        $('minimap-toggle').focus();
+        renderGuide();
+        (fromGoal && !$('guide-hunt-focus').hidden ? $('guide-hunt-focus') : $('minimap-toggle')).focus();
     };
     $('guide-hunt-focus').onclick = () => guideFocus?.();
     $('guide-skip').onclick = () => {
         settings.guideOff = true;
         renderGuide();
+        if (!$('guide-hunt-focus').hidden) $('guide-hunt-focus').focus({ preventScroll: true });
         toast(tr('안내를 껐어요. 설정에서 다시 켤 수 있어요.', 'Guide off. Turn it back on in Settings.'));
     };
     $('guide-toggle').onchange = ({ target }) => {
