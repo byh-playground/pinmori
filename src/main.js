@@ -2737,7 +2737,7 @@ function facilitySummary(point) {
 // One number per facility type links the scanner's rotated tiles to its legend.
 // Render only after selection. Map updates must not move focus during inspection.
 function renderLayout(panel, point) {
-    const key = [point.id, settings.language, point.cols, point.rows, point.layout.length].join('/');
+    const key = [point.id, settings.language, point.cols, point.rows, ...point.layout.map(b => b.type)].join('/');
     if (panel.dataset.layout !== key) {
         panel.dataset.layout = key;
         panel.dataset.village = point.id;

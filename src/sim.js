@@ -1,4 +1,4 @@
-import { settlementProfile, SETTLEMENT_STYLES, villageGrid } from './settlement-profile.js';
+import { settlementProfile, settlementStyle, SETTLEMENT_STYLES, villageGrid } from './settlement-profile.js';
 import { settlementLayout, settlementAddition } from './settlement-layout.js';
 import { CAMPAIGN_TERRAIN_GENERATION } from './campaign-terrain.js';
 import {
@@ -198,7 +198,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.47.0',
+    version: '0.48.0',
     units: {
         worker: {
             name: '일꾼',
@@ -457,8 +457,8 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const DUEL_FORMAT = 15;
-export const MULTIPLAYER_FORMAT = 19;
+export const DUEL_FORMAT = 16;
+export const MULTIPLAYER_FORMAT = 20;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -814,9 +814,17 @@ function initializeWorld(state) {
     state.clearedRegions = [];
     state.combatAlerts = {};
 }
+function settlementBehavior(layout, guard) {
+    if (guard) return 'guard';
+    return layout.some(b => b.type === 'orbit') && layout.some(b => b.type === 'engine') ? 'roam' : 'patrol';
+}
+
 function makeSettlement(state, site, profile) {
     const { x, y, factionId, board, slotId } = site;
-    const { style, behavior, stage, cols, rows, compactGrid } = profile;
+    const { stage, cols, rows, compactGrid } = profile;
+    const layout = settlementLayout(profile, CONFIG);
+    const style = settlementStyle(layout, profile.style);
+    const behavior = settlementBehavior(layout, slotId == null);
     const fresh = initialGameState(state.mode, state.seed);
     const hp = VILLAGE_GROWTH.coreHpGains.slice(0, stage).reduce((n, gain) => n + gain, fresh.base.hp);
     const id = nextId(state);
@@ -834,7 +842,7 @@ function makeSettlement(state, site, profile) {
     Object.assign(v.base, { x, y, hp, maxHp: hp, stage, cols, rows, compactGrid, dir: Math.PI });
     Object.assign(v.order, { x, y });
     attachVillage(state, v);
-    for (const cell of settlementLayout(profile, CONFIG)) {
+    for (const cell of layout) {
         const building = makeBuilding(v, cell.type, cell.col, cell.row);
         if (cell.cells) building.cells = cell.cells.map(c => ({ ...c }));
         if (cell.invested) building.invested = { ...cell.invested };
@@ -1166,24 +1174,19 @@ const SETTLEMENT_POLICY = {
     pursuit: 1100, raidDistance: 1850, homeLimit: 2300, expansionMs: 30000,
 };
 
-// Active field villages can invest their own haul once. Replay actual socket
-// placements, so costs, construction time, adjacency and power stay shared.
+// A live expansion uses one ordinary build command and only collected funds.
 function developSettlement(v) {
-    if (v.developed || !v.stats.partsCollected ||
+    if (v.developed || v.stats.partsCollected < CONFIG.buildings.barracks.cost.parts ||
         v.policyPhase * TIMING.settlementPolicyMs < SETTLEMENT_POLICY.expansionMs) return;
-    const addition = settlementAddition(v, CONFIG);
-    if (!addition) {
-        v.developed = true;
-        return;
-    }
-    if (v.stats.partsCollected < addition.invested.parts || !costAvailable(v, addition.invested)) return;
-    for (const cell of addition.cells) {
-        applyCommand(v, {
-            type: 'build', buildingType: 'socket',
-            col: addition.col + cell.col, row: addition.row + cell.row,
-        });
-    }
+    const profile = settlementProfile(v.boardId, boardDefinition(v).villages[v.villageSlot].rank,
+        v.villageSlot, v.seed);
+    const command = settlementAddition(v, CONFIG, profile);
+    if (!command) return;
+    applyCommand(v, command);
     v.developed = true;
+    v.style = settlementStyle(v.buildings, profile.style);
+    v.name = SETTLEMENT_STYLES[v.style].label[0];
+    v.behavior = settlementBehavior(v.buildings, false);
 }
 
 function settlementPolicy(v) {
@@ -6057,7 +6060,7 @@ function cleanDeaths(state, rt) {
         if (rules.soloExpedition && v.base.lastHitFaction === state.base.factionId) {
             const radar = state.buildings.find(b => b.type === 'radar' && b.progress === 1);
             const contact = radar?.scan?.villages.find(point => point.id === v.id);
-            if (contact) {
+            if (contact && contact.developed === Boolean(v.developed)) {
                 recentDesign.set(state, {
                     id: v.id, name: v.name, style: v.style, stronghold: !!v.stronghold,
                     boardId: v.boardId, cols: v.base.cols, rows: v.base.rows, visible: false,
@@ -6566,8 +6569,8 @@ function validateRadarScan(building, board, world) {
     }
     if (rulesOf(world).soloExpedition) {
         const seen = new Set();
-        for (const { id, completed } of scan.villages) {
-            if (!Number.isSafeInteger(completed) || completed < 1) throw new Error('저장된 마을 정찰 정보가 잘못되었습니다.');
+        for (const { id, completed, developed } of scan.villages) {
+            if (typeof developed !== 'boolean' || !Number.isSafeInteger(completed) || completed < 1) throw new Error('저장된 마을 정찰 정보가 잘못되었습니다.');
             if (!Number.isSafeInteger(id) || id <= 0 || id > world.nextId || seen.has(id))
                 throw new Error('저장된 레이더 마을 정보가 잘못되었습니다.');
             seen.add(id);
@@ -6984,7 +6987,8 @@ function restoreOpenCampaign(snapshot) {
                 if (v.stronghold ? v.villageSlot != null : !def.villages[v.villageSlot]) fail();
                 const profile = settlementProfile(id, v.stronghold ? 3 : def.villages[v.villageSlot].rank,
                     v.villageSlot ?? 0, state.seed);
-                if (v.style !== profile.style || v.behavior !== profile.behavior ||
+                if (v.style !== settlementStyle(v.buildings, profile.style) ||
+                    v.behavior !== settlementBehavior(v.buildings, v.stronghold) ||
                     v.base.cols !== profile.cols || v.base.rows !== profile.rows ||
                     (v.pendingRoster !== undefined && (v.pendingRoster !== true ||
                         units.some(u => u.villageId === v.id)))) fail();

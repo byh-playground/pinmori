@@ -5,53 +5,57 @@ export function villageGrid(level) {
     return { cols: 4 + 2 * level, rows: 3 + level, stage: Math.min(level - 1, 2) };
 }
 
-// The first mount defines the specialization. Further mounts and squads repeat
-// in order as the budget grows. Support buildings do not add offensive power.
+// Preferences are odds on legal next cells. They never prescribe a roster.
 export const SETTLEMENT_STYLES = Object.freeze({
     mining: {
         label: ['채굴 마을', 'Mining camp'],
-        support: ['magnet'],
-        mounts: ['socket'],
-        squads: ['barracks', 'range', 'shieldHall'],
+        weights: { magnet: 6, generator: 2, range: 2 },
     },
     artillery: {
         label: ['포격 요새', 'Mortar fort'],
-        mounts: ['capacitorTurret'],
-        squads: ['shieldHall', 'range', 'artilleryHall', 'repairHall'],
+        weights: { capacitorTurret: 6, artilleryHall: 3, shieldHall: 2 },
     },
     missile: {
         label: ['미사일 기지', 'Missile base'],
-        mounts: ['missileTurret'],
-        squads: ['range', 'barracks', 'shieldHall', 'piercerHall'],
+        weights: { missileTurret: 8, range: 2, piercerHall: 2 },
     },
     rotor: {
         label: ['회전 돌격대', 'Rotor raiders'],
-        behavior: 'roam',
-        support: ['engine'],
-        mounts: ['orbit'],
-        squads: ['chargerHall', 'barracks', 'shieldHall', 'bomberHall'],
+        weights: { orbit: 5, engine: 4, chargerHall: 3, bomberHall: 2 },
     },
     electric: {
         label: ['전격 마을', 'Arc village'],
-        mounts: ['coilTurret'],
-        squads: ['electricHall', 'shieldHall', 'barracks', 'range'],
+        weights: { coilTurret: 7, electricHall: 3, shieldHall: 2 },
     },
     repair: {
         label: ['수리 요새', 'Repair fort'],
-        mounts: ['socket', 'coilTurret'],
-        squads: ['shieldHall', 'repairHall', 'piercerHall', 'range'],
+        weights: { repairHall: 6, shieldHall: 3, generator: 2 },
     },
-    mixed: {
-        label: ['혼합 마을', 'Combined forces'],
-        mounts: ['socket', 'capacitorTurret', 'orbit', 'missileTurret'],
-        squads: ['barracks', 'range', 'shieldHall', 'artilleryHall', 'chargerHall'],
-    },
+    mixed: { label: ['혼합 마을', 'Combined forces'], weights: {} },
     hybrid: {
-        label: ['희귀 복합 요새', 'Rare hybrid'],
-        mounts: ['missileTurret', 'coilTurret', 'capacitorTurret'],
-        squads: ['shieldHall', 'electricHall', 'repairHall', 'piercerHall'],
+        label: ['복합 요새', 'Hybrid fort'],
+        weights: { missileTurret: 4, coilTurret: 4, capacitorTurret: 4 },
     },
 });
+
+const signatures = {
+    missileTurret: 'missile', capacitorTurret: 'artillery', orbit: 'rotor',
+    coilTurret: 'electric', repairHall: 'repair', magnet: 'mining',
+};
+
+// Name what actually got built. A failed connection cannot advertise a weapon.
+export function settlementStyle(buildings, preference) {
+    const counts = new Map();
+    for (const building of buildings) {
+        const style = signatures[building.type];
+        if (style) counts.set(style, (counts.get(style) ?? 0) + 1);
+    }
+    if (['missile','artillery','electric'].every(style => counts.has(style))) return 'hybrid';
+    const strongest = Math.max(0, ...counts.values());
+    if (counts.get(preference) === strongest) return preference;
+    const leaders = [...counts].filter(([, n]) => n === strongest);
+    return leaders.length === 1 ? leaders[0][0] : 'mixed';
+}
 
 // Field ranks and the regional objective have fixed budgets. The two middle
 // routes emphasize different squads at comparable strength.
@@ -63,8 +67,8 @@ const regions = [
     { power: [92, 180, 225, 200], gate: 'electric' },
     { power: [160, 220, 300, 265], gate: 'hybrid' },
 ];
-const fieldStyles = ['artillery', 'missile', 'rotor', 'electric', 'repair', 'mixed'];
-const starterStyles = ['mining', 'mixed'];
+const fieldStyles = ['artillery', 'missile', 'rotor', 'electric', 'repair', 'mixed', 'mining'];
+const starterStyles = ['mixed', 'repair'];
 const rewards = [250, 600, 1200];
 const strongholdLoot = 1500;
 
@@ -72,7 +76,7 @@ export function settlementProfile(boardId, rank, slotId = 0, seed = 0) {
     const region = regions[boardId];
     const guard = rank === rewards.length;
     const targetPower = region.power[rank];
-    const layoutSeed = statelessRandom(seed ^ boardId, slotId);
+    const layoutSeed = statelessRandom(statelessRandom(seed, boardId), slotId + (guard ? 1 << 16 : 0));
     const choices = targetPower < 30 ? starterStyles : fieldStyles;
     const rare = rank === 2 && targetPower >= 75 && layoutSeed % 10 === 0;
     const style = guard ? region.gate : rare ? 'hybrid' : choices[layoutSeed % choices.length];
@@ -85,7 +89,8 @@ export function settlementProfile(boardId, rank, slotId = 0, seed = 0) {
         layoutSeed,
         rank,
         style,
-        behavior: guard ? 'guard' : (SETTLEMENT_STYLES[style].behavior ?? 'patrol'),
+        // One shared parts ceiling per power tier. Core and deck are already present.
+        partsBudget: Math.ceil(targetPower / 2) * 50,
         loot: guard ? (boardId ? strongholdLoot : rewards[0]) : rewards[rank],
     };
 }
