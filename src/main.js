@@ -1027,6 +1027,10 @@ function setRoute(route) {
         follow = true;
     }
     if (growth) scheduleVillageFrame();
+    if (old === 'build' && activeScreen === 'play') {
+        renderGuide();
+        frameFirstHuntOnReturn();
+    }
 }
 function beginPreview(playable = false, size = 100) {
     raidView = null;
@@ -2137,14 +2141,22 @@ function guideHuntTarget() {
 }
 function focusGuideHunt() {
     if (GUIDE_STEPS[guide.step]?.id !== 'hunt' || activeScreen !== 'play' ||
-        scenePaused() || settings.guideOff) return;
+        scenePaused() || settings.guideOff) return false;
     const hunt = guideHuntTarget();
-    if (hunt) frameGuidePoints([hunt]);
+    if (!hunt) return false;
+    // Leave room above the projected ground point for the raised enemy label.
+    frameGuidePoints([hunt], 64);
+    return true;
 }
-function frameGuidePoints(targets) {
+function frameFirstHuntOnReturn() {
+    if (guide.huntFramed || state.order.type === 'attack' || selectedCommand !== 'attack' ||
+        !rulesOf(state).soloExpedition || !state.openWorld) return;
+    guide.huntFramed = focusGuideHunt();
+}
+function frameGuidePoints(targets, headroom = 0) {
     setMapOpen(false);
     follow = false;
-    const top = Math.max(130, $('guide').getBoundingClientRect().bottom + 8);
+    const top = Math.max(130, $('guide').getBoundingClientRect().bottom + 8) + headroom;
     const area = { left: 28, top, width: innerWidth - 56, height: innerHeight - 90 - top };
     renderer.focusVillage(state, {
         area: area.width > 40 && area.height > 40 ? area : undefined,
@@ -2211,13 +2223,6 @@ function gatheringGuide(title, cost) {
         point,
     } : controls;
 }
-function showGuideScout() {
-    setMapOpen(true);
-    const portal = exploration(state).portals.find((p) => !p.locked && !state.openedRegions.includes(p.to));
-    if (portal) {
-        $('map-portal-list').querySelector(`[data-portal-go="${portal.to}"]`)?.scrollIntoView({ block: 'nearest' });
-    }
-}
 function radarGuide() {
     const plan = radarPlan(state, guide);
     if (!plan) return {
@@ -2253,39 +2258,22 @@ function radarGuide() {
 }
 function guideContent(id) {
     if (id === 'radar') return radarGuide();
-    if (id === 'survey' || id === 'gate' || id === 'portal') {
+    if (id === 'survey') {
         if (activeScreen === 'build') return {
             title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
             detail: tr('미니맵에서 주변을 살펴보세요', 'Check the minimap for nearby sites'),
             target: '#close-growth',
         };
-        const { reading, stronghold, portals, deposits } = exploration(state);
-        if (id === 'survey' && guide.deposit && state.base.target && state.order.type === 'follow')
+        const { reading, deposits } = exploration(state);
+        if (guide.deposit && state.base.target && state.order.type === 'follow')
             return {
                 title: tr('광맥으로 이동 중', 'Moving to a deposit'),
                 detail: tr('가까워지면 일꾼이 부품을 캐요', 'Workers will mine when in reach'),
             };
-        if (id === 'survey' && reading && deposits.length) return {
+        if (reading && deposits.length) return {
             title: tr('레이더 작동! 광맥으로 이동하세요', 'Radar online! Visit a deposit'),
             detail: tr('미니맵을 열고 광맥 옆 이동을 누르세요', 'Open the minimap and tap Move by a deposit'),
             target: '#minimap-toggle',
-        };
-        if (id === 'gate' && stronghold && !stronghold.cleared) {
-            const advancing = state.order.type === 'attack' &&
-                state.order.x === stronghold.x && state.order.y === stronghold.y;
-            return {
-                title: tr(`◆ ${strongholdLabel(stronghold)} · ${gateReward(stronghold)}`, '◆ Gate · ' + gateReward(stronghold)),
-                detail: advancing ? tr('호위대가 마을을 지켜요 · 집결로 정지', 'Rally to stop the attack')
-                    : tr('적 코어를 파괴하세요', 'Destroy the enemy core'),
-                target: advancing ? null : '#guide-advance',
-                gate: true, advancing,
-            };
-        }
-        const portal = id === 'portal' && portals.find((p) => !p.locked && !state.openedRegions.includes(p.to));
-        if (portal) return {
-            title: tr('거점 격파! 다음 기판으로 떠나요', 'Gate down! Explore the next board'),
-            detail: tr('전리품을 회수하고 지도에서 이동을 누르세요', 'Collect loot, then tap Travel on the map'),
-            target: '#guide-scout', portal,
         };
         if (!radarPlan(state, guide)?.radar) return radarGuide();
         return {
@@ -2364,18 +2352,6 @@ function renderGuide() {
     const shown = Boolean(id) && !getPortalTravel(state) && !open;
     const content = shown ? guideContent(id) : {};
     const huntFocus = $('guide-hunt-focus');
-    const scoutButton = $('guide-scout');
-    const advance = $('guide-advance');
-    advance.hidden = !content.gate;
-    if (!advance.hidden) {
-        advance.disabled = content.advancing;
-        setText(advance, content.advancing ? tr('진격 중', 'Advancing') : tr('거점으로 진격', 'Attack gate'));
-    }
-    scoutButton.hidden = !content.portal;
-    if (content.portal) {
-        const name = boardName(CONFIG.boards[content.portal.to]);
-        setText(scoutButton, tr(name + ' 포털', name + ' portal'));
-    }
     if (root.hidden === shown) root.hidden = !shown;
     document.body.classList.toggle('guiding', shown);
     if (!shown) {
@@ -3393,10 +3369,15 @@ function activateMapContact(event) {
     let destination = point;
     if (kind === 'deposit') {
         const approach = getSalvageApproach(state, { ...point, force: 1, parts: point.parts ?? 1 });
+        if (snapshot) guide.deposit = { x: point.x, y: point.y };
         if (approach && !approach.point) {
+            if (snapshot && !settings.guideOff && GUIDE_STEPS[guide.step]?.id === 'survey' &&
+                advanceGuide(guide, state) === GUIDE_STEPS.length) {
+                setMapOpen(false);
+                return;
+            }
             return toast(tr('이미 채굴 범위 안이에요. 다른 광맥을 선택하세요.', 'Already within reach. Choose another deposit.'));
         }
-        if (snapshot) guide.deposit = { x: point.x, y: point.y };
         destination = approach?.point ?? point;
     }
     setMapOpen(false);
@@ -4744,7 +4725,7 @@ function bindButtons() {
             updateBattleView();
         }
     };
-    $('map-advance').onclick = $('guide-advance').onclick = advanceOnGate;
+    $('map-advance').onclick = advanceOnGate;
     $('contact-list').onclick = activateMapContact;
     $('board-news').ontoggle = () => {
         if (!$('board-news').open) $('board-news').lastElementChild.scrollTop = 0;
@@ -4765,7 +4746,6 @@ function bindButtons() {
         $('minimap-toggle').focus();
     };
     $('guide-hunt-focus').onclick = () => guideFocus?.();
-    $('guide-scout').onclick = showGuideScout;
     $('guide-skip').onclick = () => {
         settings.guideOff = true;
         renderGuide();

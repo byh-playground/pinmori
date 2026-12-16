@@ -3236,7 +3236,7 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     display: flex;
     gap: 5px;
 }
-#map-advance, #guide-advance {
+#map-advance {
     border-radius: 8px;
     padding: 6px 10px;
     font-size: 12px;
