@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 const { applyCommand, CONFIG, createGame, stepGame } = await import('@game/sim');
 const { createBrain, villageCommands } = await import('@game/village-ai');
-const { VILLAGE_JUMP } = await import('@game/village-jump');
+const { VILLAGE_JUMP, VillageJump } = await import('@game/village-jump');
 
 // Keep real squads, board collision and the campaign clock; arrange two visible
 // opponents to probe attack and withdrawal decisions predictably.
@@ -53,8 +53,8 @@ for (let tick = 0; tick < 20 && !base.jump && village.elapsedMs <= latestRelease
         assert(!base.jump, 'AI does not launch before its chosen charge');
 }
 assert(base.jump && village.elapsedMs >= releaseAt && village.elapsedMs <= latestRelease);
-const landingDeadline = base.jump.startedMs + VILLAGE_JUMP.flightMs + CONFIG.timing.simulationStepMs;
-for (let tick = 0; tick < 10 && base.jump && village.elapsedMs <= landingDeadline; tick++) stepGame(game);
+const landingDeadline = base.jump.startedMs + VillageJump.duration(base.jump) + CONFIG.timing.simulationStepMs;
+for (let tick = 0; tick < 30 && base.jump && village.elapsedMs <= landingDeadline; tick++) stepGame(game);
 assert(!base.jump && base.x > x + 100, 'AI jump lands away from the threat');
 assert(base.jumpReadyMs > village.elapsedMs && !aim(() => true), 'Authoritative landing starts recovery');
 console.log('Village jump AI attack, withdrawal, charge and recovery: OK');

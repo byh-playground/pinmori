@@ -1,3 +1,5 @@
+import { ActorMotion } from './actor-motion.js';
+
 export function createUnitImpact(fp, time, config, massOf) {
     const launchSpeed = config.launch.maxSpeed;
     const liftLimit = Math.round(launchSpeed * fp * config.launch.liftRatio);
@@ -33,7 +35,13 @@ export function createUnitImpact(fp, time, config, massOf) {
 
     function advanceHeight(unit, dtMs) {
         const impact = unit.impact;
-        const height = Math.round((unit.z ?? 0) * fp) + Math.round(impact.vzFP * dtMs / 1000);
+        // This stored unit velocity is sampled at the start of its old
+        // explicit-Euler step. Use the centered velocity in the shared kernel
+        // so existing unit trajectories and replays stay unchanged.
+        const gravity = config.launch.gravity * fp;
+        const halfStep = gravity * dtMs / 2000;
+        const displacement = ActorMotion.vertical(0, impact.vzFP + halfStep, dtMs, gravity);
+        const height = Math.round((unit.z ?? 0) * fp) + Math.round(displacement);
         unit.z = Math.max(0, height) / fp;
         impact.vzFP -= Math.round(config.launch.gravity * fp * dtMs / 1000);
         if (unit.z > 0 || impact.vzFP > 0) return false;
