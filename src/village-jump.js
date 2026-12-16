@@ -6,7 +6,7 @@ export const VILLAGE_JUMP = Object.freeze({
     flightMs: 500,
     recoveryMs: 500,
     fullHullLengths: 5,
-    height: 90,
+    heightPerDistance: 1 / 3,
     squash: 16,
     landingMargin: 60,
     momentumHalfLifeMs: 200,
@@ -26,9 +26,10 @@ export class VillageJump {
         return Math.min(1, Math.max(0, (nowMs - startedMs) / VILLAGE_JUMP.flightMs));
     }
 
-    static offset(startedMs, nowMs) {
-        const t = this.progress(startedMs, nowMs);
-        return VILLAGE_JUMP.height * 4 * t * (1 - t);
+    static offset(jump, nowMs) {
+        const t = this.progress(jump.startedMs, nowMs);
+        const peak = jump.distance === undefined ? 90 : jump.distance * VILLAGE_JUMP.heightPerDistance;
+        return peak * 4 * t * (1 - t);
     }
 
     static ready(base, nowMs) {

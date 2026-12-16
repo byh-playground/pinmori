@@ -197,7 +197,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.56.0',
+    version: '0.56.1',
     villageSpeed: 60,
     units: {
         worker: {
@@ -3655,12 +3655,14 @@ function beginVillageJump(state, heldMs, startedMs = state.elapsedMs) {
     delete base.jumpAim;
     if (!validChargeDuration(heldMs) || !VillageJump.ready(base, state.elapsedMs)) return;
     const heading = villageHeading(base);
-    const speed = VillageJump.distance(base, heldMs) * 1000 / VILLAGE_JUMP.flightMs;
+    const distance = VillageJump.distance(base, heldMs);
+    const speed = distance * 1000 / VILLAGE_JUMP.flightMs;
     PORTAL_TRAVEL.delete(portalKey(state));
     setBaseDestination(base);
     state.order = { type: 'follow', x: base.x, y: base.y, targetId: null };
     state.recallRemaining = 0;
-    base.jump = { startedMs, vx: speed * Math.cos(heading), vy: speed * Math.sin(heading) };
+    base.dir = heading;
+    base.jump = { startedMs, distance, vx: speed * Math.cos(heading), vy: speed * Math.sin(heading) };
 }
 
 function landVillageJump(state, rt, base, nowMs) {
@@ -4693,6 +4695,7 @@ function baseGoal(state, rt, dtMs) {
     base.moving = false;
     if (base.jumpAim?.releaseAtMs && base.jumpAim.releaseAtMs <= state.elapsedMs)
         beginVillageJump(state, base.jumpAim.heldMs, state.elapsedMs - dtMs);
+    if (base.jump) return { x: base.x, y: base.y };
     if (base.jumpAim) {
         delete base.overclock;
         const dx = base.jumpAim.x - base.x, dy = base.jumpAim.y - base.y;
@@ -5110,7 +5113,8 @@ function moveBodies(state, rt, dtMs) {
         const moving = desired.x !== base.x || desired.y !== base.y;
         let motion = { x:base.x,y:base.y,heading:villageHeading(base) };
         if (moving || desired.turnTo != null) {
-            const targetHeading = turnHeading(villageHeading(base), desired.turnTo ?? base.dir, dtMs);
+            // Airborne momentum translates the hull; only ground steering can rotate it.
+            const targetHeading = base.jump ? motion.heading : turnHeading(motion.heading, desired.turnTo ?? base.dir, dtMs);
             terrain.advancePose(base, { ...desired, heading:targetHeading }, motion);
             if (desired.march) motion.march = true;
         }
@@ -5220,7 +5224,7 @@ function moveBodies(state, rt, dtMs) {
     for (let i = 0; i < bases.length; i++) {
         const v=bases[i],base=v.base,next=motions[i];
         const travel=hullTravelDistance(base,next);
-        if(base.target && !base.jumpAim && travel < 1/FP){
+        if(base.target && !base.jumpAim && !base.jump && travel < 1/FP){
             base.turnBlockedMs=(base.turnBlockedMs??0)+dtMs;
             if(base.turnBlockedMs>=VILLAGE_TURN_STALL_MS){
                 const portal=portalFor(v);
@@ -7019,8 +7023,11 @@ function validateVillageMotion({ base, order }) {
         assertFinite(motion?.vx, 'base.vx', -speedLimit, speedLimit);
         assertFinite(motion?.vy, 'base.vy', -speedLimit, speedLimit);
     }
-    if (base.jump !== undefined)
+    if (base.jump !== undefined) {
         assertFinite(base.jump.startedMs, 'base.jump.startedMs', 0, Number.MAX_SAFE_INTEGER);
+        if (base.jump.distance !== undefined)
+            assertFinite(base.jump.distance, 'base.jump.distance', 0, OPEN_WORLD.boardSize);
+    }
     if (base.jumpReadyMs !== undefined)
         assertFinite(base.jumpReadyMs, 'base.jumpReadyMs', 0, Number.MAX_SAFE_INTEGER);
     if (base.turnBlockedMs !== undefined)
