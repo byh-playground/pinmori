@@ -22,7 +22,7 @@ jobs:
       - name: Entry point and PWA generator syntax
         run: |
           node --check scripts/pwa.mjs
-          node scripts/pwa-release.mjs --check
+          node scripts/pwa.mjs --release --check
           node --check scripts/multiplayer-ai.mjs
           node --check scripts/lib/multiplayer-ai-peer.mjs
           python3 - <<'PY'
