@@ -96,12 +96,10 @@ export const GUIDE_STEPS = [
     // Recovering missing parts is a prompt within the radar step.
     { id: 'radar', done: (state, guide) => radarPlan(state, guide)?.radar?.progress >= 1 },
     { id: 'survey', done: reachedDeposit },
-    { id: 'gate', done: state => state.clearedRegions.includes(0) },
-    { id: 'portal', done: state => state.openedRegions.length > 1 },
 ];
 
 export const createGuide = () => ({
-    step: 0, huntUnitId: null, salvage: null, view: null, deposit: null,
+    step: 0, huntUnitId: null, huntFramed: false, salvage: null, view: null, deposit: null,
 });
 
 export function advanceGuide(guide, state) {
@@ -109,7 +107,6 @@ export function advanceGuide(guide, state) {
         guide.step = GUIDE_STEPS.length;
         return guide.step;
     }
-    if (state.clearedRegions.includes(0)) guide.step = GUIDE_STEPS.length - 1;
     if (GUIDE_STEPS[guide.step]?.id === 'survey' && !radarPlan(state, guide)?.radar) {
         guide.step = GUIDE_STEPS.findIndex((step) => step.id === 'radar');
         guide.deposit = null;
