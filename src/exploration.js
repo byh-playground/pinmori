@@ -1,6 +1,7 @@
 import {
     CONFIG, SALVAGE, lastDefeatedDesign, getCampaignBoard, getChargingPad, getRegionalStronghold, getWorldPortals, villageLoot,
 } from '@game/sim';
+import { expeditionValue } from './expedition-value.js';
 import { combatPower, riskBand } from './combat-power.js';
 import { boardDefinition, simulationChunks } from '@game/board-runtime';
 import { chunkAt, OPEN_WORLD } from '@game/world-ecology';
@@ -33,22 +34,37 @@ function recommendMine(state, boardId, deposits) {
         choices.sort((a, b) => value(b) - value(a))[0];
 }
 
-// Keep the first survey on its teaching route. Later, weigh a reachable IC's
-// payout against travel and risk. Never recommend an outmatched fight.
+// The first survey teaches map controls. Otherwise rank only observed options
+// with the same travel, losses and interference model as autonomous villages.
 export function mapObjective(state, view, survey, avoid) {
     const { boardId, stronghold, portals, villages, deposits, power } = view;
-    const mine = (survey || state.resources.parts < STARTER_ROUTE.mineParts) &&
-        recommendMine(state, boardId, deposits);
-    const ready = point => (point?.risk === 'favored' || point?.risk === 'even') && !avoid?.(point);
-    if (survey && mine) return { kind: 'deposit', point: mine };
+    if (survey) {
+        const mine = recommendMine(state, boardId, deposits);
+        if (mine) return { kind: 'deposit', point: mine };
+    }
     if (portals.some(p => !p.locked && !state.openedRegions.includes(p.to))) return { kind: 'portal' };
     const staffed = power.roles.some(role => role.currentCount > 0);
-    if (staffed && ready(stronghold)) return { kind: 'gate' };
-    if (mine) return { kind: 'deposit', point: mine };
-    const enemy = staffed && villages.find(ready);
-    if (enemy) return { kind: 'village', point: enemy };
-    if (state.resources.parts >= CONFIG.buildings.barracks.cost.parts) return { kind: 'build' };
-    return {};
+    const ready = point => staffed && (point?.risk === 'favored' || point?.risk === 'even') && !avoid?.(point);
+    const canBuild = state.resources.parts >= CONFIG.buildings.barracks.cost.parts;
+    let best = 0;
+    let objective = canBuild ? { kind: 'build' } : {};
+    for (const point of deposits) {
+        if (point.lowStock || distance(state.base, point) <= SALVAGE.villageRadius) continue;
+        const value = point.value;
+        if (value > best) {
+            best = value;
+            objective = { kind: 'deposit', point };
+        }
+    }
+    // A usable gate is the route objective. It still has to beat harvesting
+    // and pass the same risk and worker-forecast checks as a roaming rival.
+    if (ready(stronghold) && stronghold.value > best) return { kind: 'gate' };
+    for (const point of villages) {
+        if (!ready(point) || point.value <= best) continue;
+        return { kind: 'village', point };
+    }
+    if (canBuild && state.resources.parts >= STARTER_ROUTE.mineParts) return { kind: 'build' };
+    return objective;
 }
 
 function designFacilities(layout) {
@@ -126,10 +142,6 @@ function surveyedVillages(state, reading, own, visible, closing, fresh) {
                 result.incoming = point;
         }
     }
-    const riskOrder = { favored: 0, even: 0, danger: 1, extreme: 2 };
-    const value = point => point.loot * (point.risk === 'even' ? 0.75 : 1) /
-        (1 + distance(state.base, point) / CONFIG.buildings.radar.scanRadius);
-    result.villages.sort((a, b) => riskOrder[a.risk] - riskOrder[b.risk] || value(b) - value(a));
     return result;
 }
 
@@ -213,6 +225,17 @@ export function exploration(state) {
         stronghold: gate && known(gate) ? { ...gate, ...survey.stronghold } : null,
         portals: getWorldPortals(state).filter(known),
     };
+    const rivals = result.stronghold?.power ? [...result.villages, result.stronghold] : result.villages;
+    const plan = expeditionValue({
+        base: state.base, power, rivals, deposits: result.deposits, parts: state.resources.parts,
+    });
+    for (const point of result.deposits) point.value = plan.gather(point);
+    for (const point of rivals) {
+        const danger = plan.interception(point);
+        point.value = plan.attack(point, danger);
+        point.interception = fresh && danger >= 0.5;
+    }
+    survey.villages.sort((a, b) => b.value - a.value || a.id - b.id);
     contacts.set(state, result);
     return result;
 }
