@@ -71,7 +71,7 @@ import { BARRACKS_SHAPES, canExtendBarracks, barracksType, nextBarracks } from '
 import { RADAR_LIMITS, inScanRange, sampleRadar, surveyedDeposits } from './radar.js';
 import { SOCKET_SHAPES, canExtendSocket, nextSocket, socketType } from './sockets.js';
 import { occupiesCell, touchesCell } from './grid-patterns.js';
-import { ORBIT_CLEARANCE_Z, orbitGap, orbitGeometry, orbitLength } from './orbit.js';
+import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGap, orbitGeometry, orbitTargetClearance } from './orbit.js';
 import { buildRallySlots } from './rally-formation.js';
 import {
     CAMPAIGN_BOSS, unitBodyScale, bossPatternsFor, campaignGrowthScore,
@@ -199,7 +199,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.56.2',
+    version: '0.57.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -262,7 +262,8 @@ export const CONFIG = {
             description: '구체 2개가 마을 둘레를 돌며 가까운 적에 맞춰 궤도를 조절합니다. 전류를 써서 가속하고 밀어냅니다.',
             color: '#64ecff',
             weapon: { kind: 'orbit', range: 150, damage: 25, intervalMs: 1000, energy: 1,
-                idleSpeed: 80, activeSpeed: 320, idleClearance: 35, radialSpeed: 240, orbRadius: 14, count: 2 },
+                idleSpeed: 80, activeSpeed: 320, idleClearance: 35, orbRadius: 14, count: 2,
+                spinUpMs: 240, coastMs: 360, radiusResponseMs: 240 },
         },
         generator: {
             ...socketDefinition('generator', 150),
@@ -459,8 +460,8 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const DUEL_FORMAT = 20;
-export const MULTIPLAYER_FORMAT = 24;
+export const DUEL_FORMAT = 21;
+export const MULTIPLAYER_FORMAT = 25;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -994,7 +995,7 @@ function extendGroup(state, chain, cost) {
     building.invested.energy += cost.energy;
     if (!def.squad) {
         if (CONFIG.buildings[previousType].weapon) clearTurret(state, building.id);
-        if (previousType === 'orbit' || chain.type === 'orbit') delete state.base.orbit;
+        if (previousType === 'orbit' || chain.type === 'orbit') refreshOrbitSlots(state);
         if (def.weapon) building.weapon = { fireAcc: 0, dir: 0 };
         else delete building.weapon;
         syncStorage(state);
@@ -3240,7 +3241,7 @@ function transferOpenPortal(state, to, army, plan) {
 
 function relocatePortalArmy(state, army, plan) {
     clearDefeatedDesign(state);
-    delete state.base.orbit;
+    refreshOrbitSlots(state);
     for (const b of state.buildings) if (b.type === 'radar') {
         delete b.scan;
         delete b.nextScanTick;
@@ -3386,7 +3387,7 @@ export function applyCommand(state, command) {
         if (CONFIG.buildings[type].squad) disbandSquad(state, id);
         state.buildings = state.buildings.filter((building) => building.id !== id);
         if (CONFIG.buildings[type].weapon) clearTurret(state, id);
-        if (type === 'orbit') delete state.base.orbit;
+        if (type === 'orbit') refreshOrbitSlots(state);
         if (type === 'engine') delete state.base.overclock;
         if (CONFIG.buildings[type].storageCapacity) syncStorage(state);
         state.resources.parts += refund.parts;
@@ -3424,7 +3425,7 @@ function updateEconomy(state, tick = state.tick) {
             building.progress = 1;
             // A distant group may finish a rotor before its next combat tick.
             // Do not retain contacts indexed for a smaller set of mounts.
-            if (building.type === 'orbit') delete state.base.orbit;
+            if (building.type === 'orbit') refreshOrbitSlots(state);
             if (CONFIG.buildings[building.type].storageCapacity) syncStorage(state);
             const squad = squadOf(building);
             if (squad) state.stats.produced += staffFacility(state, building, initialSquadSize(squad));
@@ -5533,6 +5534,23 @@ function fireTurret(state, rt, building, origin, target, weapon) {
     });
 }
 
+// A mount change or board transition replaces contact indexes, not the motor.
+function refreshOrbitSlots(state) {
+    const orbit = state.base.orbit;
+    if (!orbit) return;
+    const mounts = state.buildings.filter(b => b.type === 'orbit' && b.progress >= 1).length;
+    if (!mounts) {
+        delete state.base.orbit;
+        return;
+    }
+    orbit.count = mounts * CONFIG.buildings.orbit.weapon.count;
+    orbit.contacts = Array.from({ length: orbit.count }, () => []);
+    orbit.powered = Array(mounts).fill(false);
+    orbit.activeCount = 0;
+    orbit.fast = false;
+    orbit.enemyNearby = false;
+}
+
 function orbitHeightBand(enemy, nowMs, radius) {
     if (!enemy.isCore) {
         const z = enemy.z ?? 0;
@@ -5578,40 +5596,51 @@ function energizeOrbit(state, rt, building, weapon, threat) {
     return true;
 }
 
+function orbitArcTouches(enemy, fromRing, toRing, phase, advance, from, to, radius, a, b) {
+    const steps = Math.max(1, Math.ceil(advance * (to - from) * 36));
+    OrbitMotion.sweep(fromRing, toRing, phase, advance, from, a);
+    for (let i = 1; i <= steps; i++) {
+        OrbitMotion.sweep(fromRing, toRing, phase, advance, from + (to - from) * i / steps, b);
+        if (distanceToAttackSegment(enemy, a.x, a.y, b.x, b.y) <= radius) return true;
+        [a, b] = [b, a];
+    }
+    return false;
+}
+
 function stepOrbit(state, rt, buildings, powered, threat) {
     const { base } = state;
     const weapon = CONFIG.buildings.orbit.weapon;
     const count = buildings.length * weapon.count;
     const activeCount = powered.filter(Boolean).length;
     const fast = activeCount > 0;
-    const start = base.orbit?.phase ?? 0;
-    const speed = fast ? weapon.activeSpeed : weapon.idleSpeed;
-    // Seek the nearest fighter's center or the closest edge of a hostile IC.
-    // Keep the orbs off our own deck and sweep from last tick's real radius.
-    const previousClearance = base.orbit?.clearance ?? weapon.idleClearance;
-    const target = fast
-        ? clamp(threat.isCore ? orbitGap(base, threat, weapon.range) : hullDistance(base, threat),
-              weapon.orbRadius, weapon.range)
+    const previous = base.orbit;
+    const start = previous?.phase ?? 0;
+    const previousClearance = previous?.clearance ?? weapon.idleClearance;
+    const target = fast ? clamp(orbitTargetClearance(base, threat), weapon.orbRadius, weapon.range)
         : weapon.idleClearance;
-    const travel = weapon.radialSpeed * TIME.stepMs / 1000;
-    const clearance = previousClearance + clamp(target - previousClearance, -travel, travel);
-    const length = orbitLength(base, (previousClearance + clearance) / 2);
-    const phase = (start + speed * TIME.stepMs / (1000 * length)) % 1;
-    const prior = base.orbit?.count === count ? base.orbit.contacts : null;
+    const { phase, advance, clearance, speed, radialVelocity } =
+        OrbitMotion.advance(base, previous, weapon, fast, target, TIME.stepMs);
+    const prior = previous?.count === count ? previous.contacts : null;
     const contacts = Array.from({ length: count }, () => []);
-    base.orbit = { phase, clearance, fast, count, activeCount, powered, contacts, enemyNearby: !!threat };
+    base.orbit = { phase, clearance, speed, radialVelocity, fast, count, activeCount, powered, contacts, enemyNearby: !!threat };
     if (!threat) return;
     const previousPose = prior && rt.orbitStarts?.get(base);
     const lift = VillageJump.lift(base, state.elapsedMs);
     const previousLift = previousPose?.lift ?? lift;
-    const before = orbitGeometry(previousPose ?? base, previousClearance, start, count, rt.orbitBefore ??= []);
+    const fromBase = previousPose ?? base;
+    const fromRing = { x: fromBase.x, y: fromBase.y, radius: OrbitMotion.radius(fromBase, previousClearance) };
+    const toRing = { x: base.x, y: base.y, radius: OrbitMotion.radius(base, clearance) };
     const after = orbitGeometry(base, clearance, phase, count, rt.orbitAfter ??= []);
+    const sweepStart = {}, sweepEnd = {};
     for (let i = 0; i < count; i++) {
         const device = i % buildings.length;
         const old = prior?.[i];
         if (!powered[device] && !old?.length) continue;
-        const a = before[i], b = after[i];
+        const b = after[i];
         const radius = weapon.orbRadius;
+        const startPhase = start + i / count;
+        const reach = DISTANCE(fromRing, toRing) + Math.abs(toRing.radius - fromRing.radius)
+            + Math.max(fromRing.radius, toRing.radius) * advance * 2 * Math.PI;
         const source = { ...b, factionId: state.factionId, side: base.side, sourceId: ownerId(state),
             buildingId: buildings[device].id, turret: 'orbit' };
         function touch(enemy) {
@@ -5623,10 +5652,8 @@ function stepOrbit(state, rt, buildings, powered, threat) {
             if (Math.max(lift, previousLift) < low || Math.min(lift, previousLift) > high) return;
             const from = dz === 0 ? 0 : clamp(((dz > 0 ? low : high) - previousLift) / dz, 0, 1);
             const to = dz === 0 ? 1 : clamp(((dz > 0 ? high : low) - previousLift) / dz, 0, 1);
-            const dx = b.x - a.x, dy = b.y - a.y;
-            if (distanceToAttackSegment(enemy, a.x + dx * from, a.y + dy * from,
-                a.x + dx * to, a.y + dy * to) > radius ||
-                orbitGap(base, enemy, weapon.range) > weapon.range) return;
+            if (orbitGap(base, enemy, weapon.range) > weapon.range ||
+                !orbitArcTouches(enemy, fromRing, toRing, startPhase, advance, from, to, radius, sweepStart, sweepEnd)) return;
             // A swept-only contact must not remain latched once it has passed.
             const gap = enemy.isCore ? hullDistance(enemy, b) : DISTANCE(enemy, b) - enemy.radius;
             if (gap <= radius && lift >= low && lift <= high) contacts[i].push(enemy.id);
@@ -5637,7 +5664,7 @@ function stepOrbit(state, rt, buildings, powered, threat) {
                 side: base.side, durationMs: 300, buildingId: buildings[device].id,
             });
         }
-        queryHostileUnits(rt, state, b.x, b.y, radius + actorRadiusLimit(state) + DISTANCE(a, b));
+        queryHostileUnits(rt, state, b.x, b.y, radius + actorRadiusLimit(state) + reach);
         for (const index of rt.nearby) touch(state.units[index]);
         for (const village of state.villages) touch(village.base);
     }
@@ -7029,6 +7056,9 @@ function validateOrbit(village, nextId) {
     const orbs = count * weapon.count;
     if (!orbit || !count || !Number.isFinite(orbit.phase) || orbit.phase < 0 || orbit.phase >= 1 ||
         !Number.isFinite(orbit.clearance) || orbit.clearance < weapon.orbRadius || orbit.clearance > weapon.range ||
+        (orbit.speed !== undefined && (!Number.isFinite(orbit.speed) || orbit.speed < weapon.idleSpeed || orbit.speed > weapon.activeSpeed)) ||
+        (orbit.radialVelocity !== undefined && (!Number.isFinite(orbit.radialVelocity) ||
+            Math.abs(orbit.radialVelocity) > (weapon.range - weapon.orbRadius) * 1000 / weapon.radiusResponseMs)) ||
         orbit.count !== orbs || typeof orbit.enemyNearby !== 'boolean' ||
         !Array.isArray(orbit.powered) || orbit.powered.length !== count ||
         orbit.powered.some(flag => typeof flag !== 'boolean') ||

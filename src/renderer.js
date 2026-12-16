@@ -20,7 +20,7 @@ import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWor
 import { canExtendBarracks, nextBarracks } from './barracks.js';
 import { SOCKET_SHAPES, canExtendSocket, nextSocket } from './sockets.js';
 import { occupiesCell } from './grid-patterns.js';
-import { ORBIT_CLEARANCE_Z, orbitGeometry, orbitLength } from './orbit.js';
+import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGeometry } from './orbit.js';
 import { DEPOSITS, IC_COLLAPSE, MULTIPLAYER_PLAYER_FACTIONS, PORTAL } from '@game/content';
 import { unitLevelOf, unitLevelSize } from '@game/unit-growth';
 import { villageCellSize, villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
@@ -167,6 +167,7 @@ class VillagePose extends RenderObject {
         'orbit.count': this.STATE_KEY,
         'orbit.phase': this.CYCLE,
         'orbit.clearance': this.LINEAR,
+        'orbit.speed': this.LINEAR,
         'orbit.fast': this.STEP,
         'orbit.powered': this.STEP,
         heading: this.ANGLE,
@@ -3209,8 +3210,12 @@ export class GameRenderer {
             const orbit = base.orbit;
             if (!orbit?.count || base.hp <= 0) continue;
             const { count, phase, clearance, fast, powered } = orbit;
+            const { idleSpeed, activeSpeed } = CONFIG.buildings.orbit.weapon;
+            const speed = orbit.speed ?? idleSpeed;
             const z = ORBIT_CLEARANCE_Z + this.villageLift(village);
-            const tail = (fast ? 44 : 16) / orbitLength(base, clearance);
+            const momentum = clamp((speed - idleSpeed) / (activeSpeed - idleSpeed), 0, 1);
+            const tailLength = 16 + momentum * 28;
+            const tail = tailLength / (2 * Math.PI * OrbitMotion.radius(base, clearance));
             orbitGeometry(base, clearance, phase, count, this.orbitTips);
             orbitGeometry(base, clearance, (phase + 1 - tail) % 1, count, this.orbitTails);
             for (let i = 0; i < count; i++) {
@@ -3224,6 +3229,7 @@ export class GameRenderer {
                 item.x = tip.x;
                 item.y = tip.y;
                 item.active = fast && powered[i % powered.length];
+                item.momentum = momentum;
                 item.enemy = factionId !== 0;
                 const previous = this.orbitTails[i];
                 project(previous.x, previous.y, item.z, entry.tail);
@@ -3234,12 +3240,12 @@ export class GameRenderer {
     }
 
     drawOrbitBody({ p, item, tail }) {
-        const { active, enemy, z } = item;
+        const { active, enemy, z, momentum } = item;
         const art = CONFIG.buildings.orbit;
-        const r = art.weapon.orbRadius * (active ? 1 : .65);
+        const r = art.weapon.orbRadius * (.65 + .35 * momentum);
         const glow = enemy ? 'dangerGlow' : 'mintGlow';
         const tint = enemy ? '#ff677b' : art.color;
-        this.ctx.globalAlpha = this.planning ? .4 : active ? 1 : .78;
+        this.ctx.globalAlpha = this.planning ? .4 : .78 + .22 * momentum;
         this.sprite('shadow', p.x, p.y + z * PITCH_COS, r / 25);
         if (!this.reducedMotion) {
             const dx = p.x - tail.x, dy = p.y - tail.y;
@@ -3965,7 +3971,7 @@ export class GameRenderer {
         const building = state.buildings.find((item) => item.id === buildingId);
         if (building?.type === 'orbit') {
             const { weapon, color } = CONFIG.buildings.orbit;
-            const path = orbitGeometry(state.base, weapon.range, 0, 80, this.orbitRange);
+            const path = orbitGeometry(state.base, state.base.orbit?.clearance ?? weapon.idleClearance, 0, 80, this.orbitRange);
             for (const point of path) project(point.x, point.y, ORBIT_CLEARANCE_Z + this.villageLift(state), point);
             this.ctx.globalAlpha = 0.8;
             let prev = path[path.length - 1];
