@@ -2144,7 +2144,8 @@ function focusGuideHunt() {
         scenePaused() || settings.guideOff) return false;
     const hunt = guideHuntTarget();
     if (!hunt) return false;
-    frameGuidePoints([hunt]);
+    // Leave room above the projected ground point for the raised enemy label.
+    frameGuidePoints([hunt], 28);
     return true;
 }
 function frameFirstHuntOnReturn() {
@@ -2152,10 +2153,10 @@ function frameFirstHuntOnReturn() {
         !rulesOf(state).soloExpedition || !state.openWorld) return;
     guide.huntFramed = focusGuideHunt();
 }
-function frameGuidePoints(targets) {
+function frameGuidePoints(targets, headroom = 0) {
     setMapOpen(false);
     follow = false;
-    const top = Math.max(130, $('guide').getBoundingClientRect().bottom + 8);
+    const top = Math.max(130, $('guide').getBoundingClientRect().bottom + 8) + headroom;
     const area = { left: 28, top, width: innerWidth - 56, height: innerHeight - 90 - top };
     renderer.focusVillage(state, {
         area: area.width > 40 && area.height > 40 ? area : undefined,
