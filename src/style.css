@@ -3102,7 +3102,12 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     font-size: 12px;
 }
 .map-stronghold small { font-size: 11px; line-height: 1.3; }
-#map-stronghold-info { font-size: 11px; }
+#map-stronghold-info, #gate-forecast { font-size: 11px; }
+[data-forecast] { font-weight: 700; }
+.map-contact [data-forecast="favorable"] { color: #91eda8; }
+.map-contact [data-forecast="unfavorable"] { color: #ffb9aa; }
+#gate-forecast[data-forecast="favorable"] { color: #155b45; }
+#gate-forecast[data-forecast="unfavorable"] { color: #95271f; }
 #battle-hud {
     position: absolute;
     top: var(--hud-edge);

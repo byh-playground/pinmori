@@ -1,9 +1,10 @@
+import { stepFieldStudy, validStudy } from './tactical-forecast.js';
 import { aiTraits, settlementLoot, settlementProfile, settlementStyle, SETTLEMENT_STYLES, villageGrid } from './settlement-profile.js';
 import { combatPower } from './combat-power.js';
 import { settlementLayout } from './settlement-layout.js';
 import { finishFights } from './encounters.js';
 import {
-    hasOutput, advanceEffects, beginPresentationTick, recordPresentationEnd, battleReport,
+    hasOutput, suppressOutput, advanceEffects, beginPresentationTick, recordPresentationEnd, battleReport,
     getBattleReport, recordStrike, recordShooter, recordDrop, recordDefeatedDesign, clearDefeatedDesign,
 } from './simulation-output.js';
 export { getBattleReport, getPresentationEnds, lastDefeatedDesign } from './simulation-output.js';
@@ -23,25 +24,24 @@ import {
     WORLD_LINKS,
     STARTER_ROUTE,
     PORTAL,
-} from '@game/content';
-import { SeededPRNG, tickTime, statelessRandom } from '@gamekit/deterministic';
+} from './content.js';
 import { MULTIPLAYER_TICK_MS } from './multiplayer-protocol.js';
 import {
     OPEN_WORLD, createEcology, worldLoot, zoneAt, fieldDeath, villageDeath,
     serviceFields, serviceVillages, hasDueFields, hasDueVillages, withinOrigin, fieldGroupRules, fieldGroupHomeAllowed,
     createPlacementIndex, sleepingNear, chunkAt, putSleeping,
-} from '@game/world-ecology';
+} from './world-ecology.js';
 import {
     isOpenCampaign, hasBoardEcology, boardPlayerIds, processingBoardId, onPlayerBoard, boardRecord,
     boardRuntimeKey, withBoard, boardDefinition, prepareDuelBoard, duelBoardLayout, startCampaignWorld, attachCampaignRuntime,
     newBoardRecord, portalsFor, campaignVisible, campaignDiscovered, activateNeighborhood,
     settleNeighborhood, simulationChunks, savedBoardUnits, savedBoardVillages, savedBoardProjectiles,
-} from '@game/board-runtime';
+} from './board-runtime.js';
 export { campaignVisible, campaignDiscovered };
-import { hasSalvage, presentSalvage } from '@game/salvage';
+import { hasSalvage, presentSalvage } from './salvage.js';
 import {
     DUEL, mirrorDuelPoint, selectDuelBoard, visibleInDuel,
-} from '@game/duel-rules';
+} from './duel-rules.js';
 import { serializeSleepingUnits, decodeSleepingUnits } from './duel-sleeping-snapshot.js';
 import { rulesOf } from './mode-rules.js';
 import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, boardZones, regionZone, zonesAround } from './multiplayer-grid.js';
@@ -52,26 +52,13 @@ import {
     unitLevelPower,
     unitLevelSize,
     validUnitLevel,
-} from '@game/unit-growth';
-import { UniformGrid } from '@gamekit/spatial';
+} from './unit-growth.js';
 import {
-    ObstacleField,
-    SurfaceMotion,
-    MotionResult,
-    pointSegmentDistance,
-} from '@gamekit/geometry';
-import {
-    ContactSolver,
-    ContactEvent,
-    ACTIVE,
-    DYNAMIC,
-    PAIRS,
-    VERTICAL,
-    SEPARATE,
-    SOFT,
-    SOLID,
-} from '@gamekit/contact-solver';
-import { PathGrid, RouteFinder, UNREACHED } from '@gamekit/pathfield';
+    SeededPRNG, tickTime, statelessRandom, UniformGrid,
+    ObstacleField, SurfaceMotion, MotionResult, pointSegmentDistance,
+    ContactSolver, ContactEvent, ACTIVE, DYNAMIC, PAIRS, VERTICAL, SEPARATE, SOFT, SOLID,
+    PathGrid, RouteFinder, UNREACHED,
+} from './simulation-sdk.js';
 import { terrainNavigation } from './terrain-navigation.js';
 import { createUnitImpact } from './unit-impact.js';
 import { BARRACKS_SHAPES, canExtendBarracks, barracksType, nextBarracks } from './barracks.js';
@@ -110,7 +97,7 @@ import {
     hullSegmentDistance,
     hullSeparation,
     createVillageTerrain,
-} from '@game/village-footprint';
+} from './village-footprint.js';
 export { VILLAGE_CELL };
 
 // 적은 아군과 같은 병종·같은 수치를 쓴다. 난이도는 편성 수로만 정한다. loot는 방어대 전체의 전리품이다.
@@ -206,7 +193,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.50.1',
+    version: '0.51.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -751,7 +738,7 @@ const ownerId = (state) => state.world ? state.id : worldOf(state).multiplayer ?
 const portalKey = state => worldOf(state).multiplayer ? state : worldOf(state);
 const portalFor = state => playerOwned(state) ? PORTAL_TRAVEL.get(portalKey(state)) : null;
 export const getWorldMap = (state) =>
-    hasBoardEcology(state) ? boardDefinition(state).map : CAMPAIGN_MAP;
+    hasBoardEcology(state) ? boardDefinition(state).map : rulesOf(state).arena ?? CAMPAIGN_MAP;
 export const playerOwned = (state) => boardPlayerIds(state).includes(ownerId(state));
 const owned = (state, unit) => unit.villageId === ownerId(state);
 export const hostile = (source, target) =>
@@ -810,6 +797,10 @@ function settlementBrain(profile, style, guard) {
     return createBrain(identity, profile.layoutSeed, growthLimit(profile, identity, guard));
 }
 
+function villageMaxHp(stage) {
+    return VILLAGE_GROWTH.coreHpGains.slice(0, stage).reduce((n, gain) => n + gain, VILLAGE_GROWTH.initialHp);
+}
+
 function makeSettlement(state, site, profile) {
     const { x, y, factionId, board, slotId } = site;
     const { stage, cols, rows, compactGrid } = profile;
@@ -817,7 +808,7 @@ function makeSettlement(state, site, profile) {
     const style = settlementStyle(layout, profile.style);
     const brain = settlementBrain(profile, style, slotId == null);
     const fresh = initialGameState(state.mode, state.seed);
-    const hp = VILLAGE_GROWTH.coreHpGains.slice(0, stage).reduce((n, gain) => n + gain, fresh.base.hp);
+    const hp = villageMaxHp(stage);
     const id = nextId(state);
     const v = {
         id, board, boardId: board, factionId, style, brain,
@@ -1267,7 +1258,7 @@ function addUnit(state, type, side, x, y, extra = {}) {
         homeY: y,
         ...extra,
     };
-    if (side === 0) {
+    if (side === 0 && unit.formationSlot == null) {
         const used = new Set(
             state.units
                 .filter((other) => other.villageId === villageId && other.hp > 0)
@@ -1585,6 +1576,63 @@ function initialGameState(mode, seed) {
         aiAcc: 0,
         powerAcc: 0,
     };
+}
+
+// A scenario supplies only observed values. It never references live actors,
+// unobserved opponents, saved worlds or AI controllers.
+function deployBattleDeck(v, deck, x, y, heading) {
+    const grid = villageGrid(getVillageLevel(deck));
+    const maxHp = deck.maxHp ?? villageMaxHp(grid.stage);
+    const hp = clamp(deck.hp ?? maxHp, 0, maxHp);
+    Object.assign(v.base, grid, { x, y, hp, maxHp, heading, dir: heading });
+    v.base.radius = villageShape(v.base).halfWidth;
+    Object.assign(v.order, { x, y });
+    const roster = [];
+    let radius = 0;
+    for (const cell of deck.buildings) {
+        const building = makeBuilding(v, cell.type, cell.col, cell.row);
+        if (cell.cells) building.cells = cell.cells.map(({ col, row }) => ({ col, row }));
+        v.buildings.push(building);
+        const squad = squadOf(building);
+        if (!squad) continue;
+        const count = clamp(cell.count ?? squad.capacity, 0, squad.capacity);
+        for (let i = 0; i < count; i++) {
+            const unit = addUnit(v, squad.type, 0, x, y, {
+                buildingId: building.id, formationSlot: roster.length, level: cell.level ?? 1, dir: heading,
+            });
+            unit.hp = unit.maxHp * clamp(cell.hpRatio ?? 1, 0, 1);
+            roster.push(unit);
+            radius = Math.max(radius, unit.radius);
+        }
+    }
+    v.resources.parts = 0;
+    syncStorage(v);
+    v.resources.energy = clamp(deck.energy ?? v.energyCap, 0, v.energyCap);
+    // A fresh encounter starts in the same formation used by a normal rally.
+    const layout = buildRallySlots(v, roster, villageShape(v.base), radius, FOLLOW);
+    runtime(v).formationLayouts.set(v.base, layout);
+    for (const unit of roster) {
+        const offset = layout.offsets.get(unit.id);
+        localToWorld(v.base, offset.x, offset.y, unit);
+        unit.homeX = unit.x;
+        unit.homeY = unit.y;
+    }
+}
+
+export function createBattleWorld({ a, b, distance = 750 }) {
+    const world = initialGameState('battle', CONFIG.seed);
+    initializeWorld(world);
+    suppressOutput(world);
+    const opponent = { id: nextId(world), factionId: 1 };
+    const fresh = initialGameState(world.mode, world.seed);
+    for (const key of VILLAGE_FIELDS) opponent[key] = fresh[key];
+    world.villages.push(attachVillage(world, opponent));
+    const { width, height } = getWorldMap(world);
+    const gap = clamp(distance, 750, width / 2);
+    deployBattleDeck(world.villages[0], a, (width - gap) / 2, height / 2, 0);
+    deployBattleDeck(opponent, b, (width + gap) / 2, height / 2, Math.PI);
+    world.order = { type: 'attack', targetId: opponent.id, x: opponent.base.x, y: opponent.base.y };
+    return world;
 }
 
 export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 100, idBase = 0, campaignGeneration = CAMPAIGN_TERRAIN_GENERATION } = {}) {
@@ -6158,6 +6206,7 @@ const boardSystems = Object.entries({
         advanceEffects(state, dtMs);
     },
     simEconomy({ state, chunks, rules }) {
+        if (rules.fieldStudy) stepFieldStudy(state);
         if ((chunks || rules.expedition) && periodDue(state, TIMING.depositIntervalMs))
             refillDeposits(state, chunks);
         for (const v of state.villages) {
@@ -6693,6 +6742,15 @@ function validateVillageMotion({ base, order }) {
         assertFinite(step?.heading, 'turn.heading', -Math.PI, Math.PI);
     }
 }
+function validateStudyDeck({ cols, rows, buildings }) {
+    const base = { cols, rows, compactGrid: true, stage: villageGrid(getVillageLevel({cols})).stage };
+    const layout = buildings.map(b => {
+        const { w, h } = CONFIG.buildings[b.type];
+        return { ...b, w, h, progress: 1 };
+    });
+    validateFacilityLayout({ base, buildings: layout }, true);
+}
+
 function validateSquads(villages, units, shots, board, world, partialBoard = false) {
     const facilities = new Map();
     const players = new Set(boardPlayerIds(world));
@@ -6701,6 +6759,9 @@ function validateSquads(villages, units, shots, board, world, partialBoard = fal
         validateVillageMotion(village);
         if (players.has(village.id) ? village.brain !== undefined : !validBrain(village.brain, village.base))
             throw new Error('저장된 마을 AI 정보가 잘못되었습니다.');
+        if (village.brain?.study !== undefined &&
+            (!rulesOf(world).fieldStudy || !validStudy(village.brain.study, world, validateStudyDeck)))
+            throw new Error('저장된 교전 예측 정보가 잘못되었습니다.');
         validateOrbit(village, world.nextId);
         for (const building of village.buildings) {
             if (!Number.isSafeInteger(building.id) || building.id <= 0 || facilities.has(building.id))

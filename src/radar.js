@@ -1,5 +1,5 @@
 import { rulesOf } from './mode-rules.js';
-import { CONFIG, hostile } from '@game/sim';
+import { CONFIG, hostile } from './sim.js';
 import { settlementStyle } from './settlement-profile.js';
 import {
     boardDefinition,
@@ -7,8 +7,8 @@ import {
     boardRecord,
     processingBoardId,
     savedBoardVillages,
-} from '@game/board-runtime';
-import { OPEN_WORLD, sleepingNear } from '@game/world-ecology';
+} from './board-runtime.js';
+import { OPEN_WORLD, sleepingNear } from './world-ecology.js';
 import { ownsRegion } from './multiplayer-region.js';
 import { regionZone } from './multiplayer-grid.js';
 

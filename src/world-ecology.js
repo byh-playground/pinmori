@@ -1,13 +1,11 @@
 // Campaign ecology is deterministic data, independent of the camera, render rate and combat engine.
 // GameKit provides the PRNG, spatial index and actual collision geometry.
-import { SeededPRNG, statelessRandom } from '@gamekit/deterministic';
-import { SOLO_ROUTES, STARTER_ROUTE, ENTRY_OFFSET, boardPoint } from '@game/content';
+import { SeededPRNG, statelessRandom, UniformGrid, ObstacleField } from './simulation-sdk.js';
+import { SOLO_ROUTES, STARTER_ROUTE, ENTRY_OFFSET, boardPoint } from './content.js';
 import { BOARD_SIZE, ECOLOGY_ZONE_SIZE } from './multiplayer-grid.js';
-import { ObstacleField } from '@gamekit/geometry';
 import { settlementProfile } from './settlement-profile.js';
 import { CAMPAIGN_TERRAIN_GENERATION, ROUTE_SETTLEMENTS, campaignTerrain, distanceToTerrainRect, terrainRectPolygon } from './campaign-terrain.js';
-import { UniformGrid } from '@gamekit/spatial';
-import { unitLevelPower } from '@game/unit-growth';
+import { unitLevelPower } from './unit-growth.js';
 import {
     CAMPAIGN_BOSS, encounterLevelMix,
 } from './campaign-encounters.js';

@@ -1,5 +1,5 @@
-import { pointSegmentDistance } from '@gamekit/geometry';
-import { hullDistance, hullExterior, hullSegmentDistance } from '@game/village-footprint';
+import { pointSegmentDistance } from './simulation-sdk.js';
+import { hullDistance, hullExterior, hullSegmentDistance } from './village-footprint.js';
 
 const direction = (angle) => ({ x: Math.cos(angle), y: Math.sin(angle) });
 

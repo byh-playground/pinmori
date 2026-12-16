@@ -1,4 +1,4 @@
-import { OPEN_WORLD } from '@game/world-ecology';
+import { OPEN_WORLD } from './world-ecology.js';
 import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, boardZones, regionZone, zonesAround, zoneComponents, expandZones, validZones } from './multiplayer-grid.js';
 
 // A step cannot cross an unowned shard. The additional chunk covers one full

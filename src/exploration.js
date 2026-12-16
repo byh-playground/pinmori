@@ -35,11 +35,11 @@ function recommendMine(state, boardId, deposits) {
 
 // Keep the first survey on its teaching route. Later, weigh a reachable IC's
 // payout against travel and risk. Never recommend an outmatched fight.
-export function mapObjective(state, view, survey) {
+export function mapObjective(state, view, survey, avoid) {
     const { boardId, stronghold, portals, villages, deposits, power } = view;
     const mine = (survey || state.resources.parts < STARTER_ROUTE.mineParts) &&
         recommendMine(state, boardId, deposits);
-    const ready = point => point?.risk === 'favored' || point?.risk === 'even';
+    const ready = point => (point?.risk === 'favored' || point?.risk === 'even') && !avoid?.(point);
     if (survey && mine) return { kind: 'deposit', point: mine };
     if (portals.some(p => !p.locked && !state.openedRegions.includes(p.to))) return { kind: 'portal' };
     const staffed = power.roles.some(role => role.currentCount > 0);

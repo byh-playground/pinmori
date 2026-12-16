@@ -7,7 +7,7 @@ import {
     earlierContact,
     pointSegmentDistance,
     segmentTouchesRect,
-} from '@gamekit/geometry';
+} from './simulation-sdk.js';
 
 export const VILLAGE_CELL = Object.freeze({ width: 34, height: 34 });
 const DECK_BORDER = 11;

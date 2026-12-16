@@ -1,10 +1,10 @@
 // 모드별 규칙. sim.js의 틱·명령·판정은 모드 이름이 아니라 이 규칙 데이터를 읽는다.
 // BASE_RULES가 기본 규칙이고, 각 모드는 기본과 다른 항목만 선언한다. 규칙은 상태에 저장하지
 // 않고 state.mode로 조회하므로 저장 형식과 네트워크 형식에는 영향을 주지 않는다.
-import { DUEL, duelZone, outsideDuelZone } from '@game/duel-rules';
-import { isOpenCampaign, onPlayerBoard } from '@game/board-runtime';
-import { OPEN_WORLD } from '@game/world-ecology';
-import { hullFarthestDistance } from '@game/village-footprint';
+import { DUEL, duelZone, outsideDuelZone } from './duel-rules.js';
+import { isOpenCampaign, onPlayerBoard } from './board-runtime.js';
+import { OPEN_WORLD } from './world-ecology.js';
+import { hullFarthestDistance } from './village-footprint.js';
 import {
     DUEL_FORMAT,
     MULTIPLAYER_FORMAT,
@@ -121,6 +121,7 @@ export const BASE_RULES = Object.freeze({
     expedition: false,
     // 싱글 원정의 호위·방전은 공유 원정과 대전에서 사용하지 않는다.
     soloExpedition: false,
+    fieldStudy: false,
     // 경기가 끝난 뒤에도 SDK 틱을 계속 진행하는가.
     ticksAfterFinish: false,
     // 모드가 고정한 목표 문구. 없으면 진행도로 정한다.
@@ -135,11 +136,13 @@ export const CAMPAIGN_RULES = extend(BASE_RULES, {
     fieldPressure: true,
     expedition: true,
     soloExpedition: true,
+    fieldStudy: true,
 });
 
 // A shared expedition never ends because one core is lost.
 export const MULTIPLAYER_RULES = extend(CAMPAIGN_RULES, {
     soloExpedition: false,
+    fieldStudy: false,
     command: applyMultiplayerCommand,
     multiplayer: true,
     perPlayerState: true,
@@ -197,7 +200,31 @@ export const DUEL_RULES = extend(BASE_RULES, {
     schema: () => DUEL_FORMAT,
 });
 
-const RULES = { campaign: CAMPAIGN_RULES, multiplayer: MULTIPLAYER_RULES, duel: DUEL_RULES, showcase: SHOWCASE_RULES };
+// A pair of observed decks on an empty board. Keep the campaign's targeting,
+// escort, movement, reinforcement and combat rules, but no outside economy.
+const BATTLE_RULES = extend(CAMPAIGN_RULES, {
+    fieldStudy: false,
+    singleBoard: true,
+    fieldPressure: false,
+    discovery: false,
+    regions: false,
+    arena: Object.freeze({
+        width: 4800, height: 2400, bridges: [], landmarks: [],
+        boards: [{ id: 0, name: '', x: 0, y: 0, w: 4800, h: 2400 }],
+    }),
+    killOutcome(state, unit) {
+        const victim = state.villages.find(v => v.id === unit.villageId);
+        const killer = state.villages.find(v => v.factionId === unit.lastHitFaction && v !== victim);
+        return { victim, killer, loot: false };
+    },
+    judgeOutcome(state) {
+        if (state.villages.every(v => v.base.hp > 0)) return false;
+        state.status = 'finished';
+        return true;
+    },
+});
+
+const RULES = { battle: BATTLE_RULES, campaign: CAMPAIGN_RULES, multiplayer: MULTIPLAYER_RULES, duel: DUEL_RULES, showcase: SHOWCASE_RULES };
 
 // 알 수 없는 모드(또는 상태 없음)는 기본 규칙을 쓴다.
 export const rulesOf = (state) =>

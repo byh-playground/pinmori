@@ -1,4 +1,4 @@
-import { CONFIG } from '@game/sim';
+import { CONFIG } from './sim.js';
 import { SETTLEMENT_STYLES } from './settlement-profile.js';
 import { economyCommand } from './settlement-layout.js';
 import { tacticalDecision } from './village-tactics.js';

@@ -1,3 +1,4 @@
+import { stepStudy } from './tactical-forecast.js';
 import { statelessRandom } from '@gamekit/deterministic';
 import { CONFIG, duelPlayer, duelVisible, getWorldMap } from '@game/sim';
 import { DUEL, duelZone } from '@game/duel-rules';
@@ -127,7 +128,9 @@ export function createDuelAI() {
 
     return (world) => {
         const { elapsedMs } = world;
-        if (world.status !== 'playing' || elapsedMs < nextDecisionMs) return [];
+        if (world.status !== 'playing') return [];
+        stepStudy(brain, elapsedMs);
+        if (elapsedMs < nextDecisionMs) return [];
         const player = duelPlayer(world, AI_PLAYER);
         if (!player || player.base.hp <= 0) return [];
         nextDecisionMs = elapsedMs + TACTICS.intervalMs;
