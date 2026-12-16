@@ -199,7 +199,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.57.0',
+    version: '0.57.1',
     villageSpeed: 60,
     units: {
         worker: {
@@ -1164,6 +1164,9 @@ export function defeatPlayer(state) {
     if (state.openWorld && rulesOf(state).roamingVillages && state.status !== 'defeat')
         noteRival(state, event);
     state.base.hp = 0;
+    delete state.base.jump;
+    delete state.base.jumpAim;
+    delete state.base.recoil;
     delete state.base.orbit;
     delete state.base.overclock;
     state.status = 'defeat';
@@ -3669,11 +3672,12 @@ function beginVillageJump(state, heldMs, startedMs = state.elapsedMs) {
 }
 
 function landVillageJump(state, rt, base, nowMs) {
-    const { startedMs, distance, vx, vy, bounced } = base.jump;
-    if (nowMs - startedMs < VillageJump.duration(base.jump)) return;
+    const { startedMs, vx, vy, bounced } = base.jump;
+    const end = VillageJump.endAt(base.jump);
+    if (nowMs < end) return;
     delete base.jump;
     if (bounced) {
-        const factor = ActorMotion.airFactor(TIME.stepMs) ** Math.floor(VillageJump.duration({ distance }) / TIME.stepMs);
+        const factor = ActorMotion.airFactor(TIME.stepMs) ** Math.floor((end - startedMs) / TIME.stepMs);
         base.recoil = { vx: vx * factor, vy: vy * factor };
     }
     base.jumpReadyMs = nowMs + VILLAGE_JUMP.recoveryMs;
@@ -4860,8 +4864,8 @@ function villageMomentum(base, desired, dtMs, nowMs) {
     };
 }
 
-function exchangeVillageMomentum(a, b, na, nb, dtMs, contact, nowMs) {
-    if (!a.jump && !b.jump && !a.recoil && !b.recoil) return;
+function exchangeVillageMomentum(a, b, na, nb, dtMs, contact) {
+    if (!a.recoil && !b.recoil) return;
     const x = contact?.x ?? a.x - b.x;
     const y = contact?.y ?? a.y - b.y;
     const length = Math.hypot(x, y);
@@ -4875,13 +4879,9 @@ function exchangeVillageMomentum(a, b, na, nb, dtMs, contact, nowMs) {
     const impulse = collisionImpulse(ma, closing, mb, (1 + VILLAGE_JUMP.restitution) / (1 + CONFIG.impact.restitution));
     for (const [base, vx, vy, sign, mass] of [[a, avx, avy, 1, ma], [b, bvx, bvy, -1, mb]]) {
         const speed = sign * impulse / mass;
-        const motion = base.jump ?? (base.recoil ??= {});
-        if (base.jump) motion.bounced = true;
-        const scale = base.jump && nowMs !== undefined
-            ? VillageJump.horizontalSeconds(base.jump, nowMs - dtMs, nowMs, dtMs) * 1000 / dtMs : 1;
-        if (scale <= 0) continue;
-        motion.vx = Math.round((vx + nx * speed) * FP / scale) / FP;
-        motion.vy = Math.round((vy + ny * speed) * FP / scale) / FP;
+        const motion = (base.recoil ??= {});
+        motion.vx = Math.round((vx + nx * speed) * FP) / FP;
+        motion.vy = Math.round((vy + ny * speed) * FP) / FP;
     }
 }
 
@@ -4893,41 +4893,96 @@ function decayVillageMomentum(base, dtMs) {
     if (Math.hypot(base.recoil.vx, base.recoil.vy) < 1) delete base.recoil;
 }
 
-function solveAirVillageContact(bases, motions, rt, i, j, nowMs, dtMs) {
+function airVillageBody(base, next, dtMs, nowMs, contactMs) {
+    const { jump } = base;
+    const vertical = jump ? VillageJump.verticalAt(jump, contactMs) : { z: 0, vz: 0 };
+    const inverseMass = 1 / (base.cols * base.rows);
+    return {
+        base, jump, inverseMass,
+        supported: jump?.vertical?.supported && jump.vertical.atMs === nowMs - dtMs,
+        z: vertical.z, vz: vertical.vz,
+        vx: (next.x - base.x) * 1000 / dtMs, vy: (next.y - base.y) * 1000 / dtMs,
+        displacement: jump ? VillageJump.horizontalSeconds(jump, nowMs - dtMs, nowMs, dtMs) * 1000 / dtMs : 1,
+    };
+}
+
+function airContactImpulse(a, b, n, ms, dtMs) {
+    const vx = a.vx - b.vx, vy = a.vy - b.vy, vz = a.vz - b.vz;
+    const closing = -(vx * n.x + vy * n.y + vz * n.z);
+    const upper = n.z > 0.7 && !b.jump ? a : n.z < -0.7 && !a.jump ? b : null;
+    const resting = Boolean(upper?.jump && (upper.supported || Math.abs(closing) < 8));
+    if (closing <= 0 && !resting) return null;
+    const inverseXY = a.inverseMass + b.inverseMass;
+    const inverseZ = (a.jump ? a.inverseMass : 0) + (b.jump ? b.inverseMass : 0);
+    const up = Math.abs(n.z);
+    const inverseNormal = (1 - up * up) * inverseXY + up * up * inverseZ;
+    const restitution = VILLAGE_JUMP.restitution * (1 - up) + 0.22 * up;
+    const push = (resting ? ActorMotion.gravity * (upper.supported ? dtMs : ms) / 1000 * Math.abs(n.z) : (1 + restitution) * closing) /
+        inverseNormal;
+    // On the lid, sliding friction transfers lateral momentum in both bodies.
+    // Its impulse cannot exceed the available normal force.
+    const tx = vx + closing * n.x, ty = vy + closing * n.y, tz = vz + closing * n.z;
+    const slip = Math.hypot(tx, ty, tz);
+    const inverseTangent = slip ? ((tx * tx + ty * ty) * inverseXY + tz * tz * inverseZ) / (slip * slip) : 0;
+    const friction = inverseTangent ? Math.min(push * (resting ? 0.006 : 0.22) * up, slip / inverseTangent) / slip : 0;
+    return { x: n.x * push - tx * friction, y: n.y * push - ty * friction, z: n.z * push - tz * friction, resting };
+}
+
+function applyAirContact(body, impulse, sign, n, nowMs, contactMs, anchor, againstGround) {
+    const { base, jump, inverseMass, displacement } = body;
+    const ratio = sign * inverseMass;
+    if (displacement > 0 && (jump || Math.hypot(impulse.x, impulse.y) > 1e-6)) {
+        const motion = jump ?? (base.recoil ??= {});
+        motion.vx = Math.round((body.vx + impulse.x * ratio) * FP / displacement) / FP;
+        motion.vy = Math.round((body.vy + impulse.y * ratio) * FP / displacement) / FP;
+        if (jump) jump.bounced = true;
+    }
+    if (!jump || Math.abs(n.z) < 1e-6 || anchor.has(base)) return;
+    const dt = nowMs - contactMs;
+    const vz0 = body.vz + impulse.z * ratio;
+    const z = Math.max(0, ActorMotion.vertical(body.z, vz0, dt));
+    const vz = vz0 - ActorMotion.gravity * dt / 1000;
+    // If a small hop comes back to the supporting deck within this tick,
+    // leave it on the surface; the next fixed step handles gravity and sliding.
+    const supported = againstGround && sign * n.z > 0 && (impulse.resting || z < body.z);
+    anchor.set(base, { atMs: nowMs, z: supported ? body.z + n.depth * Math.abs(n.z) : z, vz: supported ? 0 : vz, supported });
+}
+
+function airContactRemainder(rt, body, pose, impulse, sign, ms) {
+    const ratio = sign * body.inverseMass;
+    const x = pose.x + (body.vx + impulse.x * ratio) * ms / 1000;
+    const y = pose.y + (body.vy + impulse.y * ratio) * ms / 1000;
+    const out = { ...pose };
+    villageNavigation(rt, body.base).terrain.advancePose({ ...body.base, ...pose }, { ...pose, x, y }, out);
+    return out;
+}
+
+function solveAirVillageContact(bases, motions, rt, i, j, nowMs, dtMs, anchor) {
     const a = bases[i].base, b = bases[j].base;
     const na = motions[i], nb = motions[j];
     if (hullMotionClear(a, na, b, nb) && !hullSeparation(a, b) &&
         !hullSeparation({ ...a, ...na }, { ...b, ...nb })) return;
-    const windows = VillageCollision.heightWindows(a, b, nowMs - dtMs, dtMs);
-    if (!windows.length) return;
-    // When a tick starts overlapped, permit an already separating translation,
-    // but never leave a newly overlapping pose at the end of descent.
-    if (windows[0][0] === 0 && hullSeparation(a, b) &&
-        !hullSeparation({ ...a, ...na }, { ...b, ...nb })) return;
-    const contact = VillageCollision.firstContact(a, na, b, nb, windows);
+    const start = nowMs - dtMs;
+    const contact = VillageCollision.firstContact(a, na, b, nb, start, dtMs);
     if (!contact) return;
-    exchangeVillageMomentum(a, b, na, nb, dtMs, contact.normal ?? contact.overlap, nowMs);
-    motions[i] = interpolateVillageMotion(a, na, contact.t);
-    motions[j] = interpolateVillageMotion(b, nb, contact.t);
-    if (!contact.overlap) return;
-    // A descending hull can first touch with XY already overlapping. Resolve
-    // it along the minimum separation axis instead of letting it land inside.
-    const { x, y } = contact.overlap;
-    const order = a.jump ? [i, j] : [j, i];
-    for (const k of order) {
-        const base = bases[k].base, pose = motions[k], sign = k === i ? 1 : -1;
-        const next = { ...pose, x: pose.x + sign * x, y: pose.y + sign * y };
-        if (!villageNavigation(rt, base).terrain.poseClear({ ...base, ...next })) continue;
-        motions[k] = next;
-        return;
-    }
+    const { t, normal } = contact;
+    const atMs = start + t * dtMs;
+    const pa = airVillageBody(a, na, dtMs, nowMs, atMs);
+    const pb = airVillageBody(b, nb, dtMs, nowMs, atMs);
+    const impulse = airContactImpulse(pa, pb, normal, nowMs - atMs, dtMs);
+    if (!impulse) return;
+    applyAirContact(pa, impulse, 1, normal, nowMs, atMs, anchor, !b.jump);
+    applyAirContact(pb, impulse, -1, normal, nowMs, atMs, anchor, !a.jump);
+    motions[i] = airContactRemainder(rt, pa, interpolateVillageMotion(a, na, t), impulse, 1, nowMs - atMs);
+    motions[j] = airContactRemainder(rt, pb, interpolateVillageMotion(b, nb, t), impulse, -1, nowMs - atMs);
 }
 
 function separateVillagePositions(bases, motions, rt, dtMs, nowMs) {
+    const anchor = new Map();
     for (let i=0;i<bases.length;i++) for(let j=i+1;j<bases.length;j++){
         const a=bases[i].base,b=bases[j].base;
         if (a.jump || b.jump) {
-            solveAirVillageContact(bases, motions, rt, i, j, nowMs, dtMs);
+            solveAirVillageContact(bases, motions, rt, i, j, nowMs, dtMs, anchor);
             continue;
         }
         const existing=hullSeparation(a,b);
@@ -4958,6 +5013,7 @@ function separateVillagePositions(bases, motions, rt, dtMs, nowMs) {
         motions[i]=interpolateVillageMotion(a,na,low);
         motions[j]=interpolateVillageMotion(b,nb,low);
     }
+    for (const [base, vertical] of anchor) base.jump.vertical = vertical;
 }
 function unitHullContact(rt, base, next, unit, endpoint, bodies, index) {
     hullUnitMotion(base, next, unit, endpoint, unit.radius, rt.motion);
@@ -7130,6 +7186,14 @@ function validateVillageMotion({ base, order }) {
         assertFinite(base.jump.startedMs, 'base.jump.startedMs', 0, Number.MAX_SAFE_INTEGER);
         if (base.jump.distance !== undefined)
             assertFinite(base.jump.distance, 'base.jump.distance', 0, OPEN_WORLD.boardSize);
+        if (base.jump.vertical !== undefined) {
+            const { atMs, z, vz } = base.jump.vertical;
+            assertFinite(atMs, 'base.jump.vertical.atMs', base.jump.startedMs, Number.MAX_SAFE_INTEGER);
+            assertFinite(z, 'base.jump.vertical.z', 0, OPEN_WORLD.boardSize);
+            assertFinite(vz, 'base.jump.vertical.vz', -speedLimit, speedLimit);
+            if (base.jump.vertical.supported !== undefined && typeof base.jump.vertical.supported !== 'boolean')
+                throw new Error('저장된 마을 지지 상태가 잘못되었습니다.');
+        }
     }
     if (base.jumpReadyMs !== undefined)
         assertFinite(base.jumpReadyMs, 'base.jumpReadyMs', 0, Number.MAX_SAFE_INTEGER);
