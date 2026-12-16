@@ -2036,9 +2036,9 @@ body:has(#hud:not([hidden])) #demo-badge {
 }
 
 /* 첫 원정 안내: 알약 하나와 눌러야 할 곳의 고리. 고리는 입력을 막지 않는다. */
-@media (max-width: 760px) {
+@media (max-width: 1180px) {
     body.objective-visible #toasts {
-        top: max(calc(var(--hud-edge) + 128px), var(--badge-guide-edge, 0px));
+        top: max(calc(var(--hud-edge) + 128px), var(--navigation-bottom, 0px), var(--battle-badge-bottom, 0px));
     }
 }
 #guide[hidden],
@@ -2400,7 +2400,7 @@ body:has(#hud:not([hidden])) #demo-badge {
     #multiplayer-hud {
         --gk-status-font-size: 0.455em;
         position: fixed;
-        top: max(calc(var(--hud-edge) + 56px), var(--badge-guide-edge, 0px));
+        top: max(calc(var(--hud-edge) + 56px), var(--navigation-bottom, 0px));
         left: max(8px, env(safe-area-inset-left));
         max-width: calc(100% - max(64px, env(safe-area-inset-right)));
     }
@@ -3210,7 +3210,7 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
         left: 8px;
         transform: none;
     }
-    body.objective-visible #battle-hud { top: var(--badge-guide-edge); }
+    body.objective-visible #battle-hud { top: var(--navigation-bottom); }
 }
 @media (max-width: 380px) {
     .battle-title { font-size: 11px; flex-wrap: wrap; gap: 2px; }

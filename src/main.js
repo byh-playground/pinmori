@@ -1858,11 +1858,15 @@ function updateVillageStatus() {
     );
 }
 pinmoriMultiplayer.mountBadge($('multiplayer-hud'));
-const badgeGuide = document.querySelector('.guide-pill');
-const badgeGuideObserver = new ResizeObserver(() => {
-    document.body.style.setProperty('--badge-guide-edge', Math.ceil(badgeGuide.getBoundingClientRect().bottom + 8) + 'px');
+const navigationPanels = [document.querySelector('.guide-pill'), document.querySelector('.minimap-wrap')];
+const battleBadge = $('battle-hud');
+const hudClearance = new ResizeObserver(() => {
+    const navigationBottom = Math.max(...navigationPanels.map(panel => panel.getBoundingClientRect().bottom));
+    document.body.style.setProperty('--navigation-bottom', Math.ceil(navigationBottom + 8) + 'px');
+    document.body.style.setProperty('--battle-badge-bottom',
+        Math.ceil(battleBadge.getBoundingClientRect().bottom + 8) + 'px');
 });
-badgeGuideObserver.observe(badgeGuide);
+for (const panel of [...navigationPanels, battleBadge]) hudClearance.observe(panel);
 
 function updateMultiplayerBadge(now) {
     pinmoriMultiplayer.updateBadge({
