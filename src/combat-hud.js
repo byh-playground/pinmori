@@ -42,6 +42,7 @@ const number = value => Math.round(value).toLocaleString();
 
 function outcome(fight, tr) {
     if (fight.defeat) return tr('패배', 'Defeat');
+    if (fight.drop && fight.identity?.rivalry) return tr('복수 성공', 'Avenged');
     return fight.drop ? tr('격파', 'Cleared') : tr('교전 종료', 'Disengaged');
 }
 function summary(fight, tr) {
@@ -53,7 +54,7 @@ function summary(fight, tr) {
         : tr(`적 코어 피해 ${damage}`, `${damage} core damage`));
 }
 
-export function renderEncounter(host, fight, tr, name, source) {
+export function renderEncounter(host, fight, tr, name, source, record) {
     const panel = document.createElement('section');
     panel.id = 'encounter-detail';
     const add = (tag, text, parent = panel) => {
@@ -63,6 +64,7 @@ export function renderEncounter(host, fight, tr, name, source) {
         return node;
     };
     add('h4', tr('최근 교전 · ', 'Last fight · ') + name(fight) + ' · ' + outcome(fight, tr));
+    if (fight.identity && fight.style) add('div', record(fight));
     add('div', summary(fight, tr));
     if (fight.drop) add('div', tr('적 코어에 준 피해 ', 'Enemy core damage ') + number(fight.coreDamage));
     const support = fight.turretDamage

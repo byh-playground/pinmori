@@ -1,3 +1,5 @@
+import { makeIdentity, validIdentity, identityName } from './village-identity.js';
+import { noteVillageScan, noteRival, noteVillageDefeat, validVillageNews } from './village-news.js';
 import { remoteEncounter, validEncounter } from './remote-encounter.js';
 import { stepFieldStudy, validStudy } from './tactical-forecast.js';
 import { aiTraits, settlementLoot, settlementProfile, settlementStyle, SETTLEMENT_STYLES, villageGrid } from './settlement-profile.js';
@@ -194,7 +196,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.53.0',
+    version: '0.54.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -643,6 +645,7 @@ function expandVillage(state, expectedLevel) {
         building.col++;
         if (plan.level % 2 === 0) building.row++;
     }
+    if (state.identity) state.identity = { ...state.identity, stage: state.identity.stage + 1 };
     state.base.maxHp += plan.coreHpGain;
     state.base.hp += plan.coreHpGain;
     state.base.stage = Math.min(plan.level, VILLAGE_GROWTH.coreHpGains.length);
@@ -806,6 +809,7 @@ function makeSettlement(state, site, profile) {
     // A shared world is initialized as a campaign using the shared terrain generation.
     const roaming = slotId != null && rulesOf(state).roamingVillages &&
         state.openWorld?.generationVersion === CAMPAIGN_TERRAIN_GENERATION;
+    const identity = roaming ? makeIdentity(state.seed, board, slotId, site.sequence) : null;
     const layout = settlementLayout({ ...profile, roaming }, CONFIG);
     const style = settlementStyle(layout, profile.style);
     const brain = settlementBrain(profile, style, slotId == null);
@@ -814,7 +818,8 @@ function makeSettlement(state, site, profile) {
     const id = nextId(state);
     const v = {
         id, board, boardId: board, factionId, style, brain,
-        name: site.name ?? SETTLEMENT_STYLES[style].label[0],
+        name: identity ? identityName(identity) : site.name ?? SETTLEMENT_STYLES[style].label[0],
+        ...(identity && { identity }),
         ...(slotId == null ? { stronghold: true } : { villageSlot: slotId }),
         home: { x, y }, discovered: false, policyAcc: 0,
         pendingRoster: true,
@@ -1121,9 +1126,12 @@ function rebuild(state) {
     else seedSquads(state);
     if (plan) state.lastMultiplayerRebuild = {...start,boardId:state.boardId};
     state.status = 'playing';
+    delete state.defeatedBy;
     event(state, 'rebuild', '안전 지점에서 마을을 재건했습니다.');
 }
 export function defeatPlayer(state) {
+    if (state.openWorld && rulesOf(state).roamingVillages && state.status !== 'defeat')
+        noteRival(state, event);
     state.base.hp = 0;
     delete state.base.orbit;
     delete state.base.overclock;
@@ -1253,7 +1261,7 @@ function settlementPolicy(v) {
         applyCommand(v, command);
         if (command.type === 'build') {
             v.style = settlementStyle(v.buildings, v.brain.style);
-            v.name = SETTLEMENT_STYLES[v.style].label[0];
+            if (!v.identity) v.name = SETTLEMENT_STYLES[v.style].label[0];
         }
     }
 }
@@ -1504,7 +1512,7 @@ function boardSpawnAdapter(state, definition) {
             },
             create(site) {
                 const v = makeSettlement(state, {
-                    x: site.x, y: site.y, board: definition.boardId, slotId: site.id,
+                    x: site.x, y: site.y, board: definition.boardId, slotId: site.id, sequence: site.sequence,
                     factionId: villageFaction(site.id),
                 }, site.profile);
                 villages.push(v);
@@ -3402,6 +3410,8 @@ function updateEconomy(state, tick = state.tick) {
         if (state.resources.energy >= energyPerScan) {
             spend(state, { parts: 0, energy: energyPerScan }, 'radar');
             radar.scan = { ...sampleRadar(state), boardId: processingBoardId(state), tick: state.tick };
+            if (rulesOf(state).roamingVillages && playerOwned(state))
+                noteVillageScan(worldOf(state), radar.scan, event);
         }
     }
     collectMagneticPickup(state, tick);
@@ -6210,6 +6220,7 @@ function cleanDeaths(state, rt) {
         if (v.base.hp > 0) continue;
         if (ecology && v.villageSlot != null)
             villageDeath(boardDefinition(state), ecology, v.villageSlot, v.id, state.elapsedMs);
+        noteVillageDefeat(state, v, event);
         recordDefeatedDesign(state, v);
         effect(state, 'ic-collapse', v.base.x, v.base.y, {
             durationMs: IC_COLLAPSE.durationMs, side: 1, radius: v.base.radius,
@@ -6218,9 +6229,13 @@ function cleanDeaths(state, rt) {
         if (rules.dropsVillageLoot(v)) {
             const parts = villageLoot(state, v);
             recordDrop(state, v, parts);
-            addNode(state, v.base.x, v.base.y, parts, 1, rules.soloExpedition ? { coreLoot: true } : null);
+            const crate = addNode(state, v.base.x, v.base.y, parts, 1, rules.soloExpedition ? { coreLoot: true } : null);
+            if (v.identity) {
+                const prior = boardRecord(state).sightings?.[v.villageSlot];
+                if (prior?.id === v.id && !prior.gone) crate.fallenId = v.id;
+            }
             if (rules.soloExpedition && v.villageSlot != null && v.base.lastHitFaction === state.base.factionId)
-                event(state, 'fieldVictory', '필드 IC 격파', { parts });
+                event(state, 'fieldVictory', '필드 IC 격파', { parts, identity: v.identity });
         }
         if (rules.regions && v.stronghold && !state.clearedRegions.includes(v.board)) {
             state.clearedRegions.push(v.board);
@@ -6771,6 +6786,9 @@ function validateRadarScan(building, board, world, owner) {
                 seen.has(id) || !inScanRange(scan, point) || (fighting !== undefined && fighting !== true))
                 throw new Error('저장된 레이더 마을 정보가 잘못되었습니다.');
             seen.add(id);
+            if (point.identity !== undefined && (!validIdentity(point.identity) || villageSlot == null ||
+                point.identity.code !== makeIdentity(world.seed, boardId, villageSlot, point.identity.generation).code))
+                throw new Error('저장된 마을 표식이 잘못되었습니다.');
             if (owner.villageSlot != null) {
                 assertFinite(point.power, 'radar.power', 0, Number.MAX_SAFE_INTEGER);
                 continue;
@@ -7095,6 +7113,9 @@ function validateSnapshot(snapshot) {
             assertFinite(unit[key], `unit.${key}`, key === 'dir' ? -100 : 0, 1000000);
     }
     for (const node of snapshot.nodes) {
+        if (node.fallenId !== undefined && (!node.coreLoot || !Number.isSafeInteger(node.fallenId) ||
+            node.fallenId <= 0 || node.fallenId >= node.id))
+            throw new Error('격파된 마을의 기록을 확인할 수 없어요.');
         if (node.coreLoot !== undefined && (node.coreLoot !== true || node.deposit !== undefined ||
             node.force !== 1 || node.parts !== node.originalParts || node.carriers?.length > 1))
             throw new Error('저장된 코어 보상이 잘못되었습니다.');
@@ -7210,7 +7231,8 @@ function restoreOpenCampaign(snapshot) {
         !Number.isSafeInteger(state.nextId) || state.nextId<0 ||
         state.unlockedBoard !== CONFIG.boards.length-1) fail();
     const player = data.boards[data.currentBoardId].villages?.find(v => v.id === 0);
-    if (!player) fail();
+    if (!player || state.identity !== undefined || (state.defeatedBy !== undefined &&
+        (state.status !== 'defeat' || !validIdentity(state.defeatedBy) || !state.defeatedBy.rivalry))) fail();
     const initialized = data.boards.flatMap((record,id) => record ? [id] : []);
     if (!Array.isArray(state.openedRegions) || state.openedRegions.length !== initialized.length ||
         initialized.some(id => !state.openedRegions.includes(id)) ||
@@ -7236,6 +7258,7 @@ function restoreOpenCampaign(snapshot) {
                     (u.type === 'worker' && u.nodeId != null))) ||
             !Array.isArray(ec.discovered) || ec.discovered.length !== fogWords ||
             ec.discovered.some(n => !Number.isInteger(n) || n<0 || n>0xffffffff)) fail();
+        if (!validVillageNews(record, state.tick)) fail();
         record.effects = [];
         const units = savedBoardUnits(record), byId = new Map(units.map(u=>[u.id,u]));
         const villages = savedBoardVillages(record), shots = savedBoardProjectiles(record);
@@ -7247,6 +7270,7 @@ function restoreOpenCampaign(snapshot) {
         for (const v of villages) {
             register(v.id);
             if (!v.base.compactGrid) fail();
+            if (v.villageSlot == null && v.identity !== undefined) fail();
             if (v !== player) {
                 if (v.lastFieldTick !== undefined && (!deadline(v.lastFieldTick) || v.lastFieldTick > state.tick)) fail();
                 if (v.stronghold ? v.villageSlot != null : !def.villages[v.villageSlot]) fail();
@@ -7267,6 +7291,13 @@ function restoreOpenCampaign(snapshot) {
             if (v.villageSlot !== undefined) {
                 const slot=ec.villageSlots[v.villageSlot];
                 if (!slot || slot.entityId!==v.id || slots.has(v.villageSlot)) fail();
+                const identity = makeIdentity(state.seed, id, v.villageSlot, slot.sequence - 1);
+                // Older saves have no historical counters. Never infer victories
+                // from unit kills or inherit the previous occupant’s record.
+                if (v.identity === undefined) v.identity = identity;
+                if (!validIdentity(v.identity) || v.identity.code !== identity.code ||
+                    v.identity.generation !== identity.generation) fail();
+                v.name = identityName(v.identity);
                 slots.add(v.villageSlot);
             }
             for (const building of v.buildings) register(building.id);

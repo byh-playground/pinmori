@@ -134,3 +134,17 @@ body.resource-open:has(#encounter-detail) #toasts {
         background: var(--surface);
     }
 }
+
+#result-cause {
+    white-space: pre-line;
+}
+.map-open .toast.village-news,
+.growth-open .toast.village-news,
+.resource-open .toast.village-news {
+    display: none;
+}
+@media (max-width: 760px) {
+    body:not(.guiding) #toasts {
+        top: max(calc(var(--hud-edge) + 128px), var(--mission-edge, 0px));
+    }
+}

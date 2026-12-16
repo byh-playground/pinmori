@@ -103,6 +103,7 @@ export function recordDrop(state, v, parts) {
         fight.drop = parts;
         fight.name = v.name;
         fight.style = v.style;
+        if (v.identity) fight.identity = { ...v.identity };
     }
 }
 
@@ -116,7 +117,8 @@ export function recordDefeatedDesign(state, v) {
         const contact = radar?.scan?.villages.find(point => point.id === v.id);
         if (contact) {
             recentDesign.set(state, {
-                ...contact, name: v.stronghold ? v.name : SETTLEMENT_STYLES[contact.style].label[0],
+                ...contact, name: v.stronghold || v.identity ? v.name : SETTLEMENT_STYLES[contact.style].label[0],
+                ...(v.identity && { identity: { ...v.identity } }),
                 stronghold: !!v.stronghold, boardId: v.boardId, visible: false,
             });
         }

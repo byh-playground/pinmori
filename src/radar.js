@@ -40,6 +40,7 @@ function scanDesign(village) {
     return {
         id, cols: base.cols, rows: base.rows, layout,
         ...(village.villageSlot != null && { villageSlot: village.villageSlot }),
+        ...(village.identity && { identity: { ...village.identity } }),
         style: settlementStyle(layout, brain.style),
     };
 }
