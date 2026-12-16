@@ -19,7 +19,7 @@ import { canExtendBarracks, nextBarracks } from './barracks.js';
 import { SOCKET_SHAPES, canExtendSocket, nextSocket } from './sockets.js';
 import { occupiesCell } from './grid-patterns.js';
 import { orbitGeometry, orbitLength } from './orbit.js';
-import { DEPOSITS, IC_COLLAPSE, PORTAL } from '@game/content';
+import { DEPOSITS, IC_COLLAPSE, MULTIPLAYER_PLAYER_FACTIONS, PORTAL } from '@game/content';
 import { unitLevelOf, unitLevelSize } from '@game/unit-growth';
 import { villageCellSize, villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
 import { createFacePainter, projectedAxes, visibleSides } from './facility-face-probe.js';
@@ -89,8 +89,8 @@ const BOSS_PATTERN_ART = {
     mark: { dark: '#482651', accent: '#f0acff', hot: '#fff0ff' },
 };
 const FLOOR_YAW = Math.atan2(YAW_SIN, YAW_COS);
-const FACTION_COLORS = ['#91e6c7', '#ff8c92', '#ffb06f', '#c1a3ff', '#85d8f0'];
-const factionColor = (id = 0) => FACTION_COLORS[id % FACTION_COLORS.length];
+const HOSTILE_COLORS = ['#ff8c92', '#ffb06f', '#c1a3ff', '#85d8f0'];
+const factionColor = (id = 0) => id === 0 ? '#91e6c7' : HOSTILE_COLORS[(id - 1) % HOSTILE_COLORS.length];
 const UNIT_FRAME_KEYS = Object.fromEntries(Object.keys(CONFIG.units).map(type => [type,
     ['', ':enemy'].map(side => Object.fromEntries(['idle', 'hurt', 'attack', 'walk'].map(motion => [motion,
         Array.from({ length: motion === 'walk' ? 6 : 4 }, (_, i) => `unit:${type}:${motion}:${i}${side}`),
@@ -728,7 +728,7 @@ export class GameRenderer {
         const displayFaction = (id) => {
             if ((!this.duelMode && !this.multiplayerMode) || id == null) return id;
             if (id === localFaction) return 0;
-            if (this.multiplayerMode) return id === 0 || id >= 5 ? 1 : id;
+            if (this.multiplayerMode) return MULTIPLAYER_PLAYER_FACTIONS.includes(id) ? 1 : id;
             if (id === opponentFaction) return 1;
             return id === 1 ? 2 : id;
         };

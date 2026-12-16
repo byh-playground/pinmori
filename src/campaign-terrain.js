@@ -44,7 +44,7 @@ const PORTAL_CLEARANCE = 1800;
 const FORK_INSET = PORTAL.landingOffset;
 const FORK_SIZE = 520;
 const BRIDGES = [[372, 145, 439, 218], [372, 308, 439, 384]];
-export const CAMPAIGN_TERRAIN_GENERATION = 9;
+export const CAMPAIGN_TERRAIN_GENERATION = 10;
 
 // Fixed alternatives along the solo routes. Each row groups weak, regular and
 // strong sites by rank. The other settlement slots remain seeded wilderness.
@@ -58,7 +58,7 @@ export const ROUTE_SETTLEMENTS = [
     [
         [[29000, 19500], [19500, 23500], [10500, 22000]],
         [[24500, 23000], [14500, 23500], [31500, 17000]],
-        [[24500, 17000], [32000, 22000], [13000, 16000], [17000, 27000]],
+        [[24500, 17000], [32000, 22000], [17300, 14300], [17000, 27000]],
     ],
     [
         [[18500, 33500], [24500, 33000], [13500, 33000]],

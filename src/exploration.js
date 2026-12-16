@@ -2,8 +2,8 @@ import {
     CONFIG, SALVAGE, lastDefeatedDesign, getCampaignBoard, getChargingPad, getRegionalStronghold, getWorldPortals, villageLoot,
 } from '@game/sim';
 import { combatPower, riskBand } from './combat-power.js';
-import { boardDefinition, boardRecord, savedBoardVillages, simulationChunks } from '@game/board-runtime';
-import { chunkAt } from '@game/world-ecology';
+import { boardDefinition, simulationChunks } from '@game/board-runtime';
+import { chunkAt, OPEN_WORLD } from '@game/world-ecology';
 import { SOLO_ROUTES, STARTER_ROUTE } from '@game/content';
 import { rulesOf } from './mode-rules.js';
 import { groupSignals, inScanRange } from './radar.js';
@@ -62,39 +62,69 @@ function designFacilities(layout) {
         .sort((a,b) => armed(b) - armed(a) || b.count - a.count);
 }
 
+// Compare consecutive paid scans in the same session. Checking the previous
+// position against the new observer also rejects stationary contacts when the
+// player advances. Crossing the range boundary or missing a pulse resets it.
+function closingContacts(previous, reading) {
+    if (previous?.reading === reading) return previous?.closing;
+    if (!reading || previous?.boardId !== reading.boardId || !previous.reading ||
+        (reading.tick - previous.reading.tick) * CONFIG.timing.simulationStepMs !==
+            CONFIG.buildings.radar.scanIntervalMs) return;
+    const earlier = new Map(previous.reading.villages.map(v => [v.id, v]));
+    const closing = new Map();
+    for (const signal of reading.villages) {
+        const last = earlier.get(signal.id);
+        if (!last) continue;
+        const from = distance(previous.reading, last);
+        const to = distance(reading, signal);
+        if (Math.min(from, distance(reading, last)) - to >= 100)
+            closing.set(signal.id, { from: Math.round(from), to: Math.round(to) });
+    }
+    return closing;
+}
+
 // Adding a single tile can transform an existing group. Wait for a fresh
 // pulse before displaying its new shape or power.
-function surveyedVillages(state, reading, own, visible) {
+function surveyedVillages(state, reading, own, visible, closing, fresh) {
     const result = { villages: [], stronghold: null };
     if (!reading?.villages.length) return result;
-    const villages = new Map(savedBoardVillages(boardRecord(state)).map(v => [v.id, v]));
+    // A distant defeat must not update a contact through fog before the next pulse.
+    const villages = new Map();
+    for (const v of state.villages) if (v.base.hp > 0 && visible(v.base)) villages.set(v.id, v.base);
     const activeRoles = own.roles.filter(role => role.currentCount > 0);
     const onlyRanged = activeRoles.length === 1 && activeRoles[0].type === 'ranged';
     const sites = boardDefinition(state).villages;
     for (const signal of reading.villages) {
-        const v = villages.get(signal.id);
-        if (!v?.style || v.base.hp <= 0) continue;
-        const seen = visible(v.base);
-        const { x, y } = seen ? v.base : signal;
-        const { layout, cols, rows, style } = signal;
+        const live = villages.get(signal.id);
+        if (!live && (visible(signal) || lastDefeatedDesign(state)?.id === signal.id)) continue;
+        const { x, y } = live ?? signal;
+        const { layout, cols, rows, style, villageSlot } = signal;
         // A paid signal is immutable. Changes in our units can affect risk
         // between pulses but cannot reveal a new design or its bonus.
         if (!surveyedDesigns.has(signal)) {
             const power = combatPower({ buildings: layout }, []);
             surveyedDesigns.set(signal, {
                 power,
-                loot: villageLoot(state, v, layout, power.full),
+                loot: villageLoot(state, { boardId: reading.boardId, villageSlot }, layout, power.full),
                 facilities: designFacilities(layout),
             });
         }
         const { power, loot, facilities } = surveyedDesigns.get(signal);
         const point = {
-            id: v.id, x, y, visible: seen, power, loot, facilities, style, cols, rows, layout,
+            id: signal.id, x, y, visible: Boolean(live), power, loot, facilities, style, cols, rows, layout,
+            approach: fresh ? closing?.get(signal.id) : undefined,
+            fighting: fresh && signal.fighting === true,
             artilleryWarning: onlyRanged && power.roles.some(role => role.type === 'artillery'),
             risk: riskBand(own.current, power.full),
         };
-        if (v.stronghold) result.stronghold = point;
-        else result.villages.push({ ...point, rank: sites[v.villageSlot].rank });
+        if (villageSlot == null) result.stronghold = point;
+        else {
+            point.rank = sites[villageSlot].rank;
+            result.villages.push(point);
+            if (point.approach && point.risk !== 'favored' && point.approach.to <= OPEN_WORLD.activeRadius * 2 &&
+                (!result.incoming || point.approach.to < result.incoming.approach.to))
+                result.incoming = point;
+        }
     }
     const riskOrder = { favored: 0, even: 0, danger: 1, extreme: 2 };
     const value = point => point.loot * (point.risk === 'even' ? 0.75 : 1) /
@@ -162,10 +192,13 @@ export function exploration(state) {
         if (!threats.get(key)?.boss) threats.set(key, signal);
     }
     const power = combatPower(state, state.units.filter(u => u.villageId === 0 && u.hp > 0));
-    const survey = surveyedVillages(state, reading, power, visible);
+    const fresh = reading && (state.tick - reading.tick) * CONFIG.timing.simulationStepMs <
+        CONFIG.buildings.radar.scanIntervalMs;
+    const closing = fresh ? closingContacts(cached, reading) : undefined;
+    const survey = surveyedVillages(state, reading, power, visible, closing, fresh);
     const design = lastDefeatedDesign(state);
     const result = {
-        power, villages: survey.villages,
+        power, villages: survey.villages, closing, incoming: survey.incoming,
         lastVictory: design && {
             ...design, power: combatPower({buildings: design.layout}, []),
             facilities: designFacilities(design.layout),

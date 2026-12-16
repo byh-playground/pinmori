@@ -1784,8 +1784,9 @@ function updateHUD() {
     updateMission(view);
     updateVillageStatus();
     updateBattleView();
+    const incoming = state.openWorld && rulesOf(state).soloExpedition && exploration(state).incoming;
     updateCombatHUD(state, activeScreen === 'play' && !document.body.classList.contains('map-open'),
-        issue, tr, worldDirection, scenePaused(), encounterName);
+        issue, tr, worldDirection, scenePaused(), encounterName, incoming);
     if (facilityPlanning()) updateFacilityPlanning();
     else if (activeScreen === 'build') updateFacilityBrowser();
     if (expeditionMode() && state.status !== 'playing' && !resultShown) showResult();
@@ -2512,7 +2513,7 @@ function updateStrongholdControls() {
     const layout = $('gate-layout');
     analysis.hidden = !target.power;
     if (target.power) {
-        const summary = [fieldICName(target), squadSummary(target.power), facilitySummary(target)];
+        const summary = [fieldICName(target), squadSummary(target.power), facilitySummary(target), contactActivity(target)];
         setText(analysis, summary.filter(Boolean).join(' · '));
     }
     showForecast($('gate-forecast'), target.power && minimap.radar?.forecasts.get(target));
@@ -2826,6 +2827,13 @@ function renderLayout(panel, point) {
     }
     panel.lastElementChild.hidden = !point.visible;
 }
+function contactActivity(point) {
+    const motion = point.approach;
+    return [
+        motion && tr('접근 중 ', 'Closing ') + motion.from.toLocaleString() + ' → ' + motion.to.toLocaleString(),
+        point.fighting && tr('최근 교전', 'Recent combat'),
+    ].filter(Boolean).join(' · ');
+}
 function drawFieldVillages(layer, villages, expanded) {
     const size = minimap.dotScale * (expanded ? 1 : 0.4);
     villages.forEach((point, i) => {
@@ -2835,6 +2843,7 @@ function drawFieldVillages(layer, villages, expanded) {
             marker.innerHTML = `
                 <title></title>
                 <path fill="var(--signal)" stroke="#123c40" stroke-width=".8"/>
+                <text text-anchor="middle" font-size="9" font-weight="900" fill="#fff" stroke="#781f32" stroke-width="2.5" paint-order="stroke"></text>
                 <text text-anchor="middle" y="3.75" fill="#102f35" font-size="7.5" font-weight="800"></text>`;
             layer.append(marker);
         }
@@ -2842,7 +2851,11 @@ function drawFieldVillages(layer, villages, expanded) {
         setAttribute(marker, 'transform', `translate(${pos.x} ${pos.y}) scale(${size})`);
         setAttribute(marker, 'data-field-ic', point.id);
         setAttribute(marker, 'data-risk', point.risk);
-        setText(marker.firstElementChild, fieldICName(point));
+        setText(marker.firstElementChild, [fieldICName(point), contactActivity(point)].filter(Boolean).join(' · '));
+        const badge = marker.children[2];
+        setAttribute(badge, 'x', expanded ? 10 : 5);
+        setAttribute(badge, 'y', expanded ? -4 : -1);
+        setText(badge, point.approach ? '!' : point.fighting ? '×' : '');
         setAttribute(marker.children[1], 'd', expanded
             ? 'M-10 -4 L0 -9 L10 -4 V7 H-10 Z'
             : 'M-4 -1 L0 -5 L4 -1 V4 H-4 Z');
@@ -3011,7 +3024,8 @@ function contactRow(contact) {
     preview.append(document.createElement('b'));
     if (contact.kind === 'village') {
         preview.append(document.createElement('span'), document.createElement('span'),
-            document.createElement('em'), document.createElement('em'), document.createElement('span'));
+            document.createElement('em'), document.createElement('em'), document.createElement('span'),
+            document.createElement('em'));
     }
     preview.append(document.createElement('small'));
     const go = document.createElement('button');
@@ -3038,7 +3052,7 @@ function updateContactList(radar) {
     const choices = new Set();
     const featured = radar.contacts.filter(c => {
         const key = c.kind === 'village' ? 'village/' + c.point.rank : c.kind;
-        if (choices.has(key)) return c === selected || c === recommended;
+        if (choices.has(key)) return c === selected || c === recommended || c.point.approach || c.point.fighting;
         choices.add(key);
         return true;
     });
@@ -3069,6 +3083,10 @@ function updateContactList(radar) {
             change.hidden = !summary;
             if (summary) setText(change, summary);
             showForecast(preview.children[5], radar.forecasts.get(contact.point));
+            const activity = preview.children[6];
+            const pulse = contactActivity(contact.point);
+            activity.hidden = !pulse;
+            if (pulse) setText(activity, pulse);
             const warning = preview.children[4];
             const panel = row.lastElementChild;
             panel.hidden = contact !== selected;
@@ -3152,7 +3170,9 @@ function updateRadar(snapshot, expanded) {
         : !reading ? tr('필요 전류 ', 'Power needed ') + CONFIG.buildings.radar.energyPerScan
         : stale ? tr('전류 부족', 'Low power')
         : !snapshot && reading.threats.length ? tr('적 신호 ', 'Threats ') + reading.threats.length
-        : tr('지도에서 선택', 'Tap a marker'));
+        : snapshot?.villages.some(v => v.approach || v.fighting)
+            ? tr('! 접근 중 · × 최근 교전', '! Closing · × Recent combat')
+            : tr('지도에서 선택', 'Tap a marker'));
     updateContactList(radar);
 }
 function drawRadarWave(shown) {
@@ -4691,7 +4711,8 @@ function bindButtons() {
         $('import-file').value = '';
         if (!file) return;
         try {
-            if (file.size > 5000000)
+            // Six populated boards can exceed 5 MB even without expansions.
+            if (file.size > 64 * 1024 * 1024)
                 throw new Error(tr('기록 파일이 너무 큽니다.', 'Save file is too large.'));
             const data = JSON.parse(await file.text());
             if (data.game !== 'pin-village' || data.version !== 1)

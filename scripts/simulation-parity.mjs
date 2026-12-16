@@ -133,7 +133,7 @@ compare(
 const arrival = live.tick;
 const advance = [{ type: 'attack', x: 14500, y: 23500 }];
 compare(
-    'Attack the arc village',
+    'Attack the southern village',
     600,
     (s) => (s.tick === arrival ? advance : []),
     (s) => s.projectiles.some((p) => p.special === 'artillery'),
@@ -239,3 +239,37 @@ view.cores = [];
 considerRival(observer, brain, view, false);
 assert(!brain.study);
 console.log('Local battle, fog, input isolation and AI study replay PASS');
+
+
+// Observe an idle start without giving the player a radar or moving its army.
+// Independent ownership must also hold above the old 32-bit faction boundary.
+const { hostile, campaignVisible } = await import('@game/sim');
+const idle = createGame({ seed: 271828 });
+const record = boardRecord(idle);
+const settlements = savedBoardVillages(record).filter(v => v.villageSlot != null);
+const guard = savedBoardVillages(record).find(v => v.stronghold);
+assert.equal(settlements.length, 32);
+assert.equal(new Set(settlements.map(v => v.factionId)).size, settlements.length);
+for (const v of settlements) {
+    assert(!hostile(v, guard) && !hostile(guard, v));
+    assert(hostile(v, idle.base) && hostile(idle.base, v));
+    for (const other of settlements) assert.equal(hostile(v, other), v !== other);
+}
+assert(hostile(guard, idle.base));
+const positions = new Map(settlements.map(v => [v.id, { x: v.base.x, y: v.base.y }]));
+for (let i = 0; i < 125; i++) stepGame(idle);
+const moved = settlements.filter(v => Math.hypot(v.base.x - positions.get(v.id).x, v.base.y - positions.get(v.id).y) > 50);
+assert(moved.some(v => !campaignVisible(idle, v.base)));
+assert(settlements.some(v => v.buildings.some(b => b.type === 'radar' &&
+    b.scan?.villages.some(signal => signal.id !== v.id && signal.power > 0))));
+assert(settlements.some(v => v.brain.tactics?.intent === 'attack' && v.brain.tactics.targetId > 0));
+assert.equal(idle.base.hp, idle.base.maxHp);
+assert.equal(idle.stats.kills, 0);
+assert.deepEqual(idle.clearedRegions, []);
+const loaded = restoreGame(snapshotGame(idle));
+for (let i = 0; i < 30; i++) {
+    stepGame(idle);
+    stepGame(loaded);
+}
+assert.deepEqual(snapshotGame(loaded), snapshotGame(idle));
+console.log('Independent ownership, offscreen scouting, fog and replay PASS');

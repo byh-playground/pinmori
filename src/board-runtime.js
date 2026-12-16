@@ -193,6 +193,7 @@ const contains = (chunks, point) => chunks.has(chunkAt(point.x, point.y));
 const shotNear = (chunks, shot) => contains(chunks, shot) ||
     (Number.isFinite(shot.tx) && Number.isFinite(shot.ty) && chunks.has(chunkAt(shot.tx, shot.ty)));
 const villageChunks = new WeakMap();
+export function changedDormantPosition(entry) { villageChunks.delete(entry); }
 function dormantNear(entry, chunks) {
     let occupied = villageChunks.get(entry);
     if (!occupied) {
@@ -203,13 +204,12 @@ function dormantNear(entry, chunks) {
     for (const key of occupied) if (chunks.has(key)) return true;
     return false;
 }
-export function activateNeighborhood(state) {
+export function activateNeighborhood(state, remote = [], chunks = simulationChunks(state)) {
     const record = boardRecord(state), ec = record.ecology;
-    const chunks = simulationChunks(state);
     wakeChunks(ec, chunks, record.units);
     const remaining = [];
     for (const entry of ec.dormantVillages) {
-        if (!dormantNear(entry, chunks)) { remaining.push(entry); continue; }
+        if (!remote.includes(entry.village.id) && !dormantNear(entry, chunks)) { remaining.push(entry); continue; }
         record.villages.push(entry.village);
         for (const unit of entry.units) record.units.push(unit);
     }
@@ -217,9 +217,10 @@ export function activateNeighborhood(state) {
         ec.dormantVillages = remaining;
         record.villages.sort((a, b) => a.id - b.id);
     }
+    const remoteSides = record.villages.filter(v => remote.includes(v.id)).map(v => v.factionId);
     const shots = [];
     for (const shot of ec.dormantProjectiles) {
-        if (shotNear(chunks, shot)) record.projectiles.push(shot);
+        if (shotNear(chunks, shot) || remoteSides.includes(shot.factionId)) record.projectiles.push(shot);
         else shots.push(shot);
     }
     ec.dormantProjectiles = shots;
@@ -227,11 +228,11 @@ export function activateNeighborhood(state) {
 }
 // Villages and their resident armies sleep together so capacity, formation slots,
 // squad counts, ownership, and reinforcements never observe a partial population.
-export function settleNeighborhood(state, releaseWorker, initial = false) {
+export function settleNeighborhood(state, releaseWorker, initial = false, remote = []) {
     const record = boardRecord(state), ec = record.ecology;
     const chunks = simulationChunks(state, !initial);
     const playerIds = boardPlayerIds(state);
-    const activeOwners = new Set(playerIds);
+    const activeOwners = new Set([...playerIds, ...remote]);
     for (const v of record.villages) if (contains(chunks, v.base)) activeOwners.add(v.id);
     for (const unit of record.units) if (unit.villageId != null && contains(chunks, unit))
         activeOwners.add(unit.villageId);
@@ -257,17 +258,17 @@ export function settleNeighborhood(state, releaseWorker, initial = false) {
     }
     record.units.length = write;
     if (dormant.size) ec.dormantVillages = [...ec.dormantVillages, ...dormant.values()];
-    const playerFactions = new Set();
+    const activeFactions = new Set();
     if (onPlayerBoard(state))
         for (const village of record.villages)
-            if (playerIds.includes(village.id)) playerFactions.add(village.factionId);
+            if (playerIds.includes(village.id) || remote.includes(village.id)) activeFactions.add(village.factionId);
     record.projectiles = record.projectiles.filter((shot) => {
-        if (shotNear(chunks, shot) || playerFactions.has(shot.factionId)) return true;
+        if (shotNear(chunks, shot) || activeFactions.has(shot.factionId)) return true;
         ec.dormantProjectiles.push(shot);
         return false;
     });
     record.effects = record.effects.filter((fx) => contains(chunks, fx));
-    if (isOpenCampaign(state) && playerFactions.size) reveal(ec, simulationChunks(state));
+    if (isOpenCampaign(state) && activeFactions.size) reveal(ec, simulationChunks(state));
 }
 export function savedBoardVillages(record) {
     return [...record.villages, ...record.ecology.dormantVillages.map((entry) => entry.village)];
