@@ -1,4 +1,4 @@
-import { SeededPRNG, statelessRandom } from '@gamekit/deterministic';
+import { SeededPRNG, statelessRandom } from './simulation-sdk.js';
 import { BARRACKS_SHAPES, nextBarracks } from './barracks.js';
 import { SOCKET_SHAPES, nextSocket } from './sockets.js';
 import { combatPower } from './combat-power.js';

@@ -1,6 +1,6 @@
 // Local output is a property of an isolated world, never a game mode or a
 // serialized rule. Two branches can run interleaved without changing the live UI.
-import { boardRuntimeKey } from '@game/board-runtime';
+import { boardRuntimeKey } from './board-runtime.js';
 import { rulesOf } from './mode-rules.js';
 import { SETTLEMENT_STYLES } from './settlement-profile.js';
 import { recordVillageHit } from './encounters.js';

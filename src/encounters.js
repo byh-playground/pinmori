@@ -1,4 +1,4 @@
-import { campaignVisible } from '@game/board-runtime';
+import { campaignVisible } from './board-runtime.js';
 
 // Session-only, just like the cumulative defeat report. A running skirmish
 // belongs to one opposing IC, even when multiple armies are in range.

@@ -1,4 +1,4 @@
-import { PathGrid, PortalGraph } from '@gamekit/pathfield';
+import { PathGrid, PortalGraph } from './simulation-sdk.js';
 
 const navigationByMap = new WeakMap();
 

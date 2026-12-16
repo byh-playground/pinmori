@@ -1,4 +1,4 @@
-import { SeededPRNG, statelessRandom } from '@gamekit/deterministic';
+import { SeededPRNG, statelessRandom } from './simulation-sdk.js';
 
 export const DUEL = Object.freeze({
     spawnInsetRatio: 0.25,

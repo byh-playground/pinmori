@@ -1,11 +1,12 @@
-import { statelessRandom } from '@gamekit/deterministic';
-import { CONFIG, SALVAGE, hasFacility, hostile } from '@game/sim';
-import { STARTER_ROUTE } from '@game/content';
-import { boardDefinition, playerNeighborhood } from '@game/board-runtime';
-import { chunkAt, OPEN_WORLD } from '@game/world-ecology';
-import { visibleInDuel } from '@game/duel-rules';
-import { hullDistance, hullExterior, hullFarthestDistance } from '@game/village-footprint';
-import { unitLevelPower } from '@game/unit-growth';
+import { considerRival } from './tactical-forecast.js';
+import { statelessRandom } from './simulation-sdk.js';
+import { CONFIG, SALVAGE, hasFacility, hostile } from './sim.js';
+import { STARTER_ROUTE } from './content.js';
+import { boardDefinition, playerNeighborhood } from './board-runtime.js';
+import { chunkAt, OPEN_WORLD } from './world-ecology.js';
+import { visibleInDuel } from './duel-rules.js';
+import { hullDistance, hullExterior, hullFarthestDistance } from './village-footprint.js';
+import { unitLevelPower } from './unit-growth.js';
 import { combatPower } from './combat-power.js';
 import { fighterPower } from './campaign-encounters.js';
 import { rulesOf } from './mode-rules.js';
@@ -74,12 +75,12 @@ function chooseRival(v, view, traits, options, remembered, rush) {
     if (!view.allies.some(u => CONFIG.units[u.type].damage || CONFIG.units[u.type].special)) return null;
     const reach = rush ? TACTICS.raidDistance : TACTICS.pursuit * traits.aggression;
     let best = null, bestScore = 0;
-    for (const { target, gap, strength } of view.cores) {
+    for (const { target, gap, strength, caution } of view.cores) {
         if (!view.allowed(target)) continue;
         const main = target.id === options.opponentId;
         const committed = target.id === remembered;
         if (!main && gap > reach && !committed) continue;
-        const advantage = view.power.current * traits.aggression / Math.max(1, strength);
+        const advantage = view.power.current * traits.aggression * (caution ? 0.75 : 1) / Math.max(1, strength);
         if (advantage < (committed ? 0.65 : 0.9) && gap > TACTICS.regroupRadius) continue;
         const score = (main ? 2 : 1) * (committed ? 1.5 : 1) * Math.min(2, advantage)
             / (1 + Math.max(0, gap) / TACTICS.pursuit);
@@ -143,6 +144,7 @@ export function tacticalDecision(v, brain, options = {}) {
     const committed = prior && now < prior.untilMs;
     const traits = aiTraits(brain.style);
     const view = observations(v, options);
+    if (options.duel || rulesOf(v).fieldStudy) considerRival(v, brain, view, options.duel);
     const threat = !!view.closest;
     const activeRaid = hasFacility(v, 'orbit') && hasFacility(v, 'engine');
     const respond = (intent, point, targetId, command, duration = TACTICS.commitmentMs) => {
@@ -174,7 +176,9 @@ export function tacticalDecision(v, brain, options = {}) {
     const hp = v.base.hp / v.base.maxHp;
     const ready = view.power.current / Math.max(1, view.power.full);
     const recovering = prior?.intent === 'recover' && committed;
-    const outmatched = view.nearbyForce > view.power.current * traits.aggression * 1.5;
+    const nearest = view.closest?.target;
+    const exposed = view.cores.some(c => c.caution && c.target.id === nearest?.villageId);
+    const outmatched = view.nearbyForce > view.power.current * traits.aggression * (exposed ? 1.15 : 1.5);
     if (threat && (hp < TACTICS.withdrawalHp || ready < TACTICS.withdrawalStrength || outmatched)) {
         const point = recovering ? prior : retreatPoint(v, view.closest.target, view.allowed);
         return move('recover', point, null, TACTICS.recoverMs);

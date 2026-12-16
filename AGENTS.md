@@ -2,7 +2,7 @@
 
 작업 전에 [BLOOM 공통 개발 규칙](https://github.com/byh-playground/bloom-reference/blob/main/AGENTS.md)을 전체 읽고, [GameKit 모듈 색인](https://github.com/byh-playground/bloom-gamekit#하려는-일--모듈)을 확인한다. 이 문서는 핀모리 고유 사항만 기록한다.
 
-- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.50.1`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
+- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.51.0`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
 - 권위 상태와 게임 규칙은 `src/sim.js`, 콘텐츠 수치 및 병종 기준/역할 배율(`UNIT_BASE`/`UNIT_STATS`)은 `src/content.js`, 마을 외곽 계산은 `src/village-footprint.js`가 각각 소유한다. AI-008에 따라 확정된 수치와 내부 물리 정밀도를 보존하고, 사용자 표시 반올림을 시뮬레이션에 적용하지 않는다. 입력과 렌더는 판정을 중복하지 않는다.
 - 실행 원본은 루트 `index.html`, `src/`, `assets/`다. GitHub Pages의 게시 소스는 GitHub Actions다. [Pages 워크플로](.github/workflows/pages.yml)가 `main` 루트의 정적 원본을 그대로 게시한다. 게임 번들·HTML 재생성·배포용 빌드는 없다. [PWA.md](PWA.md)의 `npm run pwa:build` 및 `npm run pwa:check`는 PWA 메타·아이콘·worker만 생성·대조한다.
 - 외부 GameKit은 루트 `index.html` import map의 **고정 배포 SHA**를 사용한다. CDN 의존성을 임의로 최신 브랜치 주소로 바꾸지 않는다.
@@ -18,6 +18,7 @@
 - 전장 렌더링·시뮬레이션·카메라 변경은 같은 환경에서 기준본과 변경본의 성능 메트릭을 측정해 보고한다. 싱글 원정은 [원정 성능 측정](docs/campaign-metrics.md)의 `npm run metrics:campaign`을 사용하고, 변경한 장면이 빠졌다면 해당 장면도 비교한다. 시간 측정은 정합성 CI와 분리한다.
 - 공개 반영 전에 `npm run smoke:startup`으로 일반 타이틀 시연이 첫 공격을 지난 뒤 새 원정이 계속 실행되는지 Chromium에서 확인한다.
 
+- 지도용 단기 모의전과 근접 교전 AI는 `src/battle-forecast.js`에서 관측값만 받아 `createBattleWorld`와 `stepGame`을 사용한다. 지도 Worker의 응답은 화면용이다. AI 판단은 `src/tactical-forecast.js`의 고정 틱 예산만 사용한다. Worker 로딩은 `npm run smoke:battle-worker`로 확인한다.
 - 실시간 실행과 예측은 `src/sim.js`의 `stepGame`과 같은 순서의 `boardSystems`를 공유한다. 예측 전용 전투 수치나 병종 분기를 만들지 않는다. 출력 처리는 `src/simulation-output.js`, 독립 실행의 입력과 종료 조건은 `src/forecast.js`를 사용한다. 별도 런타임 상태가 다음 판정이나 입력에 영향을 주면 `forkGame` 복제와 `npm run test:simulation`에서 함께 검증한다.
 - 캠페인·대전·체험의 모드별 차이는 `src/mode-rules.js`의 규칙 객체(`rulesOf(state)`)가 소유한다. 공통 규칙은 `BASE_RULES` 한 곳에 두고 모드는 다른 항목만 얹는다. `sim.js`와 다른 모듈은 모드 이름(`'duel'` 등)을 비교하지 않고 규칙 값을 읽는다. 새 모드 차이는 규칙 항목을 추가해 표현한다.
 

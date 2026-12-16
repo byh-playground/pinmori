@@ -44,6 +44,8 @@ import { createMinimapSpace, minimapViewBox } from '@game/minimap-projection';
 import { menuPictures } from '@game/art';
 import { rulesOf } from './mode-rules.js';
 import { exploration, battleTarget, mapObjective } from './exploration.js';
+import { radarForecast, pruneRadarForecast, resetRadarForecast } from './radar-forecast.js';
+import { BATTLE_HORIZON_MS } from './battle-forecast.js';
 import { SETTLEMENT_STYLES } from './settlement-profile.js';
 import { GUIDE_STEPS, advanceGuide, createGuide, radarPlan } from '@game/guide';
 import { BARRACKS_SHAPES, canExtendBarracks } from './barracks.js';
@@ -924,6 +926,7 @@ function setMapOpen(open) {
     document.body.classList.toggle('map-open', open);
     $('map-portal-controls').hidden = !open || !state?.openWorld;
     if (!open) {
+        resetRadarForecast();
         $('map-scout-goal').hidden = true;
         $('gate-layout').hidden = true;
         $('victory-layout').hidden = true;
@@ -933,7 +936,6 @@ function setMapOpen(open) {
     }
     if (minimap.source === state) updateMinimap();
     if (open && state?.openWorld) updateMapPortalControls();
-    updateStrongholdControls();
     const button = $('minimap-toggle');
     button.setAttribute('aria-expanded', String(open));
     button.setAttribute(
@@ -1771,7 +1773,6 @@ function updateHUD() {
     guide.view = view;
     document.body.classList.toggle('board-map', usesBoardMinimap() && activeScreen === 'play');
     updateMapPortalControls();
-    updateStrongholdControls();
     discoverMapResources();
 
     setText($('population'), view.population);
@@ -2514,6 +2515,7 @@ function updateStrongholdControls() {
         const summary = [fieldICName(target), squadSummary(target.power), facilitySummary(target)];
         setText(analysis, summary.filter(Boolean).join(' · '));
     }
+    showForecast($('gate-forecast'), target.power && minimap.radar?.forecasts.get(target));
     if (!target.layout || layout.dataset.village !== String(target.id)) layout.hidden = true;
     if (!layout.hidden) renderLayout(layout, target);
     setAttribute(button, 'aria-expanded', !layout.hidden);
@@ -2545,8 +2547,11 @@ function previewStronghold() {
     if (target.layout) {
         const panel = $('gate-layout');
         panel.hidden = !panel.hidden;
-        if (!panel.hidden) renderLayout(panel, target);
-        updateStrongholdControls();
+        if (!panel.hidden) {
+            minimap.radar.selectedKey = null;
+            renderLayout(panel, target);
+        }
+        updateMinimap();
         if (!panel.hidden) panel.scrollIntoView({ block: 'nearest' });
         return;
     }
@@ -2651,6 +2656,7 @@ function updateMapPortalControls() {
     }
 }
 function buildMinimap(map) {
+    resetRadarForecast();
     let terrain = '';
     const worldMap = getWorldMap(state);
     const boardMap = usesBoardMinimap();
@@ -2729,6 +2735,7 @@ function buildMinimap(map) {
         wave: map.querySelector('[data-scan-wave]'),
         selected: map.querySelector('[data-scan-selected]'),
         villages: map.querySelector('[data-field-villages]'),
+        forecasts: new Map(),
         contacts: [],
     };
     $('map-radar').hidden = true;
@@ -2921,6 +2928,7 @@ function contactName({ kind, point }) {
 // pulses five seconds apart. These notes belong to this map and radar only.
 function updateScoutNotes(radar, snapshot, facility) {
     if (radar.facility !== facility) {
+        resetRadarForecast();
         radar.facility = facility;
         radar.notes = new Map();
         radar.baseline = new Map();
@@ -2945,6 +2953,54 @@ function scoutingChange(point, before) {
     const facility = added(point.facilities, before.facilities, socketLabel);
     return [change, squad, facility].filter(Boolean).join(' · ');
 }
+// Query the original top choice even after a warning disqualifies it. Otherwise
+// each response would schedule another simulation and reorder a held target.
+function forecastObjective(radar, snapshot, stale) {
+    const survey = !settings.guideOff && GUIDE_STEPS[guide.step]?.id === 'survey';
+    if (stale || !snapshot.reading || state.status !== 'playing') {
+        pruneRadarForecast([]);
+        return mapObjective(state, snapshot, survey, () => true);
+    }
+    const primary = mapObjective(state, snapshot, survey);
+    const gate = snapshot.stronghold;
+    const selected = !$('gate-layout').hidden ? gate :
+        snapshot.villages.find(point => contactKey('village', point) === radar.selectedKey);
+    const top = primary.kind === 'gate' ? gate : primary.point;
+    const targets = [selected, top].filter((point, index, all) =>
+        point?.layout && !point.cleared && all.indexOf(point) === index);
+    pruneRadarForecast(targets.map(point => point.id));
+    for (const point of targets) {
+        const result = radarForecast(state, point);
+        if (result) radar.forecasts.set(point, result);
+    }
+    if (radar.forecasts.get(top)?.verdict !== 'unfavorable') return primary;
+    // A recently inspected alternative may already carry its own warning.
+    // Keep that warning after closing its layout, without starting a third job.
+    return mapObjective(state, snapshot, survey, point => {
+        const result = radar.forecasts.get(point) ?? radarForecast(state, point, { cachedOnly: true });
+        if (result?.verdict !== 'unfavorable') return false;
+        radar.forecasts.set(point, result);
+        return true;
+    });
+}
+const forecastLabels = {
+    running: ['계산 중…', 'Running…'],
+    unavailable: ['계산 불가', 'Unavailable'],
+    favorable: ['유리', 'Favorable'],
+    uncertain: ['판단 보류', 'Inconclusive'],
+    unfavorable: ['불리', 'Unfavorable'],
+};
+function showForecast(element, result) {
+    element.hidden = !result;
+    if (!result) {
+        element.removeAttribute('data-forecast');
+        setText(element, '');
+        return;
+    }
+    const code = result.status === 'ready' ? result.verdict : result.status;
+    setAttribute(element, 'data-forecast', code);
+    setText(element, tr('단기 모의전 · ', 'Opening simulation · ') + tr(...forecastLabels[code]));
+}
 function contactRow(contact) {
     const row = document.createElement('div');
     row.className = 'map-contact';
@@ -2955,7 +3011,7 @@ function contactRow(contact) {
     preview.append(document.createElement('b'));
     if (contact.kind === 'village') {
         preview.append(document.createElement('span'), document.createElement('span'),
-            document.createElement('em'), document.createElement('em'));
+            document.createElement('em'), document.createElement('em'), document.createElement('span'));
     }
     preview.append(document.createElement('small'));
     const go = document.createElement('button');
@@ -3012,6 +3068,7 @@ function updateContactList(radar) {
             const summary = scoutingChange(contact.point, radar.baseline.get(contact.point.id));
             change.hidden = !summary;
             if (summary) setText(change, summary);
+            showForecast(preview.children[5], radar.forecasts.get(contact.point));
             const warning = preview.children[4];
             const panel = row.lastElementChild;
             panel.hidden = contact !== selected;
@@ -3058,6 +3115,7 @@ function updateRadar(snapshot, expanded) {
     if (snapshot || reading !== radar.reading || expanded !== radar.expanded) {
         drawRadarSignals(radar, snapshot, reading, expanded);
     }
+    radar.forecasts.clear();
     if ($('map-radar').hidden) {
         radar.contacts = [];
         radar.objective = null;
@@ -3067,17 +3125,20 @@ function updateRadar(snapshot, expanded) {
         return;
     }
     // Preserve order while the map is open, even as the village and enemies move.
-    const survey = !settings.guideOff && GUIDE_STEPS[guide.step]?.id === 'survey';
-    radar.objective = snapshot && mapObjective(state, snapshot, survey);
+    radar.objective = snapshot && forecastObjective(radar, snapshot, stale);
     const goal = radar.objective?.kind;
     setAttribute($('map-details'), 'data-goal', goal ?? '');
     const comparison = $('radar-comparison');
     comparison.hidden = !snapshot || (!snapshot.villages.length && !snapshot.stronghold?.power && goal !== 'build');
     if (!comparison.hidden) {
         const own = displayForce(snapshot.power.current);
-        const message = tr(`내 전투력 ${own} · 적은 완편 시 예상치`,
+        const message = tr(`내 전투력 ${own} · 적은 충원 완료 기준`,
             `My strength ${own} · Enemies at full strength`);
-        setText(comparison, message + (goal === 'build'
+        const seconds = BATTLE_HORIZON_MS / 1000;
+        const caveat = radar.forecasts.size
+            ? tr(`\n평지 최대 ${seconds}초 · 추가 건설·수리 명령 제외`,
+                `\nUp to ${seconds}s on open ground · no build or repair orders`) : '';
+        setText(comparison, message + caveat + (goal === 'build'
             ? tr('\n추천 · 부품으로 마을을 강화하세요', '\nTop · Invest parts in your village') : ''));
     }
     const previous = new Map(radar.contacts.map((c, i) => [c.key, i]));
@@ -3130,7 +3191,8 @@ function selectMapContact(event) {
     if (!selected) return false;
     radar.selectedKey = selected.key;
     radar.showAll = false;
-    updateContactList(radar);
+    $('gate-layout').hidden = true;
+    updateMinimap();
     $('contact-list').querySelector('button[aria-pressed="true"]')
         ?.closest('.map-contact').scrollIntoView({ block: 'nearest' });
     return true;
@@ -3146,7 +3208,8 @@ function activateMapContact(event) {
     if (!contact) return updateMinimap();
     if (!event.target.closest('[data-contact-go]')) {
         radar.selectedKey = radar.selectedKey === contact.key ? null : contact.key;
-        updateContactList(radar);
+        $('gate-layout').hidden = true;
+        updateMinimap();
         if (contact.kind === 'village' && radar.selectedKey) row.scrollIntoView({ block: 'nearest' });
         return;
     }
@@ -3276,6 +3339,7 @@ function updateMinimap() {
     discoverMapResources(shown);
     drawMinimapResources(shown, snapshot);
     updateRadar(snapshot, expanded);
+    if (expanded) updateStrongholdControls();
     const group = minimap.enemyGroup;
     const local = usesBoardMinimap() && !document.body.classList.contains('map-open');
     let index = 0;
@@ -4875,6 +4939,7 @@ async function boot() {
     observeMinimap();
     window.addEventListener('blur', releaseWorldInput);
     window.addEventListener('pagehide', ({ persisted }) => {
+        resetRadarForecast();
         if (!persisted) { multiplayerAvailability?.close(); multiplayer?.close(); void audio.dispose(); }
     });
     $('multiplayer-return').addEventListener('cancel', (event) => event.preventDefault());

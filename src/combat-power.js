@@ -1,5 +1,5 @@
-import { CONFIG } from '@game/sim';
-import { UNIT_BASE, UNIT_STATS } from '@game/content';
+import { CONFIG } from './sim.js';
+import { UNIT_BASE, UNIT_STATS } from './content.js';
 import { unitLevelOf, unitLevelPower } from './unit-growth.js';
 
 // This estimate compares deployed forces. It never feeds the spawn pressure

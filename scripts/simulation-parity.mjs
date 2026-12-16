@@ -22,6 +22,8 @@ registerHooks({
 
 const {
     createGame,
+    createBattleWorld,
+    restoreGame,
     createMultiplayerWorld,
     getBattleReport,
     getCampaignBoard,
@@ -180,3 +182,60 @@ for (const mode of ['duel', 'showcase']) {
 }
 assert.throws(() => createForecast(live.villages[0]), TypeError);
 assert.throws(() => createForecast(createMultiplayerWorld({ seed: 271828, playerId: 'a' })), TypeError);
+
+
+// The short duel is a regular engine world with no outside actors or policy recursion.
+const { runBattle, observedDeck, scannedDeck } = await import('../src/battle-forecast.js');
+const { stepStudy, considerRival } = await import('../src/tactical-forecast.js');
+const { boardRecord, savedBoardVillages } = await import('@game/board-runtime');
+const sample = createGame({ seed: 271828 });
+const own = observedDeck(sample, sample.units, true);
+const home = savedBoardVillages(boardRecord(sample)).find(v => v.villageSlot != null);
+const observation = {
+    cols: home.base.cols, rows: home.base.rows, layout: home.buildings,
+    resources: { parts: 99999 }, brain: home.brain,
+};
+const enemy = scannedDeck(observation);
+assert.deepEqual(Object.keys(enemy).sort(), ['buildings', 'cols', 'rows']);
+assert(enemy.buildings.every(b => !('id' in b || 'weapon' in b || 'count' in b)));
+const scenario = { a: own, b: enemy };
+const originalInput = structuredClone(scenario);
+const duel = createBattleWorld(scenario);
+assert.equal(duel.villages.length, 2);
+assert.equal(duel.openWorld, undefined);
+assert(!duel.villages.some(v => v.brain));
+const result = runBattle(scenario);
+assert.deepEqual(result, runBattle(scenario));
+assert.deepEqual(scenario, originalInput);
+assert(result.ticks > 0 && result.ticks <= 150);
+for (let i = 0; i < result.ticks; i++) stepGame(duel);
+assert.deepEqual(duel.villages.map(v => v.base.hp / v.base.maxHp), result.health);
+assert.equal(duel.effects.length + duel.events.length + duel.nodes.length, 0);
+
+// Controlled observations exercise save/restore partway through the AI's trial.
+const view = { power: { current: 10 }, allies: [], enemies: [], allowed: () => true, cores: [] };
+const village = sample.villages[0];
+const brain = home.brain;
+considerRival(home, brain, view, false);
+assert(!brain.study);
+view.cores.push({ target: village.base, gap: 700, strength: 10 });
+const observer = Object.create(home, { villages: { value: [home, village] } });
+considerRival(observer, brain, view, false);
+assert(brain.study.scenario.b.buildings.every(b => !b.count));
+for (let i = 0; i < 13; i++) stepStudy(brain, sample.elapsedMs);
+const partial = snapshotGame(sample);
+const copied = restoreGame(partial);
+const savedBrain = savedBoardVillages(boardRecord(copied)).find(v => v.id === home.id).brain;
+assert.equal(savedBrain.study.cursor, 13);
+for (const subject of [brain, savedBrain]) {
+    for (let i = 0; i < 23; i++) stepStudy(subject, sample.elapsedMs);
+    assert(subject.study.verdict && !subject.study.scenario);
+}
+assert.deepEqual(savedBrain.study, brain.study);
+const broken = savedBoardVillages(partial.openWorld.boards[0]).find(v => v.id === home.id);
+broken.brain.study.cursor = 100000;
+assert.throws(() => restoreGame(partial));
+view.cores = [];
+considerRival(observer, brain, view, false);
+assert(!brain.study);
+console.log('Local battle, fog, input isolation and AI study replay PASS');

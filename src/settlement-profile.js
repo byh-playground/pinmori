@@ -1,4 +1,4 @@
-import { statelessRandom } from '@gamekit/deterministic';
+import { statelessRandom } from './simulation-sdk.js';
 
 // A player and a generated IC use the same expansion steps.
 export function villageGrid(level) {

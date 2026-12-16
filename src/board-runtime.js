@@ -1,8 +1,8 @@
 // Board storage and runtime selection are independent of the presentation camera.
 // Campaign selects a board record. A duel owns the same arrays directly for its one board.
-import { WORLD_LINKS, WORLD_ROSTERS, STRONGHOLDS } from '@game/content';
-import { createDuelLayout } from '@game/duel-rules';
-import { ObstacleField } from '@gamekit/geometry';
+import { WORLD_LINKS, WORLD_ROSTERS, STRONGHOLDS } from './content.js';
+import { createDuelLayout } from './duel-rules.js';
+import { ObstacleField } from './simulation-sdk.js';
 import {
     OPEN_WORLD,
     makeBoardDefinition,
@@ -17,7 +17,7 @@ import {
     reveal,
     discoveredAt,
     localPortals,
-} from '@game/world-ecology';
+} from './world-ecology.js';
 
 const processing = new WeakMap();
 const campaignDefinitions = new WeakMap();
