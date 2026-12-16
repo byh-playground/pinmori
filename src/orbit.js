@@ -1,5 +1,7 @@
 import { hullDistance, localToWorld, villageShape } from './village-footprint.js';
 
+export const ORBIT_CLEARANCE_Z = 15;
+
 const HALF_PI = Math.PI / 2;
 
 // Rounded rectangle parallel to the body, not its bounding circle. Arc length

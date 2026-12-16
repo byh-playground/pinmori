@@ -20,7 +20,7 @@ import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWor
 import { canExtendBarracks, nextBarracks } from './barracks.js';
 import { SOCKET_SHAPES, canExtendSocket, nextSocket } from './sockets.js';
 import { occupiesCell } from './grid-patterns.js';
-import { orbitGeometry, orbitLength } from './orbit.js';
+import { ORBIT_CLEARANCE_Z, orbitGeometry, orbitLength } from './orbit.js';
 import { DEPOSITS, IC_COLLAPSE, MULTIPLAYER_PLAYER_FACTIONS, PORTAL } from '@game/content';
 import { unitLevelOf, unitLevelSize } from '@game/unit-growth';
 import { villageCellSize, villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
@@ -1077,7 +1077,7 @@ export class GameRenderer {
 
     getDeckHeight(state) {
         const { base, elapsedMs = 0 } = state;
-        const deck = 35 + base.stage * 2;
+        const deck = VillageJump.deckHeight(base);
         if (Number.isFinite(base.jump?.startedMs)) return deck + this.villageLift(state);
         const squash = Number.isFinite(base.jumpAim?.startedMs) && !this.planning
             ? 0.25 + 0.75 * VillageJump.charge(elapsedMs - base.jumpAim.startedMs + VILLAGE_JUMP.minChargeMs) : 0;
@@ -3204,18 +3204,22 @@ export class GameRenderer {
     // the contact point. Each orb remains in the chip's normal depth order.
     queueOrbitBodies(state, list) {
         let index = 0;
-        for (const { base, factionId } of state.villages) {
+        for (const village of state.villages) {
+            const { base, factionId } = village;
             const orbit = base.orbit;
             if (!orbit?.count || base.hp <= 0) continue;
             const { count, phase, clearance, fast, powered } = orbit;
+            const z = ORBIT_CLEARANCE_Z + this.villageLift(village);
             const tail = (fast ? 44 : 16) / orbitLength(base, clearance);
             orbitGeometry(base, clearance, phase, count, this.orbitTips);
             orbitGeometry(base, clearance, (phase + 1 - tail) % 1, count, this.orbitTails);
             for (let i = 0; i < count; i++) {
                 const tip = this.orbitTips[i];
-                const entry = this.orbitPool[index] ??= { kind: 'orb', p: {}, item: { z: 15 }, tail: {} };
+                const entry = this.orbitPool[index] ??= { kind: 'orb', p: {}, item: {}, tail: {} };
                 const { item, p } = entry;
-                project(tip.x, tip.y, item.z, p);
+                item.z = z;
+                project(tip.x, tip.y, z, p);
+                p.depth += (z - ORBIT_CLEARANCE_Z) * PITCH_SIN / PITCH_COS;
                 if (!this.visible(p.x, p.y, 64)) continue;
                 item.x = tip.x;
                 item.y = tip.y;
@@ -3563,14 +3567,15 @@ export class GameRenderer {
         if (t >= 1) return;
         if (effect.type === 'ic-collapse') return this.drawCollapseBurst(effect, t);
         if (effect.type === 'orbit-hit') {
-            const tip = project(effect.x, effect.y, 15);
+            const z = effect.z ?? ORBIT_CLEARANCE_Z;
+            const tip = project(effect.x, effect.y, z);
             if (!this.visible(tip.x, tip.y, 48)) return;
             const tint = effect.side ? '#ff8690' : '#81f3ff';
             const glow = effect.side ? 'dangerGlow' : 'mintGlow';
             this.fxFlash(glow, tip.x, tip.y, 42 * (1 - t), '#fff7d1');
-            this.ring(effect.x, effect.y, 12 + 22 * t, tint, 3 * (1 - t), false, 15);
+            this.ring(effect.x, effect.y, 12 + 22 * t, tint, 3 * (1 - t), false, z);
             if (!this.reducedMotion) {
-                const target = project(effect.tx, effect.ty, 15);
+                const target = project(effect.tx, effect.ty, z);
                 const angle = Math.atan2(target.y - tip.y, target.x - tip.x);
                 for (let i = -1; i <= 1; i++) {
                     const dx = Math.cos(angle + i * .75), dy = Math.sin(angle + i * .75);
@@ -3961,7 +3966,7 @@ export class GameRenderer {
         if (building?.type === 'orbit') {
             const { weapon, color } = CONFIG.buildings.orbit;
             const path = orbitGeometry(state.base, weapon.range, 0, 80, this.orbitRange);
-            for (const point of path) project(point.x, point.y, 0, point);
+            for (const point of path) project(point.x, point.y, ORBIT_CLEARANCE_Z + this.villageLift(state), point);
             this.ctx.globalAlpha = 0.8;
             let prev = path[path.length - 1];
             for (const p of path) {
@@ -4011,6 +4016,12 @@ export class GameRenderer {
                         1 - remainingMs / weapon.warningMs, true, shot.side);
             }
         }
+    }
+
+    projectVillage(base, lift) {
+        const p = project(base.x, base.y + 34, lift);
+        p.depth += lift * PITCH_SIN / PITCH_COS;
+        return p;
     }
 
     // Ground actors share one occlusion rule near wide moving decks.
@@ -4151,11 +4162,11 @@ export class GameRenderer {
         for (const unit of bossWarnings) this.drawBossActionWarning(unit);
 
         const base = state.base;
-        const p = project(base.x, base.y + 34);
+        const p = this.projectVillage(base, this.villageLift(state));
         if (this.visible(p.x, p.y, 300)) list.push({ kind: 'base', p });
         for (const village of state.villages ?? []) {
             if (village.id === state.localVillageId || village.base.hp <= 0) continue;
-            const p = project(village.base.x, village.base.y + 34);
+            const p = this.projectVillage(village.base, this.villageLift(village));
             if (this.visible(p.x, p.y, 330)) list.push({ kind: 'village', p, item: village });
         }
         for (const entry of this.openBoard ? this.boardScenery : sceneryItems) {

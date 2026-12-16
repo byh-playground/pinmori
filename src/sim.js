@@ -1,4 +1,6 @@
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
+import { VillageCollision } from './village-collision.js';
+import { ActorMotion } from './actor-motion.js';
 import { makeIdentity, validIdentity, identityName } from './village-identity.js';
 import { noteVillageScan, noteRival, noteVillageDefeat, validVillageNews } from './village-news.js';
 import { remoteEncounter, validEncounter } from './remote-encounter.js';
@@ -69,7 +71,7 @@ import { BARRACKS_SHAPES, canExtendBarracks, barracksType, nextBarracks } from '
 import { RADAR_LIMITS, inScanRange, sampleRadar, surveyedDeposits } from './radar.js';
 import { SOCKET_SHAPES, canExtendSocket, nextSocket, socketType } from './sockets.js';
 import { occupiesCell, touchesCell } from './grid-patterns.js';
-import { orbitGap, orbitGeometry, orbitLength } from './orbit.js';
+import { ORBIT_CLEARANCE_Z, orbitGap, orbitGeometry, orbitLength } from './orbit.js';
 import { buildRallySlots } from './rally-formation.js';
 import {
     CAMPAIGN_BOSS, unitBodyScale, bossPatternsFor, campaignGrowthScore,
@@ -197,7 +199,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.56.1',
+    version: '0.56.2',
     villageSpeed: 60,
     units: {
         worker: {
@@ -400,7 +402,7 @@ export const CONFIG = {
         referenceDamage: UNIT_BASE.damage, maxStrength: 2.5, edgeStrength: 0.25, recoilFraction: 0.2,
         // Like Rice, Beans & Boom!, a strong contact launches at the same ground/lift
         // ratio regardless of mass. Pinmori caps the speed for its own combat spacing.
-        launch: { gravity: 1000, liftRatio: 0.625, airDrag: 0.4, maxSpeed: 560, burstGain: 2, ramGain: 3 },
+        launch: { gravity: ActorMotion.gravity, liftRatio: 0.625, airDrag: ActorMotion.airDrag, maxSpeed: 560, burstGain: 2, ramGain: 3 },
         profiles: {
             melee: { mass: 1, speed: 120 },
             projectile: { mass: 0.5, speed: 160 },
@@ -3656,7 +3658,7 @@ function beginVillageJump(state, heldMs, startedMs = state.elapsedMs) {
     if (!validChargeDuration(heldMs) || !VillageJump.ready(base, state.elapsedMs)) return;
     const heading = villageHeading(base);
     const distance = VillageJump.distance(base, heldMs);
-    const speed = distance * 1000 / VILLAGE_JUMP.flightMs;
+    const speed = distance / ActorMotion.airTravel(VillageJump.duration({ distance }), TIME.stepMs);
     PORTAL_TRAVEL.delete(portalKey(state));
     setBaseDestination(base);
     state.order = { type: 'follow', x: base.x, y: base.y, targetId: null };
@@ -3666,10 +3668,13 @@ function beginVillageJump(state, heldMs, startedMs = state.elapsedMs) {
 }
 
 function landVillageJump(state, rt, base, nowMs) {
-    const { startedMs, vx, vy, bounced } = base.jump;
-    if (VillageJump.progress(startedMs, nowMs) < 1) return;
+    const { startedMs, distance, vx, vy, bounced } = base.jump;
+    if (nowMs - startedMs < VillageJump.duration(base.jump)) return;
     delete base.jump;
-    if (bounced) base.recoil = { vx, vy };
+    if (bounced) {
+        const factor = ActorMotion.airFactor(TIME.stepMs) ** Math.floor(VillageJump.duration({ distance }) / TIME.stepMs);
+        base.recoil = { vx: vx * factor, vy: vy * factor };
+    }
     base.jumpReadyMs = nowMs + VILLAGE_JUMP.recoveryMs;
     const radius = VILLAGE_JUMP.landingMargin;
     for (const unit of rt.live) {
@@ -4840,23 +4845,26 @@ function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
 }
 
 
-function villageMomentum(base, desired, dtMs) {
+function villageMomentum(base, desired, dtMs, nowMs) {
     const passive = base.recoil;
     if (!base.jump && !passive) return desired;
     const motion = base.jump ?? passive;
+    const seconds = base.jump
+        ? VillageJump.horizontalSeconds(base.jump, nowMs - dtMs, nowMs, dtMs)
+        : dtMs / 1000;
     return {
-        x: (base.jump ? base.x : desired.x) + motion.vx * dtMs / 1000,
-        y: (base.jump ? base.y : desired.y) + motion.vy * dtMs / 1000,
+        x: (base.jump ? base.x : desired.x) + motion.vx * seconds,
+        y: (base.jump ? base.y : desired.y) + motion.vy * seconds,
         turnTo: desired.turnTo,
     };
 }
 
-function exchangeVillageMomentum(a, b, na, nb, dtMs, contact) {
+function exchangeVillageMomentum(a, b, na, nb, dtMs, contact, nowMs) {
     if (!a.jump && !b.jump && !a.recoil && !b.recoil) return;
     const x = contact?.x ?? a.x - b.x;
     const y = contact?.y ?? a.y - b.y;
     const length = Math.hypot(x, y);
-    if (length < 1 / FP) return;
+    if (length < (contact ? 1e-9 : 1 / FP)) return;
     const nx = x / length, ny = y / length;
     const avx = (na.x - a.x) * 1000 / dtMs, avy = (na.y - a.y) * 1000 / dtMs;
     const bvx = (nb.x - b.x) * 1000 / dtMs, bvy = (nb.y - b.y) * 1000 / dtMs;
@@ -4868,8 +4876,11 @@ function exchangeVillageMomentum(a, b, na, nb, dtMs, contact) {
         const speed = sign * impulse / mass;
         const motion = base.jump ?? (base.recoil ??= {});
         if (base.jump) motion.bounced = true;
-        motion.vx = Math.round((vx + nx * speed) * FP) / FP;
-        motion.vy = Math.round((vy + ny * speed) * FP) / FP;
+        const scale = base.jump && nowMs !== undefined
+            ? VillageJump.horizontalSeconds(base.jump, nowMs - dtMs, nowMs, dtMs) * 1000 / dtMs : 1;
+        if (scale <= 0) continue;
+        motion.vx = Math.round((vx + nx * speed) * FP / scale) / FP;
+        motion.vy = Math.round((vy + ny * speed) * FP / scale) / FP;
     }
 }
 
@@ -4881,9 +4892,43 @@ function decayVillageMomentum(base, dtMs) {
     if (Math.hypot(base.recoil.vx, base.recoil.vy) < 1) delete base.recoil;
 }
 
-function separateVillagePositions(bases, motions, rt, dtMs) {
+function solveAirVillageContact(bases, motions, rt, i, j, nowMs, dtMs) {
+    const a = bases[i].base, b = bases[j].base;
+    const na = motions[i], nb = motions[j];
+    if (hullMotionClear(a, na, b, nb) && !hullSeparation(a, b) &&
+        !hullSeparation({ ...a, ...na }, { ...b, ...nb })) return;
+    const windows = VillageCollision.heightWindows(a, b, nowMs - dtMs, dtMs);
+    if (!windows.length) return;
+    // When a tick starts overlapped, permit an already separating translation,
+    // but never leave a newly overlapping pose at the end of descent.
+    if (windows[0][0] === 0 && hullSeparation(a, b) &&
+        !hullSeparation({ ...a, ...na }, { ...b, ...nb })) return;
+    const contact = VillageCollision.firstContact(a, na, b, nb, windows);
+    if (!contact) return;
+    exchangeVillageMomentum(a, b, na, nb, dtMs, contact.normal ?? contact.overlap, nowMs);
+    motions[i] = interpolateVillageMotion(a, na, contact.t);
+    motions[j] = interpolateVillageMotion(b, nb, contact.t);
+    if (!contact.overlap) return;
+    // A descending hull can first touch with XY already overlapping. Resolve
+    // it along the minimum separation axis instead of letting it land inside.
+    const { x, y } = contact.overlap;
+    const order = a.jump ? [i, j] : [j, i];
+    for (const k of order) {
+        const base = bases[k].base, pose = motions[k], sign = k === i ? 1 : -1;
+        const next = { ...pose, x: pose.x + sign * x, y: pose.y + sign * y };
+        if (!villageNavigation(rt, base).terrain.poseClear({ ...base, ...next })) continue;
+        motions[k] = next;
+        return;
+    }
+}
+
+function separateVillagePositions(bases, motions, rt, dtMs, nowMs) {
     for (let i=0;i<bases.length;i++) for(let j=i+1;j<bases.length;j++){
         const a=bases[i].base,b=bases[j].base;
+        if (a.jump || b.jump) {
+            solveAirVillageContact(bases, motions, rt, i, j, nowMs, dtMs);
+            continue;
+        }
         const existing=hullSeparation(a,b);
         if(existing){
             // Expansion or old saves can begin in contact. Let a separating move
@@ -4940,6 +4985,7 @@ function limitVillagePush(state, bases, motions, rt, bodies) {
         for (let i = 0; i < rt.live.length; i++) {
             const unit = rt.live[i],
                 endpoint = { x: bodies.x[i] / FP, y: bodies.y[i] / FP };
+            if (rt.movementHulls[j].liftMin > (unit.z ?? 0) + 2 * unit.radius) continue;
             const reach = unit.radius + DISTANCE(unit, endpoint) + travel;
             if (hullDistance(base, unit) > reach || rt.field.pointClear(unit.x, unit.y, reach))
                 continue;
@@ -4975,6 +5021,7 @@ function boundRamByHull(rt, bases, motions, unit, i, dtMs) {
     let end = { x: unit.x + vx * dtMs / 1000, y: unit.y + vy * dtMs / 1000 };
     for (let j = 0; j < bases.length; j++) {
         const { base } = bases[j];
+        if (rt.movementHulls[j].liftMin > (unit.z ?? 0) + 2 * unit.radius) continue;
         const next = motions[j];
         const reach = DISTANCE(unit, end) + unit.radius + hullTravelDistance(base, next);
         if (hullDistance(base, unit) > reach) continue;
@@ -5103,12 +5150,13 @@ function moveBodies(state, rt, dtMs) {
             pose.x = base.x;
             pose.y = base.y;
             pose.heading = villageHeading(base);
+            pose.lift = VillageJump.lift(base, state.elapsedMs - dtMs);
             pose.cols = base.cols;
             pose.rows = base.rows;
             pose.compactGrid = base.compactGrid;
         }
         decayVillageMomentum(base, dtMs);
-        const desired = villageMomentum(base, baseGoal(v, rt, dtMs), dtMs);
+        const desired = villageMomentum(base, baseGoal(v, rt, dtMs), dtMs, state.elapsedMs);
         const terrain = villageNavigation(rt, base).terrain;
         const moving = desired.x !== base.x || desired.y !== base.y;
         let motion = { x:base.x,y:base.y,heading:villageHeading(base) };
@@ -5120,7 +5168,7 @@ function moveBodies(state, rt, dtMs) {
         }
         motions.push(motion);
     }
-    separateVillagePositions(bases, motions, rt, dtMs);
+    separateVillagePositions(bases, motions, rt, dtMs, state.elapsedMs);
     for (const [i, village] of bases.entries()) {
         const base = village.base;
         if (!base.moving || !base.overclock || DISTANCE(base, motions[i]) <= 1 / FP) {
@@ -5130,10 +5178,13 @@ function moveBodies(state, rt, dtMs) {
         const energy = base.overclock * CONFIG.buildings.engine.energyPerSecond * dtMs / 1000;
         spend(village, { parts: 0, energy }, 'engine');
     }
-    rt.movementHulls = bases.map(({ base }) => ({ base, ...villageBounds(base) }));
+    rt.movementHulls = bases.map(({ base }) => ({
+        base, ...villageBounds(base),
+        liftMin: Math.min(VillageJump.lift(base, state.elapsedMs - dtMs), VillageJump.lift(base, state.elapsedMs)),
+    }));
     const bodies = rt.solver.begin(movers.length, dtMs / 1000);
     const decay = Math.pow(0.5, dtMs / CONFIG.impact.halfLifeMs);
-    const airDecay = Math.max(0, 1 - CONFIG.impact.launch.airDrag * dtMs / 1000);
+    const airDecay = ActorMotion.airFactor(dtMs, CONFIG.impact.launch.airDrag);
     const hasImpulse = live.some((unit) => unit.impact);
     for (let i = 0; i < movers.length; i++) {
         const unit = movers[i];
@@ -5197,7 +5248,8 @@ function moveBodies(state, rt, dtMs) {
         for (let j = 0; j < bases.length; j++) {
             const base = bases[j].base;
             const next = motions[j];
-            const { halfWidth, halfHeight } = rt.movementHulls[j];
+            const { halfWidth, halfHeight, liftMin } = rt.movementHulls[j];
+            if (liftMin > (unit.z ?? 0) + 2 * unit.radius) continue;
             const bound = reach + hullTravel[j];
             if (
                 Math.abs(unit.x - base.x) > halfWidth + bound ||
@@ -5481,14 +5533,26 @@ function fireTurret(state, rt, building, origin, target, weapon) {
     });
 }
 
+function orbitHeightBand(enemy, nowMs, radius) {
+    if (!enemy.isCore) {
+        const z = enemy.z ?? 0;
+        return [z - radius * 2, z + radius * 2];
+    }
+    const z = VillageJump.lift(enemy, nowMs) - ORBIT_CLEARANCE_Z;
+    return [z - radius, z + VillageJump.deckHeight(enemy) + radius];
+}
+
 function orbitThreat(state, rt, weapon) {
     const { base } = state;
     const { halfWidth, halfHeight } = villageShape(base);
     const radius = Math.hypot(halfWidth, halfHeight) + weapon.range + actorRadiusLimit(state);
     queryHostileUnits(rt, state, base.x, base.y, radius);
     let threat = null, nearest = weapon.range;
+    const lift = VillageJump.lift(base, state.elapsedMs);
     function consider(enemy) {
-        if (enemy.hp <= 0 || !hostile(state, enemy) || (enemy.z ?? 0) > 2 * weapon.orbRadius) return;
+        if (enemy.hp <= 0 || !hostile(state, enemy)) return;
+        const [low, high] = orbitHeightBand(enemy, state.elapsedMs, weapon.orbRadius);
+        if (lift < low || lift > high) return;
         const gap = orbitGap(base, enemy, nearest);
         if (gap > nearest || (gap === nearest && threat && enemy.id > threat.id)) return;
         nearest = gap;
@@ -5538,6 +5602,8 @@ function stepOrbit(state, rt, buildings, powered, threat) {
     base.orbit = { phase, clearance, fast, count, activeCount, powered, contacts, enemyNearby: !!threat };
     if (!threat) return;
     const previousPose = prior && rt.orbitStarts?.get(base);
+    const lift = VillageJump.lift(base, state.elapsedMs);
+    const previousLift = previousPose?.lift ?? lift;
     const before = orbitGeometry(previousPose ?? base, previousClearance, start, count, rt.orbitBefore ??= []);
     const after = orbitGeometry(base, clearance, phase, count, rt.orbitAfter ??= []);
     for (let i = 0; i < count; i++) {
@@ -5549,19 +5615,26 @@ function stepOrbit(state, rt, buildings, powered, threat) {
         const source = { ...b, factionId: state.factionId, side: base.side, sourceId: ownerId(state),
             buildingId: buildings[device].id, turret: 'orbit' };
         function touch(enemy) {
-            if (enemy.hp <= 0 || !hostile(state, enemy) || (enemy.z ?? 0) > 2 * radius) return;
+            if (enemy.hp <= 0 || !hostile(state, enemy)) return;
             const latched = old?.includes(enemy.id);
             if (!powered[device] && !latched) return;
-            if (distanceToAttackSegment(enemy, a.x, a.y, b.x, b.y) > radius ||
+            const [low, high] = orbitHeightBand(enemy, state.elapsedMs, radius);
+            const dz = lift - previousLift;
+            if (Math.max(lift, previousLift) < low || Math.min(lift, previousLift) > high) return;
+            const from = dz === 0 ? 0 : clamp(((dz > 0 ? low : high) - previousLift) / dz, 0, 1);
+            const to = dz === 0 ? 1 : clamp(((dz > 0 ? high : low) - previousLift) / dz, 0, 1);
+            const dx = b.x - a.x, dy = b.y - a.y;
+            if (distanceToAttackSegment(enemy, a.x + dx * from, a.y + dy * from,
+                a.x + dx * to, a.y + dy * to) > radius ||
                 orbitGap(base, enemy, weapon.range) > weapon.range) return;
             // A swept-only contact must not remain latched once it has passed.
             const gap = enemy.isCore ? hullDistance(enemy, b) : DISTANCE(enemy, b) - enemy.radius;
-            if (gap <= radius) contacts[i].push(enemy.id);
+            if (gap <= radius && lift >= low && lift <= high) contacts[i].push(enemy.id);
             if (latched) return;
             damage(state, enemy, weapon.damage, source, { kind: 'projectile', origin: base });
             effect(state, 'orbit-hit', b.x, b.y, {
-                tx: enemy.x, ty: enemy.y, side: base.side,
-                durationMs: 300, buildingId: buildings[device].id,
+                tx: enemy.x, ty: enemy.y, z: ORBIT_CLEARANCE_Z + previousLift + (lift - previousLift) * to,
+                side: base.side, durationMs: 300, buildingId: buildings[device].id,
             });
         }
         queryHostileUnits(rt, state, b.x, b.y, radius + actorRadiusLimit(state) + DISTANCE(a, b));
@@ -7009,7 +7082,7 @@ function validateTurretShot(shot, weapon, world) {
 
 // Active and sleeping residents share a single roster per facility.
 function validateVillageMotion({ base, order }) {
-    const speedLimit = 2 * OPEN_WORLD.boardSize * 1000 / VILLAGE_JUMP.flightMs;
+    const speedLimit = 2 * OPEN_WORLD.boardSize * 1000 / TIME.stepMs;
     if (base.jumpAim !== undefined) {
         const aim = base.jumpAim;
         assertFinite(aim?.x, 'jumpAim.x', 0, OPEN_WORLD.boardSize);
