@@ -255,11 +255,6 @@ function unitPoseType(unit) {
     if (unit.boss) return BossUnitPose;
     return CONFIG.units[unit.type]?.special ? AbilityUnitPose : UnitPose;
 }
-// Use the initial amount so partial collection cannot switch a reward's visual.
-function isBasicDrop(node) {
-    return node.deposit === undefined && !node.coreLoot && node.force === 1 &&
-        (node.originalParts ?? node.parts) === OPEN_WORLD.baseLoot;
-}
 class LootPose extends RenderObject {
     static renderSchema = {
         id: this.STEP,
@@ -483,7 +478,7 @@ export class GameRenderer {
         this.map = { width: CONFIG.worldWidth, height: CONFIG.boards[0].h };
         this.duelMode = false;
         this.campaignVisibility = new CampaignFrameVisibility();
-        this.lootLabelIds = new Set();
+        this.mineLabelIds = new Set();
         this.carrierLabelIds = new Set();
         this.projectedPoint = {};
         this.buildingPoint = {};
@@ -633,7 +628,7 @@ export class GameRenderer {
         if (!discontinuity && state.tick === this.presentationTick) return;
         if (discontinuity) {
             this.presentationEpoch += 1;
-            this.lootLabelIds.clear();
+            this.mineLabelIds.clear();
             this.carrierLabelIds.clear();
             this.combatUntilMs = 0;
         }
@@ -928,7 +923,7 @@ export class GameRenderer {
             const p = this.worldToScreen(actual.x, actual.y, 120);
             if (inside(p)) markers.push({ ...target, ...p, id: 'stronghold:' + target.boardId, kind: 'stronghold' });
         }
-        const visibleRewards = [];
+        const visibleMines = [];
         const point = this.projectedPoint;
         for (const portal of getWorldPortals(state)) {
             if (rulesOf(state).soloExpedition && !campaignVisible(state, portal)) continue;
@@ -936,7 +931,7 @@ export class GameRenderer {
             if (inside(p)) markers.push({ id: `portal:${portal.to}`, kind: 'portal', ...p, to: portal.to, locked: portal.locked });
         }
         for (const node of shown.nodes) {
-            if (!hasSalvage(node) || isBasicDrop(node)) continue;
+            if (node.deposit === undefined || !hasSalvage(node)) continue;
             // The label clears the atlas badge even on the taller stacked crate.
             const badgeTop = (node.force > 1 ? 36 : 30) + 8;
             this.viewport.worldToScreenInto(node.x, node.y, badgeTop / PITCH_COS, point);
@@ -944,11 +939,11 @@ export class GameRenderer {
             if (!inside(point)) continue;
             const dx = node.x - shown.base.x;
             const dy = node.y - shown.base.y;
-            visibleRewards.push({ id: node.id, node, x: point.x, y: point.y,
-                distanceSquared: node.coreLoot ? 0 : dx * dx + dy * dy });
+            visibleMines.push({ id: node.id, node, x: point.x, y: point.y,
+                distanceSquared: dx * dx + dy * dy });
         }
         const limit = this.resourceFocus === 'parts' ? 10 : 4;
-        for (const { node, x, y } of selectNearestMarkers(visibleRewards, limit, this.lootLabelIds))
+        for (const { node, x, y } of selectNearestMarkers(visibleMines, limit, this.mineLabelIds))
             markers.push({ id: `parts:${node.id}`, kind: 'parts', x, y, amount: node.parts });
         const visibleCarriers = [];
         for (const unit of this.displayCarriers) {
@@ -3153,19 +3148,23 @@ export class GameRenderer {
     }
 
     drawLoot(node, point, now) {
-        if (node.deposit !== undefined) this.drawDeposit(node);
+        const mine = node.deposit !== undefined;
+        if (mine) this.drawDeposit(node);
         if (!hasSalvage(node)) return;
-        const heavy = node.force > 1;
-        const scale = heavy ? clamp(0.78 + node.force * 0.042, 0.9, 1.4) : 0.82;
-        if (isBasicDrop(node)) {
-            const focus = this.resourceFocus === 'parts';
+        const focus = this.resourceFocus === 'parts';
+        if (!mine) {
+            // A diminishing, capped scale keeps the icon familiar at any payout.
+            // Use the initial amount so the icon stays still during collection.
+            const ratio = Math.max(1, (node.originalParts ?? node.parts) / OPEN_WORLD.baseLoot);
+            const scale = 0.65 + Math.min(5, Math.log2(ratio)) * 0.025;
             if (focus) this.ring(node.x, node.y, 15, '#fff8ce', 1.4 / this.camera.zoom, true);
-            this.sprite('partsMark', point.x, point.y - 9, 0.65);
+            this.sprite('partsMark', point.x, point.y - 9, scale);
             return;
         }
+        const heavy = node.force > 1;
+        const scale = heavy ? clamp(0.78 + node.force * 0.042, 0.9, 1.4) : 0.82;
         const radius = heavy ? 25 : 18;
         const pulse = this.reducedMotion ? 0 : Math.sin(now / 440 + idPhase(node.id));
-        const focus = this.resourceFocus === 'parts';
         this.ring(node.x, node.y, radius, '#423729', 4);
         this.ring(node.x, node.y, radius, '#ffe497', 1.8);
         this.fxGlow('glow', point.x, point.y, scale * 32, (focus ? 0.8 : 0.5) + pulse * 0.16, 0.6);
