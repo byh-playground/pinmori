@@ -324,7 +324,8 @@ function toast(text, warning = false, highlight = false, construction = false) {
     if (!text) return;
     const wrap = $('toasts');
     if (construction) wrap.querySelector('.construction')?.remove();
-    if ([...wrap.children].some((el) => el.textContent === text)) return;
+    // 같은 사유로 반복 거부돼도 매번 피드백이 보이도록 기존 토스트를 교체한다.
+    [...wrap.children].find((el) => el.textContent === text)?.remove();
     const el = document.createElement('div');
     el.className = `toast${warning ? ' warning' : highlight ? ' milestone' : ''}`;
     if (construction) el.classList.add('construction');
@@ -1422,6 +1423,8 @@ function selectCommand(command) {
     if (command === 'recall') {
         issue({ type: 'recall' });
         selectedCommand = DEFAULT_COMMAND;
+        pulseCommand('recall');
+        toast(tr('집결 명령을 내렸어요.', 'Rally ordered.'));
     } else selectedCommand = command;
     updateCommandBar();
     if (command === 'attack' && !multiplayerMode()) focusGuideHunt();
@@ -1518,6 +1521,9 @@ const device = createDOMInput({
     touchAction: 'none',
     excludeTarget: (target, event) => {
         if (event.code === 'Escape') return false;
+        // Space는 포커스된 버튼을 실행하지 않고 일시정지/재개로 고정한다.
+        if (event.code === 'Space' && ['play', 'build', 'showcase'].includes(activeScreen) && !modalOpen)
+            return false;
         return Boolean(
             target?.closest?.('input,textarea,select,button,a,[contenteditable],[data-gamekit-ui]'),
         );
@@ -1601,6 +1607,13 @@ const device = createDOMInput({
         pinchCenter = null;
     },
 });
+for (const type of ['keydown', 'keyup'])
+    document.addEventListener(type, (event) => {
+        if (event.code !== 'Space' || modalOpen) return;
+        if (!['play', 'build', 'showcase'].includes(activeScreen)) return;
+        if (event.target?.closest?.('button,a,input,textarea,select,[contenteditable]'))
+            event.preventDefault();
+    }, true);
 $('world').addEventListener(
     'wheel',
     (event) => {
@@ -2715,7 +2728,8 @@ function renderTrackerAction(button, content) {
     }
     if (!guideFocus && target) {
         const labels = { '#cmd-attack': tr('진격 선택', 'Select Attack'), '#cmd-move': tr('이동 선택', 'Select Move'),
-            '#close-growth': tr('전장', 'Field'), '#facility-place': tr('배치', 'Place') };
+            '#close-growth': tr('전장', 'Field'), '#facility-place': tr('배치', 'Place'),
+            '#growth-button': tr('건설', 'Build') };
         label = labels[target] ?? (content.growthRoute === 'radar' && target !== '#facility-mode-manage'
             ? tr('소켓', 'Socket') : target === '#facility-mode-manage' ? tr('시설 관리', 'Facilities')
                 : tr('병영', 'Barracks'));
@@ -4563,7 +4577,12 @@ function manageOnVillage(x, y) {
         navigation.replace({ screen: 'build', item: selectedBuilding, query: { stage: 'manage' } });
 }
 function placeOnVillage(x, y) {
-    if (!placingFacility() || state?.status !== 'playing' || !acceptFieldTap(x, y)) return;
+    if (!placingFacility() || state?.status !== 'playing') return;
+    if (!acceptFieldTap(x, y)) {
+        if (!modalOpen && !resourceFocus)
+            toast(tr('마을 위의 격자를 눌러주세요.', 'Tap a grid cell on the village.'), true);
+        return;
+    }
     const cell = renderer.screenToBuildCell(x, y, state);
     hoverWorld = cell.inBounds ? cell : null;
     if (!cell.inBounds) {
@@ -4581,7 +4600,8 @@ function placeOnVillage(x, y) {
 }
 function requestConstruction({ col, row }) {
     if (facilityMode !== 'build' && facilityMode !== 'place') return;
-    if (pending.some((c) => c.type === 'build' && c.col === col && c.row === row)) return;
+    if (pending.some((c) => c.type === 'build' && c.col === col && c.row === row))
+        return toast(tr('이미 건설을 시작했어요.', 'Construction already started there.'), true);
     issue({ type: 'build', buildingType: selectedBuilding, col, row });
 }
 function updateHelp() {
@@ -4669,7 +4689,7 @@ function updateHelp() {
                     `<div class="help-item"><i>${icon(ic)}</i><div><b>${title}</b><p>${text}</p></div></div>`,
             )
             .join('') +
-        `<div class="help-keys">${tr('드래그로 화면 이동 · 휠 / 두 손가락으로 확대·축소<br>1 진격 · 2 마을 이동 · 3 집결 · F 마을 보기 · G 건설 · Space 일시정지', 'Drag to pan · Scroll or pinch to zoom<br>1 Advance · 2 Move village · 3 Rally · F Focus · G Build · Space Pause')}</div>`;
+        `<div class="help-keys">${tr('드래그로 화면 이동 · 휠 / 두 손가락으로 확대·축소<br>1 진격 · 2 마을 이동 · 3 집결 · F 마을 보기 · G/B 건설 · Space 일시정지', 'Drag to pan · Scroll or pinch to zoom<br>1 Advance · 2 Move village · 3 Rally · F Focus · G/B Build · Space Pause')}</div>`;
 }
 function syncSettings() {
     $('volume').value = settings.volume;
