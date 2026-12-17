@@ -4999,6 +4999,7 @@ async function joinMultiplayerUI() {
         multiplayer = connectMultiplayer({
             url: multiplayerEndpoint,
             profile: multiplayerGuestProfile.get(),
+            initiallyHidden: document.hidden,
             onWorld: beginMultiplayer,
             onStatus: value => { if (captions[value]) setText($('multiplayer-status'), captions[value]); },
             onError: multiplayerJoinFailure,
@@ -5522,6 +5523,7 @@ async function boot() {
     });
     $('multiplayer-return').addEventListener('cancel', (event) => event.preventDefault());
     document.addEventListener('visibilitychange', () => {
+        multiplayer?.setHidden(document.hidden);
         pinmoriMultiplayer.resetDiagnostics();
         syncMultiplayerEntry();
         if (!document.hidden && multiplayerMode()) renderer?.invalidatePresentation();

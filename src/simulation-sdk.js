@@ -1,25 +1,61 @@
-// A module worker does not inherit the page's import map. Its creator resolves
-// the verified GameKit pin once, using the same map as the main thread.
-const worker = typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope;
-const anchor = worker && new URL(self.location.href).searchParams.get('sdk');
-if (worker && !/^https:\/\/cdn\.jsdelivr\.net\/gh\/byh-playground\/bloom-gamekit@[a-f0-9]{40}\/deterministic\.js$/.test(anchor))
-    throw new TypeError('Missing pinned GameKit URL for simulation worker');
-
-function load(name) {
-    return import(worker ? new URL(name + '.js', anchor).href : '@gamekit/' + name);
+// The standalone forecast worker cannot inherit the page's import map. Its
+// creator supplies the pinned SDK URL, while the expedition worker bundle
+// resolves the identical modules statically.
+let modules;
+if (
+    !import.meta.pinmoriBundledSdk &&
+    typeof WorkerGlobalScope !== 'undefined' &&
+    self instanceof WorkerGlobalScope
+) {
+    const anchor = new URL(self.location.href).searchParams.get('sdk');
+    if (
+        !/^https:\/\/cdn\.jsdelivr\.net\/gh\/byh-playground\/bloom-gamekit@[a-f0-9]{40}\/deterministic\.js$/.test(
+            anchor,
+        )
+    ) {
+        throw new TypeError('Missing pinned GameKit URL for simulation worker');
+    }
+    modules = await Promise.all(
+        [
+            'deterministic',
+            'geometry',
+            'spatial',
+            'contact-solver',
+            'pathfield',
+        ].map((name) => import(new URL(name + '.js', anchor).href)),
+    );
+} else {
+    modules = await Promise.all([
+        import('@gamekit/deterministic'),
+        import('@gamekit/geometry'),
+        import('@gamekit/spatial'),
+        import('@gamekit/contact-solver'),
+        import('@gamekit/pathfield'),
+    ]);
 }
-
-const [random, geometry, spatial, solver, paths] = await Promise.all([
-    load('deterministic'), load('geometry'), load('spatial'), load('contact-solver'), load('pathfield'),
-]);
+const [random, geometry, spatial, solver, paths] = modules;
 
 export const { SeededPRNG, tickTime, statelessRandom } = random;
 export const {
-    ContactHit, MotionResult, ObstacleField, SurfaceContactGeometry, SurfaceMotion,
-    earlierContact, pointSegmentDistance, segmentTouchesRect,
+    ContactHit,
+    MotionResult,
+    ObstacleField,
+    SurfaceContactGeometry,
+    SurfaceMotion,
+    earlierContact,
+    pointSegmentDistance,
+    segmentTouchesRect,
 } = geometry;
 export const { UniformGrid } = spatial;
 export const {
-    ContactSolver, ContactEvent, ACTIVE, DYNAMIC, PAIRS, VERTICAL, SEPARATE, SOFT, SOLID,
+    ContactSolver,
+    ContactEvent,
+    ACTIVE,
+    DYNAMIC,
+    PAIRS,
+    VERTICAL,
+    SEPARATE,
+    SOFT,
+    SOLID,
 } = solver;
 export const { PathGrid, PortalGraph, RouteFinder, UNREACHED } = paths;

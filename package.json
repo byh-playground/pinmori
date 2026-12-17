@@ -16,9 +16,11 @@
         "smoke:multiplayer:network": "node scripts/multiplayer-network-smoke.mjs",
         "smoke:multiplayer:browser": "node scripts/multiplayer-browser-smoke.mjs",
         "smoke:multiplayer:region": "node scripts/multiplayer-region-smoke.mjs",
-        "smoke:multiplayer:spatial-network": "node scripts/multiplayer-spatial-network-smoke.mjs"
+        "smoke:multiplayer:spatial-network": "node scripts/multiplayer-spatial-network-smoke.mjs",
+        "smoke:expedition-runtime": "node scripts/expedition-runtime-browser-smoke.mjs"
     },
     "devDependencies": {
+        "esbuild": "0.28.2",
         "playwright": "1.63.0"
     },
     "type": "module",

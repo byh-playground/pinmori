@@ -11,7 +11,7 @@ import { createMultiplayerDiagnostics } from './multiplayer-diagnostics.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder();
-export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,WebSocketClass=globalThis.WebSocket,onStatus=()=>{},onWorld=()=>{},onError=()=>{},onQaCommand=()=>{}}) {
+export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,WebSocketClass=globalThis.WebSocket,initiallyHidden=false,onStatus=()=>{},onWorld=()=>{},onError=()=>{},onQaCommand=()=>{}}) {
     const ownProfile=parseGuestProfile(profile), profileLabels=new Map();
     const formatProfile=value=>{
         const tag=value&&formatGuestDisplayTag(value.displayId);
@@ -30,7 +30,7 @@ export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,We
     const endpoint=new URL(url);
     if(!['ws:','wss:'].includes(endpoint.protocol))throw new Error('WebSocket server required');
     let socket=null,resumeKey=null,relayChannel=null,recovering=false;
-    const page=globalThis.document;
+    let hidden=Boolean(initiallyHidden);
     const { protocol, tickMs, diagnostics: diagnosticSettings }=controller.settings;
     const diagnostics=createMultiplayerDiagnostics(undefined,{tickMs,serverFreshMs:diagnosticSettings.serverFreshMs});
     let probeTimer=null;
@@ -40,7 +40,7 @@ export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,We
     }
     function startProbes(){
         stopProbes();
-        const sendProbe=()=>{if(socket?.readyState===1&&!page?.hidden)control(diagnostics.probe());};
+        const sendProbe=()=>{if(socket?.readyState===1&&!hidden)control(diagnostics.probe());};
         sendProbe();
         probeTimer=setInterval(sendProbe,diagnosticSettings.probeMs);
     }
@@ -68,14 +68,16 @@ export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,We
         try{current?.close();}catch{}
     }
     function startRecovery() {
-        if(closed||!recovering||!resumeKey||page?.hidden)return;
+        if(closed||!recovering||!resumeKey||hidden)return;
         const key=resumeKey;resumeKey=null;
         if(!recovery.begin())return fail(new Error('Multiplayer recovery already used'));
         try{openLink(key);}catch(error){fail(error);}
     }
-    function onVisibilityChange() {
+    function setHidden(value) {
+        if(closed||Boolean(value)===hidden)return;
+        hidden=Boolean(value);
         diagnostics.visibilityChanged();
-        if(page?.hidden){
+        if(hidden){
             if(tabVisibility)control({type:'tab-visibility',hidden:true});
         }else if(world&&replica&&!observer&&!recovering){
             if(!returning)returning={waiting:tabVisibility};
@@ -132,7 +134,7 @@ export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,We
         replica=controller.createReplica({group,tick:world.tick,
             admissions,allowPartialFirstBatch,step({tick,commands}){
                 if(world.tick!==tick)throw new Error('Simulation tick mismatch');
-                const measured=!page?.hidden&&!observer&&!world.multiplayer.held;
+                const measured=!hidden&&!observer&&!world.multiplayer.held;
                 const started=measured?performance.now():null;
                 const join=activations.get(tick);
                 if(join){
@@ -170,20 +172,20 @@ export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,We
                 const accepted=receiveBatch(sender,packet);
                 if(accepted){
                     streamInbox?.discardThrough(packet.toTick);
-                    latestSealReceivedAt=observer||returning||page?.hidden?null:wireReceiveAt;
-                    diagnostics.receive(packet,localId,!page?.hidden,wireReceiveAt??undefined);
+                    latestSealReceivedAt=observer||returning||hidden?null:wireReceiveAt;
+                    diagnostics.receive(packet,localId,!hidden,wireReceiveAt??undefined);
                     for(const c of packet.commands)onQaCommand('confirmed',c);
                 }
                 return accepted;
             };
             if(streamEnabled)streamInbox=createRegionCommandInbox({replica,onCommand:c=>{
-                diagnostics.commandResponse(c,localId,!page?.hidden,wireReceiveAt??undefined);
+                diagnostics.commandResponse(c,localId,!hidden,wireReceiveAt??undefined);
                 onQaCommand('early',c);
             }});
             input=createRegionInputClient({replica,localPlayerId:localId,transport,observer:observing,onError:error=>{
                 if(observer){
                     if(!observer.scheduled)retryObserver();else fail(error);
-                }else if(error instanceof RegionInputContinuityError&&tabVisibility&&(page?.hidden||returning))stale=true;
+                }else if(error instanceof RegionInputContinuityError&&tabVisibility&&(hidden||returning))stale=true;
                 else recoverOrFail(error,error instanceof RegionInputContinuityError);
             }});
     }
@@ -275,7 +277,7 @@ export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,We
         return {phase:'applying',percent:Math.floor(progress.fraction*100)};
     }
     function finishTabReturn(){
-        if(!returning||returning.waiting||page?.hidden||!replica||replica.sealedThrough-replica.tick>1)return;
+        if(!returning||returning.waiting||hidden||!replica||replica.sealedThrough-replica.tick>1)return;
         if(returning.id!==undefined)control({type:'tab-resume-applied',id:returning.id});
         returning=null;stale=false;lastReport=-Infinity;
         onWorld(api);status('playing');report(true);enableStream();
@@ -303,7 +305,7 @@ export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,We
         case 'welcome':
             streamEnabled=message.commandStream===1;
             tabVisibility=message.tabVisibility===1;
-            if(tabVisibility&&page?.hidden)control({type:'tab-visibility',hidden:true});
+            if(tabVisibility&&hidden)control({type:'tab-visibility',hidden:true});
             if(recovering&&(message.resumed!==true||message.id!==localId||(relayChannel&&message.channel!==relayChannel)))throw new Error('Recovery returned a different village');
             localId=message.id;
             if(message.netDiagnostics===1)startProbes();
@@ -406,7 +408,7 @@ export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,We
             wireReceiveAt=performance.now();
             try{streamInbox.receive(bytes);}
             catch(error){
-                if(error instanceof RegionInputContinuityError&&tabVisibility&&(page?.hidden||returning))stale=true;
+                if(error instanceof RegionInputContinuityError&&tabVisibility&&(hidden||returning))stale=true;
                 else throw error;
             }finally{wireReceiveAt=null;}
             return;
@@ -502,13 +504,14 @@ export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,We
             diagnostics.send(id,command.type,world.tick,sent);
             return sent;
         },
+        setHidden,
         close(){
             if(closed)return;
             control({type:'leave'});
-            closed=true;recovery.finish();page?.removeEventListener('visibilitychange',onVisibilityChange);
+            closed=true;recovery.finish();
             input?.close();listeners.clear();discardLink();
         }
     };
-    openLink();page?.addEventListener('visibilitychange',onVisibilityChange);
+    openLink();
     status('connecting');return api;
 }
