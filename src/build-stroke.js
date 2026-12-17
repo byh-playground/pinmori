@@ -2,16 +2,30 @@
 // the existing authority and the same placement rule used for a single cell.
 export class BuildStroke {
     #previous = null;
+    #origin = null;
     #crossed = new Map();
     accepted = [];
     cost = 0;
+    dragged = false;
 
-    constructor(pointerId, buildingType) {
+    constructor(pointerId, buildingType, dragSlop) {
         this.pointerId = pointerId;
         this.buildingType = buildingType;
+        this.dragSlop = dragSlop;
     }
 
-    sample(x, y, cellAt) {
+    samplePointer({ x, y, originalEvent }, cellAt) {
+        for (const point of originalEvent?.getCoalescedEvents?.() ?? []) {
+            if (Number.isFinite(point.clientX) && Number.isFinite(point.clientY))
+                this.#sample(point.clientX, point.clientY, cellAt);
+        }
+        this.#sample(x, y, cellAt);
+    }
+
+    #sample(x, y, cellAt) {
+        this.#origin ??= { x, y };
+        if (Math.hypot(x - this.#origin.x, y - this.#origin.y) > this.dragSlop)
+            this.dragged = true;
         const previous = this.#previous ?? { x, y };
         this.#previous = { x, y };
         const dx = x - previous.x;

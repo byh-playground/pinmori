@@ -2163,7 +2163,7 @@ export class GameRenderer {
         const placements = [];
         const family = options.movingBuildingId == null && chainFamilies.get(options.buildType);
         let focusId = options.inspectedBuildingId ?? options.movingBuildingId;
-        if (options.buildStroke?.length) {
+        if (options.buildStroke) {
             for (const { col, row } of options.buildStroke)
                 rect(gridLeft + col * size, gridTop + row * size,
                     gridLeft + (col + 1) * size, gridTop + (row + 1) * size,

@@ -1561,6 +1561,7 @@ let suppressTap = null;
 let pinchDistance = 0,
     pinchCenter = null;
 const keySample = {};
+const POINTER_DRAG_SLOP = 10;
 const device = createDOMInput({
     target: $('world'),
     state: actions,
@@ -1585,7 +1586,7 @@ const device = createDOMInput({
             target?.closest?.('input,textarea,select,button,a,[contenteditable],[data-gamekit-ui]'),
         );
     },
-    gestures: { tap: 'point', tapMs: 500, dragSlop: 10 },
+    gestures: { tap: 'point', tapMs: 500, dragSlop: POINTER_DRAG_SLOP },
     onGesture: (event) => {
         if (suppressTap === event.pointerId) { suppressTap = null; return; }
         if (placingFacility()) placeOnVillage(event.x, event.y);
@@ -1614,8 +1615,8 @@ const device = createDOMInput({
             } else if (facilityMode === 'place' && event.originalEvent.button === 0 &&
                 document.elementFromPoint(x, y) === $('world') &&
                 renderer.screenToBuildCell(x, y, state).inBounds) {
-                buildStroke = new BuildStroke(pointerId, selectedBuilding);
-                buildStroke.sample(x, y, buildStrokeCell);
+                buildStroke = new BuildStroke(pointerId, selectedBuilding, POINTER_DRAG_SLOP);
+                buildStroke.samplePointer(event, buildStrokeCell);
             } else if (event.originalEvent.button === 0 && fieldJumpAllowed(x, y))
                 fieldJump.begin(pointerId, { x, y, timeStamp: event.originalEvent.timeStamp });
         }
@@ -1636,14 +1637,11 @@ const device = createDOMInput({
                 dy = y - old.y;
             old.x = x;
             old.y = y;
-            if (Math.hypot(x - old.startX, y - old.startY) > 10) old.dragged = true;
+            if (Math.hypot(x - old.startX, y - old.startY) > POINTER_DRAG_SLOP) old.dragged = true;
             if (!fieldRoutes.includes(activeScreen) || modalOpen) return;
             if (buildStroke?.pointerId === pointerId) {
-                buildStroke.sample(x, y, buildStrokeCell);
-                if (old.dragged) {
-                    buildStroke.dragged = true;
-                    refreshBuildStroke();
-                }
+                buildStroke.samplePointer(event, buildStrokeCell);
+                if (buildStroke.dragged) refreshBuildStroke();
                 return;
             }
             if (points.size === 1 && fieldJump.move(pointerId, x, y, old.dragged)) return;
@@ -1665,12 +1663,16 @@ const device = createDOMInput({
         if (type === 'up' || type === 'cancel') {
             const old = points.get(pointerId);
             if (buildStroke?.pointerId === pointerId) {
-                if (type === 'up' && old?.dragged && facilityMode === 'place' &&
-                    buildStroke.buildingType === selectedBuilding && acceptFieldTap(x, y)) {
-                    buildStroke.sample(x, y, buildStrokeCell);
-                    refreshBuildStroke();
-                    for (const cell of buildStroke.accepted) requestConstruction(cell);
-                    suppressTap = pointerId;
+                if (type === 'up') {
+                    buildStroke.samplePointer(event, buildStrokeCell);
+                    if (buildStroke.dragged) {
+                        suppressTap = pointerId;
+                        if (facilityMode === 'place' && buildStroke.buildingType === selectedBuilding &&
+                            acceptFieldTap(x, y)) {
+                            refreshBuildStroke();
+                            for (const cell of buildStroke.accepted) requestConstruction(cell);
+                        }
+                    }
                 }
                 buildStroke = null;
             }
@@ -5442,7 +5444,7 @@ function render(frameTimeMs) {
         selectedCommand,
         buildType: facilityMode === 'move' ? state.buildings.find(b => b.id === inspectedBuildingId)?.type
             : placingFacility() || selectedBuildCell ? selectedBuilding : null,
-        buildStroke: buildStroke?.accepted,
+        buildStroke: buildStroke?.dragged ? buildStroke.accepted : null,
         movingBuildingId: facilityMode === 'move' ? inspectedBuildingId : null,
         inspectedBuildingId: facilityMode === 'manage' ? inspectedBuildingId : null,
         hoverWorld: facilityMode === 'manage' ? null : selectedBuildCell || hoveredCell || hoverWorld,
