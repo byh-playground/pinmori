@@ -2189,7 +2189,7 @@ function powerRate(rate) {
 function powerBySource({ turret, orbit, engine, magnet, radar, repair }) {
     const breakdown = [
         [tr('포탑', 'Turrets'), turret],
-        [tr('회전 포탑', 'Rotor'), orbit],
+        [socketLabel('orbit'), orbit],
         [tr('엔진', 'Engine'), engine],
         [tr('회수기', 'Magnet'), magnet],
         [tr('레이더', 'Radar'), radar],
@@ -4143,7 +4143,6 @@ function fillPictures() {
 }
 const SOCKET_LABELS = {
     socket: ['다이오드', 'Diode'],
-    orbit: ['회전 포탑', 'Orbital turret'],
     generator: ['발전소', 'Station'],
     capacitorTurret: ['포격포', 'Mortar'],
     missileTurret: ['미사일', 'Missiles'],
@@ -4152,7 +4151,10 @@ const SOCKET_LABELS = {
     engine: ['엔진', 'Engine'],
     magnet: ['회수기', 'Magnet'],
 };
-const socketLabel = type => tr(...SOCKET_LABELS[type]);
+const socketLabel = (type) => {
+    const labels = SOCKET_LABELS[type];
+    return labels ? tr(...labels) : nameFor(type, CONFIG.buildings[type]);
+};
 const blockLabel = type => type === 'socket' ? tr('소켓', 'Socket') : nameFor(type, CONFIG.buildings[type]);
 
 function facilityEffect(type) {
@@ -4746,16 +4748,16 @@ function updateHelp() {
             'energy',
             tr('소켓은 모양에 따라 기능이 바뀌어요', 'Shape your facilities'),
             tr(
-                '첫 칸은 다이오드, 두 칸은 회전 포탑이에요. 세 칸을 일자로 이으면 포격포, 꺾으면 발전소가 돼요. 모양을 바꿀 때는 차액만 내요. 격자를 누르면 한 칸, 드래그하고 놓으면 표시된 여러 칸을 지어요.',
-                'One socket is a diode, two form an orbital turret. Three in a line form a mortar, a corner makes a power station. Pay only the difference to change shape. Tap a cell to build one, or drag and release to build the highlighted cells.',
+                `첫 칸은 다이오드, 두 칸은 ${socketLabel('orbit')}예요. 세 칸을 일자로 이으면 포격포, 꺾으면 발전소가 돼요. 모양을 바꿀 때는 차액만 내요. 격자를 누르면 한 칸, 드래그하고 놓으면 표시된 여러 칸을 지어요.`,
+                `One socket is a diode, two form an ${socketLabel('orbit')}. Three in a line form a mortar, a corner makes a power station. Pay only the difference to change shape. Tap a cell to build one, or drag and release to build the highlighted cells.`,
             ),
         ],
         [
             'chip',
             tr('네 칸 시설과 전류', 'Four cells and power'),
             tr(
-                '레이더·엔진·전자석은 마을당 하나씩만 지을 수 있어요. 엔진은 계속 움직일 때 가속하고 정지하면 초기화돼요. 시설은 작동할 때 전류를 써요. 회전 포탑은 적이 접근할 때만 전류를 써서 빨라져요.',
-                'Each village can have one radar, one overclock engine and one magnet. The engine accelerates as you move and resets when you stop. Facilities draw power when active. Rotors accelerate only near enemies.',
+                `레이더·엔진·전자석은 마을당 하나씩만 지을 수 있어요. 엔진은 계속 움직일 때 가속하고 정지하면 초기화돼요. 시설은 작동할 때 전류를 써요. ${socketLabel('orbit')}는 적이 접근할 때만 전류를 써서 빨라져요.`,
+                `Each village can have one radar, one overclock engine and one magnet. The engine accelerates as you move and resets when you stop. Facilities draw power when active. ${socketLabel('orbit')}s accelerate only near enemies.`,
             ),
         ],
         [
@@ -4789,8 +4791,8 @@ function updateHelp() {
             'threat',
             tr('적의 공격 예고를 읽어요', 'Watch for enemy attack warnings.'),
             tr(
-                '돌파병의 직선과 포격·미사일의 착탄 원을 피하세요. 적 회전 포탑은 접근한 부대까지 궤도를 조절해요. 자폭병은 멀리서 공격하세요.',
-                'Avoid charge lanes and the impact circles of shells and missiles. Enemy rotors adjust to nearby squads. Pick off bombers from afar.',
+                `돌파병의 직선과 포격·미사일의 착탄 원을 피하세요. 적 ${socketLabel('orbit')}는 접근한 부대까지 궤도를 조절해요. 자폭병은 멀리서 공격하세요.`,
+                `Avoid charge lanes and the impact circles of shells and missiles. Enemy ${socketLabel('orbit')}s adjust to nearby squads. Pick off bombers from afar.`,
             ),
         ],
     ];

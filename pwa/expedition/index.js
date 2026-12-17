@@ -1,4 +1,4 @@
 // bloom-pwa:simulation-assets
 export { createSimulationHost } from "./simulation-host-577f4bebebd85d0c9800f15c36c376bf2736f4fb6f150483d92aabceda43d9c7.js";
 export const workerUrl = new URL("./simulation-host-worker-3c02962c933f83d21c74cb93a35757b6e3c1b9f2da65604569458e2ce60668d3.js", import.meta.url);
-export const runtimeModuleUrl = new URL("./simulation-runtime-eae31fcecefa035cfce75af557f8b1a8ffd4ab603eca304531a6cd79320f5a0c.js", import.meta.url);
+export const runtimeModuleUrl = new URL("./simulation-runtime-e76095b74a407c2f360b68a0402578625fde213c7fd3972f5195bdff9e5e6530.js", import.meta.url);
