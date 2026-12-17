@@ -32,7 +32,12 @@ const cdn =
     'https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@' +
     gameKitPin +
     '/';
+let serverOffline = false;
 const server = createServer(async (request, response) => {
+    if (serverOffline) {
+        request.socket.destroy();
+        return;
+    }
     const pathname = new URL(request.url, 'http://localhost').pathname;
     if (!pathname.startsWith('/pinmori/')) return response.writeHead(404).end();
     const name = pathname.slice('/pinmori/'.length) || 'index.html';
@@ -69,10 +74,12 @@ await new Promise((done) => server.listen(0, '127.0.0.1', done));
 const origin = 'http://127.0.0.1:' + server.address().port;
 const url =
     origin + '/pinmori/?save=memory&relay=' + encodeURIComponent(endpoint);
-const browser = await chromium.launch({
+const launch = () => chromium.launch({
     executablePath: process.env.PINMORI_CHROMIUM_PATH,
     args: ['--enable-unsafe-swiftshader'],
 });
+const browser = await launch();
+let coldBrowser;
 try {
     const context = await browser.newContext({
         serviceWorkers: 'allow',
@@ -135,8 +142,12 @@ try {
     );
     assert.deepEqual(errors, []);
 
+    await context.setOffline(false);
+    await context.close();
+
     // Fresh storage: assets have never been used to start an expedition.
-    const fresh = await browser.newContext({ serviceWorkers: 'allow' });
+    coldBrowser = await launch();
+    const fresh = await coldBrowser.newContext({ serviceWorkers: 'allow' });
     const freshPage = await fresh.newPage();
     const freshErrors = [];
     freshPage.on('pageerror', (error) => freshErrors.push(error.message));
@@ -151,15 +162,18 @@ try {
                 return false;
             const { workerUrl, runtimeModuleUrl } =
                 await import('/pinmori/pwa/expedition/index.js');
+            const store = await caches.open('bloom-pwa:/pinmori/:runtime');
             return Boolean(
-                (await caches.match(workerUrl)) &&
-                (await caches.match(runtimeModuleUrl)),
+                (await store.match(new Request(location.href), { ignoreSearch: true })) &&
+                (await store.match(workerUrl)) && (await store.match(runtimeModuleUrl)),
             );
         },
         null,
         { timeout: 40000 },
     );
-    await fresh.setOffline(true);
+    // Cut the deployed origin at the server instead of changing CDP offline
+    // state, which also changes Chromium's navigation interception semantics.
+    serverOffline = true;
     await freshPage.reload({ waitUntil: 'domcontentloaded' });
     await freshPage.locator('#start-button').click();
     await freshPage.waitForFunction(
@@ -182,6 +196,7 @@ try {
         'Pinmori controlled PWA SAB: shared room and first-ever solo expedition offline PASS',
     );
 } finally {
+    await coldBrowser?.close();
     await browser.close();
     await new Promise((done) => server.close(done));
     await relay.close();

@@ -10,7 +10,7 @@ import { combatPower } from './combat-power.js';
 import { settlementLayout } from './settlement-layout.js';
 import { finishFights } from './encounters.js';
 import {
-    hasOutput, suppressOutput, advanceEffects, beginPresentationTick, recordPresentationEnd, battleReport,
+    hasOutput, suppressOutput, advanceEffects, beginPresentationTick, recordPresentationEnd, battleReportForFaction,
     getBattleReport, recordStrike, recordShooter, recordDrop, recordDefeatedDesign, clearDefeatedDesign,
 } from './simulation-output.js';
 export { getBattleReport, getPresentationEnds, lastDefeatedDesign } from './simulation-output.js';
@@ -1142,7 +1142,7 @@ function rebuild(state) {
         boardRecord(state).ecology.dormantProjectiles.filter((p) => p.targetId !== ownerId(state) && (rulesOf(state).multiplayer ? p.factionId !== state.factionId : p.side !== 0));
     Object.assign(state.base, { ...start, hp: state.base.maxHp, hitMs: 0, dir: 0, heading: 0, turnBlockedMs: 0 });
     state.base.rebuildUntilMs = state.elapsedMs + REBUILD_ESCAPE_MS;
-    COMBAT_RADAR.delete(state);
+    COMBAT_RADAR.delete(portalKey(state));
     if (isOpenCampaign(state)) {
         settleNeighborhood(state, (u) => assignWorkerNode(state, u), true);
         activateNeighborhood(state);
@@ -3031,7 +3031,7 @@ function setPortalRoute(state, travel, plan) {
     travel.retryAtMs = state.elapsedMs + PORTAL.retryMs;
     setBaseDestination(state.base, plan.approach, plan.route);
     state.order = { type: 'follow', ...plan.approach, targetId: null };
-    state.recallRemaining = rulesOf(state).soloExpedition ? 0 : TIME.start(TIMING.recallDurationMs);
+    state.recallRemaining = rulesOf(state).villageEscort ? 0 : TIME.start(TIMING.recallDurationMs);
 }
 function requestPortal(state, to) {
     if (getCampaignBoard(state) === to) return;
@@ -3192,7 +3192,7 @@ function updatePortalTravel(state) {
         return;
     }
     if (portal.held || state.base.jumpAim || state.base.jump) return;
-    if (!rulesOf(state).soloExpedition) state.recallRemaining = TIME.start(TIMING.recallDurationMs);
+    if (!rulesOf(state).villageEscort) state.recallRemaining = TIME.start(TIMING.recallDurationMs);
     if (DISTANCE(state.base, portal.approach) > PORTAL.arrivalRadius ||
         portal.nav.stage !== gridStage(state.base)) {
         if (state.elapsedMs < portal.retryAtMs && portal.nav.stage === gridStage(state.base)) return;
@@ -3225,7 +3225,7 @@ function updatePortalTravel(state) {
         return;
     }
     PORTAL_TRAVEL.delete(portalKey(state));
-    COMBAT_RADAR.delete(state);
+    COMBAT_RADAR.delete(portalKey(state));
     transferOpenPortal(state, portal.to, army, plan);
     event(state, 'portal', CONFIG.boards[portal.to].name + ' 도착', { board: portal.to });
 }
@@ -3508,8 +3508,8 @@ function queryHostileUnits(rt, source, x, y, radius) {
     else rt.spatial.queryCircle(x, y, radius, rt.nearby, group);
 }
 function buildSpatial(state, rt) {
-    rt.hasVanguard = false;
-    const advancing = rulesOf(state).soloExpedition && state.order.type === 'attack';
+    (rt.vanguards ??= new Set()).clear();
+    const advancing = rulesOf(state).villageEscort;
     rt.spatial.clear();
     rt.idMap.clear();
     rt.live.length = 0;
@@ -3539,7 +3539,7 @@ function buildSpatial(state, rt) {
         if (unit.boss) rt.bossUnits.push(unit);
         if (unit.villageId != null && CONFIG.units[unit.type].damage > 0) {
             rt.playerCombat.push(unit);
-            if (advancing && owned(state, unit) && !guardSlot(unit)) rt.hasVanguard = true;
+            if (advancing && !guardSlot(unit)) rt.vanguards.add(unit.villageId);
         }
         if (unit.campId) {
             rt.campGuards.get(unit.campId).push(unit);
@@ -3589,8 +3589,8 @@ function escortGuardRadius(base) {
 
 export function getCombatAlert(state) {
     if (state.expeditionDisplay) return state.combatAlert;
-    if (!rulesOf(state).soloExpedition) return null;
-    const radar = COMBAT_RADAR.get(worldOf(state));
+    if (!rulesOf(state).villageEscort) return null;
+    const radar = COMBAT_RADAR.get(portalKey(state));
     const travel = portalFor(state);
     if (!radar && !travel?.held) return null;
     return {
@@ -3621,7 +3621,7 @@ function scanEscort(state, rt) {
         power += fighterPower(CONFIG.units[unit.type], unit.maxHp, unitDamageMultiplier(unit));
     }
     if (!nearest) {
-        COMBAT_RADAR.delete(state);
+        COMBAT_RADAR.delete(portalKey(state));
         return;
     }
     let defense = 0;
@@ -3633,7 +3633,7 @@ function scanEscort(state, rt) {
         if (building.progress >= 1 && CONFIG.buildings[building.type].weapon)
             defense += GROWTH_WEIGHTS.facility[building.type];
     const danger = power >= Math.max(ESCORT.dangerFloor, defense);
-    COMBAT_RADAR.set(state, { x: nearest.x, y: nearest.y, count, nearby, danger });
+    COMBAT_RADAR.set(portalKey(state), { x: nearest.x, y: nearest.y, count, nearby, danger });
     // Holding suspends the existing path, not the battle. A second press commits
     // to that route, even if this particular group hasn't dispersed yet.
     if (danger && travel && !travel.acknowledged && !travel.waiting) travel.held = true;
@@ -3940,7 +3940,10 @@ function repairTarget(state, rt, unit, village) {
     return target;
 }
 function think(state, rt) {
-    if (rulesOf(state).soloExpedition) scanEscort(state, rt);
+    if (rulesOf(state).villageEscort) {
+        for (const v of state.villages)
+            if (playerOwned(v) && v.base.hp > 0) scanEscort(state.multiplayer ? v : state, rt);
+    }
     for (const [key, alert] of Object.entries(state.combatAlerts ?? {}))
         if (alert.expiresMs <= state.elapsedMs) delete state.combatAlerts[key];
     for (const [id, camp] of CAMPS) rt.campAlerts.set(id, campAlert(state, rt, id, camp));
@@ -4545,7 +4548,7 @@ function combatGoal(state, rt, unit) {
     if (state.order.type === 'attack') {
         // One squad in four stays with the deck on long advances. Keep at least
         // one actual vanguard even with sparse formation slots after casualties.
-        if (state.base.target?.march || (rt.hasVanguard && guardSlot(unit) && playerOwned(state)))
+        if (state.base.target?.march || (rt.vanguards.has(ownerId(state)) && guardSlot(unit) && playerOwned(state)))
             return formationGoal(state, rt, unit);
         let goal = attackObjective(state, rt);
         const offset = def.frontOffset;
@@ -5371,7 +5374,7 @@ function moveBodies(state, rt, dtMs) {
 }
 function damage(state, target, amount, source, contact = null) {
     if (!target || target.hp <= 0) return;
-    const coreHit = target.isCore && target.villageId === 0 && rulesOf(state).soloExpedition;
+    const coreHit = target.isCore && rulesOf(state).villageEscort && boardPlayerIds(state).includes(target.villageId);
     if (target.isCore && target.rebuildUntilMs > state.elapsedMs) return;
     const incoming = amount;
     const hitOrigin = contact?.origin ?? source;
@@ -5523,7 +5526,7 @@ function chainTurretShot(state, rt, origin, first, weapon, details) {
         if (hop < weapon.chainJumps)
             target = turretEnemy(state, rt, source, weapon.chainRadius, 0, visited, origin);
     }
-    const report = origin.side === 0 && battleReport(state);
+    const report = battleReportForFaction(state, origin.factionId ?? origin.side);
     if (report) report.chain = Math.max(report.chain, visited.length);
 }
 
@@ -6367,7 +6370,7 @@ function updateCombat(state, rt, dtMs) {
             ) {
                 if (v) spend(v, { parts: 0, energy: def.heal.energy }, 'repair');
                 const healing = def.heal.amount * unitLevelPower(unitLevelOf(unit));
-                const report = unit.side === 0 && battleReport(state);
+                const report = battleReportForFaction(state, unit.factionId ?? unit.side);
                 if (report) report.healed += Math.min(t.maxHp - t.hp, healing);
                 t.hp = Math.min(t.maxHp, t.hp + healing);
                 unit.fireAcc = TIME.spend(unit.fireAcc, def.attackIntervalMs);
@@ -6532,13 +6535,16 @@ function cleanDeaths(state, rt) {
         if (rules.dropsVillageLoot(v)) {
             const parts = villageLoot(state, v);
             recordDrop(state, v, parts);
-            const crate = addNode(state, v.base.x, v.base.y, parts, 1, rules.soloExpedition ? { coreLoot: true } : null);
+            const crate = addNode(state, v.base.x, v.base.y, parts, 1, rules.expedition ? { coreLoot: true } : null);
             if (v.identity) {
                 const prior = boardRecord(state).sightings?.[v.villageSlot];
                 if (prior?.id === v.id && !prior.gone) crate.fallenId = v.id;
             }
-            if (rules.soloExpedition && v.villageSlot != null && v.base.lastHitFaction === state.base.factionId)
-                event(state, 'fieldVictory', '필드 IC 격파', { parts, identity: v.identity });
+            if (rules.expedition && v.villageSlot != null) {
+                const winner = state.villages.find(owner => playerOwned(owner) && owner.factionId === v.base.lastHitFaction);
+                if (winner) event(state.multiplayer ? winner : state, 'fieldVictory', '필드 IC 격파',
+                    { parts, identity: v.identity });
+            }
         }
         if (rules.regions && v.stronghold && !state.clearedRegions.includes(v.board)) {
             state.clearedRegions.push(v.board);
@@ -6682,7 +6688,9 @@ const boardSystems = Object.entries({
         for (const unit of stopped) unit.hitStopMs = Math.max(0, unit.hitStopMs - dtMs);
         for (const hazard of rules.hazards) hazard.update(state);
         cleanDeaths(state, rt);
-        finishFights(getBattleReport(state), state);
+        if (rules.multiplayer) {
+            for (const v of state.villages) if (playerOwned(v)) finishFights(getBattleReport(v), v);
+        } else finishFights(getBattleReport(state), state);
         if (chunks) settleNeighborhood(state, u => assignWorkerNode(state, u), false, remote);
     },
 });
@@ -7090,7 +7098,7 @@ function validateRadarScan(building, board, world, owner) {
         assertFinite(point?.x, 'radar.x', 0, OPEN_WORLD.boardSize);
         assertFinite(point?.y, 'radar.y', 0, OPEN_WORLD.boardSize);
     }
-    if (rulesOf(world).soloExpedition) {
+    if (rulesOf(world).localRadar) {
         const seen = new Set();
         for (const point of scan.villages) {
             const { id, cols, rows, style, layout, villageSlot, fighting } = point;

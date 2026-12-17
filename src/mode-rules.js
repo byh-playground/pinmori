@@ -128,6 +128,8 @@ export const BASE_RULES = Object.freeze({
     // 싱글 호위와 화면 관측 계약은 플레이어별로 옮기는 동안 별도 능력으로 둔다.
     soloExpedition: false,
     villageJump: false,
+    localRadar: false,
+    villageEscort: false,
     fieldStudy: false,
     roamingVillages: false,
     // 경기가 끝난 뒤에도 SDK 틱을 계속 진행하는가.
@@ -145,6 +147,8 @@ export const CAMPAIGN_RULES = extend(BASE_RULES, {
     expedition: true,
     soloExpedition: true,
     villageJump: true,
+    localRadar: true,
+    villageEscort: true,
     fieldStudy: true,
     roamingVillages: true,
 });
@@ -152,7 +156,6 @@ export const CAMPAIGN_RULES = extend(BASE_RULES, {
 // A shared expedition never ends because one core is lost.
 export const MULTIPLAYER_RULES = extend(CAMPAIGN_RULES, {
     soloExpedition: false,
-    fieldStudy: false,
     roamingVillages: false,
     command: applyMultiplayerCommand,
     multiplayer: true,

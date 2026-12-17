@@ -954,7 +954,7 @@ function setMapOpen(open) {
         $('board-news').open = false;
         $('gate-layout').hidden = true;
         $('victory-layout').hidden = true;
-    } else if (rulesOf(state).soloExpedition) {
+    } else if (rulesOf(state).localRadar) {
         // The map replaces the preceding location/clear banner, not new command feedback.
         $('toasts').querySelectorAll('.milestone').forEach(el => el.remove());
     }
@@ -1510,7 +1510,7 @@ function pointCommand(x, y, selectDeck = false) {
     }
     if (selectedCommand === 'attack') {
         const nearest = renderer.pickHostile(state, x, y);
-        if (nearest?.isCore && rulesOf(state).soloExpedition)
+        if (nearest?.isCore && rulesOf(state).localRadar)
             return advanceOnVillage(nearest, true);
         issue(
             nearest
@@ -1910,7 +1910,7 @@ function expeditionGoal(view = exploration(state)) {
 }
 
 function trackExpeditionGoal(kind, point) {
-    if (!state.openWorld || !rulesOf(state).soloExpedition) return;
+    if (!state.openWorld || !rulesOf(state).localRadar) return;
     trackedObjective = { kind, boardId: getCampaignBoard(state), to: point.to, x: point.x, y: point.y };
 }
 
@@ -2013,7 +2013,7 @@ function watchBattle(point) {
 }
 function updateBattleView() {
     const hud = $('battle-hud');
-    const playing = activeScreen === 'play' && rulesOf(state).soloExpedition &&
+    const playing = activeScreen === 'play' && rulesOf(state).localRadar &&
         state.openWorld && state.status === 'playing';
     if (!follow) raidView = null;
     const target = playing && battleTarget(state);
@@ -2047,7 +2047,7 @@ function updateBattleView() {
     let lead = state.base, fighting = lead.hitMs > 0;
     let distance = Math.hypot(lead.x - raidView.x, lead.y - raidView.y);
     for (const u of state.units) {
-        if (u.villageId !== 0 || u.hp <= 0 || u.type === 'worker') continue;
+        if (u.villageId !== (state.id ?? 0) || u.hp <= 0 || u.type === 'worker') continue;
         const engaged = inCombat(u);
         if (fighting && !engaged) continue;
         const gap = Math.hypot(u.x - raidView.x, u.y - raidView.y) - (u.id === raidView.leadId ? leadMargin : 0);
@@ -2131,7 +2131,7 @@ function updateHUD() {
     setText($('map-region'), boardName(CONFIG.boards[board]));
     updateVillageStatus();
     updateBattleView();
-    const incoming = state.openWorld && rulesOf(state).soloExpedition && exploration(state).incoming;
+    const incoming = state.openWorld && rulesOf(state).localRadar && exploration(state).incoming;
     updateCombatHUD(state, activeScreen === 'play' && !document.body.classList.contains('map-open'),
         issue, tr, worldDirection, scenePaused(), encounterName, incoming);
     if (facilityPlanning()) updateFacilityPlanning();
@@ -2194,7 +2194,7 @@ function updateCombatPower(power) {
 }
 
 function updateResourceUI(view) {
-    const power = state.openWorld && rulesOf(state).soloExpedition ? exploration(state).power : null;
+    const power = state.openWorld && rulesOf(state).localRadar ? exploration(state).power : null;
     updateCombatPower(power);
     const economy = view.economy;
     const full = state.resources.energy >= state.energyCap;
@@ -2478,7 +2478,7 @@ function focusGuideHunt({ allowPaused = false } = {}) {
 }
 function frameFirstHuntOnReturn() {
     if (guide.huntFramed || state.order.type === 'attack' || selectedCommand !== 'attack' ||
-        !rulesOf(state).soloExpedition || !state.openWorld) return;
+        !rulesOf(state).localRadar || !state.openWorld) return;
     guide.huntFramed = focusGuideHunt({ allowPaused: true });
 }
 function frameGuidePoints(targets, headroom = 0) {
@@ -2793,12 +2793,12 @@ function renderTrackerAction(button, content) {
 function renderGuide() {
     const root = $('guide');
     syncGuide(state);
-    const solo = rulesOf(state).soloExpedition;
-    const active = state.openWorld && state.status === 'playing' && (solo || multiplayerMode()) &&
+    const expedition = rulesOf(state).localRadar;
+    const active = state.openWorld && state.status === 'playing' && expedition &&
         (activeScreen === 'play' || activeScreen === 'build') && !modalOpen && !resourceFocus;
     const wasScoutFight = GUIDE_STEPS[guide.step]?.id === 'scout-fight';
-    if (active && solo && !settings.guideOff && wasScoutFight) guide.scoutView = exploration(state);
-    const step = active && solo && !settings.guideOff ? advanceGuide(guide, state) : GUIDE_STEPS.length;
+    if (active && expedition && !settings.guideOff && wasScoutFight) guide.scoutView = exploration(state);
+    const step = active && expedition && !settings.guideOff ? advanceGuide(guide, state) : GUIDE_STEPS.length;
     if (wasScoutFight && guide.scout?.won && step === GUIDE_STEPS.length && !guide.scout.announced) {
         guide.scout.announced = true;
         toast(tr('첫 교전 완료. 목표 칸에서 다음 상대를 확인하세요.', 'First fight complete. Check the objective for your next target.'));
@@ -2812,10 +2812,7 @@ function renderGuide() {
         if (state.order.type !== 'attack') selectCommand('move');
     }
     let content = {};
-    if (shown) content = teaching ? guideContent(id) : solo ? expeditionGoalContent() : {
-        title: boardName(CONFIG.boards[getCampaignBoard(state)]),
-        detail: tr('공유 원정', 'Shared expedition'),
-    };
+    if (shown) content = teaching ? guideContent(id) : expeditionGoalContent();
     const locate = $('guide-action');
     if (root.hidden === shown) root.hidden = !shown;
     document.body.classList.toggle('objective-visible', shown);
@@ -2996,7 +2993,7 @@ function updateStrongholdControls() {
     const campaignPlay = activeScreen === 'play' && Boolean(target);
     button.hidden = !campaignPlay;
     const advance = $('map-advance');
-    advance.hidden = !campaignPlay || target.cleared || !rulesOf(state).soloExpedition;
+    advance.hidden = !campaignPlay || target.cleared || !rulesOf(state).localRadar;
     if (!advance.hidden) setText(advance, tr('진격', 'Attack'));
     if (!campaignPlay || !renderer) {
         $('gate-layout').hidden = true;
@@ -3018,7 +3015,7 @@ function updateStrongholdControls() {
     const direction = worldDirection(target);
     const status = target.cleared ? tr('격파 완료', 'Defeated') : direction.label + ' · ' + direction.distance.toLocaleString();
     const inspect = target.layout ? layout.hidden ? tr(' · 배치 보기', ' · Layout') : tr(' · 접기', ' · Hide') : '';
-    const tracked = rulesOf(state).soloExpedition && expeditionGoal().kind === 'gate';
+    const tracked = rulesOf(state).localRadar && expeditionGoal().kind === 'gate';
     setAttribute(button, 'data-tracked', tracked);
     if (minimap.stronghold) setAttribute(minimap.stronghold, 'data-tracked', tracked);
     setText($('map-stronghold-name'), '◆ ' + name + inspect);
@@ -3027,12 +3024,12 @@ function updateStrongholdControls() {
 }
 function advanceOnGate() {
     const target = exploration(state).stronghold;
-    if (!target || target.cleared || !rulesOf(state).soloExpedition) return;
+    if (!target || target.cleared || !rulesOf(state).localRadar) return;
     advanceOnVillage(target, sees(target));
 }
 function advanceOnVillage(target, visible) {
     if (scenePaused()) return toast(tr('원정을 계속한 뒤 진격하세요.', 'Resume first to advance.'), true);
-    if (!state.units.some(u => u.villageId === 0 && u.hp > 0 && u.type !== 'worker'))
+    if (!state.units.some(u => u.villageId === (state.id ?? 0) && u.hp > 0 && u.type !== 'worker'))
         return toast(tr('병영을 짓고 충원을 기다리세요.', 'Build barracks and wait for reinforcements.'), true);
     setMapOpen(false);
     selectCommand('attack');
@@ -3242,7 +3239,8 @@ function currentRadar() {
     return state.buildings.find(b => b.type === 'radar' && b.progress >= 1);
 }
 function radarReading(building = currentRadar()) {
-    return building?.scan?.boardId === minimapBoardId() ? building?.scan : null;
+    const scan = state.expeditionDisplay ? state.exploration?.reading : building?.scan;
+    return scan?.boardId === minimapBoardId() ? scan : null;
 }
 const RISK_LABELS = {
     favored: ['우세', 'Advantage'],
@@ -3813,7 +3811,7 @@ function activateMapContact(event) {
     if (!row || !radar || event.target.closest('.ic-layout') ||
         minimap.source !== state || minimap.board !== minimapBoardId()) return;
     // Re-check the live view: a radar can be dismantled and contacts can leave sight mid-tap.
-    const snapshot = state.openWorld && rulesOf(state).soloExpedition ? exploration(state) : null;
+    const snapshot = state.openWorld && rulesOf(state).localRadar ? exploration(state) : null;
     const contact = mapContacts(snapshot, radarReading()).find(c => c.key === row.dataset.key);
     if (!contact) return updateMinimap();
     if (!event.target.closest('[data-contact-go]')) {
@@ -3842,7 +3840,7 @@ function moveToDeposit(point) {
     if (approach?.point === null) return toast(tr('이미 채굴 범위 안이에요.', 'The deposit is already within reach.'));
     trackExpeditionGoal('deposit', point);
     const destination = approach?.point ?? point;
-    if (state.openWorld && rulesOf(state).soloExpedition && trackedObjective?.kind === 'deposit') {
+    if (state.openWorld && rulesOf(state).localRadar && trackedObjective?.kind === 'deposit') {
         trackedObjective.moveX = destination.x;
         trackedObjective.moveY = destination.y;
     }
@@ -3921,7 +3919,7 @@ function updateMinimap() {
     const onlinePlayers = multiplayerMode() ? new Set(state.multiplayer.players.map(p=>p.villageId)) : null;
     if (minimap.source !== state || minimap.board !== minimapBoardId() || minimap.unlock !== state.unlockedBoard || minimap.mode !== state.mode || minimap.language !== settings.language)
         buildMinimap($('minimap'));
-    const snapshot = state.openWorld && rulesOf(state).soloExpedition ? exploration(state) : null;
+    const snapshot = state.openWorld && rulesOf(state).localRadar ? exploration(state) : null;
     minimap.snapshot = snapshot;
     const expanded = document.body.classList.contains('map-open');
     // An isometric square spans a wider horizontal field than a circle of the same diameter.
@@ -4113,7 +4111,7 @@ const blockLabel = type => type === 'socket' ? tr('소켓', 'Socket') : nameFor(
 
 function facilityEffect(type) {
     const def = CONFIG.buildings[type];
-    if (type === 'radar' && !rulesOf(state).soloExpedition)
+    if (type === 'radar' && !rulesOf(state).localRadar)
         return tr(
             `${def.scanIntervalMs / 1000}초마다 전류 ${def.energyPerScan} · 기판의 광맥·마을과 반경 ${def.scanRadius.toLocaleString()}의 적 탐지`,
             `${def.energyPerScan} power every ${def.scanIntervalMs / 1000}s · Deposits and villages on this board, enemies within ${def.scanRadius.toLocaleString()}`,

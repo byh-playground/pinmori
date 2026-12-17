@@ -159,7 +159,8 @@ function scoutWon(state, guide) {
         return false;
     }
     if (!canSeeLastPosition && !target.order) return false;
-    const group = boardRecord(state).ecology.groups[target.id];
+    const group = boardRecord(state).ecology.groups?.[target.id];
+    if (state.expeditionDisplay && state.mode === 'multiplayer' && !group) return false;
     const gone = group?.generation !== target.generation || !group.members.some(member => member.entityId != null);
     if (!gone) return false;
     if (target.order && state.stats.kills > target.kills) return (target.won = true);

@@ -22,7 +22,7 @@ export function inScanRange(scan, point) {
 
 export function surveyedDeposits(world, boardId, center) {
     const spots = boardDefinition(world, boardId).deposits;
-    return rulesOf(world).soloExpedition ? spots.filter(p => inScanRange(center, p)) : spots;
+    return rulesOf(world).localRadar ? spots.filter(p => inScanRange(center, p)) : spots;
 }
 
 export function recentlyFighting(board, id, now) {
@@ -52,9 +52,9 @@ export function sampleRadar(state) {
     const board = boardRecord(state, boardId);
     const { x, y } = state.base;
     const radius = CONFIG.buildings.radar.scanRadius;
-    const local = (p) => ownsRegion(state, regionZone(boardId, p.x, p.y));
+    const local = (p) => ownsRegion(state.world ?? state, regionZone(boardId, p.x, p.y));
     const rules = rulesOf(state);
-    const solo = rules.soloExpedition;
+    const detailed = rules.localRadar;
 
     // Deposit locations are generated for the whole board. A distant shard's
     // remaining stock is unknown, even though its fixed position is available.
@@ -69,7 +69,7 @@ export function sampleRadar(state) {
     }));
 
     // Private field scans store a contact's last position and completed force
-    // only. Player ID zero competes with every other settlement on equal terms.
+    // only. Owned players and settlements use the same local contact radius.
     // Shared sessions never broadcast other players' remote coordinates.
     const scouting = rules.roamingVillages && state.villageSlot != null;
     const players = boardPlayerIds(state);
@@ -77,14 +77,14 @@ export function sampleRadar(state) {
         .filter(
             (v) => (scouting ? !v.stronghold : !players.includes(v.id)) &&
                 v.base.hp > 0 && hostile(state.base, v.base) && local(v.base) &&
-                (!solo || inScanRange(state.base, v.base)),
+                (!detailed || inScanRange(state.base, v.base)),
         )
         .sort((a, b) => a.id - b.id)
         .slice(0, RADAR_LIMITS.villages)
         .map(v => ({
             x: v.base.x, y: v.base.y,
-            ...(scouting ? { id: v.id, power: combatPower(v, []).full } : solo && scanDesign(v)),
-            ...(solo && recentlyFighting(board, v.id, state.elapsedMs) && { fighting: true }),
+            ...(scouting ? { id: v.id, power: combatPower(v, []).full } : detailed && scanDesign(v)),
+            ...(detailed && recentlyFighting(board, v.id, state.elapsedMs) && { fighting: true }),
         }));
 
     const threats = scouting ? [] : groupSignals(state, board.units, p => inScanRange(state.base, p) && local(p),
@@ -94,10 +94,10 @@ export function sampleRadar(state) {
 
 export function groupSignals(state, units, contains, sleeping = []) {
     const groups = new Map();
-    const solo = rulesOf(state.world ?? state).soloExpedition;
+    const detailed = rulesOf(state.world ?? state).localRadar;
     function observe(unit) {
         if (unit.hp <= 0 || unit.type === 'worker' || !hostile(state.base, unit)) return;
-        if ((solo && unit.villageId != null) || !contains(unit)) return;
+        if ((detailed && unit.villageId != null) || !contains(unit)) return;
         const distance = (unit.x - state.base.x) ** 2 + (unit.y - state.base.y) ** 2;
         if (unit.villageId == null && !unit.spawnOrigin) return;
         const key = unit.villageId ?? -(unit.spawnOrigin.groupId + 1);

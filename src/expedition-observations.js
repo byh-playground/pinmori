@@ -16,8 +16,8 @@ import {
     getVillageExpansion,
     getVillagePath,
 } from '@game/sim';
-import { simulationChunks } from '@game/board-runtime';
-import { exploration } from './exploration.js';
+import { campaignVisible, simulationChunks } from '@game/board-runtime';
+import { battleTarget, exploration } from './exploration.js';
 
 function readHUD(player) {
     const { parts, energy } = player.resources;
@@ -93,19 +93,16 @@ export function readExpeditionView(player) {
         exploration: exploration(player),
         combatAlert: getCombatAlert(player),
         battleReport: getBattleReport(player),
+        battleTarget: battleTarget(player),
         circuitLane: getCircuitLane(player),
         chargingPad: getChargingPad(player),
         ecology: {
             discovered: record.ecology.discovered,
-            ...(player.mode === 'campaign' && {
-                groups: record.ecology.groups.map(
-                    ({ generation, classId, members }) => ({
-                        generation,
-                        classId,
-                        members: members.map(({ entityId }) => ({ entityId })),
-                    }),
-                ),
-            }),
+            groups: record.ecology.groups.map(({ home, generation, classId, members }) =>
+                player.mode === 'campaign' || (home && campaignVisible(player, home))
+                    ? { generation, classId, members: members.map(({ entityId }) => ({ entityId })) }
+                    : null,
+            ),
             dormantVillages: record.ecology.dormantVillages
                 .filter(
                     ({ village }) => village.discovered && village.base.hp > 0,

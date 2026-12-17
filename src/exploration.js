@@ -1,9 +1,9 @@
 import {
-    CONFIG, SALVAGE, lastDefeatedDesign, getCampaignBoard, getChargingPad, getRegionalStronghold, getWorldPortals, villageLoot,
+    CONFIG, SALVAGE, hostile, lastDefeatedDesign, getCampaignBoard, getChargingPad, getRegionalStronghold, getWorldPortals, villageLoot,
 } from '@game/sim';
 import { expeditionValue } from './expedition-value.js';
 import { combatPower, riskBand } from './combat-power.js';
-import { boardDefinition, simulationChunks } from '@game/board-runtime';
+import { boardDefinition, playerNeighborhood } from '@game/board-runtime';
 import { chunkAt, OPEN_WORLD } from '@game/world-ecology';
 import { STARTER_ROUTE } from '@game/content';
 import { rulesOf } from './mode-rules.js';
@@ -122,13 +122,14 @@ function surveyedVillages(state, reading, own, visible, closing, fresh) {
 }
 
 export function battleTarget(state) {
-    if (!state?.openWorld || !rulesOf(state).soloExpedition || state.status !== 'playing') return null;
+    if (state?.expeditionDisplay) return state.battleTarget;
+    if (!state?.openWorld || !rulesOf(state).localRadar || state.status !== 'playing') return null;
     const { chunks } = exploration(state);
     const order = state.order.type === 'attack' ? state.order : null;
     let target, best = Infinity;
     for (const v of state.villages) {
-        if (!v.style || v.base.hp <= 0 || !chunks.has(chunkAt(v.base.x, v.base.y))) continue;
-        const alert = state.combatAlerts?.['village:' + v.id];
+        if (!v.style || !hostile(state.base, v.base) || v.base.hp <= 0 || !chunks.has(chunkAt(v.base.x, v.base.y))) continue;
+        const alert = (state.world ?? state).combatAlerts?.['village:' + v.id];
         const engaged = alert?.factionId === state.base.factionId && alert.expiresMs > state.elapsedMs;
         const gap = distance(state.base, v.base);
         const selected = order && (order.targetId === v.id || distance(order, v.base) <= v.base.radius + 300);
@@ -147,7 +148,7 @@ export function battleTarget(state) {
 // Reading it never activates chunks, reveals terrain or grants combat targeting.
 export function exploration(state) {
     if (state.expeditionDisplay) return state.exploration;
-    if (!rulesOf(state).soloExpedition || !state.openWorld) {
+    if (!rulesOf(state).localRadar || !state.openWorld) {
         return { portals: getWorldPortals(state), stronghold: getRegionalStronghold(state) };
     }
     const boardId = getCampaignBoard(state);
@@ -157,7 +158,8 @@ export function exploration(state) {
     if (cached?.tick === state.tick && cached.revision === state.revision && cached.boardId === boardId && cached.reading === reading)
         return cached;
 
-    const chunks = simulationChunks(state);
+    const owner = state.id ?? 0;
+    const chunks = playerNeighborhood(state.base, state.units, owner);
     const visible = point => chunks.has(chunkAt(point.x, point.y));
     const known = point => visible(point) || (reading && inScanRange(reading, point));
     const gate = getRegionalStronghold(state);
@@ -180,7 +182,7 @@ export function exploration(state) {
         const key = keyOf(signal);
         if (!threats.get(key)?.boss) threats.set(key, signal);
     }
-    const power = combatPower(state, state.units.filter(u => u.villageId === 0 && u.hp > 0));
+    const power = combatPower(state, state.units.filter(u => u.villageId === owner && u.hp > 0));
     const fresh = reading && (state.tick - reading.tick) * CONFIG.timing.simulationStepMs <
         CONFIG.buildings.radar.scanIntervalMs;
     const closing = fresh ? closingContacts(cached, reading) : undefined;

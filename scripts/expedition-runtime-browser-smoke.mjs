@@ -117,7 +117,7 @@ try {
     }
     for (const page of pages)
         await page.waitForFunction(
-            () => window.readCurrent()?.villages >= 3,
+            () => window.events.findLast((e) => e.type === 'view')?.view.multiplayer.players.length === 3,
             null,
             { timeout: 30000 },
         );
@@ -198,7 +198,7 @@ try {
     assert.deepEqual(localEffects, [0, 1, 0]);
     await pages[2].evaluate(() => window.host.close());
     await pages[0].waitForFunction(
-        () => window.readCurrent()?.villages === 2,
+        () => window.events.findLast((e) => e.type === 'view')?.view.multiplayer.players.length === 2,
         null,
         { timeout: 30000 },
     );
