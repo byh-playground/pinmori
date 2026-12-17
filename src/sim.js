@@ -199,7 +199,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.57.12',
+    version: '0.58.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -461,7 +461,7 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
 export const DUEL_FORMAT = 21;
-export const MULTIPLAYER_FORMAT = 25;
+export const MULTIPLAYER_FORMAT = 26;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -897,6 +897,7 @@ function squadCounts(state) {
 }
 
 export function getSquadStatus(state, buildingId) {
+    if (state.expeditionDisplay) return state.squads[buildingId] ?? null;
     const building = state.buildings.find(b => b.id === buildingId);
     const squad = building && squadOf(building);
     if (!squad) return null;
@@ -1140,7 +1141,7 @@ function rebuild(state) {
     if (isOpenCampaign(state)) boardRecord(state).ecology.dormantProjectiles =
         boardRecord(state).ecology.dormantProjectiles.filter((p) => p.targetId !== ownerId(state) && (rulesOf(state).multiplayer ? p.factionId !== state.factionId : p.side !== 0));
     Object.assign(state.base, { ...start, hp: state.base.maxHp, hitMs: 0, dir: 0, heading: 0, turnBlockedMs: 0 });
-    if (rules.soloExpedition) state.base.rebuildUntilMs = state.elapsedMs + REBUILD_ESCAPE_MS;
+    state.base.rebuildUntilMs = state.elapsedMs + REBUILD_ESCAPE_MS;
     COMBAT_RADAR.delete(state);
     if (isOpenCampaign(state)) {
         settleNeighborhood(state, (u) => assignWorkerNode(state, u), true);
@@ -1155,10 +1156,10 @@ function rebuild(state) {
     if (plan) state.lastMultiplayerRebuild = {...start,boardId:state.boardId};
     state.status = 'playing';
     delete state.defeatedBy;
-    if (rules.soloExpedition) {
+    {
         const protectionSeconds = REBUILD_ESCAPE_MS / 1000;
         event(state, 'rebuild', `마을 재건 · 코어 보호 ${protectionSeconds}초`, { protectionSeconds });
-    } else event(state, 'rebuild', '안전 지점에서 마을을 재건했습니다.');
+    }
 }
 export function defeatPlayer(state) {
     if (state.openWorld && rulesOf(state).roamingVillages && state.status !== 'defeat')
@@ -1294,9 +1295,12 @@ function settlementPolicy(v, allowJump = false) {
     const world = worldOf(v);
     // On the starter board, do not add surprise jump pressure to the first portal trip.
     // Directly engaging a roaming village there still enables the same combat action.
-    const starterChallenge = world.order?.type === 'attack' && world.order.targetId === v.id;
-    const canChooseJump = allowJump && v.villageSlot != null && rulesOf(v).soloExpedition &&
-        isOpenCampaign(world) && (getCampaignBoard(world) !== 0 || starterChallenge);
+    const challenges = (player) => player.order?.type === 'attack' && player.order.targetId === v.id;
+    const starterChallenge = world.multiplayer
+        ? boardRecord(v).villages.some((player) => playerOwned(player) && challenges(player))
+        : challenges(world);
+    const canChooseJump = allowJump && v.villageSlot != null && rulesOf(v).villageJump &&
+        isOpenCampaign(world) && (getCampaignBoard(v) !== 0 || starterChallenge);
     const options = canChooseJump ? {
         jumpAllowed: (landing) => {
             const terrain = villageNavigation(runtime(v), v.base).terrain;
@@ -1876,7 +1880,7 @@ export function multiplayerPlayer(world, playerId) {
 }
 export function createMultiplayerWorld({ seed = CONFIG.seed, playerId, idBase = 0 } = {}) {
     if (typeof playerId !== 'string' || !playerId) throw new Error('Player ID required');
-    const world = createGame({ mode: 'campaign', seed, idBase, campaignGeneration: OPEN_WORLD.generationVersion });
+    const world = createGame({ mode: 'campaign', seed, idBase });
     const first = world.villages[0];
     first.status = 'playing';
     first.name = '플레이어 1';
@@ -2285,6 +2289,7 @@ function polygon(x, y, w, h) {
     };
 }
 function runtime(state) {
+    if (state.expeditionDisplay) throw Error('Expedition display cannot construct a simulation runtime');
     const world = worldOf(state);
     if (world.multiplayer && state !== world && processingBoardId(state) !== processingBoardId(world))
         return withBoard(world, processingBoardId(state), () => runtime(world));
@@ -2496,16 +2501,18 @@ const starterLane = Object.freeze({
 });
 
 export function getCircuitLane(state) {
+    if (state.expeditionDisplay) return state.circuitLane;
     const world = worldOf(state);
-    return rulesOf(world).soloExpedition &&
+    return rulesOf(world).expedition &&
         world.openWorld?.generationVersion === CAMPAIGN_TERRAIN_GENERATION &&
         processingBoardId(state) === STARTER_ROUTE.board
         ? starterLane : null;
 }
 
 export function getChargingPad(state) {
+    if (state.expeditionDisplay) return state.chargingPad;
     const world = worldOf(state);
-    if (!rulesOf(world).soloExpedition || !world.openWorld) return null;
+    if (!rulesOf(world).expedition || !world.openWorld) return null;
     const site = boardDefinition(state).station;
     return site ? { ...starterLane.station, x: site.x, y: site.y } : getCircuitLane(state)?.station;
 }
@@ -2539,6 +2546,7 @@ export function villageLoot(state, site, layout = site.buildings, fullPower) {
 }
 
 export function getRegionalStronghold(state) {
+    if (state.expeditionDisplay) return state.stronghold;
     const world = worldOf(state);
     if (!isOpenCampaign(world) || !rulesOf(world).expedition) return null;
     const boardId = getCampaignBoard(state);
@@ -2554,12 +2562,14 @@ export function getRegionalStronghold(state) {
 }
 
 export function getPortalTravel(state) {
+    if (state.expeditionDisplay) return state.portalTravel;
     const travel = portalFor(state.world ? state : worldOf(state).multiplayer ? primaryPlayer(state) : state);
     return travel ? { to: travel.to, waiting: travel.waiting, ...(travel.held && { held: true }) } : null;
 }
 
 // Only expose already computed waypoints; a camera query never allocates a pathfinder.
 export function getVillagePath(state) {
+    if (state.expeditionDisplay) return state.route;
     const { base } = state;
     if (!base?.target) return [];
     const points = [];
@@ -3297,7 +3307,7 @@ export function applyCommand(state, command) {
     }
     if (state.status !== 'playing') return;
     if (command.type.startsWith('village-jump-') || command.type === 'village-jump') {
-        if (rulesOf(state).soloExpedition && isOpenCampaign(world) && (!state.world || state.brain))
+        if (rulesOf(state).villageJump && isOpenCampaign(world) && (playerOwned(state) || state.brain))
             commandVillageJump(state, command);
         return;
     }
@@ -3578,6 +3588,7 @@ function escortGuardRadius(base) {
 }
 
 export function getCombatAlert(state) {
+    if (state.expeditionDisplay) return state.combatAlert;
     if (!rulesOf(state).soloExpedition) return null;
     const radar = COMBAT_RADAR.get(worldOf(state));
     const travel = portalFor(state);
@@ -5361,7 +5372,7 @@ function moveBodies(state, rt, dtMs) {
 function damage(state, target, amount, source, contact = null) {
     if (!target || target.hp <= 0) return;
     const coreHit = target.isCore && target.villageId === 0 && rulesOf(state).soloExpedition;
-    if (coreHit && target.rebuildUntilMs > state.elapsedMs) return;
+    if (target.isCore && target.rebuildUntilMs > state.elapsedMs) return;
     const incoming = amount;
     const hitOrigin = contact?.origin ?? source;
     if (
@@ -6556,7 +6567,10 @@ function cleanDeaths(state, rt) {
     }
 }
 
+// 싱글과 멀티의 원정은 기본적으로 같은 게임 규칙을 사용한다.
+// 로컬 시계·저장과 서버 확정 틱은 실행 방식의 차이이며, 어느 쪽에만 게임 규칙을 추가하지 않는다.
 export function stepGame(state, commands = [], dtMs = TIME.stepMs, profile = null) {
+    if (state.expeditionDisplay) throw Error('Expedition display cannot advance simulation');
     const rules = rulesOf(state);
     if (state?.schema !== rules.schema(state)) throw new Error('올바른 게임 상태가 아닙니다.');
     if (Math.abs(dtMs - TIME.stepMs) > 0.0001)
@@ -6711,6 +6725,7 @@ function turretPowerDemand(state) {
 }
 
 export function getTurretStatus(state, buildingId) {
+    if (state.expeditionDisplay) return state.turrets[buildingId] ?? { code: 'missing', reason: 'No turret selected.' };
     const building = state.buildings.find((item) => item.id === buildingId);
     const baseWeapon = CONFIG.buildings[building?.type]?.weapon;
     if (!baseWeapon) return { code: 'missing', reason: '포탑을 선택하세요.' };
@@ -6735,6 +6750,7 @@ export function getTurretStatus(state, buildingId) {
 }
 
 export function getView(state) {
+    if (state.expeditionDisplay) return state.view;
     const counts = unitCounts(state);
     const population = populationOf(counts);
     const cap = capacity(state);

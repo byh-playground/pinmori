@@ -1,0 +1,188 @@
+import { chromium } from 'playwright';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { resolve, extname } from 'node:path';
+import assert from 'node:assert/strict';
+import { startMultiplayerRelay } from '../server/multiplayer-relay.mjs';
+import { buildExpeditionAssets, gameKitPin } from './lib/expedition-build.mjs';
+
+const root = resolve(import.meta.dirname, '..');
+const sdk = resolve(
+    process.env.PINMORI_GAMEKIT_DIR || resolve(root, '.qa-gamekit'),
+);
+await buildExpeditionAssets(sdk);
+const relay = await startMultiplayerRelay({
+    port: 0,
+    sdkDir: sdk,
+    seed: 271828,
+});
+const endpoint =
+    'ws://127.0.0.1:' + relay.server.address().port + '/multiplayer';
+const types = {
+    '.js': 'text/javascript',
+    '.css': 'text/css',
+    '.html': 'text/html',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.webp': 'image/webp',
+    '.json': 'application/json',
+    '.webmanifest': 'application/manifest+json',
+};
+const cdn =
+    'https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@' +
+    gameKitPin +
+    '/';
+const server = createServer(async (request, response) => {
+    const pathname = new URL(request.url, 'http://localhost').pathname;
+    if (!pathname.startsWith('/pinmori/')) return response.writeHead(404).end();
+    const name = pathname.slice('/pinmori/'.length) || 'index.html';
+    if (!/^[a-z0-9/._-]+$/iu.test(name) || name.split('/').includes('..'))
+        return response.writeHead(404).end();
+    const sdkAsset = /^sdk\/[a-z0-9-]+[.]js$/u.test(name);
+    if (
+        !sdkAsset &&
+        !['index.html', 'sw.js', 'manifest.webmanifest'].includes(name) &&
+        !/^(src|pwa|assets)\//u.test(name)
+    )
+        return response.writeHead(404).end();
+    try {
+        let bytes = await readFile(
+            sdkAsset ? resolve(sdk, name.slice(4)) : resolve(root, name),
+        );
+        // Mirror exactly pinned CDN bytes locally for repeatable offline startup.
+        // The original page, generated service worker, app and release hashes are unchanged.
+        if (name === 'index.html')
+            bytes = bytes
+                .toString()
+                .replaceAll(cdn, './sdk/')
+                .replace(/<link[^>]*fonts.googleapis.com[^>]*\/>/gu, '');
+        response.writeHead(200, {
+            'Content-Type': types[extname(name)] ?? 'application/octet-stream',
+            'Cache-Control': 'no-cache',
+        });
+        response.end(bytes);
+    } catch {
+        response.writeHead(404).end();
+    }
+});
+await new Promise((done) => server.listen(0, '127.0.0.1', done));
+const origin = 'http://127.0.0.1:' + server.address().port;
+const url =
+    origin + '/pinmori/?save=memory&relay=' + encodeURIComponent(endpoint);
+const browser = await chromium.launch({
+    executablePath: process.env.PINMORI_CHROMIUM_PATH,
+    args: ['--enable-unsafe-swiftshader'],
+});
+try {
+    const context = await browser.newContext({
+        serviceWorkers: 'allow',
+        viewport: { width: 1280, height: 800 },
+    });
+    const page = await context.newPage();
+    const navs = [];
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('response', (response) => {
+        const request = response.request();
+        if (
+            request.isNavigationRequest() &&
+            request.frame() === page.mainFrame()
+        )
+            navs.push(response.url());
+    });
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(
+        () => navigator.serviceWorker.controller && self.crossOriginIsolated,
+        null,
+        { timeout: 40000 },
+    );
+    await page.waitForFunction(() => window.__pinVillageReady, null, {
+        timeout: 40000,
+    });
+    await page.locator('#multiplayer-button').click();
+    await page.waitForFunction(
+        () => {
+            const current = window.__pinVillage?.diagnostics();
+            return current?.mode === 'multiplayer' && current.tick >= 3;
+        },
+        null,
+        { timeout: 30000 },
+    );
+    assert.equal(
+        await page.evaluate(
+            () =>
+                window.__pinVillage.diagnostics().multiplayerSimulationAdapter,
+        ),
+        'shared',
+    );
+    assert.equal(navs.length, 2, 'Only one title reload is allowed');
+    await page.locator('#settings-button').click();
+    await page.locator('#menu-button').click();
+    await page.waitForFunction(
+        () => window.__pinVillage?.diagnostics().mode !== 'multiplayer',
+    );
+    await context.setOffline(true);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.__pinVillageReady, null, {
+        timeout: 30000,
+    });
+    assert.equal(await page.locator('#fatal').isVisible(), false);
+    assert.equal(await page.locator('#start-button').isVisible(), true);
+    assert.equal(
+        navs.length,
+        3,
+        'The warm offline start must not re-trigger isolation reload',
+    );
+    assert.deepEqual(errors, []);
+
+    // Fresh storage: assets have never been used to start an expedition.
+    const fresh = await browser.newContext({ serviceWorkers: 'allow' });
+    const freshPage = await fresh.newPage();
+    const freshErrors = [];
+    freshPage.on('pageerror', (error) => freshErrors.push(error.message));
+    await freshPage.goto(url, { waitUntil: 'domcontentloaded' });
+    await freshPage.waitForFunction(
+        async () => {
+            if (
+                !navigator.serviceWorker.controller ||
+                !crossOriginIsolated ||
+                !window.__pinVillageReady
+            )
+                return false;
+            const { workerUrl, runtimeModuleUrl } =
+                await import('/pinmori/pwa/expedition/index.js');
+            return Boolean(
+                (await caches.match(workerUrl)) &&
+                (await caches.match(runtimeModuleUrl)),
+            );
+        },
+        null,
+        { timeout: 40000 },
+    );
+    await fresh.setOffline(true);
+    await freshPage.reload({ waitUntil: 'domcontentloaded' });
+    await freshPage.locator('#start-button').click();
+    await freshPage.waitForFunction(
+        () => {
+            const state = window.__pinVillage?.diagnostics();
+            return state?.mode === 'campaign' && state.tick >= 5;
+        },
+        null,
+        { timeout: 35000 },
+    );
+    assert.equal(
+        await freshPage.evaluate(
+            () => window.__pinVillage.diagnostics().expeditionSimulationAdapter,
+        ),
+        'shared',
+    );
+    assert.deepEqual(freshErrors, []);
+    await fresh.close();
+    console.log(
+        'Pinmori controlled PWA SAB: shared room and first-ever solo expedition offline PASS',
+    );
+} finally {
+    await browser.close();
+    await new Promise((done) => server.close(done));
+    await relay.close();
+}

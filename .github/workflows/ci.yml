@@ -36,8 +36,8 @@ jobs:
           assert not re.search(r'data:text/javascript|__IMPORTMAP__|__MAIN__|__CSS__|GAME_VERSION', html)
           pins = set()
           for key, target in imports.items():
-              if key.startswith(('@game/', './src/')):
-                  assert re.fullmatch(r'\./src/[^?]+\?release=[a-f0-9]{24}', target), (key, target)
+              if key.startswith(('@game/', './src/', './pwa/expedition/')):
+                  assert re.fullmatch(r'\./(?:src|pwa/expedition)/[^?]+\?release=[a-f0-9]{24}', target), (key, target)
                   assert (root / target.split('?')[0]).is_file(), (key, target)
               else:
                   pin = re.fullmatch(r'https://cdn\.jsdelivr\.net/gh/byh-playground/bloom-gamekit@([0-9a-f]{40})/[a-z0-9-]+\.js', target)
@@ -48,7 +48,9 @@ jobs:
               for name in re.findall(r"from ['\"](@game(?:kit)?/[^'\"]+)['\"]", file.read_text(encoding='utf-8')):
                   assert name in imports, (file, name)
           PY
-      - name: Check live and forecast simulation parity
+      - name: Check immutable expedition bundle and deterministic simulation
         run: |
+          npm ci
           npm run prepare:relay
+          npm run expedition:check
           npm run test:simulation

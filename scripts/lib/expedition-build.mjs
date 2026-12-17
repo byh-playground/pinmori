@@ -3,20 +3,13 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { PINMORI_GAMEKIT as GAMEKIT } from './gamekit-release.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const GAMEKIT = Object.freeze({
-    pin: '6314b06d3020c8ecad3f5a97210c2b9655db2c21',
-    manifest:
-        '0c405d1a5611c8c8c2dfdb323b8850b1ee8e34b440e0673f0054bd35471baad6',
-});
 export const gameKitPin = GAMEKIT.pin;
 
 function digest(bytes) {
     return createHash('sha256').update(bytes).digest('hex');
-}
-function immutableAsset(stem, bytes) {
-    return { name: stem + '-' + digest(bytes) + '.js', bytes };
 }
 export async function buildExpeditionAssets(
     sdkDir,
@@ -102,18 +95,18 @@ export async function buildExpeditionAssets(
                 'The expedition entry must be one self-contained module: ' +
                     entry,
             );
-        return immutableAsset(entry, outputFiles[0].contents);
+        return outputFiles[0].contents;
     }
     return {
         runtime: await bundle('expedition-runtime'),
-        worker: immutableAsset(
-            'simulation-host-worker',
-            await readSdk('simulation-host-worker.js'),
-        ),
-        host: immutableAsset(
-            'simulation-host',
-            await readSdk('simulation-host.js'),
-        ),
+        worker: {
+            bytes: await readSdk('simulation-host-worker.js'),
+            sha256: hashes.get('simulation-host-worker.js'),
+        },
+        host: {
+            bytes: await readSdk('simulation-host.js'),
+            sha256: hashes.get('simulation-host.js'),
+        },
         ...(includePoseReader && { poses: await bundle('expedition-poses') }),
     };
 }

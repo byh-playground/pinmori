@@ -12,8 +12,8 @@ import {
     getBuildPreview,
     getSquadStatus,
     getMovePreview,
-    getSalvageApproach,
-    getVillageExpansion,
+    getSalvageApproach as getLocalSalvageApproach,
+    getVillageExpansion as getLocalVillageExpansion,
     getRegionalStronghold,
     getCircuitLane,
     getCircuitEffect,
@@ -37,7 +37,8 @@ import { OPEN_WORLD, chunkAt } from '@game/world-ecology';
 import { updateCombatHUD, renderEncounter } from './combat-hud.js';
 import { boardRecord, hasBoardEcology, simulationChunks } from '@game/board-runtime';
 import { hasSalvage, presentSalvage } from '@game/salvage';
-import { connectMultiplayer } from './multiplayer-net.js';
+import { openExpeditionClient, warmExpeditionAssets } from './expedition-client.js';
+import { EXPEDITION_MANAGEMENT_COMMANDS } from './multiplayer-protocol.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { createMultiplayerAvailability, createHttpMultiplayerProbe, createGuestProfile } from '@gamekit/transport';
 import { hullFarthestDistance, villageHeading } from '@game/village-footprint';
@@ -406,7 +407,8 @@ function performanceReport() {
         values.sort((a, b) => a - b);
         return Math.round(values[Math.ceil(values.length * 0.99) - 1] * 10) / 10;
     };
-    const boards = state?.openWorld?.boards?.flatMap((record, boardId) => record ? [{
+    const hosted = state?.expeditionDisplay;
+    const boards = hosted ? activeExpeditionClient()?.boardMetrics ?? [] : state?.openWorld?.boards?.flatMap((record, boardId) => record ? [{
         boardId,
         activeUnits: record.units.length,
         sleepingUnits: Object.values(record.ecology.sleeping).reduce((sum, units) => sum + units.length, 0) +
@@ -446,7 +448,7 @@ function performanceReport() {
             TPS: rate(ticks),
             ticks,
             renderedFrames,
-            simulationMsPerTick: ticks > 0 ? simulationMs / ticks : null,
+            simulationMsPerTick: ticks > 0 && !hosted ? simulationMs / ticks : null,
             frameIntervalP99Ms: percentile99(completed.map((frame) => frame.intervalMs)),
             drawCpuP99Ms: percentile99(renderingFrames.map((frame) => frame.stagesMs.draw)),
         },
@@ -459,12 +461,14 @@ function performanceReport() {
         },
         graphicsRecovery: renderer?.graphicsRecovery() ?? null,
         multiplayerNetwork: multiplayer?.diagnostics() ?? lastMultiplayerNetwork,
+        multiplayerSimulationAdapter: multiplayer?.mode ?? null,
+        expeditionSimulationAdapter: hosted ? activeExpeditionClient()?.mode ?? null : null,
         presentationBuffer: renderer?.presentation.pacing ?? null,
         headroomFeedback: renderer?.presentation.headroomFeedback ?? null,
         storage: { policy: 'manual-only', manualSaveRequests, manualSaveCommits },
         timing,
         meaning:
-            'FPS/TPS use completed RAF intervals only. renderedFPS counts successful draw submissions, not GPU completion. sim* stages are inside simulation (not additive with it) and local campaign only. simulation includes gameplay events and demo restart. DOM event callbacks and ResizeObserver work are outside measured stages. No heap-leak verdict.',
+            'FPS/TPS use completed RAF intervals only; for multiplayer TPS counts confirmed ticks visible to this window, see multiplayerNetwork for worker simulation timing. renderedFPS counts successful draw submissions, not GPU completion. sim* stages are inside simulation (not additive with it) and local campaign only. simulation includes gameplay events and demo restart. DOM event callbacks and ResizeObserver work are outside measured stages. No heap-leak verdict.',
     };
 }
 
@@ -504,11 +508,21 @@ let state,
     loop,
     preview;
 let multiplayer = null;
+let campaignClient = null;
+let startingCampaign = null;
+let sentLocalControl = null;
+const activeExpeditionClient = () => multiplayer ?? campaignClient;
 const multiplayerMode = () => state?.mode === 'multiplayer';
 const expeditionMode = () => state?.mode === 'campaign' || multiplayerMode();
 const usesBoardMinimap = () => Boolean(state?.openWorld);
 const minimapBoardId = () => expeditionMode() ? getCampaignBoard(state) : state.duel?.boardId ?? state.unlockedBoard;
 const displayedWorld = () => renderer?.displaySource === state ? renderer.displayState : null;
+function getSalvageApproach(current, node) {
+    if (!current.expeditionDisplay) return getLocalSalvageApproach(current, node);
+    const { id, x, y, parts, force } = node;
+    return activeExpeditionClient()?.observe('salvage', { nodeId: id, point: { id, x, y, parts, force } });
+}
+
 const sees = point => state?.openWorld ? campaignVisible(state,point) :
     state?.mode !== 'campaign' || getCampaignBoard(state, point.x) === getCampaignBoard(state);
 const DEFAULT_COMMAND = 'attack';
@@ -533,13 +547,7 @@ let resourceFocus = null,
 const facilityPlanning = () => ['place', 'manage', 'move'].includes(facilityMode);
 const placingFacility = () => facilityMode === 'place' || facilityMode === 'move';
 const fieldRoutes = ['play', 'showcase', 'build'];
-const managementCommands = new Set([
-    'build',
-    'demolish',
-    'expand-village',
-    'moveFacility',
-    'repair',
-]);
+const managementCommands = EXPEDITION_MANAGEMENT_COMMANDS;
 const worldLabels = { elements: new Map(), frame: 0 };
 let raidView = null;
 const minimap = {
@@ -682,7 +690,7 @@ async function saveGame() {
     manualSaveRequests++;
     frameMetrics.count('manualSave');
     try {
-        const snapshot = campaign ? campaignSaveRecord() : null;
+        const snapshot = campaign ? await campaignSaveRecord() : null;
         const currentSettings = { ...settings };
         await storage.update((draft) => {
             if (snapshot) Object.assign(draft, snapshot, { savedAt: Date.now() });
@@ -1127,8 +1135,52 @@ function beginCampaign(next, guideCompleted = false) {
     updateCommandBar();
     updateHUD();
 }
+function launchCampaign(save, completed = false) {
+    if (startingCampaign) return;
+    const previous = campaignClient;
+    const next = openExpeditionClient({
+        save,
+        initiallyHidden: document.hidden,
+        onStatus() {},
+        onLanded() {
+            if (campaignClient === next && guideState === state) guide.jumped = true;
+        },
+        onEffects: handleEvents,
+        onError(error) {
+            if (startingCampaign === next) startingCampaign = null;
+            if (campaignClient === next) campaignClient = null;
+            next.close();
+            saveError(error);
+            if (!campaignClient && activeScreen !== 'main') navigate('main');
+        },
+        onWorld(client, cause) {
+            const view = client.player;
+            if (startingCampaign === client) {
+                startingCampaign = null;
+                campaignClient = client;
+                previous?.close();
+                sentLocalControl = null;
+                beginCampaign(view, completed);
+                if (activeScreen === 'main') navigate('play');
+            } else if (campaignClient === client) {
+                if (guideState === state) guidesByState.set(view, guide);
+                state = view;
+                campaign = view;
+                if (cause === 'rebuild') {
+                    $('result-overlay').hidden = true;
+                    modalOpen = false;
+                    resultShown = false;
+                    closeToPlay();
+                    focusVillage();
+                }
+            }
+        },
+    });
+    startingCampaign = next;
+}
 async function startNew() {
     await audio.unlock();
+    if (startingCampaign) return;
     if (campaign || savedCampaign) {
         const okay = await confirmAction(
             tr('새 원정을 시작할까요?', 'Start a new expedition?'),
@@ -1139,25 +1191,22 @@ async function startNew() {
         );
         if (!okay) return;
     }
-    beginCampaign(createGame({ mode: 'campaign' }));
-    navigate('play');
+    launchCampaign(null);
 }
 function resumeCampaign() {
-    if (campaign) beginCampaign(campaign);
-    else if (savedCampaign)
-        beginCampaign(restoreGame(savedCampaign), storage.data?.firstExpeditionGuideComplete);
-    else beginCampaign(createGame({ mode: 'campaign' }));
+    if (campaignClient?.player) beginCampaign(campaignClient.player);
+    else if (!startingCampaign)
+        launchCampaign(savedCampaign, storage.data?.firstExpeditionGuideComplete);
 }
 async function continueGame() {
     await audio.unlock();
     if (!campaign && !savedCampaign) return startNew();
-    try {
+    if (campaignClient?.player) {
         resumeCampaign();
-    } catch (error) {
-        saveError(error);
-        return;
+        navigate('play');
+    } else if (!startingCampaign) {
+        launchCampaign(savedCampaign, storage.data?.firstExpeditionGuideComplete);
     }
-    navigate('play');
 }
 function syncContinueButton() {
     const exists = Boolean(campaign || savedCampaign);
@@ -1175,8 +1224,8 @@ function issue(command) {
     )
         return;
     if (['recall', 'move', 'portal', 'attack'].includes(command.type)) raidView = null;
-    if (multiplayerMode()) {
-        if (!scenePaused()) multiplayer?.command(command);
+    if (state.expeditionDisplay) {
+        if (!multiplayerMode() || !scenePaused()) activeExpeditionClient()?.command(command);
         return;
     }
     if (paused) {
@@ -1218,9 +1267,7 @@ function notifyVillage(current, news) {
     const notice = toast(newsText(news, settings.language), news.kind === 'arrival', news.kind !== 'arrival');
     notice?.classList.add('village-news');
 }
-function handleEvents(current) {
-    const events = current.events.splice(0).filter((event) =>
-        current.mode !== 'multiplayer' || event.villageId === current.id);
+function handleEvents(current, events = current.events.splice(0)) {
     const audible = activeScreen !== 'main' && !debugMode;
     let bulletin;
     for (const event of events) {
@@ -1475,7 +1522,7 @@ function pointCommand(x, y, selectDeck = false) {
     }
 }
 function fieldJumpAllowed(x, y) {
-    return Boolean(activeScreen === 'play' && state?.openWorld && rulesOf(state).soloExpedition &&
+    return Boolean(activeScreen === 'play' && state?.openWorld && rulesOf(state).villageJump &&
         !resourceFocus && !document.body.classList.contains('map-open') && !scenePaused() &&
         document.elementFromPoint(x, y) === $('world') && VillageJump.ready(state.base, state.elapsedMs));
 }
@@ -1493,8 +1540,10 @@ const fieldJump = new VillageJumpInput(
     () => {
         for (let i = pending.length - 1; i >= 0; i--)
             if (pending[i].type === 'village-jump-aim') pending.splice(i, 1);
-        if (state?.base?.jumpAim && rulesOf(state).soloExpedition)
-            applyCommand(state, { type: 'village-jump-cancel' });
+        if (state?.base?.jumpAim && rulesOf(state).villageJump) {
+            if (state.expeditionDisplay) activeExpeditionClient()?.command({ type: 'village-jump-cancel' });
+            else applyCommand(state, { type: 'village-jump-cancel' });
+        }
     },
 );
 const actions = new ActionState();
@@ -1669,12 +1718,13 @@ function togglePause() {
     paused = !paused;
     releaseControls();
     loop?.resetTiming();
-    if (paused) {
-        // Commit management taps already accepted before the pause without advancing time.
+    if (paused && !state.expeditionDisplay) {
+        // The showcase keeps its in-window clock; active expedition control is worker-owned.
         for (const command of pending.splice(0))
             if (managementCommands.has(command.type)) applyCommand(state, command);
         handleEvents(state);
     }
+    syncLocalExpeditionControl();
     updatePause();
     updateHUD();
 }
@@ -2323,7 +2373,7 @@ function syncGuide(current, completed = false) {
     guide = guidesByState.get(current);
 }
 
-function campaignSaveRecord() {
+async function campaignSaveRecord() {
     if (!campaign) {
         return {
             campaign: savedCampaign,
@@ -2331,7 +2381,7 @@ function campaignSaveRecord() {
         };
     }
     return {
-        campaign: snapshotGame(campaign),
+        campaign: await campaignClient.snapshot(),
         firstExpeditionGuideComplete: guidesByState.get(campaign)?.step === GUIDE_STEPS.length,
     };
 }
@@ -4196,9 +4246,17 @@ function buildConstructionUI() {
 function squadBenefit(squad) {
     return tr(CONFIG.units[squad.type].description, englishDescriptions[squad.type === 'repair' ? 'repairUnit' : squad.type]);
 }
+function getVillageExpansion(current) {
+    return current.expeditionDisplay ? activeExpeditionClient()?.observe('expand') : getLocalVillageExpansion(current);
+}
 function updateVillageExpansion() {
     const plan = getVillageExpansion(state);
     const button = $('village-expand');
+    if (!plan) {
+        button.disabled = true;
+        setText($('village-expand-label'), tr('확장 확인 중', 'Checking expansion'));
+        return;
+    }
     const added = plan.nextCells - plan.cells;
     setText($('village-grid-level'), tr(`마을 Lv.${plan.level}`, `Village Lv.${plan.level}`));
     setText($('village-grid-usage'), tr(`${plan.cols}×${plan.rows} · ${plan.used}/${plan.cells}칸`,
@@ -4819,7 +4877,7 @@ function showResult() {
     $('result-primary').disabled = false;
     $('result-primary').textContent = tr('안전한 곳에서 재건', 'Rebuild at a safe site');
     $('result-primary').onclick = () => {
-        if (multiplayerMode()) { multiplayer?.command({type:'rebuild'}); return; }
+        if (state.expeditionDisplay) { activeExpeditionClient()?.command({ type:'rebuild' }); return; }
         applyCommand(state, { type: 'rebuild' });
         if (state.status !== 'playing') return;
         $('result-overlay').hidden = true;
@@ -4996,11 +5054,12 @@ async function joinMultiplayerUI() {
     };
     try {
         multiplayerGuestProfile ??= createGuestProfile({ gameCode: 'pinmori', locale: settings.language });
-        multiplayer = connectMultiplayer({
+        multiplayer = openExpeditionClient({
             url: multiplayerEndpoint,
             profile: multiplayerGuestProfile.get(),
             initiallyHidden: document.hidden,
             onWorld: beginMultiplayer,
+            onEffects: handleEvents,
             onStatus: value => { if (captions[value]) setText($('multiplayer-status'), captions[value]); },
             onError: multiplayerJoinFailure,
         });
@@ -5039,7 +5098,7 @@ function bindButtons() {
         if (facilityMode !== 'build') return;
         const level = Number($('village-expand').dataset.level);
         const plan = getVillageExpansion(state);
-        if (plan.ok && level === plan.level) issue({ type: 'expand-village', level });
+        if (plan?.ok && level === plan.level) issue({ type: 'expand-village', level });
         if (facilityMode === 'build') updateVillageExpansion();
     };
     $('facility-mode-manage').onclick = () => {
@@ -5236,7 +5295,7 @@ function bindButtons() {
     };
     $('confirm-no').onclick = () => finishConfirm(false);
     $('confirm-yes').onclick = () => finishConfirm(true);
-    $('export-button').onclick = () => {
+    $('export-button').onclick = async () => {
         const source = campaign || savedCampaign;
         if (!source) {
             toast(tr('아직 저장할 원정이 없어요.', 'There is no expedition to export.'), true);
@@ -5245,7 +5304,7 @@ function bindButtons() {
         const data = {
             game: 'pin-village',
             version: 1,
-            ...campaignSaveRecord(),
+            ...await campaignSaveRecord(),
         };
         const link = document.createElement('a');
         const url = URL.createObjectURL(
@@ -5271,7 +5330,7 @@ function bindButtons() {
                 throw new Error(tr('핀모리 기록 파일이 아닙니다.', 'This is not a Pinmori save.'));
             if (isOutdatedCampaignSave(data.campaign))
                 throw new Error(outdatedCampaignMessage());
-            const restored = restoreGame(data.campaign);
+            restoreGame(data.campaign);
             if (
                 !(await confirmAction(
                     tr('이 기록을 불러올까요?', 'Import this expedition?'),
@@ -5283,8 +5342,7 @@ function bindButtons() {
             )
                 return;
             $('result-overlay').hidden = true;
-            beginCampaign(restored, data.firstExpeditionGuideComplete);
-            navigate('play');
+            launchCampaign(data.campaign, data.firstExpeditionGuideComplete);
             toast(tr('원정 기록을 불러왔어요.', 'Expedition imported.'));
         } catch (error) {
             toast(error.message, true);
@@ -5305,6 +5363,7 @@ const session = {
         releaseWorldInput();
     },
     advance() {
+        if (state?.expeditionDisplay) throw Error('Window loop may not advance active expedition');
         const started = performance.now();
         const previousTick = state?.tick;
         if (state?.mode === 'showcase' && preview) preview.scenario.step();
@@ -5420,41 +5479,32 @@ function updateDiagnostics(view) {
         ),
     );
 }
-// Pinmori owns the world/events; GameKit owns the confirmed-tick budget.
-function advanceMultiplayerFrame(frameTimeMs) {
-    const net = multiplayer;
-    if (!net) return;
-    if (net.returning) {
-        // Do not repeat old world effects while restoring a tab.
-        pinmoriMultiplayer.advanceFrame({
-            now:frameTimeMs, hidden:document.hidden, recovering:true,
-            advance:()=>net.returning && net.advance(),
-        });
-        return;
-    }
-    let stepStarted = 0;
-    pinmoriMultiplayer.advanceFrame({
-        now:frameTimeMs, hidden:document.hidden, readyTicks:net.confirmedBacklog,
-        advance() {
-            if (multiplayer !== net || !multiplayerMode()) return false;
-            stepStarted = performance.now();
-            return net.advance();
-        },
-        onApplied() {
-            frameMetrics.count('ticks');
-            state = net.player;
-            handleEvents(state);
-            if (resultShown && state.status === 'playing') {
-                $('result-overlay').hidden = true;
-                modalOpen = false;
-                resultShown = false;
-                focusVillage();
-            }
-            const captureStarted = performance.now();
-            frameMetrics.stage('simulation', captureStarted - stepStarted);
-            renderer.capture(state, frameTimeMs, false, net);
-            frameMetrics.stage('capture', performance.now() - captureStarted);
-        },
+function syncLocalExpeditionControl() {
+    if (!campaignClient) return;
+    const playing = state?.mode === 'campaign' && state.expeditionDisplay && !modalOpen && activeScreen !== 'main' && !multiplayer;
+    const key = [playing, paused, speed].join(':');
+    if (sentLocalControl === key) return;
+    sentLocalControl = key;
+    campaignClient.setLocalControl({ playing, paused, speed });
+}
+// Only read and present here. The chosen GameKit adapter owns multiplayer ticks.
+function readExpeditionFrame(frameTimeMs) {
+    const before = state;
+    const beforeTick = state?.tick;
+    const client = multiplayer ?? startingCampaign ?? (activeScreen !== 'main' ? campaignClient : null);
+    client?.read((model, packet, connection) => {
+        if (before === model && packet.mode !== 'reset') frameMetrics.count('ticks', model.tick - beforeTick);
+        state = model;
+        if (model.mode === 'campaign') campaign = model;
+        if (resultShown && state.status === 'playing') {
+            $('result-overlay').hidden = true;
+            modalOpen = false;
+            resultShown = false;
+            focusVillage();
+        }
+        const captureStarted = performance.now();
+        renderer.captureExpedition(state, packet, frameTimeMs, connection);
+        frameMetrics.stage('capture', performance.now() - captureStarted);
     });
 }
 function createGameLoop() {
@@ -5465,15 +5515,15 @@ function createGameLoop() {
         cancelFrame: id => cancelAnimationFrame(id),
         beforeFrame: (timestamp) => {
             const started = performance.now();
-            if(!multiplayerMode()&&multiplayer?.observing)multiplayer.advance(pinmoriMultiplayer.settings.playout.maxSteps);
+            readExpeditionFrame(timestamp);
+            syncLocalExpeditionControl();
             collectInput();
             frameMetrics.stage('input', performance.now() - started);
-            if (multiplayerMode()) advanceMultiplayerFrame(timestamp);
             syncMultiplayerReturnOverlay();
             updateMultiplayerBadge(performance.now());
         },
         getInput: () => ({}),
-        canAdvance: () => !multiplayerMode() && Boolean(state) && !multiplayer?.observing && !scenePaused(),
+        canAdvance: () => Boolean(state) && !state.expeditionDisplay && !multiplayer?.observing && !scenePaused(),
         onAdvance: (result, submission, tickTimeMs) => {
             if (result.status !== 'advanced' || !state) return;
             const started = performance.now();
@@ -5519,11 +5569,13 @@ async function boot() {
     window.addEventListener('blur', releaseWorldInput);
     window.addEventListener('pagehide', ({ persisted }) => {
         resetRadarForecast();
-        if (!persisted) { multiplayerAvailability?.close(); multiplayer?.close(); void audio.dispose(); }
+        if (!persisted) { multiplayerAvailability?.close(); multiplayer?.close(); campaignClient?.close(); startingCampaign?.close(); void audio.dispose(); }
     });
     $('multiplayer-return').addEventListener('cancel', (event) => event.preventDefault());
     document.addEventListener('visibilitychange', () => {
         multiplayer?.setHidden(document.hidden);
+        campaignClient?.setHidden(document.hidden);
+        startingCampaign?.setHidden(document.hidden);
         pinmoriMultiplayer.resetDiagnostics();
         syncMultiplayerEntry();
         if (!document.hidden && multiplayerMode()) renderer?.invalidatePresentation();
@@ -5550,7 +5602,7 @@ async function boot() {
     }
     // Read-only diagnostics; gameplay remains controlled through the actual UI/command path.
     window.__pinVillage = {
-        snapshot: () => multiplayerMode() ? {mode:'multiplayer',tick:state.tick,players:state.multiplayer.players.length} : state ? snapshotGame(state) : null,
+        snapshot: () => state?.expeditionDisplay ? (multiplayerMode() ? {mode:'multiplayer',tick:state.tick,players:state.multiplayer.players.length} : campaignClient.snapshot()) : state ? snapshotGame(state) : null,
         diagnostics: () => ({
             sdk: SDK_VERSION,
             renderer: renderer.stats,
@@ -5567,6 +5619,8 @@ async function boot() {
             multiplayerLocalId: multiplayer?.id ?? null,
             multiplayerTransitioning: multiplayer?.transitioning ?? false,
             multiplayerNetwork: multiplayer?.diagnostics() ?? lastMultiplayerNetwork,
+            multiplayerSimulationAdapter: multiplayer?.mode ?? null,
+            expeditionSimulationAdapter: state?.expeditionDisplay ? activeExpeditionClient()?.mode ?? null : null,
             presentationBuffer: renderer?.presentation.pacing ?? null,
             headroomFeedback: renderer?.presentation.headroomFeedback ?? null,
             facilities: state.buildings.map(b => b.type),
@@ -5637,7 +5691,10 @@ if (
     document.querySelector('link[rel="manifest"]')
 ) {
     void import('@game/pwa')
-        .then(({ setupPwa }) => setupPwa({ tr, notice: toast }))
+        .then(({ setupPwa }) => setupPwa({
+            tr, notice: toast, warmExpeditionAssets,
+            safeToReload: () => activeScreen === 'main' && !joinPending && !multiplayer && !modalOpen && !campaign && !startingCampaign && navigator.onLine,
+        }))
         .catch((error) => console.warn('[Pinmori PWA]', error));
 }
 boot().catch(fail);

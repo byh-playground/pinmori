@@ -1,6 +1,7 @@
 import { buildExpeditionAssets } from './lib/expedition-build.mjs';
 import { chromium } from 'playwright';
 import { resolve } from 'node:path';
+import { readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { startMultiplayerRelay } from '../server/multiplayer-relay.mjs';
@@ -10,11 +11,16 @@ assert.ok(
     sdk,
     'Set PINMORI_GAMEKIT_DIR to the verified GameKit dist directory',
 );
-const { host, worker, runtime, poses } = await buildExpeditionAssets(
-    resolve(sdk),
-    { includePoseReader: true },
-);
-const assets = new Map();
+const { poses } = await buildExpeditionAssets(resolve(sdk), {
+    includePoseReader: true,
+});
+const assets = new Map([['/fixture-poses.js', poses]]);
+const packaged = resolve(import.meta.dirname, '../pwa/expedition');
+for (const name of await readdir(packaged))
+    assets.set(
+        '/pwa/expedition/' + name,
+        await readFile(resolve(packaged, name)),
+    );
 const relay = await startMultiplayerRelay({
     port: 0,
     seed: 271828,
@@ -22,8 +28,6 @@ const relay = await startMultiplayerRelay({
 });
 const endpoint =
     'ws://127.0.0.1:' + relay.server.address().port + '/multiplayer';
-for (const asset of [host, worker, runtime, poses])
-    assets.set('/' + asset.name, asset.bytes);
 const server = createServer((req, res) => {
     const asset = assets.get(req.url);
     res.setHeader(
@@ -56,57 +60,43 @@ try {
             });
         const page = await context.newPage();
         await page.goto(origin + (mode === 'shared' ? '/isolated' : '/plain'));
-        const observed = await page.evaluate(
-            async ({
-                endpoint,
-                hostPath,
-                workerPath,
-                runtimePath,
-                posesPath,
-            }) => {
-                const { createSimulationHost } = await import(hostPath);
-                const { EXPEDITION_POSE_BYTES, readExpeditionPoses } =
-                    await import(posesPath);
-                const statuses = [];
-                window.events = statuses;
-                const host = await createSimulationHost({
-                    workerUrl: new URL(workerPath, location.href),
-                    frameBytes: EXPEDITION_POSE_BYTES,
-                    runtimeModuleUrl: new URL(runtimePath, location.href),
-                    init: { endpoint },
-                    onEvent: (e) => statuses.push(e),
-                    onError: (e) =>
-                        statuses.push({ type: 'error', message: e.message }),
+        const observed = await page.evaluate(async (endpoint) => {
+            const { createSimulationHost, workerUrl, runtimeModuleUrl } =
+                await import('/pwa/expedition/index.js');
+            const { EXPEDITION_POSE_BYTES, readExpeditionPoses } =
+                await import('/fixture-poses.js');
+            const statuses = [];
+            window.events = statuses;
+            const host = await createSimulationHost({
+                workerUrl,
+                frameBytes: EXPEDITION_POSE_BYTES,
+                runtimeModuleUrl,
+                init: { endpoint },
+                onEvent: (e) => statuses.push(e),
+                onError: (e) =>
+                    statuses.push({ type: 'error', message: e.message }),
+            });
+            window.host = host;
+            window.readCurrent = () => {
+                host.readFrame((bytes) => {
+                    const frame = readExpeditionPoses(bytes);
+                    window.last = {
+                        tick: frame.sequence,
+                        count: frame.entities.length,
+                        villages: frame.entities.filter((e) =>
+                            e.id.startsWith('village:'),
+                        ).length,
+                        range: frame.entities.some(
+                            (e) => e.source?.type === 'range',
+                        ),
+                    };
                 });
-                window.host = host;
-                window.readCurrent = () => {
-                    host.readFrame((bytes) => {
-                        const frame = readExpeditionPoses(bytes);
-                        window.last = {
-                            tick: frame.sequence,
-                            count: frame.entities.length,
-                            villages: frame.entities.filter((e) =>
-                                e.id.startsWith('village:'),
-                            ).length,
-                            range: frame.entities.some(
-                                (e) => e.source?.type === 'range',
-                            ),
-                        };
-                    });
-                    if (statuses.some((e) => e.type === 'error'))
-                        throw new Error(JSON.stringify(statuses));
-                    return window.last;
-                };
-                return host.mode;
-            },
-            {
-                endpoint,
-                hostPath: '/' + host.name,
-                workerPath: '/' + worker.name,
-                runtimePath: '/' + runtime.name,
-                posesPath: '/' + poses.name,
-            },
-        );
+                if (statuses.some((e) => e.type === 'error'))
+                    throw new Error(JSON.stringify(statuses));
+                return window.last;
+            };
+            return host.mode;
+        }, endpoint);
         assert.equal(observed, mode);
         await page.waitForFunction(
             () => window.readCurrent()?.tick >= 3,
@@ -131,6 +121,32 @@ try {
             null,
             { timeout: 30000 },
         );
+    for (const page of pages) {
+        const preview = await page.evaluate(async () => {
+            const scene = window.events.findLast((e) => e.type === 'playable');
+            window.host.send({
+                type: 'observe',
+                kind: 'build',
+                buildingType: 'barracks',
+                col: 4,
+                row: 1,
+                requestId: 1,
+                revision: scene.revision,
+            });
+            const end = performance.now() + 5000;
+            while (performance.now() < end) {
+                const response = window.events.find(
+                    (e) => e.type === 'observation' && e.requestId === 1,
+                );
+                if (response) return response;
+                await new Promise((r) => setTimeout(r, 20));
+            }
+            throw Error('Authoritative building preview not received');
+        });
+        assert.equal(preview.value.ok, true);
+        assert.equal(preview.value.chain.type, 'range');
+        assert.ok(Number.isSafeInteger(preview.tick));
+    }
     assert.equal(
         await pages[1].evaluate(() =>
             window.host.send({

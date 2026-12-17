@@ -146,6 +146,7 @@ export function battleTarget(state) {
 // The map, mission, tutorial and click handlers share a view of the same tick.
 // Reading it never activates chunks, reveals terrain or grants combat targeting.
 export function exploration(state) {
+    if (state.expeditionDisplay) return state.exploration;
     if (!rulesOf(state).soloExpedition || !state.openWorld) {
         return { portals: getWorldPortals(state), stronghold: getRegionalStronghold(state) };
     }

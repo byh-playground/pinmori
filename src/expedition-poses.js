@@ -4,8 +4,8 @@ import { collectWorldPoses, worldPoseTypes } from './world-pose-source.js';
 const MAX_FRAME_BYTES = 2 * 1024 * 1024;
 export { MAX_FRAME_BYTES as EXPEDITION_POSE_BYTES };
 
-const HEADER_BYTES = 40;
-const VERSION = 1;
+const HEADER_BYTES = 48;
+const VERSION = 2;
 const TYPE_FIELDS = worldPoseTypes.map((type) =>
     Object.keys(type.renderSchema).map((path) => path.split('.')),
 );
@@ -131,6 +131,7 @@ export function writeExpeditionPoses(
     view.setFloat64(8, state.tick, true);
     view.setFloat64(16, state.elapsedMs, true);
     view.setFloat64(24, sealedAt ?? NaN, true);
+    view.setFloat64(40, state.revision, true);
     let count = 0;
     collectWorldPoses(
         state,
@@ -209,6 +210,7 @@ export function readExpeditionPoses(bytes) {
         sequence: view.getFloat64(8, true),
         timeMs: view.getFloat64(16, true),
         sealedAt: view.getFloat64(24, true),
+        sourceRevision: view.getFloat64(40, true),
         entities,
     };
 }

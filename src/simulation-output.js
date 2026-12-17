@@ -61,6 +61,7 @@ export function advanceEffects(state, dtMs) {
 const sessionReports = new WeakMap();
 const projectileShooters = new WeakMap();
 export function getBattleReport(state) {
+    if (state.expeditionDisplay) return state.battleReport;
     return sessionReports.get(worldOf(state));
 }
 export function battleReport(state) {

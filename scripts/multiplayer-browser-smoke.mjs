@@ -56,6 +56,33 @@ try {
         assert.equal(saved.displayId,'K2M9');assert.equal(saved.nickname,nickname);
     }
     if(process.env.PINMORI_TAG_QA_SCREENSHOT)await b.screenshot({path:process.env.PINMORI_TAG_QA_SCREENSHOT});
+    for (const page of [a, b]) {
+        assert.equal(await page.evaluate(() => window.__pinVillage.diagnostics().multiplayerSimulationAdapter), 'transfer');
+    }
+    async function fieldCommand(type) {
+        await a.locator('[data-command="' + type + '"]').click();
+        const point = await a.evaluate(() => {
+            const field = document.querySelector('#world');
+            const rect = field.getBoundingClientRect();
+            const choices = [[0.69, 0.45], [0.69, 0.61], [0.37, 0.41]];
+            return choices.map(([u, v]) => ({x:rect.left+rect.width*u,y:rect.top+rect.height*v}))
+                .find(({x,y}) => document.elementFromPoint(x,y) === field);
+        });
+        assert.ok(point, 'Battlefield tap must hit the real field canvas');
+        await a.mouse.click(point.x, point.y);
+        await wait(a, kind => window.__pinVillage.diagnostics().multiplayerNetwork?.recentInputs.some(
+            input => input.type === kind && Number.isSafeInteger(input.appliedTick)
+        ), type);
+    }
+    await fieldCommand('move');
+    await fieldCommand('attack');
+    await wait(a, () => {
+        const report = window.__pinVillage.performance();
+        return report.multiplayerSimulationAdapter === 'transfer' &&
+            report.rates.simulationMsPerTick === null &&
+            report.boards.some(board => Number.isSafeInteger(board.activeUnits) && Number.isSafeInteger(board.sleepingUnits));
+    });
+
     assert.equal(await a.locator('#multiplayer-hud').isVisible(),true);
     assert.equal(await b.locator('#pause-button').isVisible(),false);
     await b.locator('#growth-button').click();
@@ -85,7 +112,7 @@ try {
     await wait(b,()=>{const d=window.__pinVillage.diagnostics();return d.mode==='campaign'&&d.tick>=15;});
     assert.equal(await b.locator('.world-label.player-tag:visible').count(),0);
     assert.deepEqual(errors,[]);
-    console.log('Browser one-click multiplayer, independent barracks and socket evolution, leave and campaign: PASS',relay.metrics);
+    console.log('Browser transferable-worker multiplayer, input apply, independent barracks and socket evolution, leave and campaign: PASS',relay.metrics);
 }finally{
     for(const context of contexts)await context.close();
     await browser.close();

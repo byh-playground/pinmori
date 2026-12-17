@@ -125,8 +125,9 @@ export const BASE_RULES = Object.freeze({
     fieldPressure: false,
     // 포털로 기판을 오가고 재건·재생 광맥이 있는 원정 세계인가.
     expedition: false,
-    // 싱글 원정의 호위·마을 점프는 공유 원정과 대전에서 사용하지 않는다.
+    // 싱글 호위와 화면 관측 계약은 플레이어별로 옮기는 동안 별도 능력으로 둔다.
     soloExpedition: false,
+    villageJump: false,
     fieldStudy: false,
     roamingVillages: false,
     // 경기가 끝난 뒤에도 SDK 틱을 계속 진행하는가.
@@ -143,6 +144,7 @@ export const CAMPAIGN_RULES = extend(BASE_RULES, {
     fieldPressure: true,
     expedition: true,
     soloExpedition: true,
+    villageJump: true,
     fieldStudy: true,
     roamingVillages: true,
 });

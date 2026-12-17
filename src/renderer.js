@@ -446,6 +446,25 @@ export class GameRenderer {
         this.presentationRevision = state.revision;
     }
 
+    captureExpedition(state, packet, now, connection) {
+        this.setWorld(state);
+        if (packet.mode === 'reset') {
+            this.mineLabelIds.clear();
+            this.carrierLabelIds.clear();
+            this.combatUntilMs = 0;
+        }
+        if (this.multiplayerMode) {
+            pinmoriMultiplayer.capturePresentation(this.presentation, packet, now, connection);
+        } else {
+            if (packet.mode === 'reset') this.presentationEpoch += 1;
+            this.presentation.capture({ ...packet, revision: this.presentationEpoch }, now);
+        }
+        this.presentationState = state;
+        this.presentationBoard = this.campaignBoard;
+        this.presentationTick = state.tick;
+        this.presentationRevision = state.revision;
+    }
+
     displayFrame(state, options) {
         const frameNowMs = Number.isFinite(options.frameNowMs)
             ? options.frameNowMs
@@ -457,9 +476,9 @@ export class GameRenderer {
             state !== this.presentationState ||
             state.tick < this.presentationTick ||
             (paused && state.tick === this.presentationTick && state.revision !== this.presentationRevision);
-        if (reset || this.presentationTick < 0) this.capture(state, frameNowMs, true);
+        if (!state.expeditionDisplay && (reset || this.presentationTick < 0)) this.capture(state, frameNowMs, true);
         // Standalone deterministic scene capture may not own a simloop callback.
-        else if (state.tick !== this.presentationTick) this.capture(state, frameNowMs);
+        else if (!state.expeditionDisplay && state.tick !== this.presentationTick) this.capture(state, frameNowMs);
         const rate = paused ? 0 : options.speed || 1;
         if (rate !== this.presentationRate) {
             this.presentation.setRate(rate, frameNowMs);
@@ -561,7 +580,7 @@ export class GameRenderer {
         this.displayState = {
             ...(state.world ?? state),
             // Copy the local village, not the first village on both peers.
-            ...(state.world ? state : state.villages?.[0]),
+            ...(state.world || state.expeditionDisplay ? state : state.villages?.[0]),
             localVillageId: localId,
             ...((this.duelMode || this.multiplayerMode) && { factionId: 0 }),
             base,
@@ -641,7 +660,7 @@ export class GameRenderer {
             p.y > 30 &&
             p.y < this.viewport.height - 20;
         if (profileForPlayer) {
-            for (const player of state.world?.multiplayer?.players ?? []) {
+            for (const player of (state.world ?? state).multiplayer?.players ?? []) {
                 const village = shown.villages.find((entry) => entry.id === player.villageId);
                 if (!village?.base || village.base.hp <= 0) continue;
                 const profile = profileForPlayer(player.id);
