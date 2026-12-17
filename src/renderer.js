@@ -3153,12 +3153,13 @@ export class GameRenderer {
         if (!hasSalvage(node)) return;
         const focus = this.resourceFocus === 'parts';
         if (!mine) {
-            // A diminishing, capped scale keeps the icon familiar at any payout.
-            // Use the initial amount so the icon stays still during collection.
+            // Keep the previous compact combat crate. Both marks share the same
+            // capped size and do not shrink while a reward is being collected.
             const ratio = Math.max(1, (node.originalParts ?? node.parts) / OPEN_WORLD.baseLoot);
-            const scale = 0.65 + Math.min(5, Math.log2(ratio)) * 0.025;
+            const size = 1 + Math.min(5, Math.log2(ratio)) / 26;
             if (focus) this.ring(node.x, node.y, 15, '#fff8ce', 1.4 / this.camera.zoom, true);
-            this.sprite('partsMark', point.x, point.y - 9, scale);
+            this.sprite('crate', point.x, point.y, 0.41 * size);
+            this.sprite('partsMark', point.x, point.y - 17 * size, 0.65 * size);
             return;
         }
         const heavy = node.force > 1;
