@@ -13,7 +13,7 @@ import { powerConnection, getChargingPad, getCircuitLane, getVillagePath, getCom
 import { hullDistance, hullRayDistance } from '@game/village-footprint';
 import { boardDefinition, hasBoardEcology } from '@game/board-runtime';
 import { BoardLighting } from './board-lighting.js';
-import { SurfaceDetails } from '@game/world-scenery';
+import { SurfaceDetails, surfaceDetailClearings } from '@game/world-scenery';
 import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
@@ -596,7 +596,8 @@ export class GameRenderer {
                 ...definition.strongholds.map((p) => ({ ...p, clearance: 350 })),
                 ...definition.deposits.map((p) => ({ ...p, clearance: 100 })),
             ];
-            this.surfaceDetails = new SurfaceDetails(state.seed, this.openBoard.id, this.map, reserved);
+            const clearings = this.openCampaign ? surfaceDetailClearings(definition) : [];
+            this.surfaceDetails = new SurfaceDetails(state.seed, this.openBoard.id, this.map, reserved, clearings);
         }
         this.campaignBoard = this.openCampaign || state.mode === 'campaign' ? getCampaignBoard(state) : null;
     }
