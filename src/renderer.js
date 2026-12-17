@@ -255,6 +255,11 @@ function unitPoseType(unit) {
     if (unit.boss) return BossUnitPose;
     return CONFIG.units[unit.type]?.special ? AbilityUnitPose : UnitPose;
 }
+// Use the initial amount so partial collection cannot switch a reward's visual.
+function isBasicDrop(node) {
+    return node.deposit === undefined && !node.coreLoot && node.force === 1 &&
+        (node.originalParts ?? node.parts) === OPEN_WORLD.baseLoot;
+}
 class LootPose extends RenderObject {
     static renderSchema = {
         id: this.STEP,
@@ -923,7 +928,7 @@ export class GameRenderer {
             const p = this.worldToScreen(actual.x, actual.y, 120);
             if (inside(p)) markers.push({ ...target, ...p, id: 'stronghold:' + target.boardId, kind: 'stronghold' });
         }
-        const visibleLoot = [];
+        const visibleRewards = [];
         const point = this.projectedPoint;
         for (const portal of getWorldPortals(state)) {
             if (rulesOf(state).soloExpedition && !campaignVisible(state, portal)) continue;
@@ -931,7 +936,7 @@ export class GameRenderer {
             if (inside(p)) markers.push({ id: `portal:${portal.to}`, kind: 'portal', ...p, to: portal.to, locked: portal.locked });
         }
         for (const node of shown.nodes) {
-            if (!hasSalvage(node)) continue;
+            if (!hasSalvage(node) || isBasicDrop(node)) continue;
             // The label clears the atlas badge even on the taller stacked crate.
             const badgeTop = (node.force > 1 ? 36 : 30) + 8;
             this.viewport.worldToScreenInto(node.x, node.y, badgeTop / PITCH_COS, point);
@@ -939,11 +944,11 @@ export class GameRenderer {
             if (!inside(point)) continue;
             const dx = node.x - shown.base.x;
             const dy = node.y - shown.base.y;
-            visibleLoot.push({ id: node.id, node, x: point.x, y: point.y,
-                distanceSquared: this.quietLoot && node.coreLoot ? 0 : dx * dx + dy * dy });
+            visibleRewards.push({ id: node.id, node, x: point.x, y: point.y,
+                distanceSquared: node.coreLoot ? 0 : dx * dx + dy * dy });
         }
-        const limit = this.resourceFocus === 'parts' ? 10 : this.quietLoot ? 1 : 4;
-        for (const { node, x, y } of selectNearestMarkers(visibleLoot, limit, this.lootLabelIds))
+        const limit = this.resourceFocus === 'parts' ? 10 : 4;
+        for (const { node, x, y } of selectNearestMarkers(visibleRewards, limit, this.lootLabelIds))
             markers.push({ id: `parts:${node.id}`, kind: 'parts', x, y, amount: node.parts });
         const visibleCarriers = [];
         for (const unit of this.displayCarriers) {
@@ -3152,8 +3157,10 @@ export class GameRenderer {
         if (!hasSalvage(node)) return;
         const heavy = node.force > 1;
         const scale = heavy ? clamp(0.78 + node.force * 0.042, 0.9, 1.4) : 0.82;
-        if (this.quietLoot && !node.coreLoot) {
-            this.sprite(heavy ? 'heavyCrate' : 'crate', point.x, point.y, scale * 0.5);
+        if (isBasicDrop(node)) {
+            const focus = this.resourceFocus === 'parts';
+            if (focus) this.ring(node.x, node.y, 15, '#fff8ce', 1.4 / this.camera.zoom, true);
+            this.sprite('partsMark', point.x, point.y - 9, 0.65);
             return;
         }
         const radius = heavy ? 25 : 18;
@@ -4106,8 +4113,7 @@ export class GameRenderer {
         }
         const visibleUnits = list.length;
         if (state.base.hitMs > 0) this.combatUntilMs = now + QUIET_LOOT_MS;
-        // Let crates recede between volleys. Inspecting parts always restores
-        // their full presentation, and defeated IC rewards keep their labels.
+        // Quiet the carrying and delivery overlays without changing ground loot.
         this.quietLoot = now < this.combatUntilMs && this.resourceFocus !== 'parts' && !this.planning;
         this.chainHints.length = 0;
         const family = chainFamilies.get(options.buildType);
