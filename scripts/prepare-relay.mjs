@@ -8,7 +8,7 @@ const html = await readFile(new URL('index.html', root), 'utf8');
 const { imports } = JSON.parse(html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
 const pin = imports['@gamekit/transport'].match(/bloom-gamekit@([a-f0-9]{40})\/transport\.js$/)?.[1];
 if (!pin) throw Error('Missing pinned Pinmori GameKit transport');
-const manifestHash = 'd1d20b00af66115fb34b98351c999644f8de4752d5f5f005f401a6335bea6008';
+const manifestHash = 'e100f180ce519ec43cb439337dac376e049fc9e760ce525d4cdc10e5e7d5564b';
 
 async function verified(file, sha256) {
     const response = await fetch(`https://raw.githubusercontent.com/byh-playground/bloom-gamekit/${pin}/${file}`, {

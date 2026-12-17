@@ -15,7 +15,7 @@ const INPUT_PACKET_LIMIT = 1024 * 1024;
 const factionSlots = [0,5,6,7,8,9,10,11];
 const sorted = values => [...values].sort((a,b)=>a-b);
 const same = (a,b) => a.length===b.length && a.every((x,i)=>x===b[i]);
-export function createMultiplayerRelayCore({sdk, parseGuestProfile, now=Date.now, uuid=()=>crypto.randomUUID(), randomSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0],onDiagnostics,commandMode='adaptive',commandOptions={},qaCommandStream=true,socketAdmission=()=>null}) {
+export function createMultiplayerRelayCore({sdk, parseGuestProfile, clock: relayClock, now=Date.now, uuid=()=>crypto.randomUUID(), randomSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0],onDiagnostics,commandMode='adaptive',commandOptions={},qaCommandStream=true,socketAdmission=()=>null}) {
     const { createRegionInputHost,createRegionInputRelay,createRegionTransition,createRegionBatchJournal,createRegionCommandDispatcher,encodeRegionCommands,encodeRegionCommandSeal }=sdk;
     // Wake the batch early, but don't turn the wake allowance into an input
     // delay. The open tick can still accept ordered commands until it seals.
@@ -454,11 +454,13 @@ export function createMultiplayerRelayCore({sdk, parseGuestProfile, now=Date.now
         metrics.transitions++;if(t.kind==='split')metrics.splits++;if(t.sources.length>1)metrics.merges++;
         transition=null;
     }
-    function pulse() {
-        if(closed)return;
-        // Commands and the seal share an ordered link. Flush before sealing so
-        // the still-open tick can include the queued commands.
+    function forwardInputs() {
+        // Early flushes never advance the tick. Flush before a seal as well
+        // so ordered commands still belong to the open tick.
         for(const g of groups.values()){g.dispatcher?.flush();g.dispatcher?.sample();}
+    }
+    function sealTick() {
+        if(closed)return;
         nextPulseAt=now()+MULTIPLAYER_TICK_MS;
         diagnostics.flush(clock,groups.values(),transition,!active().length);
         for(const p of peers.values())if(p.socket&&!p.hello&&now()-p.connectedAt>HELLO_TIMEOUT)kick(p,'Handshake timeout');
@@ -719,6 +721,7 @@ export function createMultiplayerRelayCore({sdk, parseGuestProfile, now=Date.now
         socket.addEventListener('close',offline);
         return true;
     }
+    const pulse = relayClock?.createPulse({ forwardInputs, sealTick }) ?? (() => { forwardInputs(); sealTick(); });
     return {connect,pulse,reserveAdmission,get size(){return peers.size;},get metrics(){return {...metrics,players:[...groups.values()].reduce((n,g)=>n+g.group.players.length,0),groups:groups.size,tick:clock,dispatch:[...groups.values()].map(g=>g.dispatcher?.snapshot()).filter(Boolean)};},
         close(){diagnostics.flush(clock,groups.values(),transition,true);closed=true;admissionTickets.clear();if(transition)abort();for(const g of [...groups.values()])deleteGroup(g);for(const p of peers.values())try{p.socket?.close();}catch{}peers.clear();}};
 }
