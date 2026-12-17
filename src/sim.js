@@ -199,7 +199,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.58.1',
+    version: '0.59.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -3688,9 +3688,14 @@ function beginVillageJump(state, heldMs, startedMs = state.elapsedMs) {
     const heading = villageHeading(base);
     const distance = VillageJump.distance(base, heldMs);
     const speed = distance / ActorMotion.airTravel(VillageJump.duration({ distance }), TIME.stepMs);
-    PORTAL_TRAVEL.delete(portalKey(state));
-    setBaseDestination(base);
-    state.order = { type: 'follow', x: base.x, y: base.y, targetId: null };
+    const canceledPortal = PORTAL_TRAVEL.delete(portalKey(state));
+    // A hop interrupts ground steering, not the current move. Drop the old
+    // route so it is recomputed from the landing point. Commands still write
+    // the same destination in flight; there is no saved order to overwrite them.
+    const destination = canceledPortal ? null : base.target;
+    setBaseDestination(base, destination);
+    if (!destination) state.order = { type: 'follow', x: base.x, y: base.y, targetId: null };
+    delete base.overclock;
     state.recallRemaining = 0;
     base.dir = heading;
     base.jump = { startedMs, distance, vx: speed * Math.cos(heading), vy: speed * Math.sin(heading) };
