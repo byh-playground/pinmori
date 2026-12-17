@@ -58,6 +58,17 @@ try {
             cell: (x,y)=>renderer.screenToBuildCell(x,y,state),
             occupied: (c,r)=>!!getBuildingAtCell(state,c,r),
             status: ()=>({parts:state.resources.parts, dimensions:[state.base.cols,state.base.rows]}),
+            account: async (cell) => {
+                const save = await campaignClient.snapshot();
+                const board = save.openWorld.boards[save.openWorld.currentBoardId];
+                const village = board.villages.find(({ id }) => id === 0);
+                const selected = cell && getBuildingAtCell(village, cell.col, cell.row);
+                return {
+                    parts: village.resources.parts,
+                    collected: village.stats.partsCollected,
+                    invested: selected?.invested.parts,
+                };
+            },
             loadLowBudget: ()=>{
                 const fixture=createGame({mode:'campaign',seed:271828});
                 fixture.resources.parts=CONFIG.buildings.barracks.cost.parts;
@@ -236,6 +247,7 @@ try {
             )[0];
             assert.ok(ordered, 'visible low-budget pair');
             const [first, last] = ordered;
+            const before = await p.evaluate(() => pinPlayTest.account());
             await p.mouse.move(first.x, first.y);
             await p.mouse.down();
             await p.mouse.move(last.x, last.y, { steps: 4 });
@@ -248,8 +260,14 @@ try {
                 await p.evaluate(({ col, row }) => pinPlayTest.occupied(col, row), last),
                 false,
             );
-            // Facilities and bank totals use separate reliable observations.
-            await p.waitForFunction(() => pinPlayTest.status().parts === 0);
+            // Ask the worker for one authoritative snapshot rather than
+            // pairing facilities and bank totals from different observations.
+            const after = await p.evaluate((cell) => pinPlayTest.account(cell), first);
+            assert.equal(after.invested, exactPrice);
+            assert.equal(
+                before.parts - after.parts + after.collected - before.collected,
+                exactPrice,
+            );
             console.log('Budget-limited drag preserves crossing order without overspending');
 
             // Seed a full valid board through authoritative socket build commands,
