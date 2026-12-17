@@ -196,6 +196,16 @@ try {
         ),
     );
     assert.deepEqual(localEffects, [0, 1, 0]);
+    await pages[1].evaluate(() => {
+        const { x, y } = window.events.findLast(event => event.type === 'playable').focus;
+        window.host.send({ type: 'input', command: { type: 'village-jump-aim', x: x + 100, y } });
+        window.host.send({ type: 'input', command: { type: 'village-jump', heldMs: 300 } });
+    });
+    await pages[1].waitForFunction(() =>
+        window.events.some(event => event.type === 'landed'), null, { timeout: 10000 });
+    assert.deepEqual(await Promise.all(pages.map(page => page.evaluate(() =>
+        window.events.filter(event => event.type === 'landed').length))), [0, 1, 0]);
+
     await pages[2].evaluate(() => window.host.close());
     await pages[0].waitForFunction(
         () => window.events.findLast((e) => e.type === 'view')?.view.multiplayer.players.length === 2,
@@ -205,7 +215,7 @@ try {
     for (const page of pages.slice(0, 2))
         await page.evaluate(() => window.host.close());
     console.log(
-        'Shared / transferable / inline game-runtime, actual admission, late join, owned construction effect and leave: PASS',
+        'Shared / transferable / inline game-runtime, actual admission, late join, owned construction/landing and leave: PASS',
     );
 } finally {
     for (const context of contexts) await context.close();

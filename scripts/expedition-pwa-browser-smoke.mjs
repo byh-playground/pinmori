@@ -151,7 +151,7 @@ try {
         const freshPage = await fresh.newPage();
         const freshErrors = [];
         freshPage.on('pageerror', (error) => freshErrors.push(error.message));
-        const offlineUrl = origin + '/pinmori/?save=memory';
+        const offlineUrl = origin + '/pinmori/';
         await freshPage.goto(offlineUrl);
         await freshPage.waitForFunction(() =>
             Boolean(navigator.serviceWorker.controller && crossOriginIsolated && window.__pinVillageReady),
@@ -187,10 +187,32 @@ try {
             ),
             'shared',
         );
+        await freshPage.locator('#pause-button').click();
+        await freshPage.locator('#pause-indicator').waitFor();
+        await freshPage.waitForTimeout(300);
+        const pausedAt = await freshPage.evaluate(() => window.__pinVillage.diagnostics().tick);
+        await freshPage.waitForTimeout(300);
+        assert.equal(await freshPage.evaluate(() => window.__pinVillage.diagnostics().tick), pausedAt);
+        await freshPage.locator('#settings-button').click();
+        await freshPage.locator('#save-button').click();
+        await freshPage.waitForFunction(() =>
+            window.__pinVillage.performance().storage.manualSaveCommits === 1);
+        await freshPage.locator('#menu-button').click();
+        await freshPage.locator('#home').waitFor();
+        await freshPage.reload({ waitUntil: 'domcontentloaded' });
+        await freshPage.waitForFunction(() => window.__pinVillageReady);
+        assert.equal(await freshPage.locator('#save-notice').isVisible(), false,
+            await freshPage.locator('#save-notice').textContent());
+        await freshPage.locator('#continue-button').click();
+        await freshPage.waitForFunction(start => {
+            const state = window.__pinVillage?.diagnostics();
+            return state?.mode === 'campaign' && state.tick >= start &&
+                state.expeditionSimulationAdapter === 'shared';
+        }, pausedAt, { timeout: 30000 });
         assert.deepEqual(freshErrors, []);
         await fresh.close();
         console.log(
-            'Pinmori controlled PWA SAB first-ever solo expedition with unavailable origin PASS',
+            'Pinmori controlled PWA SAB first-ever solo campaign, pause, persistent save and continue with unavailable origin PASS',
         );
     }
 } finally {
