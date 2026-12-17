@@ -450,6 +450,47 @@ await checkVillageHistory();
     elapsed(short, flightTicks(shortDistance) - 1);
     assert.equal(Math.round(short.base.x - x), Math.round(shortDistance));
 
+    const walkAndJump = () => {
+        const state = createGame({ seed });
+        const target = { x: state.base.x + 1800, y: state.base.y };
+        stepGame(state, [{ type: 'move', ...target }]);
+        const beforeCharge = state.base.x;
+        stepGame(state, [aim(state)]);
+        assert.equal(state.base.x, beforeCharge, 'charge still pauses ground steering');
+        const order = { ...state.order };
+        stepGame(state, [jump]);
+        assert(state.base.jump, 'jump starts on release');
+        assert.deepEqual(state.base.target, target, 'jump retains movement destination');
+        assert.deepEqual(state.order, order, 'jump retains active movement order');
+        assert.equal(state.base.route, null, 'old route discarded before landing');
+        return { state, target };
+    };
+    const finishJump = (state) => {
+        for (let i = 0; i < 45 && state.base.jump; i++) stepGame(state);
+        assert(!state.base.jump, 'jump lands');
+    };
+    const continued = walkAndJump();
+    finishJump(continued.state);
+    const landedX = continued.state.base.x;
+    elapsed(continued.state, 3);
+    assert(continued.state.base.x > landedX, 'walking resumes without a new input');
+    assert.deepEqual(continued.state.base.target, continued.target);
+
+    const redirected = walkAndJump().state;
+    const next = { x: redirected.base.x + 950, y: redirected.base.y + 200 };
+    stepGame(redirected, [{ type: 'move', ...next }]);
+    assert(redirected.base.jump, 'new command does not cancel the airborne trajectory');
+    finishJump(redirected);
+    assert.deepEqual(redirected.base.target, next, 'new command in flight wins after landing');
+    elapsed(redirected, 3);
+    assert.deepEqual(redirected.base.target, next);
+
+    const recalled = walkAndJump().state;
+    stepGame(recalled, [{ type: 'recall' }]);
+    finishJump(recalled);
+    assert.equal(recalled.base.target, null, 'recall in flight must not restore the old route');
+    console.log('Village movement resumes after landing; in-flight move and recall take priority: OK');
+
     const push = createGame({ seed });
     const y = push.base.y;
     const landingX = push.base.x + shortDistance;
