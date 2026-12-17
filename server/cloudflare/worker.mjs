@@ -1,11 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
 import { createCloudflareRelayAdapter } from '../../.qa-gamekit/game-server-cloudflare.js';
-import { createChannelDirectory } from '../../.qa-gamekit/game-server.js';
+import { createChannelDirectory, createStarRelayClock } from '../../.qa-gamekit/game-server.js';
 import * as sdk from '../../.qa-gamekit/region-sync.js';
 import { parseGuestProfile } from '../../.qa-gamekit/transport.js';
 import { createMultiplayerRelayCore } from '../region-relay-core.mjs';
 import { readMultiplayerHealth } from '../multiplayer-health.mjs';
-import { MULTIPLAYER_TICK_MS } from '../../src/multiplayer-protocol.js';
+import { PINMORI_NETWORK_SETTINGS } from '../../src/multiplayer-protocol.js';
 
 const socketAdmissions=new WeakMap();
 const channelHeader='x-pinmori-channel',ticketHeader='x-pinmori-ticket',resumeHeader='x-pinmori-recovery';
@@ -23,13 +23,16 @@ function roomStub(env,name){
     return ns.get(ns.idFromName(name),{locationHint:locationHint(env)});
 }
 
+const clock = createStarRelayClock(PINMORI_NETWORK_SETTINGS);
 const relay=createCloudflareRelayAdapter({
     durableObjectBase:DurableObject,
     binding:'PINMORI_ROOM',
-    tickMs:MULTIPLAYER_TICK_MS,
+    tickMs:clock.tickMs,
+    schedule:clock.schedule,
+    cancel:clock.cancel,
     selectRoom:(_request,env)=>({name:roomName(env),locationHint:locationHint(env)}),
     createCore:env=>createMultiplayerRelayCore({
-        sdk,parseGuestProfile,socketAdmission:socket=>socketAdmissions.get(socket),
+        clock,sdk,parseGuestProfile,socketAdmission:socket=>socketAdmissions.get(socket),
         qaCommandStream:env.PINMORI_COMMAND_MODE!=='off',
         commandMode:env.PINMORI_COMMAND_MODE==='immediate'?'immediate':'adaptive',
         onDiagnostics:record=>console.log(record),

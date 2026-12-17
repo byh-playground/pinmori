@@ -12,10 +12,11 @@ export async function startMultiplayerRelay({port=8787,hostname='127.0.0.1',sdkD
     if(!sdkDir)throw new Error('PINMORI_GAMEKIT_DIR must point at pinned GameKit dist');
     const sdk=await import(pathToFileURL(resolve(sdkDir,'region-sync.js')).href);
     const {parseGuestProfile}=await import(pathToFileURL(resolve(sdkDir,'transport.js')).href);
-    const {createRelayRuntime}=await import(pathToFileURL(resolve(sdkDir,'game-server.js')).href);
+    const {createRelayRuntime,createStarRelayClock}=await import(pathToFileURL(resolve(sdkDir,'game-server.js')).href);
+    const clock=createStarRelayClock({tickRate:1000/tickMs});
     const runtime=createRelayRuntime({
-        createCore:()=>createMultiplayerRelayCore({sdk,parseGuestProfile,onDiagnostics,qaCommandStream,commandMode,commandOptions,...(seed!==undefined&&{randomSeed:()=>seed>>>0})}),
-        tickMs,onError:error=>console.error('Relay failure',error),
+        createCore:()=>createMultiplayerRelayCore({clock,sdk,parseGuestProfile,onDiagnostics,qaCommandStream,commandMode,commandOptions,...(seed!==undefined&&{randomSeed:()=>seed>>>0})}),
+        tickMs:clock.tickMs,schedule:clock.schedule,cancel:clock.cancel,onError:error=>console.error('Relay failure',error),
     });
     const root=resolve(import.meta.dirname,'..');
     const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.png':'image/png','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.webp':'image/webp'};

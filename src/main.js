@@ -72,10 +72,9 @@ import { PresentationEventQueue } from '@gamekit/presentation-events';
 import { createNavigation } from '@gamekit/navigation';
 import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
+import { VERSION as SDK_VERSION } from '@gamekit/rollback';
 
 // Pinmori entry module. Game-specific rules and art are loaded from source modules.
-// External SDK is pinned to BLOOM GameKit 0.67.57 / dist 25cbd14d03860cb0a84610b9347502e06904c1f6.
-const SDK_VERSION = '0.67.57';
 for (const element of document.querySelectorAll('[data-product-version]')) {
     element.textContent = 'v' + CONFIG.version;
 }
