@@ -10,6 +10,7 @@
         "smoke:battle-worker": "node scripts/battle-worker-smoke.mjs",
         "test:simulation": "node scripts/simulation-parity.mjs",
         "smoke:startup": "node scripts/startup-smoke.mjs",
+        "smoke:construction": "node scripts/construction-browser-smoke.mjs",
         "smoke:multiplayer": "node scripts/multiplayer-smoke.mjs",
         "server:multiplayer": "node server/multiplayer-relay.mjs",
         "ai:multiplayer": "node scripts/multiplayer-ai.mjs",

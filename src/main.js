@@ -1,3 +1,4 @@
+import { BuildStroke } from './build-stroke.js';
 import { VillageJumpInput } from './village-jump-input.js';
 import { VillageJump } from './village-jump.js';
 import {
@@ -43,7 +44,7 @@ import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { createMultiplayerAvailability, createHttpMultiplayerProbe, createGuestProfile } from '@gamekit/transport';
 import { hullFarthestDistance, villageHeading } from '@game/village-footprint';
 import { IC_COLLAPSE, PORTAL, WORLD_ROSTERS } from '@game/content';
-import { GameRenderer, inCombat } from '@game/renderer';
+import { GameRenderer } from '@game/renderer';
 import { createMinimapSpace, minimapViewBox } from '@game/minimap-projection';
 import { menuPictures } from '@game/art';
 import { rulesOf } from './mode-rules.js';
@@ -550,6 +551,8 @@ const fieldRoutes = ['play', 'showcase', 'build'];
 const managementCommands = EXPEDITION_MANAGEMENT_COMMANDS;
 const worldLabels = { elements: new Map(), frame: 0 };
 let raidView = null;
+let buildStroke = null;
+let guidedDemolition = null;
 const minimap = {
     visible: false,
     board: null,
@@ -1009,6 +1012,7 @@ function setRoute(route) {
         buildReturnView = null;
     }
     inspectedBuildingId = null;
+    if (facilityMode !== 'manage') guidedDemolition = null;
     document.body.classList.toggle('placement-mode', facilityPlanning());
     closeResourceDetails();
     setMapOpen(false);
@@ -1341,7 +1345,12 @@ function handleEvents(current, events = current.events.splice(0)) {
         if (event.type === 'demolish') {
             if (event.refund.parts > 0) pulseResource('parts');
             if (event.refund.energy > 0) pulseResource('energy');
-            if (facilityMode === 'manage' && inspectedBuildingId === event.buildingId) {
+            if (facilityMode === 'manage' && inspectedBuildingId === event.buildingId &&
+                guidedDemolition?.buildingId === event.buildingId) {
+                const { type } = guidedDemolition;
+                guidedDemolition = null;
+                navigation.replace({ screen: 'build', item: type, query: 'stage=place' });
+            } else if (facilityMode === 'manage' && inspectedBuildingId === event.buildingId) {
                 navigation.replace({
                     screen: 'build',
                     item: selectedBuilding,
@@ -1552,6 +1561,7 @@ let suppressTap = null;
 let pinchDistance = 0,
     pinchCenter = null;
 const keySample = {};
+const POINTER_DRAG_SLOP = 10;
 const device = createDOMInput({
     target: $('world'),
     state: actions,
@@ -1576,7 +1586,7 @@ const device = createDOMInput({
             target?.closest?.('input,textarea,select,button,a,[contenteditable],[data-gamekit-ui]'),
         );
     },
-    gestures: { tap: 'point', tapMs: 500, dragSlop: 10 },
+    gestures: { tap: 'point', tapMs: 500, dragSlop: POINTER_DRAG_SLOP },
     onGesture: (event) => {
         if (suppressTap === event.pointerId) { suppressTap = null; return; }
         if (placingFacility()) placeOnVillage(event.x, event.y);
@@ -1598,8 +1608,16 @@ const device = createDOMInput({
             pinchDistance = 0;
             pinchCenter = null;
             audio.unlock();
-            if (points.size > 1) fieldJump.reset();
-            else if (event.originalEvent.button === 0 && fieldJumpAllowed(x, y))
+            if (points.size > 1) {
+                fieldJump.reset();
+                for (const point of points.values()) point.pinched = true;
+                buildStroke = null;
+            } else if (facilityMode === 'place' && event.originalEvent.button === 0 &&
+                document.elementFromPoint(x, y) === $('world') &&
+                renderer.screenToBuildCell(x, y, state).inBounds) {
+                buildStroke = new BuildStroke(pointerId, selectedBuilding, POINTER_DRAG_SLOP);
+                buildStroke.samplePointer(event, buildStrokeCell);
+            } else if (event.originalEvent.button === 0 && fieldJumpAllowed(x, y))
                 fieldJump.begin(pointerId, { x, y, timeStamp: event.originalEvent.timeStamp });
         }
         // GameKit cancels the tap after 500 ms. Touch-and-hold lets players
@@ -1608,7 +1626,7 @@ const device = createDOMInput({
             if (placingFacility() && renderer && state) {
                 const cell = renderer.screenToBuildCell(x, y, state);
                 hoverWorld = cell.inBounds ? cell : null;
-                if (cell.inBounds) previewCell(cell.col, cell.row);
+                if (cell.inBounds && !buildStroke?.dragged) previewCell(cell.col, cell.row);
                 else hoveredCell = null;
             } else if (type === 'move' && facilityMode !== 'manage') hoverWorld = renderer?.screenToWorld(x, y);
         }
@@ -1619,8 +1637,13 @@ const device = createDOMInput({
                 dy = y - old.y;
             old.x = x;
             old.y = y;
-            if (Math.hypot(x - old.startX, y - old.startY) > 10) old.dragged = true;
+            if (Math.hypot(x - old.startX, y - old.startY) > POINTER_DRAG_SLOP) old.dragged = true;
             if (!fieldRoutes.includes(activeScreen) || modalOpen) return;
+            if (buildStroke?.pointerId === pointerId) {
+                buildStroke.samplePointer(event, buildStrokeCell);
+                if (buildStroke.dragged) refreshBuildStroke();
+                return;
+            }
             if (points.size === 1 && fieldJump.move(pointerId, x, y, old.dragged)) return;
             if (points.size === 2) {
                 const [a, b] = [...points.values()];
@@ -1639,6 +1662,21 @@ const device = createDOMInput({
         }
         if (type === 'up' || type === 'cancel') {
             const old = points.get(pointerId);
+            if (buildStroke?.pointerId === pointerId) {
+                if (type === 'up') {
+                    buildStroke.samplePointer(event, buildStrokeCell);
+                    if (buildStroke.dragged) {
+                        suppressTap = pointerId;
+                        if (facilityMode === 'place' && buildStroke.buildingType === selectedBuilding &&
+                            acceptFieldTap(x, y)) {
+                            refreshBuildStroke();
+                            for (const cell of buildStroke.accepted) requestConstruction(cell);
+                        }
+                    }
+                }
+                buildStroke = null;
+            }
+            if (old?.pinched) suppressTap = pointerId;
             if (fieldJump.finish(pointerId, event.originalEvent, type !== 'up' || !fieldJumpAllowed(x, y)))
                 suppressTap = pointerId;
             if (type === 'up' && old?.button === 2 && !old.dragged && activeScreen !== 'build')
@@ -1649,6 +1687,7 @@ const device = createDOMInput({
         }
     },
     onRelease: () => {
+        buildStroke = null;
         fieldJump.reset();
         points.clear();
         pinchDistance = 0;
@@ -2041,35 +2080,12 @@ function updateBattleView() {
         else raidView = null;
         return;
     }
-    // Follow contact before advance. A lone runner close to the destination
-    // should not drag the camera away from the fighting further back.
-    const leadMargin = Math.min(renderer.viewport.width, renderer.viewport.height) / (8 * renderer.camera.zoom);
-    let lead = state.base, fighting = lead.hitMs > 0;
-    let distance = Math.hypot(lead.x - raidView.x, lead.y - raidView.y);
-    for (const u of state.units) {
-        if (u.villageId !== (state.id ?? 0) || u.hp <= 0 || u.type === 'worker') continue;
-        const engaged = inCombat(u);
-        if (fighting && !engaged) continue;
-        const gap = Math.hypot(u.x - raidView.x, u.y - raidView.y) - (u.id === raidView.leadId ? leadMargin : 0);
-        if (engaged !== fighting || gap < distance) {
-            lead = u;
-            distance = gap;
-            fighting = engaged;
-        }
-    }
-    raidView.leadId = lead.id;
-    let aim = raidView;
-    if (fighting) {
-        // A selected opponent may have moved out of sight since the last order.
-        const opponent = state.units.find(u => u.id === lead.targetId && u.hp > 0 && u.side !== 0);
-        if (opponent && sees(opponent)) aim = opponent;
-    }
-    const dx = aim.x - lead.x, dy = aim.y - lead.y;
-    const ratio = Math.min(0.5, leadMargin / Math.max(1, Math.hypot(dx, dy)));
-    // When switching from a distant front, skip the empty ground between them.
-    const p = renderer.worldToScreen(lead.x, lead.y);
-    const cut = p.x < 0 || p.x > renderer.viewport.width || p.y < 0 || p.y > renderer.viewport.height;
-    renderer.focus(lead.x + dx * ratio, lead.y + dy * ratio, cut);
+    const margin = Math.min(renderer.viewport.width, renderer.viewport.height) /
+        (4 * renderer.camera.zoom);
+    // Frame the approach and the encounter, never a single unit whose death changes ownership.
+    const dx = state.base.x - raidView.x, dy = state.base.y - raidView.y;
+    const ratio = Math.min(0.5, margin / Math.max(1, Math.hypot(dx, dy)));
+    renderer.focus(raidView.x + dx * ratio, raidView.y + dy * ratio);
 }
 function updateVillageStatus() {
     const hp = Math.max(0, state.base.hp / state.base.maxHp),
@@ -2173,7 +2189,7 @@ function powerRate(rate) {
 function powerBySource({ turret, orbit, engine, magnet, radar, repair }) {
     const breakdown = [
         [tr('포탑', 'Turrets'), turret],
-        [tr('회전기', 'Rotor'), orbit],
+        [tr('회전 포탑', 'Rotor'), orbit],
         [tr('엔진', 'Engine'), engine],
         [tr('회수기', 'Magnet'), magnet],
         [tr('레이더', 'Radar'), radar],
@@ -2553,7 +2569,7 @@ function gatheringGuide(title, cost) {
 }
 function radarGuide() {
     const plan = radarPlan(state, guide);
-    if (!plan) return {
+    if (!plan) return fullDeckGuide('socket') ?? {
         title: tr('레이더를 놓을 자리를 만드세요', 'Make room for the radar'),
         detail: tr('시설을 옮겨 2×2칸을 비우거나 마을을 확장하세요', 'Clear a 2×2 space or expand your village'),
         target: activeScreen === 'build' ? '#facility-mode-manage' : '#growth-button',
@@ -2568,8 +2584,7 @@ function radarGuide() {
     const placing = facilityMode === 'place' && selectedBuilding === 'socket';
     const target = placing ? null : activeScreen !== 'build' ? '#growth-button'
         : facilityMode === 'place' ? '[data-quick-build="socket"]'
-        : facilityMode !== 'build' || selectedBuilding !== 'socket' ? '#facility-mode-utility'
-        : '#facility-place';
+        : '#facility-mode-utility';
     const { col, row } = plan.cell;
     let point = null;
     const shown = placing && !frameLayout && displayedWorld();
@@ -2712,11 +2727,40 @@ function jumpGuideContent() {
     };
 }
 
+function fullDeckGuide(type) {
+    const cells = state.base.cols * state.base.rows;
+    if (state.buildings.reduce((used, item) => used + (item.cells?.length ?? item.w * item.h), 0) < cells) return null;
+    // Protect the only trained squad where possible and choose the smallest investment.
+    const candidates = state.buildings.filter((item) => getDemolitionPreview(state, item.id).ok);
+    const spare = candidates.filter((item) => !isBarracks(item.type));
+    const chosen = (spare.length ? spare : candidates).sort(
+        (a, b) => a.invested.parts - b.invested.parts || a.id - b.id,
+    )[0];
+    if (!chosen) return null;
+    const shown = displayedWorld();
+    const target = shown && !frameLayout ? getBuildingPosition(shown.base, chosen) : null;
+    const point = target ? screenPoint(target.x, target.y, renderer.getDeckHeight(shown)) : null;
+    return {
+        title: tr('빈 칸을 하나 만드세요', 'Make a free cell'),
+        detail: (isBarracks(chosen.type) ? blockLabel('barracks') : socketLabel(chosen.type)) + tr(' · 철거 후 다시 배치', ' · Remove it, then place again'),
+        point: facilityMode === 'manage' && point &&
+            document.elementFromPoint(point.x, point.y) === $('world') ? point : null,
+        actionLabel: tr('철거할 시설 보기', 'Show facility'),
+        use: () => {
+            guidedDemolition = { buildingId: chosen.id, type };
+            navigation.navigate({ screen: 'build', item: type,
+                query: { stage: 'manage', building: String(chosen.id) } });
+            requestAnimationFrame(() => $('demolish-building').focus({ preventScroll: true }));
+        },
+    };
+}
 function guideContent(id) {
     if (id === 'jump') return jumpGuideContent();
     if (id === 'radar') return radarGuide();
     if (id === 'scout-fight') return scoutFightContent();
     if (id === 'connect' || id === 'separate') {
+        const full = fullDeckGuide('barracks');
+        if (full) return full;
         const cost = CONFIG.buildings.barracks.cost.parts;
         if (state.resources.parts < cost)
             return gatheringGuide(tr('병영을 지을 부품을 모으세요', 'Gather parts for barracks'), cost);
@@ -2724,8 +2768,7 @@ function guideContent(id) {
         const placing = facilityMode === 'place' && selectedBuilding === 'barracks';
         const target = placing ? null : activeScreen !== 'build' ? '#growth-button'
             : facilityMode === 'place' ? '[data-quick-build="barracks"]'
-            : facilityMode !== 'build' || selectedBuilding !== 'barracks' ? '#facility-mode-build'
-            : '#facility-place';
+            : '#facility-mode-build';
         const separating = id === 'separate';
         return {
             title: !hasGroup ? tr('빈 칸에 병영을 지으세요', 'Start a barracks')
@@ -2769,7 +2812,7 @@ const trackerActions = {
 
 function renderTrackerAction(button, content) {
     const { use, action, target, focusHunt, focusParts, focusCell } = content;
-    let label = action ? tr(...trackerActions[action]) : '';
+    let label = content.actionLabel ?? (action ? tr(...trackerActions[action]) : '');
     guideFocus = use ?? null;
     if (!use && (focusHunt || focusParts || focusCell)) {
         label = focusHunt ? tr('사냥터', 'Hunt site') : focusParts ? tr('부품 위치', 'Find parts') : tr('자리 보기', 'Show cell');
@@ -2777,7 +2820,7 @@ function renderTrackerAction(button, content) {
     }
     if (!guideFocus && target) {
         const labels = { '#cmd-attack': tr('진격 선택', 'Select Attack'), '#cmd-move': tr('이동 선택', 'Select Move'),
-            '#close-growth': tr('전장', 'Field'), '#facility-place': tr('배치', 'Place'),
+            '#close-growth': tr('전장', 'Field'),
             '#growth-button': tr('건설', 'Build') };
         label = labels[target] ?? (content.growthRoute === 'radar' && target !== '#facility-mode-manage'
             ? tr('소켓', 'Socket') : target === '#facility-mode-manage' ? tr('시설 관리', 'Facilities')
@@ -2799,10 +2842,6 @@ function renderGuide() {
     const wasScoutFight = GUIDE_STEPS[guide.step]?.id === 'scout-fight';
     if (active && expedition && !settings.guideOff && wasScoutFight) guide.scoutView = exploration(state);
     const step = active && expedition && !settings.guideOff ? advanceGuide(guide, state) : GUIDE_STEPS.length;
-    if (wasScoutFight && guide.scout?.won && step === GUIDE_STEPS.length && !guide.scout.announced) {
-        guide.scout.announced = true;
-        toast(tr('첫 교전 완료. 목표 칸에서 다음 상대를 확인하세요.', 'First fight complete. Check the objective for your next target.'));
-    }
     const id = GUIDE_STEPS[step]?.id;
     const open = document.body.classList.contains('map-open');
     const teaching = Boolean(id) && !getPortalTravel(state);
@@ -2813,6 +2852,13 @@ function renderGuide() {
     }
     let content = {};
     if (shown) content = teaching ? guideContent(id) : expeditionGoalContent();
+    if (shown && wasScoutFight && guide.scout?.won && step === GUIDE_STEPS.length)
+        guide.scout.announced = true;
+    if (shown && !teaching && guide.scout?.announced && content.action === 'advance') {
+        content.detail = tr('다음 교전 · ', 'Next fight · ') + content.detail;
+        const advance = content.use;
+        content.use = () => { guide.scout.announced = false; advance(); };
+    }
     const locate = $('guide-action');
     if (root.hidden === shown) root.hidden = !shown;
     document.body.classList.toggle('objective-visible', shown);
@@ -4097,7 +4143,7 @@ function fillPictures() {
 }
 const SOCKET_LABELS = {
     socket: ['다이오드', 'Diode'],
-    orbit: ['회전기', 'Rotor'],
+    orbit: ['회전 포탑', 'Orbital turret'],
     generator: ['발전소', 'Station'],
     capacitorTurret: ['포격포', 'Mortar'],
     missileTurret: ['미사일', 'Missiles'],
@@ -4317,9 +4363,6 @@ function updateFacilityBrowser() {
     setText(status, reason);
     status.classList.toggle('invalid', Boolean(check && !check.ok));
     status.hidden = !reason;
-    const place = $('facility-place');
-    place.disabled = cell ? !check.ok : partsShort > 0;
-    setText(place, cell ? tr('여기 건설', 'Build here') : tr('배치', 'Place'));
 }
 function openConstructionCell(x, y) {
     const cell = renderer.screenToBuildCell(x, y, state);
@@ -4525,6 +4568,7 @@ function updateFacilityPlanning() {
     setText(selection.children[1], type === 'socket'
         ? tr('첫 칸 부품 ' + def.cost.parts, 'First cell ' + def.cost.parts)
         : tr('한 칸에 부품 ' + def.cost.parts, def.cost.parts + ' parts/cell'));
+    if (buildStroke?.dragged) return refreshBuildStroke();
     if (hoveredCell) return previewCell(hoveredCell.col, hoveredCell.row);
     const reason = $('build-reason');
     reason.classList.remove('invalid');
@@ -4532,8 +4576,8 @@ function updateFacilityPlanning() {
         setText(reason, groups.some(b => b.type === 'generator' && b.progress >= 1)
             ? powerLossNote()
             : groups.length
-                ? tr('꾹 눌러 차액 확인 · 짧게 눌러 배치', 'Hold to see cost · Tap to build')
-                : tr('한 칸은 다이오드, 두 칸은 회전기예요.', 'One cell for a diode, two for a rotor.'));
+                ? tr('탭 한 칸 · 드래그로 연속 배치', 'Tap one cell · Drag to place several')
+                : tr('탭 한 칸 · 드래그로 연속 배치', 'Tap one cell · Drag to place several'));
     } else {
         setText(reason, groups.length
             ? tr('붙이면 칸 수가 적은 쪽에 연결 · 띄우면 +10명', 'Link to the smallest group · Build apart for +10')
@@ -4653,6 +4697,19 @@ function placeOnVillage(x, y) {
     if (facilityMode === 'move') issue({ type: 'moveFacility', buildingId: inspectedBuildingId, col: cell.col, row: cell.row });
     else requestConstruction(cell);
 }
+function buildStrokeCell(x, y) {
+    if (document.elementFromPoint(x, y) !== $('world')) return null;
+    return renderer.screenToBuildCell(x, y, state);
+}
+function refreshBuildStroke() {
+    buildStroke.update(state, getBuildPreview);
+    const count = buildStroke.accepted.length;
+    const cost = buildStroke.cost;
+    setText($('build-reason'), tr(
+        `놓으면 ${count}칸 건설 · 부품 ${cost}`,
+        `Release to build ${count} cells · ${cost} parts`,
+    ));
+}
 function requestConstruction({ col, row }) {
     if (facilityMode !== 'build' && facilityMode !== 'place') return;
     if (pending.some((c) => c.type === 'build' && c.col === col && c.row === row))
@@ -4689,15 +4746,15 @@ function updateHelp() {
             'energy',
             tr('소켓은 모양에 따라 기능이 바뀌어요', 'Shape your facilities'),
             tr(
-                '첫 칸은 다이오드, 두 칸은 궤도 회전기예요. 세 칸을 일자로 이으면 포격포, 꺾으면 발전소가 돼요. 새 기능으로 바뀔 때 두 모양의 비용 차이만 내요. 배치할 칸을 길게 누르면 차액을 확인할 수 있어요.',
-                'One socket is a diode, two form an orbital rotor. Three in a line form a mortar, a corner makes a power station. A new shape replaces the old effect. Hold a cell to see the difference in cost.',
+                '첫 칸은 다이오드, 두 칸은 회전 포탑이에요. 세 칸을 일자로 이으면 포격포, 꺾으면 발전소가 돼요. 모양을 바꿀 때는 차액만 내요. 격자를 누르면 한 칸, 드래그하고 놓으면 표시된 여러 칸을 지어요.',
+                'One socket is a diode, two form an orbital turret. Three in a line form a mortar, a corner makes a power station. Pay only the difference to change shape. Tap a cell to build one, or drag and release to build the highlighted cells.',
             ),
         ],
         [
             'chip',
             tr('네 칸 시설과 전류', 'Four cells and power'),
             tr(
-                '레이더·엔진·전자석은 마을당 하나씩만 지을 수 있어요. 엔진은 계속 움직일 때 가속하고 정지하면 초기화돼요. 시설은 작동할 때 전류를 써요. 회전기는 적이 접근할 때만 전류를 써서 빨라져요.',
+                '레이더·엔진·전자석은 마을당 하나씩만 지을 수 있어요. 엔진은 계속 움직일 때 가속하고 정지하면 초기화돼요. 시설은 작동할 때 전류를 써요. 회전 포탑은 적이 접근할 때만 전류를 써서 빨라져요.',
                 'Each village can have one radar, one overclock engine and one magnet. The engine accelerates as you move and resets when you stop. Facilities draw power when active. Rotors accelerate only near enemies.',
             ),
         ],
@@ -4732,7 +4789,7 @@ function updateHelp() {
             'threat',
             tr('적의 공격 예고를 읽어요', 'Watch for enemy attack warnings.'),
             tr(
-                '돌파병의 직선과 포격·미사일의 착탄 원을 피하세요. 적 회전기는 접근한 부대까지 궤도를 조절해요. 자폭병은 멀리서 공격하세요.',
+                '돌파병의 직선과 포격·미사일의 착탄 원을 피하세요. 적 회전 포탑은 접근한 부대까지 궤도를 조절해요. 자폭병은 멀리서 공격하세요.',
                 'Avoid charge lanes and the impact circles of shells and missiles. Enemy rotors adjust to nearby squads. Pick off bombers from afar.',
             ),
         ],
@@ -5087,14 +5144,6 @@ function bindButtons() {
     $('close-help').onclick = $('help-done').onclick = returnToPriorRoute;
     $('growth-button').onclick = openGuidedGrowth;
     $('close-growth').onclick = closeToPlay;
-    $('facility-place').onclick = () => {
-        if (selectedBuildCell) {
-            requestConstruction(selectedBuildCell);
-            return;
-        }
-        enterPlacement();
-        $(selectedBuilding === 'barracks' ? 'facility-mode-build' : 'facility-mode-utility').focus();
-    };
     $('village-expand').onclick = () => {
         if (facilityMode !== 'build') return;
         const level = Number($('village-expand').dataset.level);
@@ -5111,8 +5160,7 @@ function bindButtons() {
         navigation.replace({ screen: 'build', item: selectedBuilding, query: { stage: 'manage' } });
     };
     function chooseCategory(item) {
-        const query = selectedBuildCell ? { cell: `${selectedBuildCell.col},${selectedBuildCell.row}` } : {};
-        navigation.navigate({ screen: 'build', item, query });
+        enterPlacement(item);
     }
     $('facility-mode-build').onclick = () => chooseCategory('barracks');
     $('facility-mode-utility').onclick = () => chooseCategory('socket');
@@ -5396,6 +5444,7 @@ function render(frameTimeMs) {
         selectedCommand,
         buildType: facilityMode === 'move' ? state.buildings.find(b => b.id === inspectedBuildingId)?.type
             : placingFacility() || selectedBuildCell ? selectedBuilding : null,
+        buildStroke: buildStroke?.dragged ? buildStroke.accepted : null,
         movingBuildingId: facilityMode === 'move' ? inspectedBuildingId : null,
         inspectedBuildingId: facilityMode === 'manage' ? inspectedBuildingId : null,
         hoverWorld: facilityMode === 'manage' ? null : selectedBuildCell || hoveredCell || hoverWorld,
