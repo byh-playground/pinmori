@@ -5,13 +5,13 @@ import * as sdk from '../../.qa-gamekit/region-sync.js';
 import { parseGuestProfile } from '../../.qa-gamekit/transport.js';
 import { createMultiplayerRelayCore } from '../region-relay-core.mjs';
 import { readMultiplayerHealth } from '../multiplayer-health.mjs';
-import { PINMORI_NETWORK_SETTINGS } from '../../src/multiplayer-protocol.js';
+import { MULTIPLAYER_PROTOCOL, PINMORI_NETWORK_SETTINGS } from '../../src/multiplayer-protocol.js';
 
 const socketAdmissions=new WeakMap();
 const channelHeader='x-pinmori-channel',ticketHeader='x-pinmori-ticket',resumeHeader='x-pinmori-recovery';
 const reservationRpcMs=1500;
 const locationHint=env=>env.PINMORI_ROOM_LOCATION_HINT||'apac-ne';
-const roomName=env=>env.PINMORI_ROOM_NAME||'public-world-apac-ne-v1';
+const roomName=env=>(env.PINMORI_ROOM_NAME||'public-world-apac-ne-v1')+':'+MULTIPLAYER_PROTOCOL;
 const channelName=(env,index)=>index===0?roomName(env):roomName(env)+':channel:'+String(index+1);
 const enabled=env=>env.PINMORI_MULTIPLAYER_ENABLED!=='0';
 function channelCount(env){

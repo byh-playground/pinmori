@@ -2,15 +2,15 @@ import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
 import { VillageCollision } from './village-collision.js';
 import { ActorMotion } from './actor-motion.js';
 import { makeIdentity, validIdentity, identityName } from './village-identity.js';
-import { noteVillageScan, noteRival, noteVillageDefeat, validVillageNews } from './village-news.js';
-import { remoteEncounter, validEncounter } from './remote-encounter.js';
+import { noteVillageScan, noteRival, noteVillageDefeat, rememberedContact, validPlayerVillageIntel, validVillageNews } from './village-news.js';
+import { ownedRemoteEncounters, validEncounter } from './remote-encounter.js';
 import { stepFieldStudy, validStudy } from './tactical-forecast.js';
 import { aiTraits, settlementLoot, settlementProfile, settlementStyle, SETTLEMENT_STYLES, villageGrid } from './settlement-profile.js';
 import { combatPower } from './combat-power.js';
 import { settlementLayout } from './settlement-layout.js';
 import { finishFights } from './encounters.js';
 import {
-    hasOutput, suppressOutput, advanceEffects, beginPresentationTick, recordPresentationEnd, battleReport,
+    hasOutput, suppressOutput, advanceEffects, beginPresentationTick, recordPresentationEnd, battleReportForFaction,
     getBattleReport, recordStrike, recordShooter, recordDrop, recordDefeatedDesign, clearDefeatedDesign,
 } from './simulation-output.js';
 export { getBattleReport, getPresentationEnds, lastDefeatedDesign } from './simulation-output.js';
@@ -199,7 +199,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.57.12',
+    version: '0.58.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -461,7 +461,7 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
 export const DUEL_FORMAT = 21;
-export const MULTIPLAYER_FORMAT = 25;
+export const MULTIPLAYER_FORMAT = 26;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -897,6 +897,7 @@ function squadCounts(state) {
 }
 
 export function getSquadStatus(state, buildingId) {
+    if (state.expeditionDisplay) return state.squads[buildingId] ?? null;
     const building = state.buildings.find(b => b.id === buildingId);
     const squad = building && squadOf(building);
     if (!squad) return null;
@@ -1040,7 +1041,7 @@ const REBUILD_SPAWN_RADIUS = 3 * OPEN_WORLD.simulationChunk;
 const REBUILD_SPAWN_MIN_SHIFT = 650;
 const REBUILD_SPAWN_PLAYER_CLEARANCE = OPEN_WORLD.exclusion + PORTAL.exitSearchRadius;
 
-function planMultiplayerRebuild(state, definition) {
+function planMultiplayerRebuild(state, definition, army) {
     const {start, portals, strongholds} = definition;
     const world = worldOf(state), id = ownerId(state);
     const rng = new SeededPRNG(statelessRandom(world.seed ^ id, world.tick));
@@ -1075,7 +1076,6 @@ function planMultiplayerRebuild(state, definition) {
         portals.every(portal=>DISTANCE(point,portal)>=OPEN_WORLD.portalClearance) &&
         (state.clearedRegions.includes(state.boardId) ||
             strongholds.every(site=>DISTANCE(point,site)>=OPEN_WORLD.starter.protectedRadius));
-    const army = halfRoster(state.buildings);
     for (const point of candidates) {
         if (!safe(point)) continue;
         const plan = planLocalArrival(state,point,army,{...state.base,heading:0,dir:0},id);
@@ -1123,14 +1123,13 @@ function rebuild(state) {
     const rules = rulesOf(state);
     if (state.status !== 'defeat' || !rules.expedition) return;
     const definition = isOpenCampaign(state) ? boardDefinition(state) : null;
-    const plan = rules.multiplayer ? planMultiplayerRebuild(state,definition) : null;
-    let start = rules.multiplayer ? plan?.base : definition?.start ?? {x:400,y:850};
-    if (rules.soloExpedition && definition) {
-        const deck = { ...state.base, heading: 0, dir: 0 };
-        start = planLocalArrival(state, definition.start, [], deck, 0, undefined,
-            soloRebuildPositions(state, definition))?.base;
-    }
-    if (!start) { event(state,'warning','재건할 안전 지점이 없습니다.'); return; }
+    const roster = initialRoster(state.buildings);
+    const deck = { ...state.base, heading: 0, dir: 0 };
+    const plan = definition && (rules.multiplayer ? planMultiplayerRebuild(state, definition, roster)
+        : planLocalArrival(state, definition.start, roster, deck, ownerId(state), undefined,
+            soloRebuildPositions(state, definition)));
+    const start = definition ? plan?.base : { x: 400, y: 850 };
+    if (!start) { event(state, 'warning', '재건할 안전 지점이 없습니다.'); return; }
     state.resources.parts = Math.floor(state.resources.parts * 0.75);
     state.resources.energy = Math.min(state.energyCap, Math.floor(state.resources.energy * 0.75));
     for (const unit of state.units)
@@ -1140,8 +1139,8 @@ function rebuild(state) {
     if (isOpenCampaign(state)) boardRecord(state).ecology.dormantProjectiles =
         boardRecord(state).ecology.dormantProjectiles.filter((p) => p.targetId !== ownerId(state) && (rulesOf(state).multiplayer ? p.factionId !== state.factionId : p.side !== 0));
     Object.assign(state.base, { ...start, hp: state.base.maxHp, hitMs: 0, dir: 0, heading: 0, turnBlockedMs: 0 });
-    if (rules.soloExpedition) state.base.rebuildUntilMs = state.elapsedMs + REBUILD_ESCAPE_MS;
-    COMBAT_RADAR.delete(state);
+    state.base.rebuildUntilMs = state.elapsedMs + REBUILD_ESCAPE_MS;
+    COMBAT_RADAR.delete(portalKey(state));
     if (isOpenCampaign(state)) {
         settleNeighborhood(state, (u) => assignWorkerNode(state, u), true);
         activateNeighborhood(state);
@@ -1150,15 +1149,15 @@ function rebuild(state) {
     state.order = { type: 'follow', x: start.x, y: start.y, targetId: null };
     state.recallRemaining = 0;
     for (const b of state.buildings) if (squadOf(b)) b.replenishMs = 0;
-    if (plan) placeRoster(state, halfRoster(state.buildings), plan.positions);
+    if (plan) placeRoster(state, roster, plan.positions);
     else seedSquads(state);
-    if (plan) state.lastMultiplayerRebuild = {...start,boardId:state.boardId};
+    if (plan && rules.multiplayer) state.lastMultiplayerRebuild = {...start,boardId:state.boardId};
     state.status = 'playing';
     delete state.defeatedBy;
-    if (rules.soloExpedition) {
+    {
         const protectionSeconds = REBUILD_ESCAPE_MS / 1000;
         event(state, 'rebuild', `마을 재건 · 코어 보호 ${protectionSeconds}초`, { protectionSeconds });
-    } else event(state, 'rebuild', '안전 지점에서 마을을 재건했습니다.');
+    }
 }
 export function defeatPlayer(state) {
     if (state.openWorld && rulesOf(state).roamingVillages && state.status !== 'defeat')
@@ -1196,14 +1195,28 @@ function deploySettlements(state, chunks, remote = []) {
     }
 }
 
+// Remote ecology is allowed to advance only from its stable owner zone. A
+// sealed relay step can never spend currency or move a worker in an unloaded
+// neighbour; the local adapter owns every zone and takes the same path.
+function ownsDormantTurn(state, village, units, margin) {
+    const world = worldOf(state);
+    if (!world.multiplayer?.region) return true;
+    const own = zone => ownsRegion(world, zone);
+    if (!own(village.regionZone)) return false;
+    const board = processingBoardId(state);
+    return zonesAround(board, village.base, margin).every(own) &&
+        units.every(unit => zonesAround(board, unit, margin).every(own));
+}
+
 // Distant villages take staggered economic turns. Temporarily attach just
 // this owner's actors so the ordinary build, sensor, worker and movement
 // routines own every transaction, without ticking a second combat engine.
 function advanceDistantVillages(state) {
     const record = boardRecord(state), ec = record.ecology;
     const stride = CONFIG.tickRate;
-    const batch = ec.dormantVillages.filter(({ village: v }) =>
-        v.villageSlot != null && v.villageSlot % stride === state.tick % stride);
+    const batch = ec.dormantVillages.filter(({ village: v, units }) =>
+        v.villageSlot != null && v.villageSlot % stride === state.tick % stride &&
+        ownsDormantTurn(state, v, units, OPEN_WORLD.simulationChunk));
     if (!batch.length) return;
     const rt = runtime(state);
     const live = record.units, villages = record.villages, sleeping = ec.dormantVillages;
@@ -1294,9 +1307,12 @@ function settlementPolicy(v, allowJump = false) {
     const world = worldOf(v);
     // On the starter board, do not add surprise jump pressure to the first portal trip.
     // Directly engaging a roaming village there still enables the same combat action.
-    const starterChallenge = world.order?.type === 'attack' && world.order.targetId === v.id;
-    const canChooseJump = allowJump && v.villageSlot != null && rulesOf(v).soloExpedition &&
-        isOpenCampaign(world) && (getCampaignBoard(world) !== 0 || starterChallenge);
+    const challenges = (player) => player.order?.type === 'attack' && player.order.targetId === v.id;
+    const starterChallenge = world.multiplayer
+        ? boardRecord(v).villages.some((player) => playerOwned(player) && challenges(player))
+        : challenges(world);
+    const canChooseJump = allowJump && v.villageSlot != null && rulesOf(v).villageJump &&
+        isOpenCampaign(world) && (getCampaignBoard(v) !== 0 || starterChallenge);
     const options = canChooseJump ? {
         jumpAllowed: (landing) => {
             const terrain = villageNavigation(runtime(v), v.base).terrain;
@@ -1851,7 +1867,7 @@ function installStartingBuildings(v) {
 }
 
 // Reserve space before joining a shared board. Only allocate permanent IDs after placement succeeds.
-function halfRoster(buildings) {
+function initialRoster(buildings) {
     return buildings.flatMap((b) => {
         const def = CONFIG.buildings[b.type];
         const squad = def.workers ?? def.squad;
@@ -1876,7 +1892,7 @@ export function multiplayerPlayer(world, playerId) {
 }
 export function createMultiplayerWorld({ seed = CONFIG.seed, playerId, idBase = 0 } = {}) {
     if (typeof playerId !== 'string' || !playerId) throw new Error('Player ID required');
-    const world = createGame({ mode: 'campaign', seed, idBase, campaignGeneration: OPEN_WORLD.generationVersion });
+    const world = createGame({ mode: 'campaign', seed, idBase });
     const first = world.villages[0];
     first.status = 'playing';
     first.name = '플레이어 1';
@@ -1924,7 +1940,7 @@ export function joinMultiplayer(world, playerId, assignedFaction = undefined, { 
     if (!MULTIPLAYER_PLAYER_FACTIONS.includes(factionId)||factions.has(factionId))throw new Error('Invalid multiplayer faction assignment');
     return withBoard(world, 0, () => {
         const fresh = initialGameState('campaign', world.seed);
-        const army = halfRoster(STARTING_BUILDINGS.map(([type]) => ({type, progress: 1})));
+        const army = initialRoster(STARTING_BUILDINGS.map(([type]) => ({type, progress: 1})));
         const start=boardDefinition(world).start;
         const others=world.villages.filter(v=>playerOwned(v)&&v.base.hp>0);
         const actors=[...others.map(v=>v.base),...world.units.filter(u=>others.some(v=>v.id===u.villageId)&&u.hp>0)];
@@ -1960,7 +1976,7 @@ export function joinMultiplayer(world, playerId, assignedFaction = undefined, { 
         players.push({ id: playerId, villageId: player.id });
         world.villages.push(player);
         installStartingBuildings(player);
-        placeRoster(player, halfRoster(player.buildings), plan.positions);
+        placeRoster(player, initialRoster(player.buildings), plan.positions);
         activateNeighborhood(world);
         settleNeighborhood(world,u => assignWorkerNode(world,u),true);
         world.revision++;
@@ -2033,13 +2049,15 @@ export function restoreMultiplayer(snapshot) {
         throw new Error('Duplicate player');
     attachCampaignRuntime(world,CONFIG);
     for (const board of world.openWorld.boards) if (board) {
+        if (!validEncounter(board.ecology, world.elapsedMs, board.boardId))
+            throw new Error('Invalid shared encounter lease');
         const villages = savedBoardVillages(board);
         validateSquads(villages, savedBoardUnits(board), savedBoardProjectiles(board), board, world, Boolean(world.multiplayer.region));
         for (const v of villages) attachVillage(world, v);
     }
     for(const record of world.openWorld.boards)if(record)stampRegionBoard(world,record,boardDefinition(world,record.boardId));
     const players=roster.map(p=>multiplayerPlayer(world,p.id));
-    if (players.some(v=>!v||!MULTIPLAYER_PLAYER_FACTIONS.includes(v.factionId)) ||
+    if (players.some(v=>!v||!MULTIPLAYER_PLAYER_FACTIONS.includes(v.factionId)||!validPlayerVillageIntel(v,world)) ||
         new Set(players.map(v=>v.factionId)).size!==players.length) throw new Error('Invalid multiplayer roster');
     attachPlayerFields(world);
     world.events=[];
@@ -2285,6 +2303,7 @@ function polygon(x, y, w, h) {
     };
 }
 function runtime(state) {
+    if (state.expeditionDisplay) throw Error('Expedition display cannot construct a simulation runtime');
     const world = worldOf(state);
     if (world.multiplayer && state !== world && processingBoardId(state) !== processingBoardId(world))
         return withBoard(world, processingBoardId(state), () => runtime(world));
@@ -2496,16 +2515,18 @@ const starterLane = Object.freeze({
 });
 
 export function getCircuitLane(state) {
+    if (state.expeditionDisplay) return state.circuitLane;
     const world = worldOf(state);
-    return rulesOf(world).soloExpedition &&
+    return rulesOf(world).expedition &&
         world.openWorld?.generationVersion === CAMPAIGN_TERRAIN_GENERATION &&
         processingBoardId(state) === STARTER_ROUTE.board
         ? starterLane : null;
 }
 
 export function getChargingPad(state) {
+    if (state.expeditionDisplay) return state.chargingPad;
     const world = worldOf(state);
-    if (!rulesOf(world).soloExpedition || !world.openWorld) return null;
+    if (!rulesOf(world).expedition || !world.openWorld) return null;
     const site = boardDefinition(state).station;
     return site ? { ...starterLane.station, x: site.x, y: site.y } : getCircuitLane(state)?.station;
 }
@@ -2539,6 +2560,7 @@ export function villageLoot(state, site, layout = site.buildings, fullPower) {
 }
 
 export function getRegionalStronghold(state) {
+    if (state.expeditionDisplay) return state.stronghold;
     const world = worldOf(state);
     if (!isOpenCampaign(world) || !rulesOf(world).expedition) return null;
     const boardId = getCampaignBoard(state);
@@ -2554,12 +2576,14 @@ export function getRegionalStronghold(state) {
 }
 
 export function getPortalTravel(state) {
+    if (state.expeditionDisplay) return state.portalTravel;
     const travel = portalFor(state.world ? state : worldOf(state).multiplayer ? primaryPlayer(state) : state);
     return travel ? { to: travel.to, waiting: travel.waiting, ...(travel.held && { held: true }) } : null;
 }
 
 // Only expose already computed waypoints; a camera query never allocates a pathfinder.
 export function getVillagePath(state) {
+    if (state.expeditionDisplay) return state.route;
     const { base } = state;
     if (!base?.target) return [];
     const points = [];
@@ -3021,7 +3045,7 @@ function setPortalRoute(state, travel, plan) {
     travel.retryAtMs = state.elapsedMs + PORTAL.retryMs;
     setBaseDestination(state.base, plan.approach, plan.route);
     state.order = { type: 'follow', ...plan.approach, targetId: null };
-    state.recallRemaining = rulesOf(state).soloExpedition ? 0 : TIME.start(TIMING.recallDurationMs);
+    state.recallRemaining = rulesOf(state).villageEscort ? 0 : TIME.start(TIMING.recallDurationMs);
 }
 function requestPortal(state, to) {
     if (getCampaignBoard(state) === to) return;
@@ -3182,7 +3206,7 @@ function updatePortalTravel(state) {
         return;
     }
     if (portal.held || state.base.jumpAim || state.base.jump) return;
-    if (!rulesOf(state).soloExpedition) state.recallRemaining = TIME.start(TIMING.recallDurationMs);
+    if (!rulesOf(state).villageEscort) state.recallRemaining = TIME.start(TIMING.recallDurationMs);
     if (DISTANCE(state.base, portal.approach) > PORTAL.arrivalRadius ||
         portal.nav.stage !== gridStage(state.base)) {
         if (state.elapsedMs < portal.retryAtMs && portal.nav.stage === gridStage(state.base)) return;
@@ -3215,7 +3239,7 @@ function updatePortalTravel(state) {
         return;
     }
     PORTAL_TRAVEL.delete(portalKey(state));
-    COMBAT_RADAR.delete(state);
+    COMBAT_RADAR.delete(portalKey(state));
     transferOpenPortal(state, portal.to, army, plan);
     event(state, 'portal', CONFIG.boards[portal.to].name + ' 도착', { board: portal.to });
 }
@@ -3297,7 +3321,7 @@ export function applyCommand(state, command) {
     }
     if (state.status !== 'playing') return;
     if (command.type.startsWith('village-jump-') || command.type === 'village-jump') {
-        if (rulesOf(state).soloExpedition && isOpenCampaign(world) && (!state.world || state.brain))
+        if (rulesOf(state).villageJump && isOpenCampaign(world) && (playerOwned(state) || state.brain))
             commandVillageJump(state, command);
         return;
     }
@@ -3466,7 +3490,7 @@ function updateEconomy(state, tick = state.tick) {
             spend(state, { parts: 0, energy: energyPerScan }, 'radar');
             radar.scan = { ...sampleRadar(state), boardId: processingBoardId(state), tick: state.tick };
             if (rulesOf(state).roamingVillages && playerOwned(state))
-                noteVillageScan(worldOf(state), radar.scan, event);
+                noteVillageScan(state, radar.scan, event);
         }
     }
     collectMagneticPickup(state, tick);
@@ -3498,8 +3522,8 @@ function queryHostileUnits(rt, source, x, y, radius) {
     else rt.spatial.queryCircle(x, y, radius, rt.nearby, group);
 }
 function buildSpatial(state, rt) {
-    rt.hasVanguard = false;
-    const advancing = rulesOf(state).soloExpedition && state.order.type === 'attack';
+    (rt.vanguards ??= new Set()).clear();
+    const advancing = rulesOf(state).villageEscort;
     rt.spatial.clear();
     rt.idMap.clear();
     rt.live.length = 0;
@@ -3529,7 +3553,7 @@ function buildSpatial(state, rt) {
         if (unit.boss) rt.bossUnits.push(unit);
         if (unit.villageId != null && CONFIG.units[unit.type].damage > 0) {
             rt.playerCombat.push(unit);
-            if (advancing && owned(state, unit) && !guardSlot(unit)) rt.hasVanguard = true;
+            if (advancing && !guardSlot(unit)) rt.vanguards.add(unit.villageId);
         }
         if (unit.campId) {
             rt.campGuards.get(unit.campId).push(unit);
@@ -3578,8 +3602,9 @@ function escortGuardRadius(base) {
 }
 
 export function getCombatAlert(state) {
-    if (!rulesOf(state).soloExpedition) return null;
-    const radar = COMBAT_RADAR.get(worldOf(state));
+    if (state.expeditionDisplay) return state.combatAlert;
+    if (!rulesOf(state).villageEscort) return null;
+    const radar = COMBAT_RADAR.get(portalKey(state));
     const travel = portalFor(state);
     if (!radar && !travel?.held) return null;
     return {
@@ -3610,7 +3635,7 @@ function scanEscort(state, rt) {
         power += fighterPower(CONFIG.units[unit.type], unit.maxHp, unitDamageMultiplier(unit));
     }
     if (!nearest) {
-        COMBAT_RADAR.delete(state);
+        COMBAT_RADAR.delete(portalKey(state));
         return;
     }
     let defense = 0;
@@ -3622,7 +3647,7 @@ function scanEscort(state, rt) {
         if (building.progress >= 1 && CONFIG.buildings[building.type].weapon)
             defense += GROWTH_WEIGHTS.facility[building.type];
     const danger = power >= Math.max(ESCORT.dangerFloor, defense);
-    COMBAT_RADAR.set(state, { x: nearest.x, y: nearest.y, count, nearby, danger });
+    COMBAT_RADAR.set(portalKey(state), { x: nearest.x, y: nearest.y, count, nearby, danger });
     // Holding suspends the existing path, not the battle. A second press commits
     // to that route, even if this particular group hasn't dispersed yet.
     if (danger && travel && !travel.acknowledged && !travel.waiting) travel.held = true;
@@ -3695,6 +3720,8 @@ function landVillageJump(state, rt, base, nowMs) {
         durationMs: 350, side: base.side, radius: Math.hypot(halfWidth, halfHeight) + radius,
     });
     event(state, 'hit', '', { x: base.x, y: base.y });
+    const landed = state.villages.find(v => v.base === base && playerOwned(v));
+    if (landed) event(state.multiplayer ? landed : state, 'jump-landed', '', {});
 }
 
 function playerTarget(state, rt, unit) {
@@ -3929,7 +3956,10 @@ function repairTarget(state, rt, unit, village) {
     return target;
 }
 function think(state, rt) {
-    if (rulesOf(state).soloExpedition) scanEscort(state, rt);
+    if (rulesOf(state).villageEscort) {
+        for (const v of state.villages)
+            if (playerOwned(v) && v.base.hp > 0) scanEscort(state.multiplayer ? v : state, rt);
+    }
     for (const [key, alert] of Object.entries(state.combatAlerts ?? {}))
         if (alert.expiresMs <= state.elapsedMs) delete state.combatAlerts[key];
     for (const [id, camp] of CAMPS) rt.campAlerts.set(id, campAlert(state, rt, id, camp));
@@ -4534,7 +4564,7 @@ function combatGoal(state, rt, unit) {
     if (state.order.type === 'attack') {
         // One squad in four stays with the deck on long advances. Keep at least
         // one actual vanguard even with sparse formation slots after casualties.
-        if (state.base.target?.march || (rt.hasVanguard && guardSlot(unit) && playerOwned(state)))
+        if (state.base.target?.march || (rt.vanguards.has(ownerId(state)) && guardSlot(unit) && playerOwned(state)))
             return formationGoal(state, rt, unit);
         let goal = attackObjective(state, rt);
         const offset = def.frontOffset;
@@ -5360,8 +5390,8 @@ function moveBodies(state, rt, dtMs) {
 }
 function damage(state, target, amount, source, contact = null) {
     if (!target || target.hp <= 0) return;
-    const coreHit = target.isCore && target.villageId === 0 && rulesOf(state).soloExpedition;
-    if (coreHit && target.rebuildUntilMs > state.elapsedMs) return;
+    const coreHit = target.isCore && rulesOf(state).villageEscort && boardPlayerIds(state).includes(target.villageId);
+    if (target.isCore && target.rebuildUntilMs > state.elapsedMs) return;
     const incoming = amount;
     const hitOrigin = contact?.origin ?? source;
     if (
@@ -5512,7 +5542,7 @@ function chainTurretShot(state, rt, origin, first, weapon, details) {
         if (hop < weapon.chainJumps)
             target = turretEnemy(state, rt, source, weapon.chainRadius, 0, visited, origin);
     }
-    const report = origin.side === 0 && battleReport(state);
+    const report = battleReportForFaction(state, origin.factionId ?? origin.side);
     if (report) report.chain = Math.max(report.chain, visited.length);
 }
 
@@ -6356,7 +6386,7 @@ function updateCombat(state, rt, dtMs) {
             ) {
                 if (v) spend(v, { parts: 0, energy: def.heal.energy }, 'repair');
                 const healing = def.heal.amount * unitLevelPower(unitLevelOf(unit));
-                const report = unit.side === 0 && battleReport(state);
+                const report = battleReportForFaction(state, unit.factionId ?? unit.side);
                 if (report) report.healed += Math.min(t.maxHp - t.hp, healing);
                 t.hp = Math.min(t.maxHp, t.hp + healing);
                 unit.fireAcc = TIME.spend(unit.fireAcc, def.attackIntervalMs);
@@ -6521,13 +6551,14 @@ function cleanDeaths(state, rt) {
         if (rules.dropsVillageLoot(v)) {
             const parts = villageLoot(state, v);
             recordDrop(state, v, parts);
-            const crate = addNode(state, v.base.x, v.base.y, parts, 1, rules.soloExpedition ? { coreLoot: true } : null);
-            if (v.identity) {
-                const prior = boardRecord(state).sightings?.[v.villageSlot];
-                if (prior?.id === v.id && !prior.gone) crate.fallenId = v.id;
+            const crate = addNode(state, v.base.x, v.base.y, parts, 1, rules.expedition ? { coreLoot: true } : null);
+            if (v.identity && (state.multiplayer || rememberedContact(state, v.villageSlot)?.id === v.id))
+                crate.fallenId = v.id;
+            if (rules.expedition && v.villageSlot != null) {
+                const winner = state.villages.find(owner => playerOwned(owner) && owner.factionId === v.base.lastHitFaction);
+                if (winner) event(state.multiplayer ? winner : state, 'fieldVictory', '필드 IC 격파',
+                    { parts, identity: v.identity });
             }
-            if (rules.soloExpedition && v.villageSlot != null && v.base.lastHitFaction === state.base.factionId)
-                event(state, 'fieldVictory', '필드 IC 격파', { parts, identity: v.identity });
         }
         if (rules.regions && v.stronghold && !state.clearedRegions.includes(v.board)) {
             state.clearedRegions.push(v.board);
@@ -6556,7 +6587,10 @@ function cleanDeaths(state, rt) {
     }
 }
 
+// 싱글과 멀티의 원정은 기본적으로 같은 게임 규칙을 사용한다.
+// 로컬 시계·저장과 서버 확정 틱은 실행 방식의 차이이며, 어느 쪽에만 게임 규칙을 추가하지 않는다.
 export function stepGame(state, commands = [], dtMs = TIME.stepMs, profile = null) {
+    if (state.expeditionDisplay) throw Error('Expedition display cannot advance simulation');
     const rules = rulesOf(state);
     if (state?.schema !== rules.schema(state)) throw new Error('올바른 게임 상태가 아닙니다.');
     if (Math.abs(dtMs - TIME.stepMs) > 0.0001)
@@ -6606,8 +6640,19 @@ const boardSystems = Object.entries({
         beginPresentationTick(state);
         if (!hasBoardEcology(state)) return;
         frame.chunks = simulationChunks(state);
-        if (frame.rules.roamingVillages)
-            frame.remote = remoteEncounter(boardRecord(state), frame.chunks, state.elapsedMs);
+        if (frame.rules.roamingVillages) {
+            const board = boardRecord(state);
+            const boardId = processingBoardId(state);
+            const slots = boardDefinition(state).villages;
+            const ownerOf = v => boardId * ZONES_PER_BOARD + slots[v.villageSlot].zoneId;
+            const living = new Map(board.ecology.dormantVillages.map(({ village, units }) => [village.id, units]));
+            frame.remote = ownedRemoteEncounters(board, frame.chunks, state.elapsedMs, {
+                ownerOf,
+                canOwn: zone => ownsRegion(worldOf(state), zone),
+                canStep: village => ownsDormantTurn(state, village, living.get(village.id) ?? [],
+                    OPEN_WORLD.simulationChunk + MAX_TURRET_RANGE),
+            });
+        }
         activateNeighborhood(state, frame.remote, frame.chunks);
         serviceOpenBoard(state, false, frame.chunks);
         deploySettlements(state, frame.chunks, frame.remote);
@@ -6668,7 +6713,9 @@ const boardSystems = Object.entries({
         for (const unit of stopped) unit.hitStopMs = Math.max(0, unit.hitStopMs - dtMs);
         for (const hazard of rules.hazards) hazard.update(state);
         cleanDeaths(state, rt);
-        finishFights(getBattleReport(state), state);
+        if (rules.multiplayer) {
+            for (const v of state.villages) if (playerOwned(v)) finishFights(getBattleReport(v), v);
+        } else finishFights(getBattleReport(state), state);
         if (chunks) settleNeighborhood(state, u => assignWorkerNode(state, u), false, remote);
     },
 });
@@ -6711,6 +6758,7 @@ function turretPowerDemand(state) {
 }
 
 export function getTurretStatus(state, buildingId) {
+    if (state.expeditionDisplay) return state.turrets[buildingId] ?? { code: 'missing', reason: 'No turret selected.' };
     const building = state.buildings.find((item) => item.id === buildingId);
     const baseWeapon = CONFIG.buildings[building?.type]?.weapon;
     if (!baseWeapon) return { code: 'missing', reason: '포탑을 선택하세요.' };
@@ -6735,6 +6783,7 @@ export function getTurretStatus(state, buildingId) {
 }
 
 export function getView(state) {
+    if (state.expeditionDisplay) return state.view;
     const counts = unitCounts(state);
     const population = populationOf(counts);
     const cap = capacity(state);
@@ -7074,7 +7123,7 @@ function validateRadarScan(building, board, world, owner) {
         assertFinite(point?.x, 'radar.x', 0, OPEN_WORLD.boardSize);
         assertFinite(point?.y, 'radar.y', 0, OPEN_WORLD.boardSize);
     }
-    if (rulesOf(world).soloExpedition) {
+    if (rulesOf(world).localRadar) {
         const seen = new Set();
         for (const point of scan.villages) {
             const { id, cols, rows, style, layout, villageSlot, fighting } = point;
@@ -7579,7 +7628,7 @@ function restoreOpenCampaign(snapshot) {
             !Array.isArray(record.villages) || !Array.isArray(record.projectiles) ||
             !ec || !Array.isArray(ec.groups) || ec.groups.length !== def.groups.length ||
             !Array.isArray(ec.villageSlots) || ec.villageSlots.length !== def.villages.length ||
-            !validEncounter(ec, state.elapsedMs) || !ec.sleeping || typeof ec.sleeping !== 'object' || Array.isArray(ec.sleeping) ||
+            !validEncounter(ec, state.elapsedMs, id) || !ec.sleeping || typeof ec.sleeping !== 'object' || Array.isArray(ec.sleeping) ||
             !Array.isArray(ec.dormantVillages) || !Array.isArray(ec.dormantProjectiles) ||
             ec.dormantVillages.some((entry) => !entry?.village || entry.village.id === 0 ||
                 !Array.isArray(entry.units) || entry.units.some((u) => u.villageId !== entry.village.id ||

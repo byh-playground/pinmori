@@ -1,5 +1,9 @@
 # 핀모리 (Pinmori) 실행 계약
 
+## 0.58.0 — 싱글·공유 원정 권위 실행 공통화
+
+싱글과 공유 원정은 같은 GameKit 0.69.2 호스트, 원정 실행 모듈, 화면 포즈·HUD 계약을 사용한다. 싱글 입력은 로컬 고정 틱·일시정지·수동 저장 어댑터를, 공유 원정 입력은 서버 확정 틱·합류·재접속 어댑터를 통과한다. 원정 전용 지형과 마을 도약, 충전 경로와 재건 보호는 공통 판정을 사용한다. 10 TPS와 싱글 저장 형식 22는 유지한다. 새 공유 서버는 호환되지 않는 설정을 `pinmori-expedition-21` / 스냅샷 26으로 격리하고 이전 방이나 저장을 변환하지 않는다. [실행 및 검수](docs/expedition-simulation-host.md).
+
 ## 0.57.12 — 공유 원정 GameKit 중계 주기
 
 Pages와 Worker는 GameKit 0.68.1을 사용한다. 확정 틱은 10 TPS, 입력 중계는 GameKit 기본값 20Hz. 즉시 입력 경로·게임 판정·프로토콜 `pinmori-expedition-20`·저장 형식·화면 보간 설정을 유지한다. Node와 Worker가 같은 GameKit 마감 시계를 사용한다. [배포 및 검수](docs/multiplayer-deployment.md#런타임).

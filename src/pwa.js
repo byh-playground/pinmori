@@ -1,7 +1,7 @@
-import { registerPwa } from '@gamekit/pwa';
+import { preparePwaIsolationReload, registerPwa } from '@gamekit/pwa';
 
 // PWA lifecycle stays independent of the authoritative game and manual-save state.
-export function setupPwa({ tr, notice }) {
+export function setupPwa({ tr, notice, safeToReload, warmExpeditionAssets }) {
     const button = document.getElementById('pwa-install');
     if (!button) return;
     const display = matchMedia('(display-mode: standalone)');
@@ -60,4 +60,13 @@ export function setupPwa({ tr, notice }) {
         display.removeEventListener('change', refresh);
     });
     refresh();
+    void preparePwaIsolationReload().then((reload) => {
+        if (safeToReload?.() && reload?.()) return;
+        if (navigator.serviceWorker?.controller && navigator.onLine && warmExpeditionAssets) {
+            const warm = () => void warmExpeditionAssets().catch((error) =>
+                console.warn('[Pinmori PWA expedition assets]', error));
+            if (globalThis.requestIdleCallback) requestIdleCallback(warm, { timeout: 4000 });
+            else setTimeout(warm, 0);
+        }
+    }).catch((error) => console.warn('[Pinmori PWA isolation]', error));
 }

@@ -1,6 +1,6 @@
 // Local output is a property of an isolated world, never a game mode or a
 // serialized rule. Two branches can run interleaved without changing the live UI.
-import { boardRuntimeKey } from './board-runtime.js';
+import { boardPlayerIds, boardRuntimeKey } from './board-runtime.js';
 import { rulesOf } from './mode-rules.js';
 import { SETTLEMENT_STYLES } from './settlement-profile.js';
 import { recordVillageHit } from './encounters.js';
@@ -60,46 +60,65 @@ export function advanceEffects(state, dtMs) {
 // new projectile fields, replay inputs or changes to the campaign save format.
 const sessionReports = new WeakMap();
 const projectileShooters = new WeakMap();
+function owner(state, faction) {
+    if (!Number.isInteger(faction)) return undefined;
+    const players = boardPlayerIds(state);
+    return state.villages.find(v => v.factionId === faction && players.includes(v.id));
+}
+const reportKey = (state) => state.multiplayer
+    ? (state.world ? state : owner(state, state.base?.factionId))
+    : worldOf(state);
+export function battleReportForFaction(state, faction) {
+    if (!hasOutput(state) || !rulesOf(state).villageEscort) return null;
+    const player = owner(state, faction);
+    return player ? battleReport(player) : null;
+}
 export function getBattleReport(state) {
-    return sessionReports.get(worldOf(state));
+    if (state.expeditionDisplay) return state.battleReport;
+    return sessionReports.get(reportKey(state));
 }
 export function battleReport(state) {
-    const world = worldOf(state);
-    if (!hasOutput(world) || !rulesOf(world).soloExpedition) return null;
-    if (!sessionReports.has(world)) {
-        sessionReports.set(world, {
+    const key = reportKey(state);
+    if (!key || !hasOutput(state) || !rulesOf(state).villageEscort) return null;
+    if (!sessionReports.has(key)) {
+        sessionReports.set(key, {
             damage: new Map(), blocked: 0, healed: 0, chain: 0, lastHit: null,
             fights: new Map(), coreHits: [],
         });
     }
-    return sessionReports.get(world);
+    return sessionReports.get(key);
 }
 export function recordStrike(state, target, source, actual, blocked, turret) {
-    if (!source || (source.side !== 0 && target.side !== 0)) return;
-    const report = battleReport(state);
-    if (!report) return;
+    if (!source || !hasOutput(state) || !rulesOf(state).villageEscort) return;
     const shooter = projectileShooters.get(source);
+    const attacker = owner(state, source.factionId ?? source.side);
+    const defender = owner(state, target.factionId ?? target.side);
+    if (!attacker && !defender) return;
     const mounted = turret ?? source.turret;
     const type = mounted ?? source.type ?? shooter?.type;
-    const enemyId = target.side !== 0 ? target.villageId :
-        source.villageId ?? shooter?.villageId ?? (mounted ? source.sourceId : null);
-    recordVillageHit(report, worldOf(state), target, enemyId, type, actual, mounted);
-    if (target.side === 0) {
-        report.blocked += blocked;
-        if (target.isCore) report.lastHit = type;
-    } else if (type) {
-        report.damage.set(type, (report.damage.get(type) ?? 0) + actual);
+    const attack = attacker && battleReport(attacker);
+    const defense = defender && battleReport(defender);
+    if (attack) {
+        recordVillageHit(attack, attacker, target, target.villageId, type, actual, mounted, false);
+        if (type) attack.damage.set(type, (attack.damage.get(type) ?? 0) + actual);
+    }
+    if (defense) {
+        const sourceId = source.villageId ?? shooter?.villageId ?? (mounted ? source.sourceId : null);
+        recordVillageHit(defense, defender, target, sourceId, type, actual, mounted, true);
+        defense.blocked += blocked;
+        if (target.isCore) defense.lastHit = type;
     }
 }
 
 export function recordShooter(world, source, shot) {
-    if (source.type && hasOutput(world) && rulesOf(world).soloExpedition)
+    if (source.type && hasOutput(world) && rulesOf(world).villageEscort)
         projectileShooters.set(shot, { type: source.type, villageId: source.villageId });
 }
 
 export function recordDrop(state, v, parts) {
-    const fight = sessionReports.get(state)?.fights.get(v.id);
-    if (fight && v.base.lastHitFaction === state.base.factionId) {
+    const player = owner(state, v.base.lastHitFaction);
+    const fight = player && getBattleReport(player)?.fights.get(v.id);
+    if (fight) {
         fight.drop = parts;
         fight.name = v.name;
         fight.style = v.style;
@@ -108,15 +127,16 @@ export function recordDrop(state, v, parts) {
 }
 
 const recentDesign = new WeakMap();
-export const lastDefeatedDesign = state => recentDesign.get(state) ?? null;
-export const clearDefeatedDesign = state => recentDesign.delete(worldOf(state));
+export const lastDefeatedDesign = state => recentDesign.get(reportKey(state)) ?? null;
+export const clearDefeatedDesign = state => recentDesign.delete(reportKey(state));
 
 export function recordDefeatedDesign(state, v) {
-    if (hasOutput(state) && rulesOf(state).soloExpedition && v.base.lastHitFaction === state.base.factionId) {
-        const radar = state.buildings.find(b => b.type === 'radar' && b.progress === 1);
+    const player = owner(state, v.base.lastHitFaction);
+    if (player && hasOutput(state) && rulesOf(state).localRadar) {
+        const radar = player.buildings.find(b => b.type === 'radar' && b.progress === 1);
         const contact = radar?.scan?.villages.find(point => point.id === v.id);
         if (contact) {
-            recentDesign.set(state, {
+            recentDesign.set(reportKey(player), {
                 ...contact, name: v.stronghold || v.identity ? v.name : SETTLEMENT_STYLES[contact.style].label[0],
                 ...(v.identity && { identity: { ...v.identity } }),
                 stronghold: !!v.stronghold, boardId: v.boardId, visible: false,

@@ -1,6 +1,6 @@
 // Game control and state-transfer envelope; command sequencing is GameKit's responsibility.
 export const PINMORI_NETWORK_SETTINGS = Object.freeze({
-    protocol:'pinmori-expedition-20',
+    protocol:'pinmori-expedition-21',
     tickRate:10,
     topology:'star-command',
     profile:'interpolated',
@@ -40,5 +40,11 @@ export function acceptsBattleCommand(command) {
 }
 
 export function acceptsExpeditionCommand(command) {
-    return acceptsBattleCommand(command) || command?.type === 'rebuild' || command?.type === 'portal';
+    return acceptsBattleCommand(command) || command?.type === 'rebuild' || command?.type === 'portal' || JUMP_INTENTS.has(command?.type);
 }
+
+// Local and relay intents are checked here, not separately in menu/worker code.
+export const EXPEDITION_MANAGEMENT_COMMANDS = new Set([
+    'build', 'demolish', 'expand-village', 'moveFacility', 'repair',
+]);
+const JUMP_INTENTS = new Set(['village-jump-aim', 'village-jump', 'village-jump-cancel']);

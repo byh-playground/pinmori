@@ -15,10 +15,15 @@
         "ai:multiplayer": "node scripts/multiplayer-ai.mjs",
         "smoke:multiplayer:network": "node scripts/multiplayer-network-smoke.mjs",
         "smoke:multiplayer:browser": "node scripts/multiplayer-browser-smoke.mjs",
-        "smoke:multiplayer:region": "node scripts/multiplayer-region-smoke.mjs",
-        "smoke:multiplayer:spatial-network": "node scripts/multiplayer-spatial-network-smoke.mjs"
+        "smoke:multiplayer:region": "node scripts/multiplayer-region-smoke.mjs && node scripts/expedition-encounter-ownership-smoke.mjs",
+        "smoke:multiplayer:spatial-network": "node scripts/multiplayer-spatial-network-smoke.mjs",
+        "smoke:expedition-runtime": "node scripts/expedition-runtime-browser-smoke.mjs",
+        "expedition:build": "node scripts/expedition-assets.mjs",
+        "expedition:check": "node scripts/expedition-assets.mjs --check",
+        "smoke:expedition-pwa": "node scripts/expedition-pwa-browser-smoke.mjs && node scripts/expedition-pwa-browser-smoke.mjs --cold-solo"
     },
     "devDependencies": {
+        "esbuild": "0.28.2",
         "playwright": "1.63.0"
     },
     "type": "module",

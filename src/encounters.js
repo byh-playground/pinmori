@@ -19,8 +19,7 @@ function tally(map, type, amount) {
     map.set(type, (map.get(type) ?? 0) + amount);
 }
 
-export function recordVillageHit(report, world, target, enemyId, type, actual, mounted) {
-    const incoming = target.side === 0;
+export function recordVillageHit(report, world, target, enemyId, type, actual, mounted, incoming) {
     if (incoming && target.isCore) recordCoreDamage(report, world.elapsedMs, target, actual);
     if (enemyId == null) return;
     let fight = report.fights.get(enemyId);

@@ -32,6 +32,7 @@ async function generate() {
         startUrl: './',
         scope: './',
         siteUrl: 'https://byh-playground.github.io/pinmori/',
+        crossOriginIsolation: true,
     });
 }
 const { changed } = await generate();

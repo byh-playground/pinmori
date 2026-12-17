@@ -23,6 +23,8 @@ jobs:
       - run: node scripts/multiplayer-spatial-network-smoke.mjs
       - run: npx playwright install --with-deps chromium
       - run: node scripts/multiplayer-browser-smoke.mjs
+      - run: PINMORI_GAMEKIT_DIR=.qa-gamekit npm run smoke:expedition-runtime
+      - run: npm run smoke:expedition-pwa
   worker-runtime:
     runs-on: ubuntu-latest
     timeout-minutes: 8

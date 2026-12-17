@@ -59,6 +59,7 @@ export function withBoard(state, id, fn) {
 }
 export function boardDefinition(state, id = processingBoardId(state)) {
     const root = worldOf(state);
+    if (root.expeditionDisplay) return root.boardDefinition(id);
     if (root.mode === 'duel') return preparedDuelBoard(root).definition;
     let cache = campaignDefinitions.get(root);
     if (!cache) campaignDefinitions.set(root, cache = new Map());
