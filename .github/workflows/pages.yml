@@ -54,6 +54,14 @@ jobs:
                   test -s src/style.css
                   test -d assets
                   test -d pwa
+            - name: Verify the exact pinned simulation Worker and Pages release
+              run: |
+                  npm ci
+                  npm run prepare:relay
+                  npm run expedition:check
+                  npm run pwa:check -- --release
+                  node scripts/expedition-encounter-ownership-smoke.mjs
+                  rm -rf node_modules .qa-gamekit
             - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
               with:
                   path: .

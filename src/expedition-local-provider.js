@@ -14,7 +14,7 @@ import {
 
 export function createLocalExpedition(
     init,
-    { onWorld, onApplied, onStatus, onError, onJumpLanded },
+    { onWorld, onApplied, onStatus, onError },
 ) {
     const world = init.save
         ? restoreGame(init.save)
@@ -36,18 +36,8 @@ export function createLocalExpedition(
         poll() {},
         releaseInput() {},
         advance() {
-            const base = world.base;
-            const airborne = Boolean(base.jump);
-            const lastRecovery = base.jumpReadyMs ?? 0;
             const before = world.tick;
             stepGame(world, pending.splice(0));
-            if (
-                airborne &&
-                !base.jump &&
-                base === world.base &&
-                (base.jumpReadyMs ?? 0) > lastRecovery
-            )
-                onJumpLanded(world.tick);
             if (world.tick !== before || world.events.length) onApplied();
             return { status: 'advanced' };
         },

@@ -684,7 +684,7 @@ export class GameRenderer {
             });
         }
         const target = getRegionalStronghold(state);
-        if (target && !target.cleared && (!rulesOf(state).soloExpedition || campaignVisible(state, target))) {
+        if (target && !target.cleared && (!rulesOf(state).localRadar || campaignVisible(state, target))) {
             const actual = shown.villages.find((v) => v.id === target.id)?.base ?? target;
             const p = this.worldToScreen(actual.x, actual.y, 120);
             if (inside(p)) markers.push({ ...target, ...p, id: 'stronghold:' + target.boardId, kind: 'stronghold' });
@@ -692,7 +692,7 @@ export class GameRenderer {
         const visibleMines = [];
         const point = this.projectedPoint;
         for (const portal of getWorldPortals(state)) {
-            if (rulesOf(state).soloExpedition && !campaignVisible(state, portal)) continue;
+            if (rulesOf(state).localRadar && !campaignVisible(state, portal)) continue;
             const p = this.worldToScreen(portal.x, portal.y, 40);
             if (inside(p)) markers.push({ id: `portal:${portal.to}`, kind: 'portal', ...p, to: portal.to, locked: portal.locked });
         }
@@ -3894,7 +3894,7 @@ export class GameRenderer {
         else if (this.campaignBoard === null) CONFIG.bridges.forEach((bridge, i) => this.drawBridge(bridge, state.unlockedBoard > i));
         else for (const portal of getWorldPortals(state)) {
             if (this.openCampaign) {
-                if (!rulesOf(this.displaySource).soloExpedition || this.campaignVisibility.sees(portal))
+                if (!rulesOf(this.displaySource).localRadar || this.campaignVisibility.sees(portal))
                     this.drawCampaignPortal(portal);
                 continue;
             }

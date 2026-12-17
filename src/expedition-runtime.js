@@ -47,9 +47,6 @@ export function createSimulationRuntime(
             publish();
         },
         onApplied: applyEvents,
-        onJumpLanded(tick) {
-            io.emit({ type: 'landed', revision, tick });
-        },
     };
     const net = endpoint
         ? connectMultiplayer({
@@ -198,8 +195,11 @@ export function createSimulationRuntime(
         const events = player.events
             .splice(0)
             .filter((event) => net.local || event.villageId === player.id);
-        if (events.length)
-            io.emit({ type: 'effects', revision, tick: player.tick, events });
+        if (events.some(event => event.type === 'jump-landed'))
+            io.emit({ type: 'landed', revision, tick: player.tick });
+        const presentation = events.filter(event => event.type !== 'jump-landed');
+        if (presentation.length)
+            io.emit({ type: 'effects', revision, tick: player.tick, events: presentation });
         if (net.local) publish();
     }
     function applyFrames() {

@@ -80,6 +80,7 @@ export class ExpeditionReadModel {
         this.combatAlert = view.combatAlert;
         this.battleReport = view.battleReport;
         this.battleTarget = view.battleTarget;
+        this.villageNews = view.villageNews;
         this.chargingPad = view.chargingPad;
         this.circuitLane = view.circuitLane;
         this.route = view.route;

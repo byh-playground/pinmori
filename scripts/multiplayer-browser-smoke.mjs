@@ -86,7 +86,10 @@ try {
     assert.equal(await a.locator('#multiplayer-hud').isVisible(),true);
     assert.equal(await b.locator('#pause-button').isVisible(),false);
     await b.locator('#growth-button').click();
-    await b.locator('#facility-place').click();
+    // The common FTUE opens placement directly. An already completed guide
+    // still reaches it through the general facilities screen.
+    if ((await b.locator('#growth-panel').getAttribute('data-facility-mode')) !== 'place')
+        await b.locator('#facility-place').click();
     async function placeNext(expected) {
         // Capture the accepted point in the same frame that reported it. The
         // next frame may already be reframing the village after a block change.

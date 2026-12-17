@@ -125,8 +125,6 @@ export const BASE_RULES = Object.freeze({
     fieldPressure: false,
     // 포털로 기판을 오가고 재건·재생 광맥이 있는 원정 세계인가.
     expedition: false,
-    // 싱글 호위와 화면 관측 계약은 플레이어별로 옮기는 동안 별도 능력으로 둔다.
-    soloExpedition: false,
     villageJump: false,
     localRadar: false,
     villageEscort: false,
@@ -145,7 +143,6 @@ const extend = (base, additions) => Object.freeze({ ...base, ...additions });
 export const CAMPAIGN_RULES = extend(BASE_RULES, {
     fieldPressure: true,
     expedition: true,
-    soloExpedition: true,
     villageJump: true,
     localRadar: true,
     villageEscort: true,
@@ -155,8 +152,6 @@ export const CAMPAIGN_RULES = extend(BASE_RULES, {
 
 // A shared expedition never ends because one core is lost.
 export const MULTIPLAYER_RULES = extend(CAMPAIGN_RULES, {
-    soloExpedition: false,
-    roamingVillages: false,
     command: applyMultiplayerCommand,
     multiplayer: true,
     perPlayerState: true,

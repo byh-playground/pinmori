@@ -12,6 +12,7 @@ import {
 import { OPEN_WORLD, sleepingNear } from './world-ecology.js';
 import { ownsRegion } from './multiplayer-region.js';
 import { regionZone } from './multiplayer-grid.js';
+import { playerIdentity } from './village-news.js';
 
 export const RADAR_LIMITS = Object.freeze({ threats: 16, villages: 32 });
 const CELL = OPEN_WORLD.simulationChunk / 4;
@@ -31,7 +32,7 @@ export function recentlyFighting(board, id, now) {
 
 // A scan can outlive several builds, transformations and a deck expansion.
 // Retain only the completed cells needed for a map preview, not the AI's state.
-function scanDesign(village) {
+function scanDesign(state, village) {
     const { id, base, buildings, brain } = village;
     const layout = buildings.filter(b => b.progress === 1).map(({ type, col, row, w, h, cells }) => ({
         type, col, row, w, h, progress: 1,
@@ -40,7 +41,7 @@ function scanDesign(village) {
     return {
         id, cols: base.cols, rows: base.rows, layout,
         ...(village.villageSlot != null && { villageSlot: village.villageSlot }),
-        ...(village.identity && { identity: { ...village.identity } }),
+        ...(village.identity && { identity: playerIdentity(state, village.identity) }),
         style: settlementStyle(layout, brain.style),
     };
 }
@@ -83,7 +84,7 @@ export function sampleRadar(state) {
         .slice(0, RADAR_LIMITS.villages)
         .map(v => ({
             x: v.base.x, y: v.base.y,
-            ...(scouting ? { id: v.id, power: combatPower(v, []).full } : detailed && scanDesign(v)),
+            ...(scouting ? { id: v.id, power: combatPower(v, []).full } : detailed && scanDesign(state, v)),
             ...(detailed && recentlyFighting(board, v.id, state.elapsedMs) && { fighting: true }),
         }));
 

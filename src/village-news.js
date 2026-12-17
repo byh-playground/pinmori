@@ -1,4 +1,4 @@
-import { boardRecord, campaignVisible, savedBoardVillages } from './board-runtime.js';
+import { boardPlayerIds, boardRecord, campaignVisible, processingBoardId, savedBoardVillages } from './board-runtime.js';
 import { identityName, isChampion, validIdentity } from './village-identity.js';
 import { villageFaction } from './content.js';
 import { combatPower, riskBand } from './combat-power.js';
@@ -10,8 +10,25 @@ const kinds = new Set([
     'battle', 'rise', 'growth', 'defeat', 'rival', 'revenge', 'victory', 'arrival', 'lost', 'record', 'threat',
 ]);
 const prominent = new Set(['rise', 'arrival', 'revenge']);
+function intel(state, create = false) {
+    if (!state.multiplayer) return boardRecord(state);
+    const board = processingBoardId(state);
+    if (create) {
+        const byBoard = state.villageIntel ??= {};
+        return byBoard[board] ??= {};
+    }
+    return state.villageIntel?.[board];
+}
 export function villageNews(state) {
-    return state?.openWorld && !state.multiplayer ? (boardRecord(state)?.news ?? []) : [];
+    if (state?.expeditionDisplay) return state.villageNews ?? [];
+    return state?.openWorld ? (intel(state)?.news ?? []) : [];
+}
+export function rememberedContact(state, slot) {
+    return intel(state)?.sightings?.[slot];
+}
+export function playerIdentity(state, identity) {
+    const rivalry = state.multiplayer ? intel(state)?.rivals?.[identity.code] ?? 0 : identity.rivalry;
+    return { ...identity, rivalry };
 }
 
 export function newsText(item, lang = 'ko') {
@@ -34,7 +51,7 @@ export function newsText(item, lang = 'ko') {
 }
 
 function publish(state, notify, kind, subject, details = {}) {
-    const record = boardRecord(state);
+    const record = intel(state, true);
     const news = record.news ??= [];
     const entry = { tick: state.tick, kind, subject: { ...subject }, ...details };
     news.unshift(entry);
@@ -46,7 +63,7 @@ function publish(state, notify, kind, subject, details = {}) {
 // range is not a death. Only a witnessed defeat or the next generation proves it.
 export function noteVillageScan(state, scan, notify) {
     const board = boardRecord(state);
-    const known = board.sightings ??= [];
+    const known = intel(state, true).sightings ??= [];
     const interval = CONFIG.buildings.radar.scanIntervalMs / CONFIG.timing.simulationStepMs;
     const seen = new Map();
     const pairs = new Set();
@@ -100,35 +117,44 @@ export function noteVillageScan(state, scan, notify) {
 export function noteRival(state, notify) {
     const killer = savedBoardVillages(boardRecord(state)).find(v => v.identity && v.factionId === state.base.lastHitFaction);
     if (!killer) return;
-    killer.identity = { ...killer.identity, rivalry: killer.identity.rivalry + 1 };
-    state.defeatedBy = { ...killer.identity };
-    publish(state, notify, 'rival', killer.identity);
+    if (state.multiplayer) {
+        const rivals = intel(state, true).rivals ??= {};
+        rivals[killer.identity.code] = (rivals[killer.identity.code] ?? 0) + 1;
+    } else killer.identity = { ...killer.identity, rivalry: killer.identity.rivalry + 1 };
+    state.defeatedBy = playerIdentity(state, killer.identity);
+    publish(state, notify, 'rival', state.defeatedBy);
 }
 
 export function noteVillageDefeat(state, victim, notify) {
     if (!victim.identity) return;
     const board = boardRecord(state);
     const actor = savedBoardVillages(board).find(v => v.factionId === victim.base.lastHitFaction);
-    const personal = victim.base.lastHitFaction === state.base.factionId;
-    const witnessed = personal || campaignVisible(state, victim.base);
-    if (actor?.identity && actor !== victim) {
+    if (actor?.identity && actor !== victim)
         actor.identity = { ...actor.identity, wins: actor.identity.wins + 1 };
-    }
-    if (!witnessed) return;
-    const known = board.sightings ??= [];
+    const players = state.multiplayer
+        ? board.villages.filter(v => boardPlayerIds(state).includes(v.id))
+        : [state];
+    for (const player of players) recordObservedDefeat(player, victim, actor, notify);
+}
+
+function recordObservedDefeat(state, victim, actor, notify) {
+    const personal = victim.base.lastHitFaction === state.base.factionId;
+    if (!personal && !campaignVisible(state, victim.base)) return;
+    const known = intel(state, true).sightings ??= [];
     const identified = actor?.identity && campaignVisible(state, actor.base);
     if (identified) {
         const winner = known[actor.villageSlot];
         if (winner?.id === actor.id) {
-            winner.identity = { ...actor.identity };
-            if (actor.identity.wins === 2) publish(state, notify, 'rise', actor.identity);
+            winner.identity = playerIdentity(state, actor.identity);
+            if (actor.identity.wins === 2) publish(state, notify, 'rise', winner.identity);
         }
     }
-    known[victim.villageSlot] = { id: victim.id, tick: state.tick, identity: { ...victim.identity }, gone: true };
-    if (personal) publish(state, notify, victim.identity.rivalry ? 'revenge' : 'victory', victim.identity);
+    const identity = playerIdentity(state, victim.identity);
+    known[victim.villageSlot] = { id: victim.id, tick: state.tick, identity, gone: true };
+    if (personal) publish(state, notify, identity.rivalry ? 'revenge' : 'victory', identity);
     else if (identified)
-        publish(state, notify, 'defeat', actor.identity, { other: { ...victim.identity } });
-    else publish(state, notify, 'lost', victim.identity);
+        publish(state, notify, 'defeat', playerIdentity(state, actor.identity), { other: identity });
+    else publish(state, notify, 'lost', identity);
 }
 
 export function validVillageNews(board, tick) {
@@ -145,4 +171,23 @@ export function validVillageNews(board, tick) {
         known.every(point => point == null || (natural(point.id) && validTick(point.tick) &&
             validIdentity(point.identity) && (point.gone === true || natural(point.power)) &&
             (point.opponent === undefined || natural(point.opponent))));
+}
+
+// Intel belongs to the player seat, so checkpoint projection moves it with the
+// owner without merging duplicate observations from unrelated players.
+export function validPlayerVillageIntel(player, world) {
+    if (player.villageIntel === undefined) return true;
+    if (!player.villageIntel || typeof player.villageIntel !== 'object' || Array.isArray(player.villageIntel))
+        return false;
+    return Object.entries(player.villageIntel).every(([index, intel]) => {
+        const board = Number(index);
+        if (index !== String(board) || !Number.isInteger(board) || board < 0 || board >= CONFIG.boards.length ||
+            !intel || typeof intel !== 'object' || Array.isArray(intel)) return false;
+        const slots = world.openWorld.boards[board]?.ecology.villageSlots.length ?? 32;
+        if (!validVillageNews({ ...intel, ecology: { villageSlots: { length: slots } } }, world.tick)) return false;
+        return intel.rivals === undefined || (intel.rivals && typeof intel.rivals === 'object' &&
+            !Array.isArray(intel.rivals) && Object.entries(intel.rivals).every(([code, count]) =>
+                code === String(Number(code)) && Number.isInteger(Number(code)) && Number(code) >= 0 &&
+                Number(code) < 256 && Number.isSafeInteger(count) && count > 0));
+    });
 }

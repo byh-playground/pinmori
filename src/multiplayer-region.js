@@ -101,6 +101,10 @@ export function analyzeRegion(world, extraAreas = []) {
             add(p,p,false);
             if (Number.isFinite(p.tx)&&Number.isFinite(p.ty)) add({...p,id:undefined},{x:p.tx,y:p.ty},false,p);
         }
+        for (const lease of Object.values(record.ecology.encountersByOwner??{})) {
+            const fight=lease.encounter;
+            if(fight&&fight.until>world.elapsedMs)graph.connect(fight.zones);
+        }
         for (const g of record.ecology.groups) if (!g.regionAbsent&&g.home)
             graph.connect([g.regionZone,...physical(g.home)]);
         for (const [key,alert] of Object.entries(record.combatAlerts)) {
@@ -147,17 +151,24 @@ function keepEntity(item,zones,players) {
     if (!Number.isInteger(item.regionZone)) throw new Error('Unclassified region entity '+item.id);
     return zones.has(item.regionZone);
 }
-function projectBoard(board,zones,players) {
+function projectBoard(board,zones,players,now) {
     const keep=item=>keepEntity(item,zones,players);
     const result={...board};
     for (const key of ['villages','units','nodes','projectiles','effects']) result[key]=board[key].filter(keep).sort(byId);
     result.combatAlerts=Object.fromEntries(Object.entries(board.combatAlerts).filter(([,a])=>keep(a)));
     const e=board.ecology;
+    for (const [zone, lease] of Object.entries(e.encountersByOwner??{})) {
+        if(zones.has(Number(zone))&&lease.encounter?.until>now&&lease.encounter.zones.some(shared=>!zones.has(shared)))
+            throw new Error('Cannot project an active encounter without all participant owners');
+    }
     result.ecology={...e,groups:e.groups.map(g=>zones.has(g.regionZone)?g:placeholderGroup(g)),
         villageSlots:e.villageSlots.map(v=>zones.has(v.regionZone)?v:placeholderVillage(v)),
         sleeping:Object.fromEntries(Object.entries(e.sleeping).map(([key,units])=>[key,units.filter(keep).sort(byId)]).filter(([,u])=>u.length)),
         dormantVillages:e.dormantVillages.filter(entry=>keep(entry.village)).map(entry=>({...entry,units:entry.units.filter(keep).sort(byId)})).sort((a,b)=>a.village.id-b.village.id),
-        dormantProjectiles:e.dormantProjectiles.filter(keep).sort(byId)};
+        dormantProjectiles:e.dormantProjectiles.filter(keep).sort(byId),
+        ...(e.encountersByOwner && {encountersByOwner:Object.fromEntries(
+            Object.entries(e.encountersByOwner).filter(([zone])=>zones.has(Number(zone)))
+                .map(([zone,lease])=>[zone,lease.encounter?.until<=now?{encounterCursor:lease.encounterCursor}:lease]))})};
     return result;
 }
 export function projectRegionSnapshot(snapshot, group, zones, initializedBoards) {
@@ -170,7 +181,7 @@ export function projectRegionSnapshot(snapshot, group, zones, initializedBoards)
     state.multiplayer.deferredCommands=(state.multiplayer.deferredCommands??[]).filter(c=>playerSet.has(c.command.playerId));
     state.multiplayer.held=false;
     state.nextId=Math.max(state.nextId,group.epoch*REGION_ID_STRIDE);
-    state.openWorld.boards=state.openWorld.boards.map((board,id)=>board&&boardZones(id).some(z=>owned.has(z))?projectBoard(board,owned,playerSet):null);
+    state.openWorld.boards=state.openWorld.boards.map((board,id)=>board&&boardZones(id).some(z=>owned.has(z))?projectBoard(board,owned,playerSet,state.elapsedMs):null);
     const primary=state.multiplayer.players[0].villageId;
     const board=state.openWorld.boards.find(b=>b?.villages.some(v=>v.id===primary));
     if (!board) throw new Error('Projection lost primary village');
@@ -184,7 +195,7 @@ export function extractAbandonedShards(snapshot,zones,epoch,initializedBoards) {
     state.multiplayer.players=[];
     state.multiplayer.deferredCommands=[];state.multiplayer.held=false;
     state.multiplayer.region={id:'abandoned-'+epoch,epoch,zones:[...zones],initializedBoards:[...initializedBoards]};
-    state.openWorld.boards=state.openWorld.boards.map((board,id)=>board&&initializedBoards.includes(id)&&boardZones(id).some(z=>owned.has(z))?projectBoard(board,owned,players):null);
+    state.openWorld.boards=state.openWorld.boards.map((board,id)=>board&&initializedBoards.includes(id)&&boardZones(id).some(z=>owned.has(z))?projectBoard(board,owned,players,state.elapsedMs):null);
     state.openedRegions=state.openWorld.boards.flatMap((b,i)=>b?[i]:[]);
     return {state,travels:[]};
 }
@@ -209,10 +220,15 @@ function mergeBoard(boards) {
             return actual[0]??fallback;
         });
     }
+    const encountersByOwner={};
+    for(const b of boards) for(const [zone, lease] of Object.entries(b.ecology.encountersByOwner??{})) {
+        if(Object.hasOwn(encountersByOwner,zone))throw new Error('Duplicate regional encounter lease '+zone);
+        encountersByOwner[zone]=lease;
+    }
     const sleeping={};
     for(const b of boards)for(const [key,units] of Object.entries(b.ecology.sleeping)) (sleeping[key]??=[]).push(...units);
     for(const units of Object.values(sleeping))unique(units).sort(byId);
-    board.ecology={...first,groups:slots('groups'),villageSlots:slots('villageSlots'),sleeping,
+    board.ecology={...first,encountersByOwner,groups:slots('groups'),villageSlots:slots('villageSlots'),sleeping,
         dormantVillages:unique(boards.flatMap(b=>b.ecology.dormantVillages).map(e=>({...e,id:e.village.id}))).sort(byId).map(({id,...e})=>e),
         dormantProjectiles:unique(boards.flatMap(b=>b.ecology.dormantProjectiles)).sort(byId),
         discovered:first.discovered.map((n,i)=>boards.reduce((v,b)=>v|b.ecology.discovered[i],n)>>>0)};

@@ -79,124 +79,121 @@ const launch = () => chromium.launch({
     args: ['--enable-unsafe-swiftshader'],
 });
 const browser = await launch();
-let coldBrowser;
 try {
-    const context = await browser.newContext({
-        serviceWorkers: 'allow',
-        viewport: { width: 1280, height: 800 },
-    });
-    const page = await context.newPage();
-    const navs = [];
-    const errors = [];
-    page.on('pageerror', (error) => errors.push(error.message));
-    page.on('response', (response) => {
-        const request = response.request();
-        if (
-            request.isNavigationRequest() &&
-            request.frame() === page.mainFrame()
-        )
-            navs.push(response.url());
-    });
-    await page.goto(url, { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(
-        () => navigator.serviceWorker.controller && self.crossOriginIsolated,
-        null,
-        { timeout: 40000 },
-    );
-    await page.waitForFunction(() => window.__pinVillageReady, null, {
-        timeout: 40000,
-    });
-    await page.locator('#multiplayer-button').click();
-    await page.waitForFunction(
-        () => {
-            const current = window.__pinVillage?.diagnostics();
-            return current?.mode === 'multiplayer' && current.tick >= 3;
-        },
-        null,
-        { timeout: 30000 },
-    );
-    assert.equal(
-        await page.evaluate(
-            () =>
-                window.__pinVillage.diagnostics().multiplayerSimulationAdapter,
-        ),
-        'shared',
-    );
-    assert.equal(navs.length, 2, 'Only one title reload is allowed');
-    await page.locator('#settings-button').click();
-    await page.locator('#menu-button').click();
-    await page.waitForFunction(
-        () => window.__pinVillage?.diagnostics().mode !== 'multiplayer',
-    );
-    await context.setOffline(true);
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => window.__pinVillageReady, null, {
-        timeout: 30000,
-    });
-    assert.equal(await page.locator('#fatal').isVisible(), false);
-    assert.equal(await page.locator('#start-button').isVisible(), true);
-    assert.equal(
-        navs.length,
-        3,
-        'The warm offline start must not re-trigger isolation reload',
-    );
-    assert.deepEqual(errors, []);
-
-    await context.setOffline(false);
-    await context.close();
-
-    // Fresh storage: assets have never been used to start an expedition.
-    coldBrowser = await launch();
-    const fresh = await coldBrowser.newContext({ serviceWorkers: 'allow' });
-    const freshPage = await fresh.newPage();
-    const freshErrors = [];
-    freshPage.on('pageerror', (error) => freshErrors.push(error.message));
-    await freshPage.goto(url, { waitUntil: 'domcontentloaded' });
-    await freshPage.waitForFunction(
-        async () => {
+    if (!process.argv.includes('--cold-solo')) {
+        const context = await browser.newContext({
+            serviceWorkers: 'allow',
+            viewport: { width: 1280, height: 800 },
+        });
+        const page = await context.newPage();
+        const navs = [];
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        page.on('response', (response) => {
+            const request = response.request();
             if (
-                !navigator.serviceWorker.controller ||
-                !crossOriginIsolated ||
-                !window.__pinVillageReady
+                request.isNavigationRequest() &&
+                request.frame() === page.mainFrame()
             )
-                return false;
-            const { workerUrl, runtimeModuleUrl } =
-                await import('/pinmori/pwa/expedition/index.js');
-            const store = await caches.open('bloom-pwa:/pinmori/:runtime');
-            return Boolean(
-                (await store.match(new Request(location.href), { ignoreSearch: true })) &&
-                (await store.match(workerUrl)) && (await store.match(runtimeModuleUrl)),
-            );
-        },
-        null,
-        { timeout: 40000 },
-    );
-    // Cut the deployed origin at the server instead of changing CDP offline
-    // state, which also changes Chromium's navigation interception semantics.
-    serverOffline = true;
-    await freshPage.reload({ waitUntil: 'domcontentloaded' });
-    await freshPage.locator('#start-button').click();
-    await freshPage.waitForFunction(
-        () => {
-            const state = window.__pinVillage?.diagnostics();
-            return state?.mode === 'campaign' && state.tick >= 5;
-        },
-        null,
-        { timeout: 35000 },
-    );
-    assert.equal(
-        await freshPage.evaluate(
-            () => window.__pinVillage.diagnostics().expeditionSimulationAdapter,
-        ),
-        'shared',
-    );
-    assert.deepEqual(freshErrors, []);
-    await fresh.close();
-    console.log(
-        'Pinmori controlled PWA SAB: shared room and first-ever solo expedition offline PASS',
-    );
+                navs.push(response.url());
+        });
+        await page.goto(url, { waitUntil: 'domcontentloaded' });
+        await page.waitForFunction(
+            () => navigator.serviceWorker.controller && self.crossOriginIsolated,
+            null,
+            { timeout: 40000 },
+        );
+        await page.waitForFunction(() => window.__pinVillageReady, null, {
+            timeout: 40000,
+        });
+        await page.locator('#multiplayer-button').click();
+        await page.waitForFunction(
+            () => {
+                const current = window.__pinVillage?.diagnostics();
+                return current?.mode === 'multiplayer' && current.tick >= 3;
+            },
+            null,
+            { timeout: 30000 },
+        );
+        assert.equal(
+            await page.evaluate(
+                () =>
+                    window.__pinVillage.diagnostics().multiplayerSimulationAdapter,
+            ),
+            'shared',
+        );
+        assert.equal(navs.length, 2, 'Only one title reload is allowed');
+        await page.locator('#settings-button').click();
+        await page.locator('#menu-button').click();
+        await page.waitForFunction(
+            () => window.__pinVillage?.diagnostics().mode !== 'multiplayer',
+        );
+        await context.setOffline(true);
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await page.waitForFunction(() => window.__pinVillageReady, null, {
+            timeout: 30000,
+        });
+        assert.equal(await page.locator('#fatal').isVisible(), false);
+        assert.equal(await page.locator('#start-button').isVisible(), true);
+        assert.equal(
+            navs.length,
+            3,
+            'The warm offline start must not re-trigger isolation reload',
+        );
+        assert.deepEqual(errors, []);
+
+        await context.close();
+        console.log('Pinmori controlled PWA SAB and warm offline title PASS');
+    } else {
+        // Independently launched Chromium and HTTP origin: no prior match has
+        // used these assets, and no previous offline test mutated Chromium state.
+        const fresh = await browser.newContext({ serviceWorkers: 'allow' });
+        const freshPage = await fresh.newPage();
+        const freshErrors = [];
+        freshPage.on('pageerror', (error) => freshErrors.push(error.message));
+        const offlineUrl = origin + '/pinmori/?save=memory';
+        await freshPage.goto(offlineUrl);
+        await freshPage.waitForFunction(() =>
+            Boolean(navigator.serviceWorker.controller && crossOriginIsolated && window.__pinVillageReady),
+            null, { timeout: 40000 });
+        let cached = false;
+        const deadline = Date.now() + 15000;
+        while (!cached && Date.now() < deadline) {
+            cached = await freshPage.evaluate(async () => {
+                const { workerUrl, runtimeModuleUrl } = await import('/pinmori/pwa/expedition/index.js');
+                const store = await caches.open('bloom-pwa:/pinmori/:runtime');
+                return Boolean(await store.match(location.href, { ignoreSearch: true }) &&
+                    await store.match(workerUrl) && await store.match(runtimeModuleUrl));
+            });
+            if (!cached) await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        assert.equal(cached, true, 'The current cached shell, worker and runtime must exist before cutting transport');
+        // Cut the deployed origin at the server instead of changing CDP offline
+        // state, which also changes Chromium's navigation interception semantics.
+        serverOffline = true;
+        await freshPage.reload({ waitUntil: 'domcontentloaded' });
+        await freshPage.locator('#start-button').click();
+        await freshPage.waitForFunction(
+            () => {
+                const state = window.__pinVillage?.diagnostics();
+                return state?.mode === 'campaign' && state.tick >= 5;
+            },
+            null,
+            { timeout: 35000 },
+        );
+        assert.equal(
+            await freshPage.evaluate(
+                () => window.__pinVillage.diagnostics().expeditionSimulationAdapter,
+            ),
+            'shared',
+        );
+        assert.deepEqual(freshErrors, []);
+        await fresh.close();
+        console.log(
+            'Pinmori controlled PWA SAB first-ever solo expedition with unavailable origin PASS',
+        );
+    }
 } finally {
-    await coldBrowser?.close();
     await browser.close();
     await new Promise((done) => server.close(done));
     await relay.close();

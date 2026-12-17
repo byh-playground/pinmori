@@ -17,6 +17,7 @@ export async function warmExpeditionAssets() {
                 throw Error(
                     'Could not make expedition asset available offline',
                 );
+            await response.arrayBuffer();
         }),
     );
 }

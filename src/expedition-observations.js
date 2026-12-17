@@ -18,6 +18,7 @@ import {
 } from '@game/sim';
 import { campaignVisible, simulationChunks } from '@game/board-runtime';
 import { battleTarget, exploration } from './exploration.js';
+import { villageNews } from './village-news.js';
 
 function readHUD(player) {
     const { parts, energy } = player.resources;
@@ -94,6 +95,7 @@ export function readExpeditionView(player) {
         combatAlert: getCombatAlert(player),
         battleReport: getBattleReport(player),
         battleTarget: battleTarget(player),
+        villageNews: villageNews(player),
         circuitLane: getCircuitLane(player),
         chargingPad: getChargingPad(player),
         ecology: {

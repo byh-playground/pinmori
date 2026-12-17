@@ -1473,7 +1473,7 @@ function selectCommand(command) {
         toast(tr('집결 명령을 내렸어요.', 'Rally ordered.'));
     } else selectedCommand = command;
     updateCommandBar();
-    if (command === 'attack' && !multiplayerMode()) focusGuideHunt();
+    if (command === 'attack' && expeditionMode()) focusGuideHunt();
 }
 function updateCommandBar() {
     document.querySelectorAll('[data-command]').forEach((el) => {
@@ -5057,6 +5057,9 @@ async function joinMultiplayerUI() {
             profile: multiplayerGuestProfile.get(),
             initiallyHidden: document.hidden,
             onWorld: beginMultiplayer,
+            onLanded() {
+                if (multiplayer?.player === state && guideState === state) guide.jumped = true;
+            },
             onEffects: handleEvents,
             onStatus: value => { if (captions[value]) setText($('multiplayer-status'), captions[value]); },
             onError: multiplayerJoinFailure,

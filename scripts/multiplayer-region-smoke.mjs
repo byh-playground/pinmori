@@ -77,8 +77,8 @@ portalWorld=configureMultiplayerRegion(portalWorld,group(7,['portal-player']),AL
 const entrance=getWorldPortals(multiplayerPlayer(portalWorld,'portal-player'))[0];
 assert.ok(entrance);
 const campaign=createGame({seed:271828});
-assert.deepEqual(getWorldPortals(campaign)[0],{...entrance,x:16967,y:8800,exit:{x:13000,y:20000}},'Solo route uses its own entrance and destination');
-assert.deepEqual([entrance.x,entrance.y,entrance.exit.x,entrance.exit.y],[22000,16000,8000,20000]);
+assert.deepEqual(entrance,getWorldPortals(campaign)[0],'Solo and shared use the same seeded entrance and destination');
+assert.deepEqual([entrance.x,entrance.y,entrance.exit.x,entrance.exit.y],[16967,8800,13000,20000]);
 assert.deepEqual([campaign.base.x,campaign.base.y],[12066,8776],'Seed 271828 keeps its terrain-safe start separate from the moved portal');
 relocate(portalWorld,'portal-player',entrance.x,entrance.y);
 stepGame(portalWorld,[{playerId:'portal-player',type:'portal',to:entrance.to}]);
