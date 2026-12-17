@@ -3155,8 +3155,10 @@ export class GameRenderer {
         if (!mine) {
             // Keep the previous compact combat crate. Both marks share the same
             // capped size and do not shrink while a reward is being collected.
-            const ratio = Math.max(1, (node.originalParts ?? node.parts) / OPEN_WORLD.baseLoot);
-            const size = 1 + Math.min(5, Math.log2(ratio)) / 26;
+            const amount = node.originalParts ?? node.parts;
+            const baseAmount = OPEN_WORLD.baseLoot;
+            const fullSizeAmount = 1000;
+            const size = 1 + clamp((amount - baseAmount) / (fullSizeAmount - baseAmount), 0, 1);
             if (focus) this.ring(node.x, node.y, 15, '#fff8ce', 1.4 / this.camera.zoom, true);
             this.sprite('crate', point.x, point.y, 0.41 * size);
             this.sprite('partsMark', point.x, point.y - 17 * size, 0.65 * size);
