@@ -2163,7 +2163,12 @@ export class GameRenderer {
         const placements = [];
         const family = options.movingBuildingId == null && chainFamilies.get(options.buildType);
         let focusId = options.inspectedBuildingId ?? options.movingBuildingId;
-        if (options.buildType && options.hoverWorld) {
+        if (options.buildStroke?.length) {
+            for (const { col, row } of options.buildStroke)
+                rect(gridLeft + col * size, gridTop + row * size,
+                    gridLeft + (col + 1) * size, gridTop + (row + 1) * size,
+                    deck + 0.5, 'rgba(124,255,211,.56)');
+        } else if (options.buildType && options.hoverWorld) {
             const h = options.hoverWorld;
             const { col, row } = h.col == null || h.row == null ? buildCell(base, h) : h;
             if (col >= 0 && row >= 0 && col < base.cols && row < base.rows) {
