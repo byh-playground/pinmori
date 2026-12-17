@@ -199,7 +199,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.59.0',
+    version: '0.59.1',
     villageSpeed: 60,
     units: {
         worker: {
@@ -258,7 +258,7 @@ export const CONFIG = {
         },
         orbit: {
             ...socketDefinition('orbit', 100),
-            name: '궤도 회전 포탑',
+            name: '궤도 회전기',
             description: '구체 2개가 마을 둘레를 돌며 가까운 적에 맞춰 궤도를 조절합니다. 전류를 써서 가속하고 밀어냅니다.',
             color: '#64ecff',
             weapon: { kind: 'orbit', range: 150, damage: 25, intervalMs: 1000, energy: 1,
