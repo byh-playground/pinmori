@@ -48,11 +48,50 @@ const COLS = OPEN_WORLD.boardSize / SIZE;
 const keyOf = (x, y) => y * COLS + x;
 const distance2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 
+// Thin passive parts along the approach to the opening patrols and around
+// fixed encounters. Blend the density at the edges without tracking actors,
+// so a given part never disappears as a unit or the camera moves past it.
+function clearing(a, b, core, edge) {
+    return {
+        a, b, core, edge,
+        left: Math.min(a.x, b.x) - edge, right: Math.max(a.x, b.x) + edge,
+        top: Math.min(a.y, b.y) - edge, bottom: Math.max(a.y, b.y) + edge,
+    };
+}
+
+export function surfaceDetailClearings(definition) {
+    const { start, groups, guardedSites } = definition;
+    const clearings = [clearing(start, start, 390, 660)];
+    for (const { starterHome } of groups) {
+        if (!starterHome) continue;
+        clearings.push(clearing(start, starterHome, 275, 510));
+        clearings.push(clearing(starterHome, starterHome, 360, 610));
+    }
+    for (const site of guardedSites) clearings.push(clearing(site, site, 420, 740));
+    return clearings;
+}
+
+function clearingStrength(point, areas) {
+    let strength = 0;
+    for (const { a, b, core, edge, left, right, top, bottom } of areas) {
+        if (point.x < left || point.x > right || point.y < top || point.y > bottom) continue;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const length2 = dx * dx + dy * dy;
+        const t = length2 ? Math.max(0, Math.min(1,
+            ((point.x - a.x) * dx + (point.y - a.y) * dy) / length2)) : 0;
+        const distance = Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy);
+        strength = Math.max(strength, Math.min(1, (edge - distance) / (edge - core)));
+    }
+    return strength;
+}
+
 // Pure, stable placement per chunk; a separate random stream leaves world generation intact.
-export function surfaceDetailChunk(seed, boardId, cx, cy, reserved = [], landmarks = []) {
+export function surfaceDetailChunk(seed, boardId, cx, cy, reserved = [], landmarks = [], clearings = []) {
     if (cx < 0 || cy < 0 || cx >= COLS || cy >= COLS) return [];
     const theme = BOARD_ART[boardId];
     const result = [];
+    const areas = clearings.filter(({ left, right, top, bottom }) =>
+        left <= (cx + 1) * SIZE && right >= cx * SIZE && top <= (cy + 1) * SIZE && bottom >= cy * SIZE);
     const local = landmarks.filter((p) => {
         // Large capacitor bodies span chunks well beyond their center.
         const margin = Math.max(DETAIL_CELL, (p.r ?? 50) + DETAIL_CELL / 2);
@@ -77,6 +116,8 @@ export function surfaceDetailChunk(seed, boardId, cx, cy, reserved = [], landmar
                 local.some((q) => distance2(p, q) < ((q.r ?? 50) + DETAIL_CELL / 2) ** 2)
             )
                 continue;
+            const strength = clearingStrength(p, areas);
+            if (strength > 0 && statelessRandom(rng, 977) / 0x100000000 < strength * 4 / 7) continue;
             const variant = statelessRandom(rng, 733);
             result.push({
                 id,
@@ -91,11 +132,12 @@ export function surfaceDetailChunk(seed, boardId, cx, cy, reserved = [], landmar
 // Only chunks touching the current view are generated; bounded cache avoids
 // accumulating the entire explored board in renderer memory.
 export class SurfaceDetails {
-    constructor(seed, boardId, map, reserved) {
+    constructor(seed, boardId, map, reserved, clearings = []) {
         this.seed = seed;
         this.boardId = boardId;
         this.exclusions = [...map.landmarks, ...map.scenery];
         this.reserved = reserved;
+        this.clearings = clearings;
         this.cache = new Map();
     }
     inBounds(bounds) {
@@ -128,6 +170,7 @@ export class SurfaceDetails {
                         y,
                         this.reserved,
                         this.exclusions,
+                        this.clearings,
                     );
                     this.cache.set(key, chunk);
                 }

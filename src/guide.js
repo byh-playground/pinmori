@@ -170,6 +170,7 @@ function scoutWon(state, guide) {
 export const GUIDE_STEPS = [
     { id: 'connect', done: state => state.buildings.some(b => Object.hasOwn(BARRACKS_SHAPES, b.type) && b.cells?.length > 1) || hasSeparateOrCompleteSquad(state) },
     { id: 'separate', done: hasSeparateOrCompleteSquad },
+    { id: 'jump', done: (_, guide) => guide.jumped },
     { id: 'hunt', done: state => state.stats.kills > 0 },
     // Recovering missing parts is a prompt within the radar step.
     { id: 'radar', done: (state, guide) => radarPlan(state, guide)?.radar?.progress >= 1 },
@@ -178,6 +179,9 @@ export const GUIDE_STEPS = [
 
 export const createGuide = (completed = false) => ({
     step: completed === true ? GUIDE_STEPS.length : 0,
+    jumped: false,
+    jumpLessonShown: false,
+    jumpPoint: null,
     huntUnitId: null,
     huntFramed: false,
     salvage: null,

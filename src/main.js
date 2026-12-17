@@ -40,7 +40,7 @@ import { hasSalvage, presentSalvage } from '@game/salvage';
 import { connectMultiplayer } from './multiplayer-net.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { createMultiplayerAvailability, createHttpMultiplayerProbe, createGuestProfile } from '@gamekit/transport';
-import { villageHeading } from '@game/village-footprint';
+import { hullFarthestDistance, villageHeading } from '@game/village-footprint';
 import { IC_COLLAPSE, PORTAL, WORLD_ROSTERS } from '@game/content';
 import { GameRenderer, inCombat } from '@game/renderer';
 import { createMinimapSpace, minimapViewBox } from '@game/minimap-projection';
@@ -1740,17 +1740,23 @@ function refreshChallenge(target, view, observed) {
     return target;
 }
 
+function clearGroundPoint(map, point, gap) {
+    const { x, y } = point;
+    return x > gap && y > gap && x < map.width - gap && y < map.height - gap &&
+        !map.terrainWalls?.some(wall => x > wall.x - gap && x < wall.x + wall.w + gap &&
+            y > wall.y - gap && y < wall.y + wall.h + gap) &&
+        !map.landmarks.some(rock => Math.hypot(rock.x - x, rock.y - y) < rock.r + gap);
+}
+
 function reconPoint(view, rejected) {
-    const { width, height, terrainWalls = [], landmarks } = getWorldMap(state);
-    const gap = Math.max(state.base.radius ?? 0, 160);
+    const map = getWorldMap(state);
+    const { width, height } = map;
+    const gap = Math.max(hullFarthestDistance(state.base, state.base) + 16, 160);
     const { activeRadius, simulationChunk } = OPEN_WORLD;
     const dangers = [...view.villages, view.stronghold].filter(enemy => enemy && !enemy.cleared &&
         enemy.power && enemy.power.full > view.power.troops * 1.2);
-    const safe = point => point.x > gap && point.y > gap && point.x < width - gap && point.y < height - gap &&
+    const safe = point => clearGroundPoint(map, point, gap) &&
         !rejected.has(chunkAt(point.x, point.y)) &&
-        !terrainWalls.some(wall => point.x > wall.x - gap && point.x < wall.x + wall.w + gap &&
-            point.y > wall.y - gap && point.y < wall.y + wall.h + gap) &&
-        !landmarks.some(rock => Math.hypot(rock.x - point.x, rock.y - point.y) < rock.r + gap) &&
         !dangers.some(enemy => Math.hypot(enemy.x - point.x, enemy.y - point.y) < simulationChunk);
     const unknown = point => !view.chunks.has(chunkAt(point.x, point.y)) && safe(point);
     const signals = (view.reading?.threats ?? []).filter(point => !point.boss && unknown(point));
@@ -1770,10 +1776,45 @@ function reconPoint(view, rejected) {
     return best;
 }
 
-function recommendationFor(view) {
+function recommendationVisit(view) {
     if (!expeditionRecommendation || expeditionRecommendation.board !== view.boardId)
         expeditionRecommendation = { board: view.boardId, target: null, recon: null, rejected: new Set(), lastScoutSearch: null, view: null };
-    const visit = expeditionRecommendation;
+    return expeditionRecommendation;
+}
+
+function scoutingDestination(view, visit) {
+    if (visit.recon) {
+        const point = visit.recon;
+        const busy = movingToGoal({ kind: 'scout', point }) || state.base.jump;
+        const settling = point.issued != null && view.tick <= point.issued + 10;
+        if (!busy && !settling) {
+            if (sees(point)) visit.recon = null;
+            else if (point.issued != null && !state.base.target) {
+                visit.rejected.add(chunkAt(point.x, point.y));
+                visit.recon = null;
+            }
+        }
+    }
+    const search = `${chunkAt(state.base.x, state.base.y)}:${view.chunks.size}:${view.reading?.tick}:${visit.rejected.size}`;
+    if (!visit.recon && search !== visit.lastScoutSearch) {
+        visit.lastScoutSearch = search;
+        visit.recon = reconPoint(view, visit.rejected);
+    }
+    return visit.recon;
+}
+
+function sendScout(view, point) {
+    if (scenePaused())
+        return toast(tr('원정을 계속한 뒤 이동하세요.', 'Resume before moving.'), true);
+    if (state.base.jump || getPortalTravel(state) || view.power.troops <= 0) return;
+    const visit = recommendationVisit(view);
+    if (visit.recon?.issued != null && view.tick <= visit.recon.issued + 10) return;
+    visit.recon = { ...point, issued: view.tick };
+    goToFieldPoint('move', point);
+}
+
+function recommendationFor(view) {
+    const visit = recommendationVisit(view);
     if (visit.view === view) return visit.goal;
     const observed = observedChallenges(view);
     const current = refreshChallenge(visit.target, view, observed);
@@ -1788,18 +1829,8 @@ function recommendationFor(view) {
         return visit.goal = { kind: 'fight', point: visit.target };
     }
     if (!(view.power.troops > 0)) return visit.goal = { kind: 'reinforce' };
-    if (visit.recon && sees(visit.recon) && (!visit.recon.issued || (!state.base.target && !state.base.jump)))
-        visit.recon = null;
-    if (visit.recon?.issued && !state.base.target && !state.base.jump && view.tick > visit.recon.issued + 10) {
-        visit.rejected.add(chunkAt(visit.recon.x, visit.recon.y));
-        visit.recon = null;
-    }
-    const search = `${chunkAt(state.base.x, state.base.y)}:${view.chunks.size}:${view.reading?.tick}:${visit.rejected.size}`;
-    if (!visit.recon && search !== visit.lastScoutSearch) {
-        visit.lastScoutSearch = search;
-        visit.recon = reconPoint(view, visit.rejected);
-    }
-    if (visit.recon) return visit.goal = { kind: 'scout', point: visit.recon };
+    const point = scoutingDestination(view, visit);
+    if (point) return visit.goal = { kind: 'scout', point };
     // If we have no more unscouted ground, a safe regional gate still opens the next board.
     const gate = observed.find(point => point.kind === 'gate' && point.strength <= view.power.troops);
     if (gate) {
@@ -1908,12 +1939,7 @@ function useExpeditionGoal(presented, action) {
         if (point.kind !== 'patrol') watchBattle(point);
         return;
     }
-    if (current.kind === 'scout') {
-        if (scenePaused()) return toast(tr('원정을 계속한 뒤 이동하세요.', 'Resume before moving.'), true);
-        const point = { ...current.point, issued: state.tick };
-        expeditionRecommendation.recon = point;
-        return goToFieldPoint('move', point);
-    }
+    if (current.kind === 'scout') return sendScout(exploration(state), current.point);
     if (current.kind === 'gate') return advanceOnGate();
     if (current.kind === 'deposit') return moveToDeposit(current.point);
 }
@@ -2510,12 +2536,7 @@ function scoutFightContent() {
             `Needs ${CONFIG.buildings.radar.energyPerScan} power per scan`),
     };
     const target = scoutRecommendation(state, guide, view);
-    if (!target) return {
-        title: tr('싸울 만한 적을 찾아보세요', 'Find a fight your squad can take'),
-        detail: view.power.troops > 0 ? tr('마을을 옮기면 레이더가 새 적을 찾아요', 'Move to scan for more enemies')
-            : tr('병영에서 병력이 충원되면 적을 추천해요', 'Wait for squads to replenish'),
-        target: view.power.troops > 0 && selectedCommand !== 'move' ? '#cmd-move' : null,
-    };
+    if (!target) return scoutSearchContent(view);
     const name = target.kind === 'village'
         ? tr('정찰한 적 마을', 'Scouted village')
         : tr('정찰한 적 무리', 'Scouted enemy group');
@@ -2529,6 +2550,36 @@ function scoutFightContent() {
         action: advancing ? null : 'advance',
         use: advancing ? null : () => advanceScoutFight(target),
     };
+}
+
+function scoutSearchContent(view) {
+    if (!(view.power.troops > 0)) return {
+        title: tr('병력이 충원되는 중이에요', 'Waiting for reinforcements'),
+        detail: tr('병력이 모이면 상대를 다시 찾아요', 'We will look for a target once squads replenish'),
+    };
+    const point = scoutingDestination(view, recommendationVisit(view));
+    if (!point) return {
+        title: tr('주변에 싸울 만한 적이 없어요', 'No suitable enemies nearby'),
+        detail: tr('미니맵에서 다음 구역을 살펴보세요', 'Check the map for another area'),
+    };
+    const moving = movingToGoal({ kind: 'scout', point });
+    const canScout = !moving && !state.base.jump;
+    return {
+        title: moving ? tr('정찰 중', 'Scouting') : tr('싸울 만한 적을 찾아보세요', 'Find a fight your squad can take'),
+        detail: goalDirection(point),
+        action: canScout ? 'scout' : null,
+        use: canScout ? () => advanceScoutSearch(point) : null,
+    };
+}
+
+function advanceScoutSearch(presented) {
+    if (activeScreen !== 'play' || settings.guideOff || GUIDE_STEPS[guide.step]?.id !== 'scout-fight') return;
+    const view = exploration(state);
+    if (!view.reading || scoutRecommendation(state, guide, view) ||
+        !(view.power.troops > 0) || getPortalTravel(state)) return renderGuide();
+    const point = scoutingDestination(view, recommendationVisit(view));
+    if (point !== presented || movingToGoal({ kind: 'scout', point })) return renderGuide();
+    sendScout(view, point);
 }
 
 function advanceScoutFight(presented) {
@@ -2547,7 +2598,60 @@ function advanceScoutFight(presented) {
     issue({ type: 'attack', ...point, targetId: sees(point) ? id : null });
 }
 
+function jumpPracticePoint() {
+    const base = state.base;
+    const onField = (point) => {
+        const screen = screenPoint(point.x, point.y, 0);
+        return screen && document.elementFromPoint(screen.x, screen.y) === $('world') ? screen : null;
+    };
+    const previous = guide.jumpPoint;
+    // Keep one place to aim until the player moves away or the camera loses it.
+    if (previous && Math.hypot(base.x - previous.originX, base.y - previous.originY) < 60) {
+        const screen = onField(previous);
+        if (screen) return screen;
+    }
+    const map = getWorldMap(state);
+    const gap = hullFarthestDistance(base, base) + 30;
+    const portals = getWorldPortals(state);
+    for (const angle of [0, -Math.PI / 4, Math.PI / 4, -Math.PI / 2, Math.PI / 2, Math.PI]) {
+        const direction = villageHeading(base) + angle;
+        const distance = gap + 150;
+        const point = { x: base.x + Math.cos(direction) * distance, y: base.y + Math.sin(direction) * distance };
+        if (!clearGroundPoint(map, point, gap) || portals.some(p =>
+            Math.hypot(p.x - point.x, p.y - point.y) < PORTAL.radius + gap)) continue;
+        const screen = onField(point);
+        if (screen) {
+            guide.jumpPoint = { ...point, originX: base.x, originY: base.y };
+            return screen;
+        }
+    }
+    return null;
+}
+
+function jumpGuideContent() {
+    if (activeScreen === 'build') return {
+        title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
+        detail: tr('마을로 한 번 뛰어볼 차례예요', 'Try a village jump'), target: '#close-growth',
+    };
+    if (state.base.jump) return {
+        title: tr('마을이 뛰는 중', 'Village in the air'),
+        detail: tr('착지하면 첫 사냥으로 이어져요', 'Land to continue to your first hunt'),
+    };
+    if (state.base.jumpAim) return {
+        title: tr('손을 떼면 뛰어요', 'Release to jump'),
+        detail: tr('마을이 지금 바라보는 방향으로 뛰어요', 'Jump in the direction the village faces'),
+    };
+    const point = jumpPracticePoint();
+    return {
+        title: tr('마을 점프해 보기', 'Try a village jump'),
+        detail: point ? tr('표시된 바닥을 꾹 누르세요', 'Hold the marked ground')
+            : tr('마을 앞의 빈 바닥을 꾹 누르세요', 'Hold an open spot in front of the village'),
+        point,
+    };
+}
+
 function guideContent(id) {
+    if (id === 'jump') return jumpGuideContent();
     if (id === 'radar') return radarGuide();
     if (id === 'scout-fight') return scoutFightContent();
     if (id === 'connect' || id === 'separate') {
@@ -2584,7 +2688,7 @@ function guideContent(id) {
         };
         if (state.order.type === 'attack') return {
             title: tr('부대가 진격 중이에요', 'Squads advancing'),
-            detail: tr('뛸 방향의 바닥을 길게 눌러 마을을 돌린 뒤 떼세요', 'Hold the ground to turn, then release to jump'),
+            detail: tr('부대가 앞장서고 마을이 따라와요', 'Squads lead, the village follows'),
         };
         const hunt = guideHuntTarget();
         const enemyPoint = hunt && screenPoint(hunt.x, hunt.y);
@@ -2640,6 +2744,10 @@ function renderGuide() {
     const open = document.body.classList.contains('map-open');
     const teaching = Boolean(id) && !getPortalTravel(state);
     const shown = active && !open && (teaching || activeScreen === 'play');
+    if (shown && teaching && id === 'jump' && activeScreen === 'play' && !guide.jumpLessonShown) {
+        guide.jumpLessonShown = true;
+        if (state.order.type !== 'attack') selectCommand('move');
+    }
     let content = {};
     if (shown) content = teaching ? guideContent(id) : solo ? expeditionGoalContent() : {
         title: boardName(CONFIG.boards[getCampaignBoard(state)]),
@@ -5181,8 +5289,13 @@ const session = {
         const previousTick = state?.tick;
         if (state?.mode === 'showcase' && preview) preview.scenario.step();
         else if (state) {
+            const base = state.base;
+            const airborne = Boolean(base.jump);
+            const lastRecovery = base.jumpReadyMs ?? 0;
             stepGame(state, pending.splice(0), CONFIG.timing.simulationStepMs,
                 state.openWorld ? simulationProfile : null);
+            if (airborne && !base.jump && state.base === base && (base.jumpReadyMs ?? 0) > lastRecovery &&
+                guideState === state) guide.jumped = true;
             handleEvents(state);
         }
         frameMetrics.stage('simulation', performance.now() - started);
