@@ -2578,10 +2578,14 @@ function gatheringGuide(title, cost) {
 }
 function radarGuide() {
     const plan = radarPlan(state, guide);
-    if (!plan) return fullDeckGuide('socket') ?? {
+    if (!plan) return {
         title: tr('레이더를 놓을 자리를 만드세요', 'Make room for the radar'),
         detail: tr('시설을 옮겨 2×2칸을 비우거나 마을을 확장하세요', 'Clear a 2×2 space or expand your village'),
         target: activeScreen === 'build' ? '#facility-mode-manage' : '#growth-button',
+    };
+    if (plan.facility) return {
+        ...demolitionGuide('socket', plan.facility, plan.cost),
+        progress: `${plan.count}/4`,
     };
     if (plan.radar) return {
         title: tr('레이더 건설 중', 'Building radar'),
@@ -2598,18 +2602,23 @@ function radarGuide() {
     const { col, row } = plan.cell;
     let point = null;
     const shown = placing && !frameLayout && displayedWorld();
-    if (shown?.base) {
+    const check = placing && getBuildPreview(state, 'socket', col, row);
+    if (shown?.base && check?.ok && check.chain?.buildingId === plan.buildingId) {
         const spot = getBuildingPosition(shown.base, { col, row, w: 1, h: 1 });
-        point = screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown));
-        if (point && document.elementFromPoint(point.x, point.y) !== $('world')) point = null;
+        const projected = screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown));
+        if (projected && document.elementFromPoint(projected.x, projected.y) === $('world')) {
+            const picked = renderer.screenToBuildCell(projected.x, projected.y, state);
+            if (picked.inBounds && picked.col === col && picked.row === row) point = projected;
+        }
     }
     return {
         title: tr('소켓 2×2로 레이더를 만드세요', 'Build a 2×2 socket radar'),
-        detail: tr(`남은 비용 ${plan.cost} · 주변 탐지`, `${plan.cost} more parts · Area scan`),
+        detail: tr(`표시된 빈 칸에 소켓 · 남은 부품 ${plan.cost}`, `Use empty cells · ${plan.cost} parts left`),
         progress: `${plan.count}/4`,
         point, target, focusCell: placing, growthRoute: 'radar',
     };
 }
+
 function scoutFightContent() {
     if (activeScreen === 'build') return {
         title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
@@ -2746,13 +2755,21 @@ function fullDeckGuide(type) {
     const chosen = (spare.length ? spare : candidates).sort(
         (a, b) => a.invested.parts - b.invested.parts || a.id - b.id,
     )[0];
-    if (!chosen) return null;
+    return chosen ? demolitionGuide(type, chosen) : null;
+}
+function demolitionGuide(type, chosen, remainingCost) {
+    const label = isBarracks(chosen.type) ? blockLabel('barracks') : socketLabel(chosen.type);
+    const refund = getDemolitionPreview(state, chosen.id).refund.parts;
     const shown = displayedWorld();
     const target = shown && !frameLayout ? getBuildingPosition(shown.base, chosen) : null;
     const point = target ? screenPoint(target.x, target.y, renderer.getDeckHeight(shown)) : null;
     return {
-        title: tr('빈 칸을 하나 만드세요', 'Make a free cell'),
-        detail: (isBarracks(chosen.type) ? blockLabel('barracks') : socketLabel(chosen.type)) + tr(' · 철거 후 다시 배치', ' · Remove it, then place again'),
+        title: remainingCost == null ? tr('빈 칸을 하나 만드세요', 'Make a free cell')
+            : tr('레이더를 놓을 자리를 만드세요', 'Make room for the radar'),
+        detail: label + (remainingCost == null
+            ? tr(' · 철거 후 다시 배치', ' · Remove it, then place again')
+            : tr(` · 철거 시 +${refund} 부품 · 레이더 ${remainingCost}`,
+                ` · Remove for +${refund} parts · Radar ${remainingCost}`)),
         point: facilityMode === 'manage' && point &&
             document.elementFromPoint(point.x, point.y) === $('world') ? point : null,
         actionLabel: tr('철거할 시설 보기', 'Show facility'),
@@ -5214,10 +5231,10 @@ function bindButtons() {
         if (squad && !await confirmAction(tr('부대를 해산할까요?', 'Disband squad?'),
             tr(`시설과 소속 ${unitName(squad.type)} ${squad.count}명이 사라져요.`,
                 `This removes the facility and its ${squad.count} ${unitName(squad.type)} units.`))) return;
-        if (!squad && facility.cells?.length > 1 && !await confirmAction(
+        if (!squad && (facility.cells?.length > 1 || guidedDemolition?.buildingId === buildingId) && !await confirmAction(
             tr('시설을 철거할까요?', 'Demolish the facility?'),
-            tr(socketLabel(facility.type) + ' ' + facility.cells.length + '칸을 모두 철거해요.',
-                'This removes all ' + facility.cells.length + ' cells of the ' + socketLabel(facility.type) + '.'),
+            tr(socketLabel(facility.type) + ' 시설을 철거해요.',
+                'This removes the ' + socketLabel(facility.type) + ' facility.'),
         )) return;
         issue({ type: 'demolish', buildingId });
     };
