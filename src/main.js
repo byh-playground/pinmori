@@ -60,6 +60,7 @@ import {
     advanceGuide,
     createGuide,
     radarPlan,
+    allowsRadarPlacement,
     scoutRecommendation,
     scoutOrderMatches,
     observedPatrols,
@@ -926,9 +927,12 @@ const navigation = createNavigation({
         return { screen, item, query };
     },
 });
+function soloOverlayOpen() {
+    return activeScreen === 'settings' || activeScreen === 'help';
+}
 function scenePaused() {
     if (multiplayerMode()) return modalOpen || document.hidden || state.status !== 'playing' || multiplayer?.transitioning || !multiplayer?.connected;
-    return paused || modalOpen || document.hidden || state?.status !== 'playing';
+    return paused || modalOpen || soloOverlayOpen() || document.hidden || state?.status !== 'playing';
 }
 function releaseControls() {
     hoveredCell = null;
@@ -1054,6 +1058,7 @@ function setRoute(route) {
     if (activeScreen === 'build') updateFacilityMode();
     if (activeScreen === 'settings') syncSettings();
     releaseControls();
+    syncLocalExpeditionControl();
     updateHUD();
     updatePause();
     if (facilityPlanning() && !wasPlanning) {
@@ -1617,8 +1622,11 @@ const device = createDOMInput({
             } else if (facilityMode === 'place' && event.originalEvent.button === 0 &&
                 document.elementFromPoint(x, y) === $('world') &&
                 renderer.screenToBuildCell(x, y, state).inBounds) {
-                buildStroke = new BuildStroke(pointerId, selectedBuilding, POINTER_DRAG_SLOP);
-                buildStroke.samplePointer(event, buildStrokeCell);
+                const first = renderer.screenToBuildCell(x, y, state);
+                const radar = activeRadarPlacement();
+                if (!radar || (radar.square && allowsRadarPlacement(state, radar, first.col, first.row)))
+                    buildStroke = new BuildStroke(pointerId, selectedBuilding, POINTER_DRAG_SLOP);
+                buildStroke?.samplePointer(event, buildStrokeCell);
             } else if (event.originalEvent.button === 0 && fieldJumpAllowed(x, y))
                 fieldJump.begin(pointerId, { x, y, timeStamp: event.originalEvent.timeStamp });
         }
@@ -2613,7 +2621,7 @@ function radarGuide() {
     }
     return {
         title: tr('소켓 2×2로 레이더를 만드세요', 'Build a 2×2 socket radar'),
-        detail: tr(`표시된 빈 칸에 소켓 · 남은 부품 ${plan.cost}`, `Use empty cells · ${plan.cost} parts left`),
+        detail: tr(`표시된 칸부터 하나씩 누르거나 2×2로 이어 그리세요 · 부품 ${plan.cost}`, `Tap from the marker or drag around the 2×2 square · ${plan.cost} parts`),
         progress: `${plan.count}/4`,
         point, target, focusCell: placing, growthRoute: 'radar',
     };
@@ -4628,6 +4636,7 @@ function buildCheckReason(check) {
         case 'capacity': return 'Squad limit reached. Extend an existing group or remove a facility.';
         case 'connect': return 'Separate single cells from matching groups.';
         case 'target': return 'Choose a different cell.';
+        case 'radar-lesson': return check.reason;
         default:
             return 'This facility cannot be placed.';
     }
@@ -4635,7 +4644,11 @@ function buildCheckReason(check) {
 function previewCell(col, row) {
     if (!placingFacility()) return;
     hoveredCell = { col, row };
-    const check = facilityMode === 'move' ? getMovePreview(state, inspectedBuildingId, col, row)
+    const radar = activeRadarPlacement();
+    const outsideLesson = radar && (!radar.square || !allowsRadarPlacement(state, radar, col, row));
+    const check = outsideLesson ? { ok: false, code: 'radar-lesson',
+        reason: tr('레이더 안내가 표시한 칸부터 연결하세요.', 'Start from the radar marker and connect the square.') }
+        : facilityMode === 'move' ? getMovePreview(state, inspectedBuildingId, col, row)
         : getBuildPreview(state, selectedBuilding, col, row);
     if (selectedBuilding === 'socket' && facilityMode === 'place') {
         const quote = check.chain && check.code !== 'unique'
@@ -4723,12 +4736,21 @@ function placeOnVillage(x, y) {
     if (facilityMode === 'move') issue({ type: 'moveFacility', buildingId: inspectedBuildingId, col: cell.col, row: cell.row });
     else requestConstruction(cell);
 }
+function activeRadarPlacement() {
+    if (facilityMode !== 'place' || selectedBuilding !== 'socket' ||
+        settings.guideOff || GUIDE_STEPS[guide.step]?.id !== 'radar') return null;
+    const plan = radarPlan(state, guide);
+    return plan?.radar ? null : plan ?? {};
+}
 function buildStrokeCell(x, y) {
     if (document.elementFromPoint(x, y) !== $('world')) return null;
     return renderer.screenToBuildCell(x, y, state);
 }
 function refreshBuildStroke() {
-    buildStroke.update(state, getBuildPreview);
+    const radar = activeRadarPlacement();
+    buildStroke.update(state, radar ? (draft, type, col, row) =>
+        radar.square && allowsRadarPlacement(draft, radar, col, row)
+            ? getBuildPreview(draft, type, col, row) : { ok: false } : getBuildPreview);
     const count = buildStroke.accepted.length;
     const cost = buildStroke.cost;
     const type = buildStroke.resultType;
@@ -5579,7 +5601,7 @@ function updateDiagnostics(view) {
 }
 function syncLocalExpeditionControl() {
     if (!campaignClient) return;
-    const playing = state?.mode === 'campaign' && state.expeditionDisplay && !modalOpen && activeScreen !== 'main' && !multiplayer;
+    const playing = state?.mode === 'campaign' && state.expeditionDisplay && !modalOpen && !soloOverlayOpen() && activeScreen !== 'main' && !multiplayer;
     const key = [playing, paused, speed].join(':');
     if (sentLocalControl === key) return;
     sentLocalControl = key;

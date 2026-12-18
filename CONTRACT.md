@@ -1,5 +1,10 @@
 # 핀모리 (Pinmori) 실행 계약
 
+## 0.59.6
+
+- Settings and Help pause solo simulation without changing manual pause or speed. Online simulation never pauses for a local overlay.
+- Radar guidance accepts a tap or drag that can finish the highlighted square only.
+
 ## 0.59.5 — 첫 레이더 배치 안내
 
 레이더 안내는 현재 권위 상태에서 완성 가능한 빈 2×2를 찾고, 그 자리에서 시작한 소켓 조합만 이어서 안내한다. 원이 가리키는 화면 좌표는 실제 배치 입력이 같은 빈 칸을 읽을 때만 표시한다. 한 시설을 철거하면 자리가 생기는 경우에만 시설명·환급·레이더 비용을 보여 주고, 기존 시설 관리에서 명시적으로 철거를 확인한다. 수치·시설 변환·저장·멀티 규칙은 그대로다.
