@@ -101,8 +101,9 @@ try {
         assert.equal(await a.evaluate(type=>window.__pinVillage.diagnostics().facilities.includes(type),expected),false);
     }
     await placeNext('range');
-    await b.locator('[data-quick-build="socket"]').tap();
-    await b.locator('[data-quick-build="socket"][aria-pressed="true"]').waitFor();
+    await b.locator('#facility-mode-utility').tap();
+    await wait(b,()=>document.querySelector('#pattern-list').dataset.block==='socket' &&
+        document.querySelector('#growth-panel').dataset.facilityMode==='place');
     await placeNext('socket');
     await placeNext('orbit');
     assert.equal(await b.evaluate(()=>window.__pinVillage.diagnostics().facilities.includes('range')),true);
