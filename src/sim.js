@@ -200,7 +200,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.61.2',
+    version: '0.62.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -489,7 +489,7 @@ const FOLLOW = Object.freeze({ arrivalMs: 200, settleDistance: 1, bodyGap: 6, hu
 const ATTACK_ADVANCE = { clearance: 100, startMargin: 25 };
 // The escort alert is sampled at the existing AI cadence.
 const ESCORT = Object.freeze({
-    scan: 900, guard: 250, dangerFloor: 10, reserveEvery: 4, pathPreview: 20,
+    scan: 900, guard: 250, dangerFloor: 10, pathPreview: 20,
 });
 export const MARCH = Object.freeze({
     deployment: ESCORT.scan,
@@ -2765,7 +2765,9 @@ function terrainRoute(rt, unit, gx, gy) {
 function canReach(rt, unit, goal) {
     return (
         rt.field.segmentClear(unit.x, unit.y, goal.x, goal.y, unit.radius, null, true, 0) ||
-        terrainRoute(rt, unit, goal.x, goal.y) !== null
+        (rt.navigation.staticRoutes
+            ? rt.navigation.staticRoutes.waypoint(unit, goal.x, goal.y)
+            : terrainRoute(rt, unit, goal.x, goal.y)) !== null
     );
 }
 function desiredStep(rt, unit, goal, speed, dtMs) {
@@ -2782,6 +2784,10 @@ function desiredStep(rt, unit, goal, speed, dtMs) {
             return directStep(unit, gx, gy, speed, dtMs);
     }
 
+    if (rt.navigation.staticRoutes) {
+        const point = rt.navigation.staticRoutes.waypoint(unit, gx, gy);
+        return point ? directStep(unit, point.x, point.y, speed, dtMs, 1 / FP) : { x: unit.x, y: unit.y };
+    }
     const route = terrainRoute(rt, unit, gx, gy);
     if (!route) return { x: unit.x, y: unit.y };
     const { graph, flow, start } = route;
@@ -3527,8 +3533,6 @@ function queryHostileUnits(rt, source, x, y, radius) {
     else rt.spatial.queryCircle(x, y, radius, rt.nearby, group);
 }
 function buildSpatial(state, rt) {
-    (rt.vanguards ??= new Set()).clear();
-    const advancing = rulesOf(state).villageEscort;
     rt.spatial.clear();
     rt.idMap.clear();
     rt.live.length = 0;
@@ -3558,7 +3562,6 @@ function buildSpatial(state, rt) {
         if (unit.boss) rt.bossUnits.push(unit);
         if (unit.villageId != null && CONFIG.units[unit.type].damage > 0) {
             rt.playerCombat.push(unit);
-            if (advancing && !guardSlot(unit)) rt.vanguards.add(unit.villageId);
         }
         if (unit.campId) {
             rt.campGuards.get(unit.campId).push(unit);
@@ -3596,10 +3599,6 @@ function canStrike(rt, unit, target, reach) {
         (target.isCore ? hullDistance(target, unit) : DISTANCE(unit, target)) <= reach &&
         rt.field.segmentClear(unit.x, unit.y, point.x, point.y, 0, null, true, 0)
     );
-}
-
-function guardSlot(unit) {
-    return unit.formationSlot % ESCORT.reserveEvery === 0;
 }
 
 function escortGuardRadius(base) {
@@ -4508,7 +4507,8 @@ function combatGoal(state, rt, unit) {
         unit.action = 'return';
         return formationGoal(state, rt, unit);
     }
-    if (unit.villageId != null && state.order.type === 'attack' && rulesOf(state).expedition &&
+    const playerAssault = state.order.type === 'attack' && playerOwned(state);
+    if (unit.villageId != null && state.order.type === 'attack' && rulesOf(state).expedition && !playerAssault &&
         (state.base.turnRecovery?.steps || hullDistance(state.base, unit) > MARCH.deployment)) {
         unit.action = 'return';
         return formationGoal(state, rt, unit);
@@ -4574,9 +4574,9 @@ function combatGoal(state, rt, unit) {
         return { x: unit.homeX, y: unit.homeY };
     }
     if (state.order.type === 'attack') {
-        // One squad in four stays with the deck on long advances. Keep at least
-        // one actual vanguard even with sparse formation slots after casualties.
-        if (state.base.target?.march || (rt.vanguards.has(ownerId(state)) && guardSlot(unit) && playerOwned(state)))
+        // Only autonomous villages keep their marching formation; a player's
+        // explicit attack sends every combat/support troop toward the front.
+        if (state.base.target?.march && !playerAssault)
             return formationGoal(state, rt, unit);
         let goal = attackObjective(state, rt);
         const offset = def.frontOffset;
