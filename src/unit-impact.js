@@ -65,6 +65,28 @@ export function createUnitImpact(fp, time, config, massOf) {
         return true;
     }
 
+    function roofLaunch(dx, dy, z, rise) {
+        const stepMs = time.stepMs;
+        const gravity = config.launch.gravity;
+        const vz = ActorMotion.launchSpeed(rise);
+        const vzFP = Math.floor((vz - gravity * stepMs / 2000) * fp);
+        const centeredVz = vzFP / fp + gravity * stepMs / 2000;
+        const durationMs = 1000 * (centeredVz + Math.sqrt(centeredVz ** 2 + 2 * gravity * z)) / gravity;
+        const travel = ActorMotion.airTravel(Math.ceil(durationMs / stepMs) * stepMs, stepMs);
+        if (Math.hypot(dx, dy) > travel * launchSpeed) return null;
+        const remaining = time.start(config.durationMs);
+        return {
+            vxFP: Math.trunc(dx * fp / travel),
+            vyFP: Math.trunc(dy * fp / travel),
+            vzFP,
+            remainderX: 0,
+            remainderY: 0,
+            remaining,
+            remainingMs: time.remainingMs(remaining),
+            durationMs: config.durationMs,
+        };
+    }
+
     function advanceHeight(unit, dtMs) {
         const impact = unit.impact;
         // This stored unit velocity is sampled at the start of its old
@@ -118,5 +140,5 @@ export function createUnitImpact(fp, time, config, massOf) {
         unit.impact.vyFP = Math.round(vyFP * scale);
     }
 
-    return { isAirborne, applyImpulse, launchArc, advanceHeight, storeSolvedVelocity, capGroundVelocity };
+    return { isAirborne, applyImpulse, launchArc, roofLaunch, advanceHeight, storeSolvedVelocity, capGroundVelocity };
 }

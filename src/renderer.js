@@ -3927,6 +3927,7 @@ export class GameRenderer {
         state = this.displayFrame(state, options);
         if (!state.base) return;
         const now = state.elapsedMs || 0;
+        if (options.defeatCollapse) this.focus(options.defeatCollapse.x, options.defeatCollapse.y);
         this.updateCamera(state, options);
         if (
             !this.ctx.beginFrame({
@@ -3993,6 +3994,7 @@ export class GameRenderer {
             if (battleUnderlay(effect)) this.drawEffect(effect);
             else this.overlayEffects.push(effect);
         }
+        if (options.defeatCollapse) this.drawCollapseDeck(options.defeatCollapse);
         this.drawFuseWaves();
         this.drawTurretRange(state, options.inspectedBuildingId);
         this.drawOrder(
@@ -4028,7 +4030,7 @@ export class GameRenderer {
 
         const base = state.base;
         const p = this.projectVillage(base, this.villageLift(state));
-        if (this.visible(p.x, p.y, 300)) list.push({ kind: 'base', p });
+        if (state.status !== 'defeat' && this.visible(p.x, p.y, 300)) list.push({ kind: 'base', p });
         for (const village of state.villages ?? []) {
             if (village.id === state.localVillageId || village.base.hp <= 0) continue;
             const p = this.projectVillage(village.base, this.villageLift(village));
@@ -4071,8 +4073,9 @@ export class GameRenderer {
         this.drawThreats(state);
         for (const projectile of state.projectiles) this.drawProjectile(projectile);
         for (const effect of this.overlayEffects) this.drawEffect(effect);
+        if (options.defeatCollapse) this.drawEffect(options.defeatCollapse);
         this.drawCombatLabels(state.effects, state.localVillageId, options);
-        if (this.openCampaign) this.drawCorePressure(state, getCombatAlert(this.displaySource));
+        if (this.openCampaign && state.status !== 'defeat') this.drawCorePressure(state, getCombatAlert(this.displaySource));
         const deviceStats = this.ctx.endFrame();
         this.worldTransform = null;
         // Input can arrive after a pan or a fixed tick, before that change is painted.

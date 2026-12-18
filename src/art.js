@@ -2,7 +2,7 @@ import { COMBAT_GLYPHS } from './combat-labels.js';
 import { UnitLighting } from './unit-lighting.js';
 import { unitMaterials } from './unit-materials.js';
 import { CONFIG } from '@game/sim';
-import { SQUAD_BUILDINGS } from '@game/content';
+import { SQUAD_BUILDINGS, squadRoofHeight } from '@game/content';
 import { SOCKET_SHAPES } from './sockets.js';
 import { drawUnitPose, frameTimes, MOTIONS, RIG_WORLD, UNIT_RIGS } from '@game/unit-rig';
 import { VILLAGE_CELL } from '@game/village-footprint';
@@ -305,7 +305,7 @@ export const FACILITY_HEIGHTS = {
     engine: 17,
     magnet: 16,
     ...Object.fromEntries(Object.entries(SQUAD_BUILDINGS).map(([id, spec]) => [
-        id, spec.patternOnly ? 38 : 34,
+        id, squadRoofHeight(spec.patternOnly),
     ])),
     orbit: 18,
 };

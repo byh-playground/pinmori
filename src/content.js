@@ -166,6 +166,10 @@ export const DEPOSITS = [
     { x: 10650, y: 1000, perSecond: 6, max: 500 },
     { x: 11150, y: 1200, perSecond: 6, max: 500 },
 ];
+// Roof height is shared by the building art and the physical launch origin.
+export const squadRoofHeight = (patternOnly) => patternOnly ? 38 : 34;
+export const SQUAD_LAUNCH = Object.freeze({ minRise: 42, maxRise: 72, retryMs: 400 });
+
 export const IC_COLLAPSE = Object.freeze({ burstMs: 300, durationMs: 1050 });
 // Relay player numbers are stable across board transfers. Each field village
 // owns its own board-local slot, outside the reserved player and guard IDs.

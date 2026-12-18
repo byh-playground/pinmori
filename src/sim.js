@@ -21,7 +21,7 @@ import {
     SQUAD_BUILDINGS,
     UNIT_BASE,
     UNIT_STATS,
-    STRONGHOLDS, IC_COLLAPSE,
+    STRONGHOLDS, IC_COLLAPSE, SQUAD_LAUNCH, squadRoofHeight,
     DEPOSITS,
     WILD_FACTION, GUARD_FACTION, villageFaction, factionsHostile,
     DUEL_GUEST_FACTION,
@@ -200,7 +200,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.62.0',
+    version: '0.63.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -862,7 +862,10 @@ function squadFacility(unit) {
 const populationOf = (counts) => Object.values(counts).reduce((sum, count) => sum + count, 0);
 
 function canPlaceBirth(state, x, y, radius) {
-    return !state.units.some(u => u.hp > 0 && Math.hypot(u.x - x, u.y - y) < u.radius + radius) &&
+    return !state.units.some(u => u.hp > 0 && (
+        Math.hypot(u.x - x, u.y - y) < u.radius + radius ||
+        (u.deployment && Math.hypot(u.deployment.landX - x, u.deployment.landY - y) < u.radius + radius)
+    )) &&
         !state.villages.some(v => hullDistance(v.base, { x, y }) < radius) &&
         (!hasBoardEcology(state) || (
             !boardRecord(state).ecology.dormantVillages.some(({ village }) => hullDistance(village.base, { x, y }) < radius) &&
@@ -915,18 +918,62 @@ export function getSquadStatus(state, buildingId) {
     };
 }
 
-function spawnSquadMember(state, building) {
+function squadLaunchPlan(state, building, type) {
+    const { base } = state;
+    if (base.jump) return null;
+    const rt = runtime(state), radius = CONFIG.units[type].radius;
+    const origin = getBuildingPosition(base, building);
+    const { halfWidth, halfHeight } = villageShape(base);
+    const size = villageCellSize(base);
+    const heading = villageHeading(base);
+    const local = worldToLocal(base, origin.x, origin.y);
+    const aim = Math.hypot(local.x, local.y) >= size / 3 ? Math.atan2(local.y, local.x) :
+        halfWidth < halfHeight ? 0 : Math.PI / 2;
+    const z = Math.round((VillageJump.deckHeight(base) +
+        squadRoofHeight(CONFIG.buildings[building.type].patternOnly) * size / VILLAGE_CELL.width + 1) * FP) / FP;
+    for (let ring = 0; ring < 7; ring++) {
+        for (let lane = 0; lane < 9; lane++) {
+            const offset = Math.ceil(lane / 2) * Math.PI / 10 * (lane % 2 ? 1 : -1);
+            const angle = aim + offset, ux = Math.cos(angle), uy = Math.sin(angle);
+            const pad = radius + 2;
+            const edgeX = Math.abs(ux) < 1e-7 ? Infinity :
+                (Math.sign(ux) * (halfWidth + pad) - local.x) / ux;
+            const edgeY = Math.abs(uy) < 1e-7 ? Infinity :
+                (Math.sign(uy) * (halfHeight + pad) - local.y) / uy;
+            const distance = Math.min(edgeX, edgeY) + 23 + ring * (radius * 2 + 7);
+            const dir = heading + angle;
+            const landX = rt.surface.round(origin.x + Math.cos(dir) * distance);
+            const landY = rt.surface.round(origin.y + Math.sin(dir) * distance);
+            if (!rt.field.segmentClear(origin.x, origin.y, landX, landY, radius, null, true, 0) ||
+                !canPlaceBirth(state, landX, landY, radius) ||
+                state.villages.some(v => v.base !== base &&
+                    hullSegmentDistance(v.base, origin.x, origin.y, landX, landY) < radius)) continue;
+            const impact = unitImpact.roofLaunch(landX - origin.x, landY - origin.y, z,
+                clamp(ActorMotion.jumpHeight(distance), SQUAD_LAUNCH.minRise, SQUAD_LAUNCH.maxRise));
+            if (impact) return { ...origin, z, dir, impact, landX, landY };
+        }
+    }
+    return null;
+}
+
+function spawnSquadMember(state, building, launch = true) {
     const { type } = squadOf(building);
-    const exit = birthPosition(state, type);
-    if (!exit) return null;
-    return addUnit(state, type, 0, exit.x, exit.y, {
-        buildingId: building.id,
+    if (!launch || type === 'worker') {
+        const exit = birthPosition(state, type);
+        return exit && addUnit(state, type, 0, exit.x, exit.y, { buildingId: building.id });
+    }
+    const plan = squadLaunchPlan(state, building, type);
+    if (!plan) return null;
+    const { x, y, z, dir, impact, landX, landY } = plan;
+    return addUnit(state, type, 0, x, y, {
+        buildingId: building.id, z, dir, impact,
+        deployment: { x, y, z, landX, landY, startedMs: state.elapsedMs },
     });
 }
 
-function staffFacility(state, building, count) {
+function staffFacility(state, building, count, launch = true) {
     let spawned = 0;
-    while (spawned < count && spawnSquadMember(state, building)) spawned++;
+    while (spawned < count && spawnSquadMember(state, building, launch)) spawned++;
     return spawned;
 }
 
@@ -935,7 +982,7 @@ function seedSquads(state) {
     for (const building of state.buildings) {
         const squad = squadOf(building);
         if (!squad || building.progress < 1) continue;
-        staffFacility(state, building, initialSquadSize(squad));
+        staffFacility(state, building, initialSquadSize(squad), false);
     }
 }
 
@@ -952,7 +999,10 @@ function replenishSquads(state, dtMs) {
         building.replenishMs = Math.min(SQUAD_REFILL_MS, building.replenishMs + dtMs);
         if (building.replenishMs < SQUAD_REFILL_MS) continue;
         const unit = spawnSquadMember(state, building);
-        if (!unit) continue;
+        if (!unit) {
+            building.replenishMs = Math.max(0, SQUAD_REFILL_MS - SQUAD_LAUNCH.retryMs);
+            continue;
+        }
         building.replenishMs = 0;
         state.stats.produced++;
         effect(state, 'produce', unit.x, unit.y, { side: unit.side, durationMs: 500 });
@@ -3302,6 +3352,7 @@ function relocatePortalArmy(state, army, plan) {
         delete unit.hitStopCooldownMs;
         delete unit.fuseQueued;
         delete unit.fuseEntryLeap;
+        delete unit.deployment;
     }
     state.projectiles = state.projectiles.filter((p) => (rulesOf(state).multiplayer ? p.factionId !== state.factionId : p.side !== 0) && !travelers.has(p.targetId));
     if (isOpenCampaign(state)) {
@@ -5073,6 +5124,12 @@ function unitHullContact(rt, base, next, unit, endpoint, bodies, index) {
     rt.surface.advance(unit.x, unit.y, x, y, unit.radius, null, false, rt.motion);
     return { x: rt.motion.x, y: rt.motion.y };
 }
+function clearsVillageHeight(hull, unit) {
+    const z = unit.z ?? 0;
+    return hull.liftMin > z + 2 * unit.radius ||
+        z > hull.liftMax + VillageJump.deckHeight(hull.base);
+}
+
 function limitVillagePush(state, bases, motions, rt, bodies) {
     for (const v of bases) portalFor(v)?.yielding.clear();
     for (let j = 0; j < bases.length; j++) {
@@ -5084,7 +5141,7 @@ function limitVillagePush(state, bases, motions, rt, bodies) {
         for (let i = 0; i < rt.live.length; i++) {
             const unit = rt.live[i],
                 endpoint = { x: bodies.x[i] / FP, y: bodies.y[i] / FP };
-            if (rt.movementHulls[j].liftMin > (unit.z ?? 0) + 2 * unit.radius) continue;
+            if (clearsVillageHeight(rt.movementHulls[j], unit)) continue;
             const reach = unit.radius + DISTANCE(unit, endpoint) + travel;
             if (hullDistance(base, unit) > reach || rt.field.pointClear(unit.x, unit.y, reach))
                 continue;
@@ -5280,6 +5337,7 @@ function moveBodies(state, rt, dtMs) {
     rt.movementHulls = bases.map(({ base }) => ({
         base, ...villageBounds(base),
         liftMin: Math.min(VillageJump.lift(base, state.elapsedMs - dtMs), VillageJump.lift(base, state.elapsedMs)),
+        liftMax: Math.max(VillageJump.lift(base, state.elapsedMs - dtMs), VillageJump.lift(base, state.elapsedMs)),
     }));
     const bodies = rt.solver.begin(movers.length, dtMs / 1000);
     const decay = Math.pow(0.5, dtMs / CONFIG.impact.halfLifeMs);
@@ -5295,6 +5353,7 @@ function moveBodies(state, rt, dtMs) {
             if (captureEndpoints && awaitingFuseBurst(unit)) rt.fuseFlightStarts.set(unit.id, { ...unit, impact: { ...impact } });
             if (unitImpact.advanceHeight(unit, dtMs)) {
                 rt.landedThisTick.add(unit.id);
+                delete unit.deployment;
                 if (captureEndpoints && dead) rt.landings.set(unit.id, { ...unit, z, impact: { ...impact, vzFP } });
             }
         }
@@ -5323,7 +5382,9 @@ function moveBodies(state, rt, dtMs) {
         bodies.radius[i] = unit.radius;
         bodies.mass[i] = impactMass(unit);
         bodies.key[i] = unit.id;
-        bodies.group[i] = impact && !rt.ramDrivers[i] ? rt.impulseGroup : unit.factionId;
+        // A voluntary takeoff keeps the ordinary faction contact policy. Ally recruits
+        // share a muzzle, while terrain and hostile bodies remain physically solid.
+        bodies.group[i] = impact && !unit.deployment && !rt.ramDrivers[i] ? rt.impulseGroup : unit.factionId;
         bodies.softCap[i] = 100;
         // The existing spatial/contact solver handles both hostile contacts and friendly impulse transfers.
         // Do not turn peaceful formation movement into solid-body combat.
@@ -5347,8 +5408,9 @@ function moveBodies(state, rt, dtMs) {
         for (let j = 0; j < bases.length; j++) {
             const base = bases[j].base;
             const next = motions[j];
-            const { halfWidth, halfHeight, liftMin } = rt.movementHulls[j];
-            if (liftMin > (unit.z ?? 0) + 2 * unit.radius) continue;
+            const hull = rt.movementHulls[j];
+            const { halfWidth, halfHeight } = hull;
+            if (clearsVillageHeight(hull, unit)) continue;
             const bound = reach + hullTravel[j];
             if (
                 Math.abs(unit.x - base.x) > halfWidth + bound ||
@@ -6623,6 +6685,7 @@ function cleanDeaths(state, rt) {
             if (!isAirborneCorpse(unit)) return false;
             unit.villageId = null;
             delete unit.buildingId;
+            delete unit.deployment;
             return true;
         });
         const guns = new Set(v.buildings.map((b) => b.id));
@@ -6981,6 +7044,15 @@ function validateEnemyAction(unit, nextId, maxX = CONFIG.worldWidth, maxY = 1500
     validateUnitAltitude(unit);
     const profile = CONFIG.units[unit.type].special;
     const action = unit.special;
+    if (unit.deployment !== undefined) {
+        const d = unit.deployment;
+        if (!d || unit.villageId == null || unit.buildingId == null || unit.type === 'worker' ||
+            !isAirborne(unit) || unit.fuseEntryLeap || action) throw new Error('저장된 병영 출격 상태가 잘못되었습니다.');
+        for (const key of ['x', 'landX']) assertFinite(d[key], 'launch.' + key, 0, maxX);
+        for (const key of ['y', 'landY']) assertFinite(d[key], 'launch.' + key, 0, maxY);
+        assertFinite(d.z, 'launch.z', 0, 500);
+        assertFinite(d.startedMs, 'launch.startedMs', 0, Number.MAX_SAFE_INTEGER);
+    }
     if (unit.fuseEntryLeap !== undefined &&
         (unit.fuseEntryLeap !== true || !profile?.leap || action || !isAirborne(unit) || unit.rewarded))
         throw new Error('저장된 자폭 도약 상태가 잘못되었습니다.');

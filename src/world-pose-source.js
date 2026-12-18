@@ -261,9 +261,15 @@ export function collectWorldPoses(state, discontinuity, onScene, queue) {
             );
         }
     }
-    for (const unit of state.units)
-        if (presentUnit(unit) && onScene(unit))
-            queue(unit, unitPoseType(unit), 'unit:');
+    for (const unit of state.units) {
+        if (!presentUnit(unit) || !onScene(unit)) continue;
+        const launch = unit.deployment;
+        const initial = !discontinuity && launch && state.elapsedMs - launch.startedMs <= stepMs
+            ? { initialSource: { ...unit, x: launch.x, y: launch.y, z: launch.z },
+                initialTimeMs: state.elapsedMs - stepMs }
+            : undefined;
+        queue(unit, unitPoseType(unit), 'unit:', undefined, initial);
+    }
     for (const node of state.nodes)
         if (presentSalvage(node) && onScene(node))
             queue(node, LootPose, 'loot:');
