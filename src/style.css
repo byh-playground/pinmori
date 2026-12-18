@@ -1381,6 +1381,7 @@ input[type='range']::-moz-range-thumb {
     gap: 5px;
     margin-top: 6px;
 }
+.build-actions:not(:has(button:not([hidden]))) { display: none; }
 .build-actions button {
     flex: 1;
     display: flex;
@@ -1396,42 +1397,6 @@ input[type='range']::-moz-range-thumb {
 .build-actions svg {
     width: 17px;
     height: 17px;
-}
-#quick-build {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    flex: 1;
-    gap: 4px;
-}
-#quick-build button {
-    gap: 3px;
-    padding: 2px;
-    border: 1px solid var(--line);
-    background: var(--surface);
-    font-size: 11px;
-    font-weight: 700;
-    white-space: nowrap;
-}
-#quick-build button[aria-pressed='true'] {
-    box-shadow: inset 0 0 0 1px var(--primary);
-    background: #d8e8ff;
-    border-color: var(--primary);
-}
-#quick-build img { width: 30px; height: 32px; object-fit: contain; }
-#quick-build small {
-    display: flex;
-    gap: 1px;
-    align-items: center;
-    justify-content: center;
-    color: var(--accent-ink);
-    font-size: 10px;
-}
-#quick-build svg { width: 11px; height: 11px; }
-#quick-build:not([hidden]) + #build-focus { flex: 0 0 44px; }
-#quick-build:not([hidden]) + #build-focus span { display: none; }
-@media (max-width: 360px), (max-height: 500px) {
-    #quick-build img { width: 22px; height: 24px; }
-    #quick-build button { font-size: 10px; gap: 1px; }
 }
 .placement-mode .minimap-wrap,
 .placement-mode .village-status,
@@ -2914,6 +2879,23 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
 #pattern-list .owned.highlighted,
 #facility-status.invalid { color: var(--danger); }
 #pattern-list .owned.highlighted { box-shadow: inset 0 0 0 1.5px var(--danger); }
+#growth-panel[data-facility-mode='place'] #village-expansion,
+#growth-panel[data-facility-mode='place'] .facility-detail {
+    display: none;
+}
+#pattern-list li {
+    cursor: pointer;
+}
+#pattern-list li:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
+}
+#growth-panel[data-facility-mode='place'] #pattern-list li {
+    min-height: 34px;
+}
+#growth-panel[data-facility-mode='place'] #pattern-list img {
+    height: 22px;
+}
 #pattern-list li {
     display: flex;
     align-items: center;
@@ -3290,3 +3272,8 @@ body.board-map.map-open #minimap [data-map-stronghold] { cursor: pointer; }
     border-color: #f4c34c;
     z-index: 2;
 }
+
+/* FTUE icon tabs */
+.facility-mode button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.facility-mode button .icon { width: 16px; height: 16px; flex: none; }
+#village-expansion[hidden], #block-patterns[hidden], #facility-detail[hidden] { display: none !important; }
