@@ -1672,8 +1672,11 @@ const device = createDOMInput({
                     buildStroke.samplePointer(event, buildStrokeCell);
                     if (buildStroke.dragged) {
                         suppressTap = pointerId;
+                        // No cancel gesture: releasing anywhere, including over
+                        // the build panel, builds the previewed combination.
+                        // A mistaken building is removed with demolition.
                         if (facilityMode === 'place' && buildStroke.buildingType === selectedBuilding &&
-                            acceptFieldTap(x, y)) {
+                            !modalOpen && !document.hidden) {
                             refreshBuildStroke();
                             for (const cell of buildStroke.accepted) requestConstruction(cell);
                         }

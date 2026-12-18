@@ -1,9 +1,18 @@
 // Presentation-only construction stroke. Every actual command still goes through
 // the existing authority and the same placement rule used for a single cell.
+//
+// One stroke builds one combination only: the first accepted cell fixes the
+// group (an existing adjacent group, or the new group it starts), and later
+// cells join the preview only when they extend that same group into a valid
+// pattern. Cells outside the combination never enter the preview, so a long
+// drag cannot paint past the shape into the next building. Dragging back
+// along the stroke shrinks the preview; returning to the first cell and
+// releasing builds that single cell. There is no cancel gesture: a mistaken
+// building is removed with demolition instead.
 export class BuildStroke {
     #previous = null;
     #origin = null;
-    #crossed = new Map();
+    #path = [];
     accepted = [];
     cost = 0;
     dragged = false;
@@ -36,8 +45,13 @@ export class BuildStroke {
         for (let i = 1; i <= steps; i++) {
             const cell = cellAt(previous.x + (dx * i) / steps, previous.y + (dy * i) / steps);
             if (!cell?.inBounds) continue;
-            const key = `${cell.col},${cell.row}`;
-            if (!this.#crossed.has(key)) this.#crossed.set(key, { col: cell.col, row: cell.row });
+            const at = this.#path.findIndex(
+                (entry) => entry.col === cell.col && entry.row === cell.row,
+            );
+            // Re-entering a cell already on the stroke walks the preview back
+            // to that cell instead of painting over it again.
+            if (at >= 0) this.#path.length = at + 1;
+            else this.#path.push({ col: cell.col, row: cell.row });
         }
     }
 
@@ -46,10 +60,16 @@ export class BuildStroke {
         let nextId = draft.buildings.reduce((max, building) => Math.max(max, building.id), 0) + 1;
         this.accepted = [];
         this.cost = 0;
-        for (const cell of this.#crossed.values()) {
+        // The first accepted cell fixes which single group this stroke may
+        // extend. A later cell that would start or join a different group is
+        // outside the combination and stays out of the preview.
+        let groupId = null;
+        for (const cell of this.#path) {
             const check = inspect(draft, this.buildingType, cell.col, cell.row);
             if (!check.ok) continue;
             const { chain, cost, w, h } = check;
+            if (groupId === null) groupId = chain.buildingId ?? nextId;
+            else if (chain.buildingId !== groupId) continue;
             const index = draft.buildings.findIndex(({ id }) => id === chain.buildingId);
             const old = draft.buildings[index];
             const building = {
