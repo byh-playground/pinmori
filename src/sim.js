@@ -34,7 +34,7 @@ import {
 } from './content.js';
 import { MULTIPLAYER_TICK_MS } from './multiplayer-protocol.js';
 import {
-    OPEN_WORLD, createEcology, worldLoot, zoneAt, fieldDeath, villageDeath,
+    OPEN_WORLD, createEcology, worldLoot, zoneAt, fieldDeath, villageDeath, survivalWait,
     serviceFields, serviceVillages, hasDueFields, hasDueVillages, withinOrigin, fieldGroupRules, fieldGroupHomeAllowed,
     createPlacementIndex, sleepingNear, chunkAt, putSleeping,
 } from './world-ecology.js';
@@ -1191,6 +1191,7 @@ function rebuild(state) {
         boardRecord(state).ecology.dormantProjectiles.filter((p) => p.targetId !== ownerId(state) && (rulesOf(state).multiplayer ? p.factionId !== state.factionId : p.side !== 0));
     Object.assign(state.base, { ...start, hp: state.base.maxHp, hitMs: 0, dir: 0, heading: 0, turnBlockedMs: 0 });
     state.base.rebuildUntilMs = state.elapsedMs + REBUILD_ESCAPE_MS;
+    delete state.base.nextPressureRaidMs;
     COMBAT_RADAR.delete(portalKey(state));
     if (isOpenCampaign(state)) {
         settleNeighborhood(state, (u) => assignWorkerNode(state, u), true);
@@ -6608,6 +6609,11 @@ function dropUnitLoot(state, unit) {
     addNode(state, unit.x, unit.y, unit.loot ?? (hasBoardEcology(state) ? worldLoot(level, baseLoot) : baseLoot));
 }
 
+function lifeAgeMs(village, now) {
+    const { joinedAtMs = 0, rebuildUntilMs = 0 } = village.base;
+    return now - Math.max(joinedAtMs, rebuildUntilMs - REBUILD_ESCAPE_MS);
+}
+
 function nearbySurvivalMs(state, home) {
     let closest = null, minDistance = OPEN_WORLD.radarRadius;
     for (const village of state.villages) {
@@ -6617,9 +6623,55 @@ function nearbySurvivalMs(state, home) {
         closest = village;
         minDistance = distance;
     }
-    if (!closest) return 0;
-    const { joinedAtMs = 0, rebuildUntilMs = 0 } = closest.base;
-    return state.elapsedMs - Math.max(joinedAtMs, rebuildUntilMs - REBUILD_ESCAPE_MS);
+    return closest ? lifeAgeMs(closest, state.elapsedMs) : 0;
+}
+
+function scheduleVillageRaids(state) {
+    const now = state.elapsedMs;
+    const { raidMinTroops, raidIntervalMs } = OPEN_WORLD.villagePressure;
+    const players = state.villages.filter(v => playerOwned(v) && v.base.hp > 0);
+    if (!players.length) return;
+    const armies = new Map();
+    for (const unit of state.units) {
+        if (unit.hp <= 0 || unit.villageId == null || unit.type === 'worker') continue;
+        if (!armies.has(unit.villageId)) armies.set(unit.villageId, []);
+        armies.get(unit.villageId).push(unit);
+    }
+    const roster = v => armies.get(v.id) ?? [];
+    const raiders = state.villages.filter(v => v.brain && v.villageSlot != null && v.base.hp > 0);
+    const occupied = new Set([...raiders, ...boardRecord(state).ecology.dormantVillages.map(e => e.village)]
+        .filter(v => v.base.hp > 0 && v.brain?.pressureRaid?.untilMs > now)
+        .map(v => v.brain.pressureRaid.targetId));
+    for (const player of players) {
+        if (combatPower(player, roster(player)).troops < raidMinTroops) {
+            delete player.base.nextPressureRaidMs;
+            continue;
+        }
+        const due = player.base.nextPressureRaidMs;
+        if (due > now) continue;
+        const interval = survivalWait(raidIntervalMs, lifeAgeMs(player, now));
+        player.base.nextPressureRaidMs = now + interval;
+        if (due === undefined || occupied.has(player.id)) continue;
+        let chosen = null, nearest = Infinity;
+        for (const npc of raiders) {
+            const d = DISTANCE(npc.base, player.base);
+            if (d > nearest || (d === nearest && chosen && npc.id > chosen.id) ||
+                npc.pendingRoster || npc.stronghold || npc.base.jump || npc.base.jumpAim ||
+                npc.order.type === 'attack' || npc.brain.tactics?.intent === 'recover' ||
+                npc.brain.pressureRaid?.untilMs > now || !hostile(npc, player) ||
+                !campaignVisible(npc, player.base)) continue;
+            const troops = roster(npc);
+            if (!troops.some(u => CONFIG.units[u.type].damage || CONFIG.units[u.type].special)) continue;
+            const power = combatPower(npc, troops);
+            if (npc.base.hp < npc.base.maxHp * 0.65 || power.troops < (power.full - power.facilities) * 0.75 ||
+                !ownsDormantTurn(state, npc, troops, OPEN_WORLD.simulationChunk)) continue;
+            chosen = npc;
+            nearest = d;
+        }
+        if (!chosen) continue;
+        chosen.brain.pressureRaid = { targetId: player.id, untilMs: now + raidIntervalMs };
+        occupied.add(player.id);
+    }
 }
 
 function cleanDeaths(state, rt) {
@@ -6803,7 +6855,10 @@ const boardSystems = Object.entries({
         if (rules.fieldStudy) stepFieldStudy(state);
         if ((chunks || rules.expedition) && periodDue(state, TIMING.depositIntervalMs))
             refillDeposits(state, rules.roamingVillages ? null : chunks);
-        if (rules.roamingVillages) advanceDistantVillages(state);
+        if (rules.roamingVillages) {
+            if (periodDue(state, OPEN_WORLD.villagePressure.pulseMs)) scheduleVillageRaids(state);
+            advanceDistantVillages(state);
+        }
         for (const v of state.villages) {
             if (rules.multiplayer && playerOwned(v) && v.status === 'defeat') continue;
             if (rules.roamingVillages && v.villageSlot != null) v.lastFieldTick = state.tick;
@@ -7361,8 +7416,9 @@ function validateTurretShot(shot, weapon, world) {
 
 // Active and sleeping residents share a single roster per facility.
 function validateVillageMotion({ base, order }) {
-    if (base.joinedAtMs !== undefined && (!Number.isSafeInteger(base.joinedAtMs) || base.joinedAtMs < 0))
-        throw new Error('잘못된 마을 합류 시간');
+    for (const ms of [base.joinedAtMs, base.nextPressureRaidMs])
+        if (ms !== undefined && (!Number.isSafeInteger(ms) || ms < 0))
+            throw new Error('잘못된 마을 생존 공세 시간');
     const speedLimit = 2 * OPEN_WORLD.boardSize * 1000 / TIME.stepMs;
     if (base.jumpAim !== undefined) {
         const aim = base.jumpAim;

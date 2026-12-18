@@ -35,7 +35,9 @@ export const OPEN_WORLD = Object.freeze({
     }),
     respawnMs: Object.freeze([60000, 120000]),
     villageRespawnMs: Object.freeze([100000, 200000]),
-    villagePressure: Object.freeze({ fullAtMs: 300000, maxRate: 2 }),
+    villagePressure: Object.freeze({
+        fullAtMs: 300000, maxRate: 2, raidIntervalMs: 120000, raidMinTroops: 25, pulseMs: 1000,
+    }),
     retryMs: 5000,
     attempts: 32,
     exclusion: 1000,
@@ -829,11 +831,13 @@ export function serviceFields(def, ecology, nowMs, adapter, eligible = () => tru
     }
     return created;
 }
-export function villageRespawnRange(survivalMs) {
+export function survivalWait(ms, survivalMs) {
     const { fullAtMs, maxRate } = C.villagePressure;
     const progress = clamp(survivalMs / fullAtMs, 0, 1);
-    return C.villageRespawnMs.map(ms => Math.round(ms * (1 - progress * (1 - 1 / maxRate))));
+    return Math.round(ms * (1 - progress * (1 - 1 / maxRate)));
 }
+
+export const villageRespawnRange = survivalMs => C.villageRespawnMs.map(ms => survivalWait(ms, survivalMs));
 
 export function villageDeath(def, ecology, slotId, entityId, nowMs, survivalMs = 0) {
     const slot = ecology.villageSlots[slotId];

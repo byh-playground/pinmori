@@ -29,7 +29,8 @@ export function validBrain(brain, base) {
     if (!brain || !Object.hasOwn(SETTLEMENT_STYLES, brain.style) ||
         !natural(brain.seed) || !natural(brain.turn) || !(brain.limit > 0 && Number.isFinite(brain.limit)))
         return false;
-    const { tactics, plan, lastCell, savingLevel } = brain;
+    const { tactics, plan, lastCell, savingLevel, pressureRaid } = brain;
+    if (pressureRaid !== undefined && (!natural(pressureRaid?.targetId) || !natural(pressureRaid.untilMs))) return false;
     if (plan !== undefined && (!cell(plan) || plan.type !== 'build' ||
         !['socket', 'barracks'].includes(plan.buildingType))) return false;
     if (lastCell !== undefined && !cell(lastCell)) return false;
