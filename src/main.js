@@ -1,6 +1,7 @@
 import { BuildStroke } from './build-stroke.js';
 import { VillageJumpInput } from './village-jump-input.js';
 import { VillageJump } from './village-jump.js';
+import { DefeatCinematic } from './defeat-cinematic.js';
 import {
     CONFIG,
     MAX_VILLAGE_UNITS,
@@ -42,7 +43,7 @@ import { openExpeditionClient, warmExpeditionAssets } from './expedition-client.
 import { EXPEDITION_MANAGEMENT_COMMANDS } from './multiplayer-protocol.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { createMultiplayerAvailability, createHttpMultiplayerProbe, createGuestProfile } from '@gamekit/transport';
-import { hullFarthestDistance, villageHeading } from '@game/village-footprint';
+import { hullFarthestDistance, villageHeading, villageShape } from '@game/village-footprint';
 import { IC_COLLAPSE, PORTAL, WORLD_ROSTERS } from '@game/content';
 import { GameRenderer } from '@game/renderer';
 import { createMinimapSpace, minimapViewBox } from '@game/minimap-projection';
@@ -533,6 +534,9 @@ let activeScreen = 'main',
     selectedBuilding = 'barracks',
     inspectedBuildingId = null,
     follow = true;
+const defeatCinematic = new DefeatCinematic(IC_COLLAPSE.durationMs);
+const systemReducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let localCollapse = null;
 let previewSize = 100;
 let paused = false,
     modalOpen = false,
@@ -1072,6 +1076,7 @@ function setRoute(route) {
     }
 }
 function beginPreview(playable = false, size = 100) {
+    resetDefeatCinematic();
     raidView = null;
     buildReturnView = null;
     inspectedBuildingId = null;
@@ -1120,6 +1125,7 @@ function beginPreview(playable = false, size = 100) {
 let trackedObjective = null;
 let expeditionRecommendation = null;
 function beginCampaign(next, guideCompleted = false) {
+    resetDefeatCinematic();
     syncGuide(next, guideCompleted);
     trackedObjective = null;
     expeditionRecommendation = null;
@@ -1500,7 +1506,7 @@ function updateCommandBar() {
     setText($('speed-button'), `${speed}×`);
 }
 function acceptFieldTap(x, y) {
-    if (modalOpen || document.hidden || document.elementFromPoint(x, y) !== $('world'))
+    if (defeatCinematic.active || modalOpen || document.hidden || document.elementFromPoint(x, y) !== $('world'))
         return false;
     if (resourceFocus) {
         closeResourceDetails();
@@ -1648,7 +1654,7 @@ const device = createDOMInput({
             old.x = x;
             old.y = y;
             if (Math.hypot(x - old.startX, y - old.startY) > POINTER_DRAG_SLOP) old.dragged = true;
-            if (!fieldRoutes.includes(activeScreen) || modalOpen) return;
+            if (!fieldRoutes.includes(activeScreen) || modalOpen || defeatCinematic.active) return;
             if (buildStroke?.pointerId === pointerId) {
                 buildStroke.samplePointer(event, buildStrokeCell);
                 if (buildStroke.dragged) refreshBuildStroke();
@@ -1720,7 +1726,7 @@ for (const type of ['keydown', 'keyup'])
 $('world').addEventListener(
     'wheel',
     (event) => {
-        if (fieldRoutes.includes(activeScreen) && !modalOpen) {
+        if (fieldRoutes.includes(activeScreen) && !modalOpen && !defeatCinematic.active) {
             event.preventDefault();
             if (activeScreen === 'build') return;
             renderer.zoomBy(Math.exp(-event.deltaY * 0.001), event.clientX, event.clientY);
@@ -1730,6 +1736,7 @@ $('world').addEventListener(
     { passive: false },
 );
 function collectInput() {
+    if (defeatCinematic.active) return;
     for (const name of [
         'move',
         'attack',
@@ -2144,6 +2151,7 @@ function updateMultiplayerBadge(now) {
     });
 }
 function updateHUD() {
+    updateDefeatCinematic(performance.now());
     if (!state || (activeScreen === 'main' && !diagnosticsEnabled)) return;
     const view = getView(state);
     if (diagnosticsEnabled) updateDiagnostics(view);
@@ -2169,7 +2177,7 @@ function updateHUD() {
         issue, tr, worldDirection, scenePaused(), encounterName, incoming);
     if (facilityPlanning()) updateFacilityPlanning();
     else if (activeScreen === 'build') updateFacilityBrowser();
-    if (expeditionMode() && state.status !== 'playing' && !resultShown) showResult();
+    if (expeditionMode() && state.status !== 'playing' && !resultShown && !defeatCinematic.active) showResult();
 
 }
 function closeResourceDetails() {
@@ -2938,7 +2946,7 @@ function renderGuide() {
 let multiplayerGuestProfile;
 function updateWorldLabels() {
     const root = $('world-labels');
-    const visible = !modalOpen && fieldRoutes.includes(activeScreen);
+    const visible = !modalOpen && !defeatCinematic.active && fieldRoutes.includes(activeScreen);
     if (root.hidden === visible) root.hidden = !visible;
     if (!visible) return;
 
@@ -4978,6 +4986,43 @@ function updateBattleReport() {
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     };
 }
+function resetDefeatCinematic() {
+    defeatCinematic.reset();
+    localCollapse = null;
+    $('hud').inert = false;
+}
+
+function updateDefeatCinematic(now) {
+    if (!state?.base || activeScreen === 'main' || !expeditionMode()) return null;
+    const owner = multiplayer ?? campaignClient ?? state;
+    const { base } = state;
+    const begin = defeatCinematic.update(owner, state.id ?? base.id ?? 0, state.status, now,
+        !settings.reducedMotion && !systemReducedMotion.matches && !document.hidden);
+    if (begin) {
+        const { x, y, halfWidth, halfHeight } = villageShape(base);
+        localCollapse = { id: base.id ?? 0, type: 'ic-collapse', x, y, dir: villageHeading(base),
+            radius: halfWidth, halfHeight, durationMs: IC_COLLAPSE.durationMs, ageMs: 0 };
+        if (confirmResolve) finishConfirm(false);
+        if (resourceFocus) closeResourceDetails();
+        setMapOpen(false);
+        $('toasts').replaceChildren();
+        $('hud').inert = true;
+        resetInput();
+        raidView = null;
+        if (activeScreen !== 'play') closeToPlay();
+        if (!debugMode) audio.play('collapse', 0.68);
+    }
+    if (!defeatCinematic.active) {
+        if (localCollapse) {
+            localCollapse = null;
+            $('hud').inert = false;
+        }
+        return null;
+    }
+    localCollapse.ageMs = defeatCinematic.ageMs;
+    return localCollapse;
+}
+
 function showResult() {
     resultShown = true;
     $('toasts').replaceChildren();
@@ -5120,6 +5165,7 @@ function syncMultiplayerReturnOverlay() {
 }
 let lastMultiplayerNetwork=null;
 function beginMultiplayer(active) {
+    resetDefeatCinematic();
     raidView = null;
     const first=!multiplayerMode();
     preview?.scenario.dispose();preview=null;
@@ -5509,6 +5555,7 @@ const session = {
 function render(frameTimeMs) {
     if (!state || !renderer || multiplayer?.returning) return;
     syncMusic();
+    const defeatCollapse = updateDefeatCinematic(frameTimeMs);
     const frameDeltaMs = lastFrame
         ? Math.min(CONFIG.timing.maxRenderDeltaMs, Math.max(0, frameTimeMs - lastFrame))
         : CONFIG.timing.renderFrameMs;
@@ -5532,7 +5579,8 @@ function render(frameTimeMs) {
         planning: facilityPlanning(),
         growthOpen: activeScreen === 'build',
         resourceFocus,
-        follow: follow && activeScreen !== 'main' && !(raidView && activeScreen === 'play'),
+        defeatCollapse,
+        follow: !defeatCollapse && follow && activeScreen !== 'main' && !(raidView && activeScreen === 'play'),
         showcase: state.mode === 'showcase',
         title: activeScreen === 'main',
         reducedMotion: settings.reducedMotion,

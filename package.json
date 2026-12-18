@@ -8,7 +8,7 @@
         "smoke:relay": "node scripts/smoke-relay.mjs",
         "metrics:campaign": "node scripts/campaign-metrics.mjs",
         "smoke:battle-worker": "node scripts/battle-worker-smoke.mjs",
-        "test:simulation": "node scripts/simulation-parity.mjs && node scripts/troop-balance-smoke.mjs && node scripts/combat-labels-smoke.mjs && node scripts/attack-path-smoke.mjs",
+        "test:simulation": "node scripts/simulation-parity.mjs && node scripts/troop-balance-smoke.mjs && node scripts/combat-labels-smoke.mjs && node scripts/attack-path-smoke.mjs && node scripts/squad-launch-smoke.mjs && node scripts/defeat-cinematic-smoke.mjs",
         "smoke:startup": "node scripts/startup-smoke.mjs",
         "smoke:construction": "node scripts/construction-browser-smoke.mjs",
         "smoke:multiplayer": "node scripts/multiplayer-smoke.mjs",

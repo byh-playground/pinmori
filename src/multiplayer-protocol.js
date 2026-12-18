@@ -1,6 +1,6 @@
 // Game control and state-transfer envelope; command sequencing is GameKit's responsibility.
 export const PINMORI_NETWORK_SETTINGS = Object.freeze({
-    protocol:'pinmori-expedition-25',
+    protocol:'pinmori-expedition-26',
     tickRate:10,
     topology:'star-command',
     profile:'interpolated',
