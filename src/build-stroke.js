@@ -15,6 +15,9 @@ export class BuildStroke {
     #path = [];
     accepted = [];
     cost = 0;
+    // Building type the previewed combination becomes on release, so the
+    // pattern table can highlight that row while the shape is dragged.
+    resultType = null;
     dragged = false;
 
     constructor(pointerId, buildingType, dragSlop) {
@@ -60,6 +63,7 @@ export class BuildStroke {
         let nextId = draft.buildings.reduce((max, building) => Math.max(max, building.id), 0) + 1;
         this.accepted = [];
         this.cost = 0;
+        this.resultType = null;
         // The first accepted cell fixes which single group this stroke may
         // extend. A later cell that would start or join a different group is
         // outside the combination and stays out of the preview.
@@ -86,6 +90,7 @@ export class BuildStroke {
             draft.resources.parts -= cost.parts;
             draft.resources.energy -= cost.energy;
             this.cost += cost.parts;
+            this.resultType = chain.type;
             this.accepted.push(cell);
         }
     }

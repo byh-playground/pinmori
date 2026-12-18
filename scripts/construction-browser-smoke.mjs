@@ -236,12 +236,35 @@ try {
             await p.waitForFunction(() =>
                 document.querySelector('#build-reason').textContent.includes('3칸'),
             );
+            // The pattern row this shape becomes is highlighted live, and
+            // the release hint names it before the player lets go.
+            assert.equal(
+                await p.evaluate(
+                    () =>
+                        document.querySelector('#pattern-list .highlighted')?.dataset
+                            .pattern,
+                ),
+                'shieldHall',
+            );
+            assert.match(
+                await p.locator('#build-reason').textContent(),
+                /놓으면 .+ · 3칸 건설/,
+            );
             // Dragging back along the stroke shrinks the preview instead of
             // keeping every crossed cell; returning to the first cell would
             // leave a single-cell build. There is no cancel gesture.
             await p.mouse.move(b.x, b.y, { steps: 3 });
             await p.waitForFunction(() =>
                 document.querySelector('#build-reason').textContent.includes('2칸'),
+            );
+            // Shrinking the shape moves the highlight to the new result.
+            assert.equal(
+                await p.evaluate(
+                    () =>
+                        document.querySelector('#pattern-list .highlighted')?.dataset
+                            .pattern,
+                ),
+                'range',
             );
             await p.mouse.move(c.x, c.y, { steps: 3 });
             await p.waitForFunction(() =>

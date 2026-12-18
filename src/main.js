@@ -4714,7 +4714,18 @@ function refreshBuildStroke() {
     buildStroke.update(state, getBuildPreview);
     const count = buildStroke.accepted.length;
     const cost = buildStroke.cost;
-    setText($('build-reason'), tr(
+    const type = buildStroke.resultType;
+    // Highlight the pattern-table row this drag shape becomes, following
+    // the shape in real time as cells join or leave the preview.
+    for (const el of $('pattern-list').children)
+        el.classList.toggle('highlighted', el.dataset.pattern === type);
+    const label = type
+        ? isBarracks(type) ? squadName(type) : socketLabel(type)
+        : '';
+    setText($('build-reason'), label ? tr(
+        `놓으면 ${label} · ${count}칸 건설 · 부품 ${cost}`,
+        `Release to build ${label} · ${count} cells · ${cost} parts`,
+    ) : tr(
         `놓으면 ${count}칸 건설 · 부품 ${cost}`,
         `Release to build ${count} cells · ${cost} parts`,
     ));
