@@ -234,6 +234,18 @@ export function tacticalDecision(v, brain, options = {}) {
         hp < TACTICS.recoveryHp || ready < TACTICS.recoveryStrength))
         return move('recover', prior);
 
+    // Extra pressure is an ordinary march order, not a separate combat mode.
+    // Local sight, retreat and regrouping remain in charge.
+    if (brain.pressureRaid) {
+        const { targetId, untilMs } = brain.pressureRaid;
+        const target = now < untilMs && view.cores.find(c => c.target.id === targetId)?.target;
+        if (target && view.allowed(target))
+            return respond('attack', target, targetId,
+                v.order.type === 'attack' && v.order.targetId === targetId ? null
+                    : { type: 'attack', x: target.x, y: target.y, targetId });
+        delete brain.pressureRaid;
+    }
+
     const remembered = committed ? prior.targetId : null;
     view.rivals = view.reports.length ? view.cores.concat(view.reports) : view.cores;
     const distant = view.scan?.deposits.filter(node => !view.sees(node) && inScanRange(v.base, node));

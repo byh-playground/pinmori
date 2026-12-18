@@ -707,3 +707,110 @@ await import('./lib/orbit-motion-smoke.mjs');
 await import('./lib/bomber-entry-smoke.mjs');
 
 await import('./expedition-goal-smoke.mjs');
+
+{
+    const { villageRespawnRange, villageDeath, serviceVillages } = await import('@game/world-ecology');
+    const { boardDefinition, boardRecord } = await import('@game/board-runtime');
+    const { joinMultiplayer, TIME } = await import('@game/sim');
+    for (const [age, range] of [
+        [0, [100000, 200000]],
+        [75000, [87500, 175000]],
+        [150000, [75000, 150000]],
+        [225000, [62500, 125000]],
+        [300000, [50000, 100000]],
+        [900000, [50000, 100000]],
+    ]) {
+        assert.deepEqual(villageRespawnRange(age), range);
+        const sim = createGame({ seed: 271828 });
+        const def = boardDefinition(sim), ecology = boardRecord(sim).ecology;
+        const slot = ecology.villageSlots[0];
+        const resident = slot.entityId ?? 10;
+        slot.entityId = resident;
+        assert.equal(villageDeath(def, ecology, slot.id, resident, 0, age), true);
+        assert(slot.dueMs >= range[0] && slot.dueMs <= range[1]);
+        assert.equal(villageDeath(def, ecology, slot.id, resident, 0, age), false);
+        const due = slot.dueMs;
+        const generation = slot.sequence;
+        let placements = 0;
+        const adapter = { canPlace: () => true, create: () => { placements++; return resident + 1; } };
+        serviceVillages(def, ecology, due - 1, adapter, s => s === slot);
+        assert.equal(placements, 0);
+        serviceVillages(def, ecology, due, { ...adapter, canPlace: () => false }, s => s === slot);
+        assert.equal(placements, 0);
+        assert(slot.dueMs > due, 'unsafe slots retry without spawning');
+        serviceVillages(def, ecology, slot.dueMs, adapter, s => s === slot);
+        serviceVillages(def, ecology, slot.dueMs, adapter, s => s === slot);
+        assert.equal(placements, 1);
+        assert.equal(slot.sequence, generation + 1);
+    }
+    const shared = createMultiplayerWorld({ seed: 271828, playerId: 'veteran' });
+    shared.elapsedMs = 600000;
+    assert.equal(joinMultiplayer(shared, 'rookie').base.joinedAtMs, 600000,
+        'late join starts its own survival clock');
+    const sim = createGame({ seed: 271828 });
+    const board = boardRecord(sim), def = boardDefinition(sim);
+    const dormant = board.ecology.dormantVillages.find(({ village }) => village.villageSlot != null);
+    assert(dormant, 'opening world has an authored roaming village');
+    const home = def.villages[dormant.village.villageSlot].home;
+    sim.base.x = home.x + (home.x < 38000 ? 1000 : -1000);
+    sim.base.y = home.y;
+    sim.elapsedMs = 300000;
+    sim.tick = Math.round(sim.elapsedMs / TIME.stepMs);
+    stepGame(sim);
+    const resident = board.villages.find(v => v.id === dormant.village.id);
+    assert(resident, 'nearby village wakes before its core can be destroyed');
+    resident.base.hp = 0;
+    stepGame(sim);
+    const slot = board.ecology.villageSlots[resident.villageSlot];
+    assert.equal(slot.entityId, null);
+    assert(slot.dueMs - sim.elapsedMs >= 50000 && slot.dueMs - sim.elapsedMs <= 100000);
+    console.log('Survival-linear village respawn, latest arrival and placement guards PASS');
+}
+
+{
+    const { TIME } = await import('@game/sim');
+    const { OPEN_WORLD, survivalWait } = await import('@game/world-ecology');
+    const { boardRecord } = await import('@game/board-runtime');
+    const { raidIntervalMs } = OPEN_WORLD.villagePressure;
+    assert.deepEqual([0, 150000, 300000, 600000].map(age => survivalWait(raidIntervalMs, age)),
+        [120000, 90000, 60000, 60000]);
+    const sim = createGame({ seed: 271828 });
+    const record = boardRecord(sim);
+    const pulse = ms => {
+        sim.tick = Math.round(ms / TIME.stepMs) - 1;
+        sim.elapsedMs = TIME.tickToMs(sim.tick);
+        stepGame(sim);
+    };
+    pulse(300000);
+    assert.equal(sim.base.nextPressureRaidMs, undefined, 'starting troops do not qualify');
+    const army = sim.units.filter(u => u.villageId === 0 && u.type === 'melee');
+    for (const unit of army) unit.level = 3;
+    const resident = record.ecology.dormantVillages.find(({ village }) => village.villageSlot != null);
+    assert(resident);
+    sim.base.x = resident.village.base.x + (resident.village.base.x < 38000 ? 1800 : -1800);
+    sim.base.y = resident.village.base.y;
+    pulse(301000);
+    assert.equal(sim.base.nextPressureRaidMs, 361000, 'qualifying opens one full cadence');
+    const npc = record.villages.find(v => v.id === resident.village.id);
+    assert(npc);
+    pulse(360000);
+    assert(!npc.brain.pressureRaid, 'must not dispatch early');
+    // Keep this fixture focused on a ready nearby village, not the outcome of
+    // its other autonomous orders during the skipped simulation time.
+    npc.order = { type: 'follow', x: npc.base.x, y: npc.base.y, targetId: null };
+    delete npc.brain.tactics;
+    for (const unit of record.units.filter(u => u.villageId === npc.id && u.type !== 'worker')) {
+        unit.hp = unit.maxHp;
+        unit.level = 2;
+    }
+    pulse(361000);
+    const assigned = record.villages.filter(v => v.brain?.pressureRaid?.targetId === 0);
+    assert.equal(assigned.length, 1, 'only one eligible village can be assigned');
+    for (let i = 0; i < Math.ceil(2500 / TIME.stepMs); i++) stepGame(sim);
+    assert.equal(assigned[0].order.targetId, 0, 'ordinary attack command targets the visible player');
+    assert.equal(assigned[0].order.type, 'attack');
+    for (const unit of army) unit.level = 1;
+    pulse(365000);
+    assert.equal(sim.base.nextPressureRaidMs, undefined, 'falling below threshold stops new raids');
+    console.log('Village raid linear cadence, power gate, one sender and actual march command PASS');
+}

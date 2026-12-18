@@ -5296,21 +5296,10 @@ function bindButtons() {
         navigation.navigate({ screen: 'build', item: selectedBuilding,
             query: { stage: 'move', building: String(inspectedBuildingId) } });
     };
-    $('demolish-building').onclick = async () => {
+    $('demolish-building').onclick = () => {
         if (facilityMode !== 'manage' || inspectedBuildingId === null || modalOpen) return;
         const buildingId = inspectedBuildingId;
         if (!getDemolitionPreview(state, buildingId).ok) return;
-        const facility = state.buildings.find(b => b.id === buildingId);
-        if (!facility) return;
-        const squad = isBarracks(facility.type) && getSquadStatus(state, buildingId);
-        if (squad && !await confirmAction(tr('부대를 해산할까요?', 'Disband squad?'),
-            tr(`시설과 소속 ${unitName(squad.type)} ${squad.count}명이 사라져요.`,
-                `This removes the facility and its ${squad.count} ${unitName(squad.type)} units.`))) return;
-        if (!squad && (facility.cells?.length > 1 || guidedDemolition?.buildingId === buildingId) && !await confirmAction(
-            tr('시설을 철거할까요?', 'Demolish the facility?'),
-            tr(socketLabel(facility.type) + ' 시설을 철거해요.',
-                'This removes the ' + socketLabel(facility.type) + ' facility.'),
-        )) return;
         issue({ type: 'demolish', buildingId });
     };
     $('combat-info').onclick = () => toggleResourceDetails('combat');

@@ -355,8 +355,8 @@ try {
                 .waitFor({ state: 'visible', timeout: 30000 });
             await p.locator('#guide-action').click();
             await p.locator('#demolish-building').click();
-            const confirm = p.locator('#confirm-yes');
-            if (await confirm.isVisible()) await confirm.click();
+            assert.equal(await p.locator('#confirm-yes').isVisible(), false,
+                'demolition dispatches immediately without a confirmation popup');
             await p.waitForFunction(
                 () => document.querySelector('#growth-panel').dataset.facilityMode === 'place',
             );
