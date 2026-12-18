@@ -4882,6 +4882,8 @@ function finishConfirm(value) {
     confirmResolve = null;
     resetInput();
     updatePause();
+    // Resume the local worker before a confirmed management command is sent.
+    syncLocalExpeditionControl();
     resolve?.(value);
 }
 function encounterName(fight) {
