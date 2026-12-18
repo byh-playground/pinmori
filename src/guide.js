@@ -18,8 +18,9 @@ function hasSeparateOrCompleteSquad(state) {
 }
 // Prove a complete square is possible before pointing at its first cell. Another
 // adjacent socket may win a connection even if all four cells look available.
-function squareStep(buildings, group, empty) {
+function squareStep(buildings, group, empty, chosen = null) {
     for (const cell of empty) {
+        if (chosen && (cell.col !== chosen.col || cell.row !== chosen.row)) continue;
         const chain = nextSocket(buildings, cell.col, cell.row);
         if (chain.buildingId !== (group?.id ?? null)) continue;
         if (empty.length === 1) {
@@ -120,6 +121,17 @@ export function radarPlan(state, guide) {
         guide.plan = plan ?? clearableRadar(state, guide.radarSquare);
     }
     return guide.plan;
+}
+
+// Preview and tap use the same constrained path; a legal alternative order
+// must still finish this square without adopting an unrelated socket.
+export function allowsRadarPlacement({ buildings }, plan, col, row) {
+    const group = guidedSocket(buildings, plan);
+    if (!group && (col !== plan.first.col || row !== plan.first.row)) return false;
+    const empty = plan.square.filter((cell) =>
+        !buildings.some((building) => occupiesCell(building, cell.col, cell.row)));
+    const expected = plan.square.length - (group?.cells.length ?? 0);
+    return empty.length === expected && Boolean(squareStep(buildings, group, empty, { col, row }));
 }
 
 function fitsFieldSquad(view, power) {

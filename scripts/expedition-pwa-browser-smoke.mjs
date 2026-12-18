@@ -124,10 +124,42 @@ try {
         );
         assert.equal(navs.length, 2, 'Only one title reload is allowed');
         await page.locator('#settings-button').click();
+        const onlineTick = await page.evaluate(() => window.__pinVillage.diagnostics().tick);
+        await page.waitForFunction((tick) => window.__pinVillage.diagnostics().tick >= tick + 5, onlineTick);
         await page.locator('#menu-button').click();
         await page.waitForFunction(
             () => window.__pinVillage?.diagnostics().mode !== 'multiplayer',
         );
+        await page.locator('#start-button').click();
+        const waitForTick = (tick) => page.waitForFunction((min) => {
+            const game = window.__pinVillage.diagnostics();
+            return game.mode === 'campaign' && game.tick >= min;
+        }, tick);
+        const soloTick = () => page.evaluate(() => window.__pinVillage.diagnostics().tick);
+        const assertFrozen = async () => {
+            // Allow already published worker frames to drain before sampling.
+            await page.waitForTimeout(450);
+            const tick = await soloTick();
+            await page.waitForTimeout(1000);
+            assert.equal(await soloTick(), tick);
+            return tick;
+        };
+        await waitForTick(5);
+        await page.locator('#settings-button').click();
+        const beforeResume = await assertFrozen();
+        await page.locator('#close-settings').click();
+        await waitForTick(beforeResume + 5);
+        await page.locator('#pause-button').click();
+        await page.locator('#settings-button').click();
+        const beforeClose = await assertFrozen();
+        await page.locator('#close-settings').click();
+        assert.equal(await assertFrozen(), beforeClose);
+        await page.locator('#pause-button').click();
+        await waitForTick(beforeClose + 5);
+        console.log('Solo Settings freeze and resume; manual pause preserved; online Settings keeps ticking');
+        await page.locator('#settings-button').click();
+        await page.locator('#menu-button').click();
+        await page.locator('#start-button').waitFor();
         await context.setOffline(true);
         await page.reload({ waitUntil: 'domcontentloaded' });
         await page.waitForFunction(() => window.__pinVillageReady, null, {
