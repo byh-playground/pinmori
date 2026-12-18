@@ -108,6 +108,24 @@ try {
         await p.locator('#growth-button').click();
         const target = p.locator('#facility-mode-build');
         if (await target.isVisible()) await target.click();
+        // Unified construction: the unit table stays up while placing, the
+        // toggle swaps to the building table (and placement target), and back.
+        await p.waitForFunction(
+            () =>
+                document.querySelector('#pattern-list').dataset.block === 'barracks' &&
+                document.querySelector('#block-patterns').checkVisibility(),
+        );
+        await p.locator('#facility-mode-utility').click();
+        await p.waitForFunction(
+            () =>
+                document.querySelector('#pattern-list').dataset.block === 'socket' &&
+                document.querySelector('#growth-panel').dataset.facilityMode === 'place' &&
+                document.querySelector('#block-patterns').checkVisibility(),
+        );
+        await p.locator('#facility-mode-build').click();
+        await p.waitForFunction(
+            () => document.querySelector('#pattern-list').dataset.block === 'barracks',
+        );
         await p.waitForFunction(() => window.__pinVillage.diagnostics().freeBuildCell);
         function coordinates() {
             const result = new Map();

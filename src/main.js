@@ -176,7 +176,6 @@ const EN = {
     paused: 'A little breather',
     resume: 'Keep exploring',
     mapToggle: 'Map',
-    showVillage: 'Find village',
     settings: 'Settings',
     music: 'Music',
     sound: 'Sound effects',
@@ -1047,7 +1046,10 @@ function setRoute(route) {
     $('sheet-pause').hidden = multiplayerMode();
     $('expedition-settings').hidden = multiplayerMode();
 
-    $('facility-browser').hidden = facilityPlanning();
+    $('facility-browser').hidden = facilityMode === 'move';
+    $('village-expansion').hidden = facilityMode !== 'manage';
+    $('block-patterns').hidden = facilityMode === 'manage' || facilityMode === 'move';
+    $('facility-detail').hidden = facilityMode === 'manage' || facilityMode === 'move';
     $('build-placement').hidden = !facilityPlanning();
     if (activeScreen === 'build') updateFacilityMode();
     if (activeScreen === 'settings') syncSettings();
@@ -1356,7 +1358,7 @@ function handleEvents(current, events = current.events.splice(0)) {
                     item: selectedBuilding,
                     query: { stage: 'manage' },
                 });
-                $('build-focus').focus();
+                $('facility-mode-manage').focus();
             }
         }
         if (
@@ -1645,6 +1647,9 @@ const device = createDOMInput({
                 return;
             }
             if (points.size === 1 && fieldJump.move(pointerId, x, y, old.dragged)) return;
+            // Construction keeps the village framing fixed; the build panel
+            // has no village-view button to recover a panned camera.
+            if (activeScreen === 'build') return;
             if (points.size === 2) {
                 const [a, b] = [...points.values()];
                 const distance = Math.hypot(a.x - b.x, a.y - b.y);
@@ -1706,6 +1711,7 @@ $('world').addEventListener(
     (event) => {
         if (fieldRoutes.includes(activeScreen) && !modalOpen) {
             event.preventDefault();
+            if (activeScreen === 'build') return;
             renderer.zoomBy(Math.exp(-event.deltaY * 0.001), event.clientX, event.clientY);
             follow = false;
         }
@@ -2405,7 +2411,7 @@ async function campaignSaveRecord() {
 function openGuidedGrowth() {
     if (guidedGrowthRoute === 'build') return enterPlacement('barracks');
     if (guidedGrowthRoute === 'radar') return enterPlacement('socket');
-    navigate('build', 'barracks');
+    enterPlacement('barracks');
 }
 
 const visibleElement = (selector) => {
@@ -2583,7 +2589,8 @@ function radarGuide() {
         return gatheringGuide(tr('레이더에 쓸 부품을 모으세요', 'Gather parts for the radar'), plan.cost);
     const placing = facilityMode === 'place' && selectedBuilding === 'socket';
     const target = placing ? null : activeScreen !== 'build' ? '#growth-button'
-        : facilityMode === 'place' ? '[data-quick-build="socket"]'
+        : facilityMode === 'place' ? '#pattern-list'
+        : selectedBuilding === 'socket' ? '[data-pattern="radar"]'
         : '#facility-mode-utility';
     const { col, row } = plan.cell;
     let point = null;
@@ -2767,7 +2774,8 @@ function guideContent(id) {
         const hasGroup = state.buildings.some(b => isBarracks(b.type));
         const placing = facilityMode === 'place' && selectedBuilding === 'barracks';
         const target = placing ? null : activeScreen !== 'build' ? '#growth-button'
-            : facilityMode === 'place' ? '[data-quick-build="barracks"]'
+            : facilityMode === 'place' ? '#pattern-list'
+            : selectedBuilding === 'barracks' ? '[data-pattern="barracks"]'
             : '#facility-mode-build';
         const separating = id === 'separate';
         return {
@@ -2822,9 +2830,11 @@ function renderTrackerAction(button, content) {
         const labels = { '#cmd-attack': tr('진격 선택', 'Select Attack'), '#cmd-move': tr('이동 선택', 'Select Move'),
             '#close-growth': tr('전장', 'Field'),
             '#growth-button': tr('건설', 'Build') };
-        label = labels[target] ?? (content.growthRoute === 'radar' && target !== '#facility-mode-manage'
-            ? tr('소켓', 'Socket') : target === '#facility-mode-manage' ? tr('시설 관리', 'Facilities')
-                : tr('병영', 'Barracks'));
+        label = labels[target] ?? (target.startsWith('[data-pattern')
+            ? tr('배치', 'Place')
+            : content.growthRoute === 'radar' && target !== '#facility-mode-manage'
+              ? tr('건물', 'Buildings') : target === '#facility-mode-manage' ? tr('시설 관리', 'Facilities')
+                : tr('병종', 'Units'));
         guideFocus = () => visibleElement(target)?.click();
     }
     button.hidden = !guideFocus;
@@ -4255,10 +4265,10 @@ function updatePatternList(blockType) {
     displayedPatterns = blockType;
     const group = BLOCKS[blockType];
     const barracks = blockType === 'barracks';
-    setText($('pattern-title'), barracks ? tr('병영 연결 모양', 'Barracks shapes') : tr('소켓 연결 모양', 'Socket shapes'));
+    setText($('pattern-title'), barracks ? tr('병종 조합표', 'Unit shapes') : tr('건물 조합표', 'Building shapes'));
     setText($('pattern-note'), barracks
         ? tr('회전·뒤집기 가능', 'Rotations and flips count')
-        : tr('총비용 · ★ 마을당 한 곳', 'Full cost · ★ one each'));
+        : tr('총비용 · ★ 1곳', 'Full cost · ★ one'));
     $('pattern-list').dataset.block = blockType;
     $('pattern-list').innerHTML = Object.entries(group.shapes).map(([type, cells]) => {
         const unit = barracks && CONFIG.buildings[type].squad.type;
@@ -4269,7 +4279,7 @@ function updatePatternList(blockType) {
         const details = label + ' · ' + cells.length + tr('칸', ' cells') +
             (barracks ? '' : tr(' · 부품 ', ' · Parts ') + def.cost.parts) + ' · ' + role;
         const picture = barracks ? 'units:' + unit : 'buildings:' + type;
-        return `<li data-pattern="${type}" aria-label="${details}" title="${details}">
+        return `<li data-pattern="${type}" role="button" tabindex="0" aria-label="${details}" title="${details}">
             ${patternDiagram(cells)}<img data-art="${picture}" alt=""><span>${label}<small>${caption}</small></span>
         </li>`;
     }).join('');
@@ -4281,12 +4291,6 @@ function buildConstructionUI() {
     if (facilityLanguage === settings.language) return;
     facilityLanguage = settings.language;
     displayedPatterns = null;
-    $('quick-build').innerHTML = Object.keys(BLOCKS).map(type => {
-        const def = CONFIG.buildings[type];
-        return `<button type="button" data-quick-build="${type}" aria-pressed="false">
-            <img data-art="buildings:${type}" alt=""><span>${blockLabel(type)}<small>${icon('parts')}${def.cost.parts}${type === 'socket' ? '~' : ''}</small></span>
-        </button>`;
-    }).join('');
     fillPictures();
 }
 function squadBenefit(squad) {
@@ -4399,9 +4403,9 @@ function updateFacilityMode() {
     const editing = facilityMode === 'manage' || facilityMode === 'move';
     const barracks = selectedBuilding === 'barracks';
     $('growth-panel').dataset.facilityMode = facilityMode;
-    setText($('facility-mode-build'), tr('병영', 'Barracks'));
-    setText($('facility-mode-utility'), tr('소켓', 'Socket'));
-    setText($('facility-mode-manage'), tr('관리', 'Manage'));
+    $('facility-mode-build').innerHTML = icon('swarm') + tr('병종', 'Units');
+    $('facility-mode-utility').innerHTML = icon('build') + tr('건물', 'Buildings');
+    $('facility-mode-manage').innerHTML = icon('settings') + tr('관리', 'Manage');
     setAttribute($('facility-mode-build'), 'aria-pressed', !editing && barracks);
     setAttribute($('facility-mode-utility'), 'aria-pressed', !editing && !barracks);
     setAttribute($('facility-mode-manage'), 'aria-pressed', editing);
@@ -4477,6 +4481,7 @@ function updateSquadDetails(building) {
 }
 function updateFacilityPlanning() {
     const managing = facilityMode === 'manage';
+    if (managing) updateVillageExpansion();
     const inspected = managing
         ? state.buildings.find((building) => building.id === inspectedBuildingId)
         : null;
@@ -4488,13 +4493,10 @@ function updateFacilityPlanning() {
     const selection = $('build-selection');
     setText(selection.children[0], nameFor(type, def));
     if (!inspected || !def.weapon) selection.classList.remove('power-shortage');
-    $('quick-build').hidden = facilityMode !== 'place';
     if (facilityMode === 'place') {
-        for (const el of $('quick-build').children)
-            setAttribute(el, 'aria-pressed', el.dataset.quickBuild === selectedBuilding);
+        buildConstructionUI();
+        updatePatternList(selectedBuilding);
     }
-    setAttribute($('build-focus'), 'aria-label', tr('마을 보기', 'Find village'));
-    $('build-focus').hidden = Boolean(inspected);
     $('facility-manage-selection').hidden = !inspected || grouped;
     $('move-facility').hidden = !grouped || inspected.progress < 1;
     setText($('move-facility'), tr('재배치', 'Move'));
@@ -4620,6 +4622,8 @@ function previewCell(col, row) {
             ? tr('부품 ' + check.cost.parts, check.cost.parts + ' parts') : '';
         setText($('build-selection').children[1], quote);
     }
+    for (const el of $('pattern-list').children)
+        el.classList.toggle('highlighted', el.dataset.pattern === check.chain?.type);
     $('build-reason').classList.toggle('invalid', !check.ok);
     setText(
         $('build-reason'),
@@ -5147,11 +5151,11 @@ function bindButtons() {
     $('growth-button').onclick = openGuidedGrowth;
     $('close-growth').onclick = closeToPlay;
     $('village-expand').onclick = () => {
-        if (facilityMode !== 'build') return;
+        if (facilityMode !== 'manage') return;
         const level = Number($('village-expand').dataset.level);
         const plan = getVillageExpansion(state);
         if (plan?.ok && level === plan.level) issue({ type: 'expand-village', level });
-        if (facilityMode === 'build') updateVillageExpansion();
+        if (facilityMode === 'manage') updateVillageExpansion();
     };
     $('facility-mode-manage').onclick = () => {
         if (facilityMode === 'manage') return;
@@ -5162,10 +5166,25 @@ function bindButtons() {
         navigation.replace({ screen: 'build', item: selectedBuilding, query: { stage: 'manage' } });
     };
     function chooseCategory(item) {
-        enterPlacement(item);
+        // Tab press goes straight to placement with its table visible.
+        if (facilityMode === 'place' && item === selectedBuilding) return;
+        if (facilityMode === 'place' || facilityMode === 'manage' || facilityMode === 'move')
+            navigation.replace({ screen: 'build', item, query: 'stage=place' });
+        else enterPlacement(item);
     }
     $('facility-mode-build').onclick = () => chooseCategory('barracks');
     $('facility-mode-utility').onclick = () => chooseCategory('socket');
+    $('pattern-list').onclick = ({ target }) => {
+        if (!target.closest('[data-pattern]')) return;
+        enterPlacement($('pattern-list').dataset.block);
+    };
+    $('pattern-list').onkeydown = (event) => {
+        if (!['Enter', ' '].includes(event.key)) return;
+        if (!event.target.closest?.('[data-pattern]')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        enterPlacement($('pattern-list').dataset.block);
+    };
     $('move-facility').onclick = () => {
         if (facilityMode !== 'manage' || inspectedBuildingId == null) return;
         navigation.navigate({ screen: 'build', item: selectedBuilding,
@@ -5188,12 +5207,6 @@ function bindButtons() {
         )) return;
         issue({ type: 'demolish', buildingId });
     };
-    $('quick-build').onclick = ({ target }) => {
-        const item = target.closest('[data-quick-build]')?.dataset.quickBuild;
-        if (!item || item === selectedBuilding || facilityMode !== 'place') return;
-        navigation.replace({ screen: 'build', item, query: 'stage=place' });
-    };
-    $('build-focus').onclick = focusVillage;
     $('combat-info').onclick = () => toggleResourceDetails('combat');
     $('parts-info').onclick = () => toggleResourceDetails('parts');
     $('energy-info').onclick = () => toggleResourceDetails('energy');
