@@ -1,10 +1,12 @@
 import { CONFIG } from './sim.js';
-import { UNIT_BASE, UNIT_STATS } from './content.js';
+import { UNIT_BASE } from './content.js';
 import { unitLevelOf, unitLevelPower } from './unit-growth.js';
 
 // This estimate compares deployed forces. It never feeds the spawn pressure
 // calculation. One healthy level-one melee fighter is the reference.
-const reference = UNIT_STATS.melee;
+// Preserve established radar units when combat balance changes the melee body.
+const reference = { hp: UNIT_BASE.hp, damage: UNIT_BASE.damage, range: UNIT_BASE.meleeRange,
+    attackIntervalMs: UNIT_BASE.attackIntervalMs * 0.75 };
 const referenceRate = reference.damage / reference.attackIntervalMs;
 const estimate = Object.freeze({
     areaTargets: 2,
@@ -45,7 +47,7 @@ function fighterValue(type) {
     const durability = type === 'shield' ? 1 + estimate.shieldDurabilityBonus : 1;
     const health = (unit.hp * durability) / reference.hp;
     const output = outputRate(type, unit) / referenceRate;
-    return Math.sqrt(health * output) * reachFactor(unit.range);
+    return Math.sqrt(health * output) * reachFactor(Math.max(unit.range, unit.special?.range ?? 0));
 }
 
 function facilityValue(weapon) {

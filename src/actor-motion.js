@@ -7,6 +7,11 @@ export class ActorMotion {
         return z + (vz - gravity * ms / 2000) * ms / 1000;
     }
 
+    // Villages and unit jumps use the same authored apex for a given range.
+    static jumpHeight(distance) {
+        return distance / 3;
+    }
+
     static launchSpeed(height) {
         return Math.sqrt(2 * this.gravity * height);
     }

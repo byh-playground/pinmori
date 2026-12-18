@@ -2852,7 +2852,7 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     padding: 0;
 }
 #pattern-list[data-block='socket'] svg { color: #9b651d; }
-#pattern-list[data-block='socket'] small {
+#pattern-list small:has(svg) {
     display: flex;
     align-items: center;
     gap: 2px;
@@ -2860,7 +2860,7 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     color: var(--accent-ink);
     font-variant-numeric: tabular-nums;
 }
-#pattern-list[data-block='socket'] small svg {
+#pattern-list small svg {
     width: 11px;
     height: 11px;
     color: inherit;
@@ -2945,7 +2945,8 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     #block-patterns { grid-column: 1; }
     #pattern-list li { flex-wrap: wrap; min-height: 42px; font-size: 10px; gap: 0 3px; }
     #pattern-list span { flex-basis: 100%; text-align: center; }
-    #pattern-list small { display: none; }
+    #pattern-list:not([data-block='barracks']) small { display: none; }
+    #pattern-list[data-block='barracks'] small { justify-content: center; }
     #pattern-list img { height: 24px; width: 38%; }
     #pattern-list svg { width: 40%; }
 }

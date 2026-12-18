@@ -91,6 +91,9 @@ function sampleTiles(state, occupied, rng, last) {
 function decision(state, profile, rng, stats, biases, last, live) {
     const { buildings, base: { cols, rows } } = state;
     const preference = SETTLEMENT_STYLES[profile.style].weights;
+    // A minimum-strength NPC still needs one legal starter barracks, even if
+    // the unchanged authored strength tier is now below that squad's value.
+    const targetPower = Math.max(profile.targetPower, stats.barracks.power);
     const counts = {};
     const occupied = new Uint8Array(rows * cols);
     let power = 0, net = 0, squads = 0, attackers = 0;
@@ -137,7 +140,7 @@ function decision(state, profile, rng, stats, biases, last, live) {
         const newNet = net + stats[result].net - (stats[old?.type]?.net ?? 0);
         const needSquad = family && !squads;
         const reserve = needSquad ? stats.barracks.power : 0;
-        if (newPower + reserve > profile.targetPower + 1e-8) continue;
+        if (newPower + reserve > targetPower + 1e-8) continue;
         const remaining = state.resources.parts - cost.parts;
         if (needSquad && remaining < state.config.buildings.barracks.cost.parts) continue;
         // Stay within the initial operating budget. In live play a village

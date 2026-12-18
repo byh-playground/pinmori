@@ -85,26 +85,34 @@ try {
 
     assert.equal(await a.locator('#multiplayer-hud').isVisible(),true);
     assert.equal(await b.locator('#pause-button').isVisible(),false);
-    await b.locator('#growth-button').click();
-    // The common FTUE opens placement directly. An already completed guide
-    // still reaches it through the general facilities screen.
-    if ((await b.locator('#growth-panel').getAttribute('data-facility-mode')) !== 'place')
-        await b.locator('#facility-place').click();
-    async function placeNext(expected) {
+    async function openPlacement(page) {
+        await page.locator('#growth-button').click();
+        // The common FTUE opens placement directly. An already completed guide
+        // still reaches it through the general facilities screen.
+        if ((await page.locator('#growth-panel').getAttribute('data-facility-mode')) !== 'place')
+            await page.locator('#facility-place').click();
+    }
+    async function placeNext(page, other, expected) {
         // Capture the accepted point in the same frame that reported it. The
-        // next frame may already be reframing the village after a block change.
-        const point=await b.waitForFunction(()=>window.__pinVillage.diagnostics().freeBuildCell,null,{timeout:45000});
+        // next frame may already reframe the village after a block change.
+        const point=await page.waitForFunction(()=>window.__pinVillage.diagnostics().freeBuildCell,null,{timeout:45000});
         const {x,y}=await point.jsonValue();
         await point.dispose();
-        await b.touchscreen.tap(x,y);
-        await wait(b,type=>window.__pinVillage.diagnostics().facilities.includes(type),expected);
-        assert.equal(await a.evaluate(type=>window.__pinVillage.diagnostics().facilities.includes(type),expected),false);
+        if(page===b)await page.touchscreen.tap(x,y);
+        else await page.mouse.click(x,y);
+        await wait(page,type=>window.__pinVillage.diagnostics().facilities.includes(type),expected);
+        assert.equal(await other.evaluate(type=>window.__pinVillage.diagnostics().facilities.includes(type),expected),false);
     }
-    await placeNext('range');
-    await b.locator('[data-quick-build="socket"]').tap();
-    await b.locator('[data-quick-build="socket"][aria-pressed="true"]').waitFor();
-    await placeNext('socket');
-    await placeNext('orbit');
+    await openPlacement(b);
+    await placeNext(b,a,'range');
+    // Test both evolutions without spending 175 parts from one starting 150.
+    // Their villages own different facilities and construction wallets.
+    await openPlacement(a);
+    await a.locator('#facility-mode-utility').click();
+    await wait(a,()=>document.querySelector('#pattern-list').dataset.block==='socket' &&
+        document.querySelector('#growth-panel').dataset.facilityMode==='place');
+    await placeNext(a,b,'socket');
+    await placeNext(a,b,'orbit');
     assert.equal(await b.evaluate(()=>window.__pinVillage.diagnostics().facilities.includes('range')),true);
     const before=await a.evaluate(()=>window.__pinVillage.diagnostics().tick);
     if(await b.locator('#result-overlay').isVisible())await b.locator('#result-menu').click();

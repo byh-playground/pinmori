@@ -57,6 +57,7 @@ try {
         window.pinPlayTest = {
             cell: (x,y)=>renderer.screenToBuildCell(x,y,state),
             occupied: (c,r)=>!!getBuildingAtCell(state,c,r),
+            startsSquad: (c,r)=>{const p=getBuildPreview(state,'barracks',c,r);return p.ok&&p.chain.buildingId==null;},
             status: ()=>({parts:state.resources.parts, dimensions:[state.base.cols,state.base.rows]}),
             account: async (cell) => {
                 const save = await campaignClient.snapshot();
@@ -68,6 +69,11 @@ try {
                     collected: village.stats.partsCollected,
                     invested: selected?.invested.parts,
                 };
+            },
+            loadConstructionBudget: ()=>{
+                const fixture=createGame({mode:'campaign',seed:271828});
+                fixture.resources.parts=1000;
+                launchCampaign(snapshotGame(fixture));
             },
             loadLowBudget: ()=>{
                 const fixture=createGame({mode:'campaign',seed:271828});
@@ -105,6 +111,10 @@ try {
                 window.__pinVillage.diagnostics().mode === 'campaign' &&
                 window.__pinVillage.diagnostics().tick >= 15,
         );
+        // The ordinary route above verifies the real start; this independent
+        // fixture isolates total-price quoting from first-run income pacing.
+        await p.evaluate(() => pinPlayTest.loadConstructionBudget());
+        await p.waitForFunction(() => pinPlayTest.status().parts >= 1000);
         await p.locator('#growth-button').click();
         const target = p.locator('#facility-mode-build');
         if (await target.isVisible()) await target.click();
@@ -144,11 +154,12 @@ try {
                 }
             return [...result.values()]
                 .filter((v) => v.n > 8)
-                .map((v) => ({ ...v, x: v.x / v.n, y: v.y / v.n, dimensions }));
+                .map((v) => ({ ...v, x: v.x / v.n, y: v.y / v.n, dimensions,
+                    startsSquad: pinPlayTest.startsSquad(v.col, v.row) }));
         }
         const options = await p.evaluate(coordinates);
-        const pairs = options.flatMap((a) =>
-            options.filter((b) => b.row === a.row && b.col === a.col + 1).map((b) => [a, b]),
+        const pairs = options.filter((a) => a.startsSquad).flatMap((a) =>
+            options.filter((b) => b.startsSquad && b.row === a.row && b.col === a.col + 1).map((b) => [a, b]),
         );
         const path = mobile
             ? pairs[0]
@@ -156,11 +167,19 @@ try {
                   .map(([a, b]) => [
                       a,
                       b,
-                      options.find((c) => c.col === b.col && c.row === b.row + 1),
+                      options.find((c) => c.startsSquad && c.col === b.col && c.row === b.row + 1),
                   ])
                   .find(([, , c]) => c);
         assert.ok(path, mobile ? 'visible pair' : 'visible L stroke');
         const [a, b, c] = path;
+        const expectedInvestment = mobile ? 125 : 200;
+        const resultType = mobile ? 'range' : 'shieldHall';
+        const resultCapacity = mobile ? 10 : 5;
+        assert.match(
+            await p.locator(`#pattern-list [data-pattern="${resultType}"]`).getAttribute('aria-label'),
+            new RegExp(`총 부품 ${expectedInvestment} · ${resultCapacity}기`),
+        );
+        const initialAccount = await p.evaluate(() => pinPlayTest.account());
         if (mobile) {
             const session = await context.newCDPSession(p);
             // A second finger must cancel a paint even once the first finger crossed a cell.
@@ -248,7 +267,7 @@ try {
             );
             assert.match(
                 await p.locator('#build-reason').textContent(),
-                /놓으면 .+ · 3칸 건설/,
+                /놓으면 .+ · 3칸 · 부품 200 · 정원 5/,
             );
             // Dragging back along the stroke shrinks the preview instead of
             // keeping every crossed cell; returning to the first cell would
@@ -280,6 +299,12 @@ try {
             (cells) => cells.every(({ col, row }) => pinPlayTest.occupied(col, row)),
             path,
         );
+        const builtAccount = await p.evaluate((cell) => pinPlayTest.account(cell), a);
+        assert.equal(builtAccount.invested, expectedInvestment);
+        assert.equal(
+            initialAccount.parts - builtAccount.parts + builtAccount.collected - initialAccount.collected,
+            expectedInvestment,
+        );
         assert.deepEqual(errors, []);
         if (!mobile) {
             // A stroke with enough parts for one of two valid cells must keep the
@@ -293,7 +318,7 @@ try {
             await p.locator('#growth-button').click();
             await p.waitForFunction(() => window.__pinVillage.diagnostics().freeBuildCell);
             const empty = await p.evaluate(coordinates);
-            const ordered = empty.flatMap((a) =>
+            const ordered = empty.filter((a) => a.startsSquad).flatMap((a) =>
                 empty.filter((b) => b.row === a.row && b.col === a.col + 1).map((b) => [a, b]),
             )[0];
             assert.ok(ordered, 'visible low-budget pair');

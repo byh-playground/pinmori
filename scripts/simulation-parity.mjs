@@ -127,7 +127,12 @@ assert(live.events.some((e) => e.type === 'command' && e.command === 'move'));
 compare(
     'Continue portal travel',
     850,
-    (s) => (getPortalTravel(s)?.held ? portal : []),
+    // With the stronger starter guard, sustain this deliberate gate crossing
+    // using the same repair command a player has, not an invulnerable fixture.
+    (s) => [
+        ...(getPortalTravel(s)?.held ? portal : []),
+        ...(s.base.hp <= 1000 ? [{ type: 'repair' }] : []),
+    ],
     (s) => getCampaignBoard(s) === 1,
 );
 
@@ -698,5 +703,7 @@ await checkVillageHistory();
 await import('./lib/village-jump-ai-smoke.mjs');
 
 await import('./lib/orbit-motion-smoke.mjs');
+
+await import('./lib/bomber-entry-smoke.mjs');
 
 await import('./expedition-goal-smoke.mjs');

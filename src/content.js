@@ -10,54 +10,42 @@ export const UNIT_BASE = Object.freeze({
     rangedRange: 200,
     attackIntervalMs: 1000,
 });
-const scaledStats = ({
-    hpRatio = 1,
-    damageRatio = 1,
-    speedRatio = 1,
-    range = UNIT_BASE.meleeRange,
-    intervalRatio = 1,
-} = {}) => Object.freeze({
-    hp: UNIT_BASE.hp * hpRatio,
-    damage: UNIT_BASE.damage * damageRatio,
-    speed: UNIT_BASE.speed * speedRatio,
-    range,
-    attackIntervalMs: UNIT_BASE.attackIntervalMs * intervalRatio,
-});
+const stats = (hp, damage, speed, range = UNIT_BASE.meleeRange, attackIntervalMs = UNIT_BASE.attackIntervalMs) =>
+    Object.freeze({ hp, damage, speed, range, attackIntervalMs });
 export const UNIT_STATS = Object.freeze({
-    worker: scaledStats({ hpRatio: 0.75, damageRatio: 0, range: 0 }),
-    melee: scaledStats({ intervalRatio: 0.75 }),
-    ranged: scaledStats({ hpRatio: 0.75, range: UNIT_BASE.rangedRange }),
-    shield: scaledStats({ hpRatio: 3, damageRatio: 0.8, speedRatio: 0.75 }),
-    artillery: scaledStats({ hpRatio: 1.25, speedRatio: 0.75, range: UNIT_BASE.rangedRange * 1.25 }),
-    piercer: scaledStats({ damageRatio: 2.4, speedRatio: 0.75, range: UNIT_BASE.rangedRange * 1.25, intervalRatio: 2 }),
-    charger: scaledStats({ hpRatio: 2, damageRatio: 1.2 }),
-    electric: scaledStats({ damageRatio: 2, speedRatio: 0.9, range: UNIT_BASE.rangedRange * 0.75 }),
-    repair: scaledStats({ damageRatio: 0, range: UNIT_BASE.rangedRange * 0.75 }),
-    bomber: scaledStats({ hpRatio: 0.5, damageRatio: 0, speedRatio: 1.2, intervalRatio: 1.2 }),
+    worker: stats(75, 0, 100, 0),
+    melee: stats(200, 30, 150, 5, 750),
+    ranged: stats(120, 30, 125, 300),
+    shield: stats(900, 24, 112.5),
+    artillery: stats(125, 25, 100, 250), // Dedicated lob uses its separate profile.
+    piercer: stats(150, 60, 125, 250), // Dedicated pierce uses its separate profile.
+    charger: stats(3000, 30, 150),
+    electric: stats(150, 30, 150, 125, 500),
+    repair: stats(250, 0, 100, 150),
+    bomber: stats(75, 0, 250, 5, 1200),
 });
-// Cost is per placed block. Extending an existing group never adds roster slots.
-const SQUAD_SIZE = 10;
-const BASIC_COST = 50;
+// Each completed outline has its own total cost and roster. Placed prefixes
+// pay only the remaining difference to the next outline.
 const squadFacilities = {
-    barracks: ['병영', 'melee', '#3973be'],
-    range: ['사격장', 'ranged', '#705bb4'],
-    repairHall: ['수리대', 'repair', '#389865'],
-    artilleryHall: ['곡사포병소', 'artillery', '#bd5a33'],
-    chargerHall: ['돌파병영', 'charger', '#c3455a'],
-    shieldHall: ['방패병영', 'shield', '#198881'],
-    piercerHall: ['관통포병소', 'piercer', '#315491'],
-    electricHall: ['전격병영', 'electric', '#8742a5'],
-    bomberHall: ['자폭병영', 'bomber', '#b34d31'],
+    barracks: ['병영', 'melee', '#3973be', 50, 10],
+    range: ['사격장', 'ranged', '#705bb4', 125, 10],
+    repairHall: ['수리대', 'repair', '#389865', 350, 5],
+    artilleryHall: ['곡사포병소', 'artillery', '#bd5a33', 400, 2],
+    chargerHall: ['돌파병영', 'charger', '#c3455a', 350, 1],
+    shieldHall: ['방패병영', 'shield', '#198881', 200, 5],
+    piercerHall: ['관통포병소', 'piercer', '#315491', 300, 3],
+    electricHall: ['전격병영', 'electric', '#8742a5', 500, 10],
+    bomberHall: ['자폭병영', 'bomber', '#b34d31', 600, 25],
 };
-function squadBuilding([id, [name, type, color]]) {
+function squadBuilding([id, [name, type, color, parts, capacity]]) {
     const definition = Object.freeze({
         name,
         w: 1,
         h: 1,
-        cost: Object.freeze({ parts: BASIC_COST, energy: 0 }),
+        cost: Object.freeze({ parts, energy: 0 }),
         buildMs: 4000,
         color,
-        squad: Object.freeze({ type, capacity: SQUAD_SIZE }),
+        squad: Object.freeze({ type, capacity }),
         ...(BARRACKS_SHAPES[id]?.length > 1 && { patternOnly: true }),
     });
     return [id, definition];
@@ -242,7 +230,7 @@ export function extendContent(config) {
         [
             'bomber',
             '자폭병',
-            '적 무리 앞에서 도화선에 불을 붙이고 터집니다. 폭발은 적에게만 피해와 밀림을 주고 가까운 적 자폭병을 점화합니다.',
+            '적에게 도약해 착지한 뒤 폭발합니다. 도약할 수 없으면 지상에서 점화하며, 폭발은 적에게만 피해와 밀림을 주고 가까운 적 자폭병을 점화합니다.',
             '#f4c274',
         ],
     ];
@@ -266,18 +254,22 @@ export function extendContent(config) {
         };
     }
     config.units.bomber.radius = 9;
-    config.units.repair.heal = { amount: 25, energy: 1 };
+    config.units.charger.radius *= 2;
+    config.units.electric.radius = config.units.charger.radius;
+    // Both heavy bodies share the charger's doubled pre-balance art scale.
+    config.units.charger.renderScale = config.units.electric.renderScale = 0.94 * 2;
+    config.units.repair.heal = { amount: 50, energy: 1 };
     config.units.artillery.special = {
         kind: 'artillery',
         tellMs: 1000,
-        range: 300,
+        range: 800,
         minRange: 100,
         blastRadius: 75,
         flightMs: 800,
         shellRadius: 7,
         recoverMs: 350,
-        cooldownMs: 4000,
-        damage: config.units.artillery.damage * 3.2,
+        cooldownMs: 3000,
+        damage: 150,
         impulse: 255,
     };
     config.units.charger.special = {
@@ -288,8 +280,8 @@ export function extendContent(config) {
         width: 58,
         chargeMs: 500,
         recoverMs: 550,
-        cooldownMs: 4200,
-        damage: config.units.charger.damage * 2,
+        cooldownMs: 1500,
+        damage: 100,
         impulse: 255,
     };
     config.units.bomber.special = {
@@ -298,17 +290,18 @@ export function extendContent(config) {
         chainTellMs: 450,
         range: 60,
         blastRadius: 75,
-        damage: UNIT_BASE.damage,
+        damage: 75,
         impulse: 255,
+        leap: { maxDistance: 300, tellMs: 300 },
     };
     config.units.piercer.special = {
         kind: 'piercer',
         tellMs: 550,
-        range: 275,
+        range: 600,
         width: 22,
         recoverMs: 300,
-        cooldownMs: 2300,
-        damage: config.units.piercer.damage * 1.25,
+        cooldownMs: 2000,
+        damage: 100,
         penetrations: 5,
     };
     for (const [i, name, palette, subtitle] of [

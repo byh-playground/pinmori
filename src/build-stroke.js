@@ -18,6 +18,7 @@ export class BuildStroke {
     // Building type the previewed combination becomes on release, so the
     // pattern table can highlight that row while the shape is dragged.
     resultType = null;
+    replacesSquad = false;
     dragged = false;
 
     constructor(pointerId, buildingType, dragSlop) {
@@ -64,6 +65,7 @@ export class BuildStroke {
         this.accepted = [];
         this.cost = 0;
         this.resultType = null;
+        this.replacesSquad = false;
         // The first accepted cell fixes which single group this stroke may
         // extend. A later cell that would start or join a different group is
         // outside the combination and stays out of the preview.
@@ -76,6 +78,8 @@ export class BuildStroke {
             else if (chain.buildingId !== groupId) continue;
             const index = draft.buildings.findIndex(({ id }) => id === chain.buildingId);
             const old = draft.buildings[index];
+            if (check.replacesSquad && buildings.some(({ id, progress }) => id === chain.buildingId && progress >= 1))
+                this.replacesSquad = true;
             const building = {
                 ...(old ?? { ...cell, w, h, id: nextId++, progress: 0 }),
                 type: chain.type,
