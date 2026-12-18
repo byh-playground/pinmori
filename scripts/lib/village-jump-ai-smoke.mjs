@@ -1,60 +1,137 @@
 import assert from 'node:assert/strict';
 
-const { applyCommand, CONFIG, createGame, stepGame } = await import('@game/sim');
-const { createBrain, villageCommands } = await import('@game/village-ai');
-const { VILLAGE_JUMP, VillageJump } = await import('@game/village-jump');
+const { hullDistance } = await import('@game/village-footprint');
+const { tacticalDecision } = await import('@game/village-tactics');
+const { escapeJump, finishJump } = await import('@game/village-jump-policy');
 
-// Keep real squads, board collision and the campaign clock; arrange two visible
-// opponents to probe attack and withdrawal decisions predictably.
-const game = createGame({ seed: 271828 });
-for (let i = 0; i < 40; i++) stepGame(game);
-const village = game.villages[0];
-const { base } = village;
-const { x, y } = base;
-base.heading = 0;
-const own = game.units.filter((unit) => unit.villageId === village.id);
-const opponents = game.units.filter((unit) => unit.villageId !== village.id);
-assert(opponents.length >= 2);
-for (const [i, unit] of own.entries()) Object.assign(unit, { x: x - 190, y: y + (i - 4) * 15 });
-for (const [i, unit] of opponents.entries())
-    Object.assign(unit, i < 2 ? { x: x + 520, y: y + (i - 0.5) * 55 } : { x: 39000, y: 39000 });
+const base = (x, y, flags = {}) => ({
+    x, y, rows: 6, cols: 6, hp: 2000, maxHp: 2000, radius: 112,
+    heading: 0, ...flags,
+});
+const unit = (x, y, type = 'ranged', flags = {}) => ({
+    id: Math.round(x + y), x, y, type, hp: 60, maxHp: 60,
+    radius: 8, level: 1, factionId: 10, villageId: 2, ...flags,
+});
+const facility = (type, flags = {}) => ({ type, progress: 1, col: 5, row: 2, w: 1, h: 1, ...flags });
+const village = (b, flags = {}) => ({
+    id: 1, factionId: 9, mode: 'showcase', base: b, buildings: [facility('socket')],
+    home: { x: b.x + 650, y: b.y }, elapsedMs: 1000,
+    units: [], villages: [], nodes: [], order: { type: 'follow' },
+    resources: { energy: 100, parts: 0 }, ...flags,
+});
+const view = (flags = {}) => ({
+    allies: [], enemies: [], cores: [], fortifications: [], reports: [], allowed: () => true,
+    sees: () => true, ...flags,
+});
+const options = { jumpAllowed: () => true,
+    finishShotClear: (origin, target, range) => hullDistance(target, origin) <= range };
+const aim = 'village-jump-aim';
+const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-const brain = () => createBrain('rotor', 7, 650);
-const aim = (jumpAllowed) =>
-    villageCommands(village, brain(), { jumpAllowed }).find(({ type }) => type === 'village-jump-aim');
-const validHold = (command) =>
-    command && Number.isInteger(command.releaseAfterMs) &&
-    command.releaseAfterMs >= VILLAGE_JUMP.minChargeMs && command.releaseAfterMs <= VILLAGE_JUMP.maxChargeMs;
+// A ranged enemy currently enveloping the hull: a short, well-aligned hop
+// home clears it, while an already safe walk, unknown or blocked landing may not.
+const escaping = village(base(2000, 2000));
+const danger = unit(2000, 2015);
+const trapped = view({ enemies: [danger] });
+const escape = escapeJump(escaping, trapped, options, escaping.home);
+assert.equal(escape?.type, aim);
+assert.ok(escape.x > escaping.base.x);
+assert.ok(escape.releaseAfterMs <= 850);
+assert.equal(escapeJump(escaping, trapped, { jumpAllowed: () => false }, escaping.home), null);
+assert.equal(escapeJump(escaping, view({ enemies: [unit(1900, 2000, 'melee')] }), options, escaping.home), null);
+assert.equal(escapeJump(escaping, view({ enemies: [danger], sees: () => false }), options, escaping.home), null);
 
-const attack = aim(() => true);
-assert(validHold(attack) && attack.x > x, 'Favorable observed group admits an aimed jump');
-assert.equal(aim(() => false), undefined, 'Unsafe geometry does not issue an aim');
-assert.equal(aim(), undefined, 'No capability outside the supported AI lane');
-base.jumpReadyMs = village.elapsedMs + CONFIG.timing.simulationStepMs;
-assert.equal(aim(() => true), undefined, 'Recovery prevents a new aim');
-delete base.jumpReadyMs;
+const attacker = village(base(2000, 3000));
+const target = base(2780, 3000, { id: 2, isCore: true, hp: 7, moving: true,
+    factionId: 10, lastHitFaction: 9, target: { x: 3500, y: 3000 } });
+const foe = village(target, { id: 2, factionId: 10, order: { type: 'move' }, buildings: [] });
+const allies = [unit(2370, 3230, 'ranged', { factionId: 9, villageId: 1 })];
+const chase = view({ allies, cores: [{ target, village: foe }], fortifications: [foe] });
+attacker.villages = [attacker, foe];
+const finish = finishJump(attacker, chase, options, target);
+assert.equal(finish?.type, aim);
+assert.ok(finish.releaseAfterMs <= 950);
+assert.equal(finishJump(attacker, chase, { ...options, finishShotClear: () => false }, target), null);
+target.lastHitFaction = 7;
+assert.equal(finishJump(attacker, chase, options, target), null);
+target.lastHitFaction = 9;
+target.rebuildUntilMs = 3000;
+assert.equal(finishJump(attacker, chase, options, target), null);
+delete target.rebuildUntilMs;
+target.moving = false;
+assert.equal(finishJump(attacker, chase, options, target), null);
+target.moving = true;
+assert.equal(finishJump(attacker, view({ ...chase, allies: [] }), options, target), null);
+foe.buildings = [facility('coilTurret')];
+assert.equal(finishJump(attacker, chase, options, target), null);
+foe.buildings = [];
+assert.equal(finishJump(attacker, view({ ...chase, enemies: [unit(2700, 3000)] }), options, target), null);
+assert.equal(finishJump(attacker, view({ ...chase, reports: [{ target: { x: 2630, y: 3000 } }] }), options, target), null);
 
-base.hp = base.maxHp / 4;
-for (const [i, unit] of opponents.slice(0, 2).entries())
-    Object.assign(unit, { x: x - 230, y: y + (i - 0.5) * 70 });
-const retreat = aim(() => true);
-assert(validHold(retreat) && retreat.x > x, 'Low-health village jumps away from observed opponents');
+// Generic clustered fighters must never trigger the old opening jump.
+const attack = village(base(2000, 2000), {
+    buildings: [facility('barracks'), facility('socket')],
+});
+attack.units = Array.from({ length: 6 }, (_, i) =>
+    unit(1880 - i * 20, 1960, 'melee', { id: 10 + i, villageId: 1, factionId: 9 }));
+attack.units.push(unit(2550, 1970, 'melee'), unit(2550, 2020, 'melee'));
+const opener = tacticalDecision(attack, { style: 'rotor', seed: 5, turn: 1 }, options);
+assert.equal(opener.command?.type, 'attack');
 
-// Use a brain on an attached village without advancing its autonomous policy.
-// Aim, release, trajectory and recovery still run through the actual command system.
-village.brain = brain();
-applyCommand(village, retreat);
-assert(base.jumpAim && !base.jump, 'Aimed AI charge does not leap immediately');
-const releaseAt = base.jumpAim.releaseAtMs;
-const latestRelease = releaseAt + CONFIG.timing.simulationStepMs;
-for (let tick = 0; tick < 20 && !base.jump && village.elapsedMs <= latestRelease; tick++) {
-    stepGame(game);
-    if (village.elapsedMs < releaseAt)
-        assert(!base.jump, 'AI does not launch before its chosen charge');
+
+attacker.buildings.push(facility('barracks'));
+attacker.units = Array.from({ length: 7 }, (_, i) =>
+    unit(2320, 3170 + i * 10, 'melee', { id: 80 + i, villageId: 1, factionId: 9 }));
+const brain = { style: 'rotor', seed: 9, turn: 1 };
+assert.equal(tacticalDecision(attacker, brain, options).command?.type, 'attack',
+    'Even a retreating target does not allow a jump into a new engagement');
+assert.equal(tacticalDecision(attacker, brain, options).command?.type, aim,
+    'A proven attack engagement may take the one-shot finish');
+assert.equal(brain.finishJumpTargetId, target.id);
+assert.notEqual(tacticalDecision(attacker, brain, options).command?.type, aim,
+    'No reattempt against the same target even if the previous hop failed');
+
+console.log('AI jump policy: opener %s, escape %dms/%du, finish %dms/%du; blocked/shallow/safe/unsupported/fortified/guarded cases pass',
+    opener.command.type, escape.releaseAfterMs, Math.round(escape.x - escaping.base.x),
+    finish.releaseAfterMs, Math.round(finish.x - attacker.base.x));
+
+// A real, awakened settlement consumes the accepted escape aim through its
+// ordinary shared sim provider. The fixture merely places the observing core
+// nearby; the same charge, free flight and landing run in both game modes.
+const { createGame, createMultiplayerWorld, applyCommand, stepGame } = await import('@game/sim');
+const { boardRecord, savedBoardVillages } = await import('@game/board-runtime');
+function observeMotion(world) {
+    const site = savedBoardVillages(boardRecord(world)).filter(v => v.brain && !v.stronghold)
+        .sort((a, b) => distance(a.base, world.base) - distance(b.base, world.base))[0];
+    const spot = { x: site.base.x - 500, y: site.base.y };
+    for (const u of world.units.filter(u => u.villageId === world.base.id)) {
+        u.x += spot.x - world.base.x;
+        u.y += spot.y - world.base.y;
+    }
+    Object.assign(world.base, spot);
+    stepGame(world);
+    const actor = world.villages.find(v => v.id === site.id);
+    assert.ok(actor?.brain);
+    const start = { x: actor.base.x, y: actor.base.y };
+    actor.base.heading = 0;
+    applyCommand(actor, {
+        ...escape, x: start.x + escape.x - escaping.base.x, y: start.y,
+    });
+    assert.equal(actor.base.jumpAim?.heldMs, escape.releaseAfterMs);
+    let airFrames = 0, distanceAtLanding = 0;
+    for (let tick = 0; tick < 24; tick++) {
+        const airborne = Boolean(actor.base.jump);
+        stepGame(world);
+        if (actor.base.jump) airFrames++;
+        if (airborne && !actor.base.jump) {
+            distanceAtLanding = Math.round(distance(actor.base, start));
+            break;
+        }
+    }
+    assert.ok(airFrames > 0 && distanceAtLanding > 0);
+    return { airFrames, distanceAtLanding };
 }
-assert(base.jump && village.elapsedMs >= releaseAt && village.elapsedMs <= latestRelease);
-const landingDeadline = base.jump.startedMs + VillageJump.duration(base.jump) + CONFIG.timing.simulationStepMs;
-for (let tick = 0; tick < 30 && base.jump && village.elapsedMs <= landingDeadline; tick++) stepGame(game);
-assert(!base.jump && base.x > x + 100, 'AI jump lands away from the threat');
-assert(base.jumpReadyMs > village.elapsedMs && !aim(() => true), 'Authoritative landing starts recovery');
-console.log('Village jump AI attack, withdrawal, charge and recovery: OK');
+const solo = observeMotion(createGame({ seed: 271828 }));
+const online = observeMotion(createMultiplayerWorld({ seed: 271828, playerId: 'test' }));
+assert.deepEqual(solo, online);
+console.log('Shared authoritative motion, solo vs online:', solo);
