@@ -21,8 +21,10 @@ export function combatLabelLife(effect) {
 
 // Seed the launch once from the hit, not from the draw frame or simulation RNG.
 export function combatLabelLaunch(id) {
-    let hash = Math.imul((id ?? 0) ^ 0x51ed270b, 0x9e3779b1);
-    hash ^= hash >>> 15;
+    let hash = (id ?? 0) | 0;
+    hash = Math.imul(hash ^ (hash >>> 16), 0x7feb352d);
+    hash = Math.imul(hash ^ (hash >>> 15), 0x846ca68b);
+    hash ^= hash >>> 16;
     const angle = (55 + ((hash >>> 8) & 255) / 255 * 19) * Math.PI / 180;
     const speed = 126 + ((hash >>> 16) & 255) / 255 * 22;
     return { vx: (hash & 1 ? 1 : -1) * Math.cos(angle) * speed, vy: Math.sin(angle) * speed };
