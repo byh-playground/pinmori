@@ -89,6 +89,9 @@ function chipIcon(x, y, scale, color) {
         ${line('M-2 2.8q2 1.5 4 0', color, 1.1)}</g>`;
 }
 
+export const BASE_UNIT_ART_SCALE = 0.76;
+const standingHeight = ({ ground, parts }) => ground[1] - parts.head[1] + parts.head[3] / 2;
+
 // 특수 공격의 예고·발사 효과 색과 높이. 병사 크기(scale)가 없으면 기본 크기로 그린다.
 export const SPECIAL_ART = {
     missile: { accent: '#ff8a32', hot: '#fff6b0', glow: 'glow' },
@@ -119,7 +122,7 @@ export const SPECIAL_ART = {
         glow: 'glow',
     },
     electric: {
-        scale: 0.9,
+        scale: BASE_UNIT_ART_SCALE * standingHeight(UNIT_RIGS.melee) / standingHeight(UNIT_RIGS.electric),
         top: 51,
         shadow: [0.5, 0.5],
         accent: '#d1b1ff',

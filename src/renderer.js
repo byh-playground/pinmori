@@ -34,7 +34,7 @@ import {
     CELL,
     FACILITY_HEIGHTS,
     FACILITY_BOUNDS,
-    SPECIAL_ART,
+    BASE_UNIT_ART_SCALE, SPECIAL_ART,
     ROLE_MARKS,
     TURRET_ART,
     createArt,
@@ -100,7 +100,7 @@ const UNIT_FRAME_KEYS = Object.fromEntries(Object.keys(CONFIG.units).map(type =>
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const phaseProgress = ({ remainingMs, durationMs }) => clamp(1 - remainingMs / durationMs, 0, 1);
 const airborne = (unit) => unit.z > 0 || unit.impact?.vzFP > 0;
-const unitScale = (unit) => (CONFIG.units[unit.type].renderScale ?? SPECIAL_ART[unit.type]?.scale ?? 0.76) *
+const unitScale = (unit) => (CONFIG.units[unit.type].renderScale ?? SPECIAL_ART[unit.type]?.scale ?? BASE_UNIT_ART_SCALE) *
     unitBodyScale(unitLevelOf(unit), unit.boss);
 const groundThreat = (special) =>
     special?.phase === 'warning' && (special.kind === 'charger' || special.kind === 'fuse');
@@ -4047,7 +4047,7 @@ export class GameRenderer {
         this.drawThreats(state);
         for (const projectile of state.projectiles) this.drawProjectile(projectile);
         for (const effect of this.overlayEffects) this.drawEffect(effect);
-        if (!options.title) this.drawCombatLabels(this.overlayEffects, state.localVillageId);
+        if (!options.title) this.drawCombatLabels(state.effects, state.localVillageId);
         if (this.openCampaign) this.drawCorePressure(state, getCombatAlert(this.displaySource));
         const deviceStats = this.ctx.endFrame();
         this.worldTransform = null;

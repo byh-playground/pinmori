@@ -256,8 +256,8 @@ export function extendContent(config) {
     config.units.bomber.radius = 9;
     config.units.charger.radius *= 2;
     config.units.electric.radius = config.units.charger.radius;
-    // Both heavy bodies share the charger's doubled pre-balance art scale.
-    config.units.charger.renderScale = config.units.electric.renderScale = 0.94 * 2;
+    // Only the charger is drawn as a heavy body. Collision is independent of art.
+    config.units.charger.renderScale = 0.94 * 2;
     config.units.repair.heal = { amount: 50, energy: 1 };
     config.units.artillery.special = {
         kind: 'artillery',
