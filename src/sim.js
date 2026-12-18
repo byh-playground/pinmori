@@ -1,3 +1,4 @@
+import { COMBAT_LABELS } from './combat-labels.js';
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
 import { VillageCollision } from './village-collision.js';
 import { ActorMotion } from './actor-motion.js';
@@ -199,7 +200,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.61.0',
+    version: '0.61.1',
     villageSpeed: 60,
     units: {
         worker: {
@@ -5432,6 +5433,7 @@ function damage(state, target, amount, source, contact = null) {
     else target.hitMs = 120;
     const hitX = source?.originX ?? source?.x;
     const hitY = source?.originY ?? source?.y;
+    const heavyHit = ['charge', 'burst', 'area', 'pierce'].includes(contact?.kind);
     effect(state, 'hit', target.x, target.y, {
         ...(coreHit && Number.isFinite(hitX) && Number.isFinite(hitY) && {
             dir: Math.atan2(hitY - target.y, hitX - target.x),
@@ -5439,9 +5441,11 @@ function damage(state, target, amount, source, contact = null) {
         z: target.z ?? 0,
         side: source?.side || 0,
         value: Math.round(actual),
+        heavyHit,
+        targetCoreId: target.isCore ? target.villageId : null,
         impactStrength,
         radius: target.radius || 15,
-        durationMs: 180,
+        durationMs: heavyHit ? COMBAT_LABELS.heavy : COMBAT_LABELS.hit,
     });
     if (periodDue(worldOf(state), TIMING.hitSoundIntervalMs)) event(state, 'hit', '', { x: target.x, y: target.y });
 }
@@ -5954,7 +5958,7 @@ function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
     for (const v of state.villages) {
         const heightGap = blastHeightGap(origin, v.base);
         if (hostile(source, v) && blastCanHit(rt, origin, v.base, radius, heightGap, shape))
-            damage(state, v.base, amount, source);
+            damage(state, v.base, amount, source, { kind: launch ? 'burst' : 'area' });
     }
     attackEffect(state, 'special-impact', kind, sourceId, origin.x, origin.y, {
         z: origin.z ?? 0,
@@ -6425,7 +6429,8 @@ function updateCombat(state, rt, dtMs) {
                 if (v) spend(v, { parts: 0, energy: def.heal.energy }, 'repair');
                 const healing = def.heal.amount * unitLevelPower(unitLevelOf(unit));
                 const report = battleReportForFaction(state, unit.factionId ?? unit.side);
-                if (report) report.healed += Math.min(t.maxHp - t.hp, healing);
+                const recovered = Math.min(t.maxHp - t.hp, healing);
+                if (report) report.healed += recovered;
                 t.hp = Math.min(t.maxHp, t.hp + healing);
                 unit.fireAcc = TIME.spend(unit.fireAcc, def.attackIntervalMs);
                 unit.attackMs = 180;
@@ -6433,8 +6438,11 @@ function updateCombat(state, rt, dtMs) {
                     sourceId: unit.id,
                     tx: t.x,
                     ty: t.y,
+                    targetZ: t.z ?? 0,
+                    targetRadius: t.radius,
+                    value: Math.round(recovered),
                     side: unit.side,
-                    durationMs: 250,
+                    durationMs: COMBAT_LABELS.repair,
                 });
             }
         }

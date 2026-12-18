@@ -49,7 +49,7 @@ for (const [facility, type, parts, cap, hp, speed, damage, range, period] of rol
 assert.equal(CONFIG.units.charger.radius, 20);
 assert.equal(CONFIG.units.electric.radius, 20);
 assert.equal(CONFIG.units.charger.renderScale, 1.88);
-assert.equal(CONFIG.units.electric.renderScale, CONFIG.units.charger.renderScale);
+assert.equal(CONFIG.units.electric.renderScale, undefined, 'electric art is sized by the melee reference');
 assert.equal(CONFIG.units.charger.special.distance, 180);
 assert.equal(CONFIG.units.piercer.special.penetrations, 5);
 assert.equal(CONFIG.units.artillery.special.minRange, 100);
