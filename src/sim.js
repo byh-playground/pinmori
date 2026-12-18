@@ -199,7 +199,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.60.0',
+    version: '0.61.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -232,7 +232,7 @@ export const CONFIG = {
             mass: 4,
             color: '#5db2ad',
             frontOffset: 55,
-            assaultSpeed: UNIT_BASE.speed,
+            assaultSpeed: UNIT_STATS.shield.speed,
         },
     },
     buildings: {
@@ -452,6 +452,9 @@ export const CONFIG = {
 extendContent(CONFIG);
 const CAMPAIGN_MAP = Object.freeze({ width: CONFIG.worldWidth, height: 1500, boards: CONFIG.boards, bridges: CONFIG.bridges, landmarks: CONFIG.landmarks });
 const RESIDENT_TYPES = Object.keys(CONFIG.units);
+const MAX_RESERVED_VILLAGE_UNITS = MAX_VILLAGE_UNITS - 1 + Math.max(
+    ...Object.values(CONFIG.buildings).map(def => def.squad?.capacity ?? 0),
+);
 const CAMPS = Object.entries(CONFIG.camps);
 const MAX_ACTOR_RADIUS = Math.max(...Object.values(CONFIG.units).map((unit) => unit.radius)) * UNIT_LEVEL.maxSize;
 const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
@@ -460,8 +463,8 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const DUEL_FORMAT = 21;
-export const MULTIPLAYER_FORMAT = 26;
+export const DUEL_FORMAT = 22;
+export const MULTIPLAYER_FORMAT = 27;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -978,11 +981,22 @@ function clearTurret(state, id) {
 
 function disbandSquad(state, buildingId) {
     const world = worldOf(state);
+    const former = new Set();
     world.units = world.units.filter(unit => {
         if (!owned(state, unit) || unit.buildingId !== buildingId) return true;
         if (unit.type === 'worker') dropWorkerCargo(state, unit);
+        former.add(unit.id);
         return false;
     });
+    if (!former.size) return;
+    // Removing a roster is construction, not combat. No enemy kill,
+    // salvage, pending special or old unit's in-flight attack survives it.
+    const remains = shot => !former.has(shot.sourceId);
+    world.projectiles = world.projectiles.filter(remains);
+    if (hasBoardEcology(state)) {
+        const ecology = boardRecord(state).ecology;
+        ecology.dormantProjectiles = ecology.dormantProjectiles.filter(remains);
+    }
 }
 
 // Placement order is authoritative. Never reconstruct groups from adjacent occupied cells.
@@ -1010,25 +1024,11 @@ function extendGroup(state, chain, cost) {
         return;
     }
     const type = def.squad.type;
-    for (const unit of state.units) {
-        if (unit.buildingId !== building.id || !owned(state, unit)) continue;
-        if (unit.hp <= 0) {
-            unit.villageId = null;
-            delete unit.buildingId;
-            continue;
-        }
-        const health = unit.hp / unit.maxHp;
-        unit.type = type;
-        unit.maxHp = unitMaxHp(type, unit.level);
-        unit.hp = health * unit.maxHp;
-        unit.radius = CONFIG.units[type].radius * unitBodyScale(unit.level, false);
-        // Cancel a previous role's aim and action without resetting physical impacts.
-        delete unit.special;
-        delete unit.specialCooldown;
-        unit.fireAcc = 0;
-        unit.attackMs = 0;
-        unit.action = 'idle';
-        unit.targetId = null;
+    if (type !== CONFIG.buildings[previousType].squad.type) {
+        disbandSquad(state, building.id);
+        building.replenishMs = 0;
+        if (building.progress >= 1)
+            state.stats.produced += staffFacility(state, building, initialSquadSize(def.squad));
     }
     const { x, y } = getBuildingPosition(state.base, building);
     const details = { buildingId: building.id, buildingType: chain.type, unitType: type,
@@ -2908,16 +2908,18 @@ export function getBuildPreview(state, type, col, row) {
     result.chain = type === 'barracks'
         ? nextBarracks(state.buildings, col, row)
         : nextSocket(state.buildings, col, row);
-    if (def.squad && result.chain.buildingId == null && capacity(state, true) + def.squad.capacity > MAX_VILLAGE_UNITS)
-        return { ...result, code: 'capacity', reason: '마을 병력은 최대 ' + MAX_VILLAGE_UNITS + '명입니다.' };
     const anchor = result.chain.buildingId == null ? { col, row }
         : state.buildings.find(b => b.id === result.chain.buildingId);
-    if (type === 'socket') {
-        const target = CONFIG.buildings[result.chain.type];
-        result.cost = { parts: target.cost.parts - (anchor.invested?.parts ?? 0), energy: 0 };
-        if (target.unique && state.buildings.some(b => b.type === result.chain.type))
-            return { ...result, code: 'unique', reason: target.name + ' · 마을마다 하나만 지을 수 있어요.' };
-    }
+    const target = CONFIG.buildings[result.chain.type];
+    const previous = anchor.type ? CONFIG.buildings[anchor.type].squad : null;
+    result.cost = { parts: Math.max(0, target.cost.parts - (anchor.invested?.parts ?? 0)), energy: 0 };
+    result.previousCapacity = previous?.capacity ?? 0;
+    result.nextCapacity = target.squad?.capacity ?? 0;
+    result.replacesSquad = Boolean(previous && previous.type !== target.squad?.type);
+    if (target.squad && capacity(state, true) >= MAX_VILLAGE_UNITS)
+        return { ...result, code: 'capacity', reason: '병력 정원이 ' + MAX_VILLAGE_UNITS + '명 이상이면 병영을 더 지을 수 없습니다.' };
+    if (target.unique && state.buildings.some(b => b.type === result.chain.type))
+        return { ...result, code: 'unique', reason: target.name + ' · 마을마다 하나만 지을 수 있어요.' };
     if (!costAvailable(state, result.cost))
         return {
             ...result,
@@ -3292,6 +3294,7 @@ function relocatePortalArmy(state, army, plan) {
         delete unit.hitStopMs;
         delete unit.hitStopCooldownMs;
         delete unit.fuseQueued;
+        delete unit.fuseEntryLeap;
     }
     state.projectiles = state.projectiles.filter((p) => (rulesOf(state).multiplayer ? p.factionId !== state.factionId : p.side !== 0) && !travelers.has(p.targetId));
     if (isOpenCampaign(state)) {
@@ -3731,8 +3734,9 @@ function landVillageJump(state, rt, base, nowMs) {
 }
 
 function playerTarget(state, rt, unit) {
-    const scanRadius = 260;
-    const reach = unitRange(unit) + 2;
+    const profile = CONFIG.units[unit.type].special;
+    const reach = Math.max(unitRange(unit), profile?.range ?? 0) + 2;
+    const scanRadius = Math.max(260, reach + unit.radius + actorRadiusLimit(state), leapScanReach(unit, profile));
     const explicit = state.order.type === 'attack' ? state.order.targetId : null;
     const { x, y, radius } = unit;
     const units = state.units;
@@ -3883,7 +3887,7 @@ function campAlert(state, rt, campId, camp) {
 function opponentTarget(state, rt, unit, response, groupTarget) {
     const def = CONFIG.units[unit.type];
     const reach = Math.max(unitRange(unit), def.special?.range ?? 0);
-    const scan = Math.max(COMBAT_AI.scanRadius, reach + MAX_ACTOR_RADIUS);
+    const scan = Math.max(COMBAT_AI.scanRadius, reach + MAX_ACTOR_RADIUS, leapScanReach(unit, def.special));
     let chosen = null;
     let best = Infinity;
     const consider = (target, remote = false) => {
@@ -4513,13 +4517,14 @@ function combatGoal(state, rt, unit) {
         if (unit.spawnOrigin) { unit.fieldReturning = true; delete unit.roamTarget; }
         const targetRadius = target.isCore ? 0 : target.radius;
         const reach = unitRange(unit) + unit.radius + targetRadius;
+        const longRange = ['artillery', 'piercer'].includes(def.special?.kind) ? def.special.range : 0;
         unit.dir = Math.atan2(target.y - unit.y, target.x - unit.x);
         const retreat = rangedRetreat(state, rt, unit, target, reach);
         if (retreat) {
             unit.action = 'walk';
             return retreat;
         }
-        if (canStrike(rt, unit, target, reach + 2)) {
+        if (canStrike(rt, unit, target, Math.max(reach + 2, longRange))) {
             unit.action = 'attack';
             return null;
         }
@@ -6018,6 +6023,27 @@ function startRamMotion(unit) {
     unit.action = 'attack';
 }
 
+function leapScanReach(unit, profile) {
+    return profile?.leap ? profile.leap.maxDistance + unit.radius + MAX_ACTOR_RADIUS : 0;
+}
+
+function beginFuseEntryLeap(state, rt, unit, profile, target) {
+    const distance = target.isCore ? hullDistance(target, unit) : DISTANCE(unit, target);
+    const point = target.isCore ? hullExterior(target, unit) : target;
+    const direction = Math.atan2(point.y - unit.y, point.x - unit.x);
+    // Aim beside the current target, not through its body; reserve a full
+    // radius along terrain/hulls before handing the launch to unit physics.
+    const clearance = unit.radius + (target.isCore ? 0 : target.radius);
+    const reach = Math.min(profile.leap.maxDistance, distance - clearance);
+    if (reach <= 0 || distance - clearance > profile.leap.maxDistance ||
+        !canStrike(rt, unit, target, Infinity)) return false;
+    const end = chargeRunEnd(state, rt, unit, direction, reach);
+    if (!unitImpact.launchArc(unit, end.x - unit.x, end.y - unit.y)) return false;
+    unit.dir = direction;
+    unit.fuseEntryLeap = true;
+    return true;
+}
+
 function beginSpecial(state, rt, unit, profile, target) {
     const angle = target ? Math.atan2(target.y - unit.y, target.x - unit.x) : unit.dir;
     let targetX = target?.x ?? unit.x;
@@ -6028,7 +6054,8 @@ function beginSpecial(state, rt, unit, profile, target) {
         targetY = end.y;
         if (Math.hypot(targetX - unit.x, targetY - unit.y) < 1) return false;
     }
-    const tellMs = unit.fuseQueued ? profile.chainTellMs : profile.tellMs;
+    const tellMs = unit.fuseEntryLeap ? profile.leap.tellMs
+        : unit.fuseQueued ? profile.chainTellMs : profile.tellMs;
     unit.special = {
         kind: profile.kind,
         originX: unit.x,
@@ -6054,6 +6081,7 @@ function beginSpecial(state, rt, unit, profile, target) {
         unit.special.targetY = rt.motion.y;
     }
     delete unit.fuseQueued;
+    delete unit.fuseEntryLeap;
     unit.dir = angle;
     specialPhase(unit, 'warning', tellMs);
     return true;
@@ -6199,8 +6227,12 @@ function updateSpecialAttacks(state, rt) {
         }
     }
     // Every queued fuse and every eligible unit advances independently.
-    for (const unit of state.units)
-        if (unit.fuseQueued) beginSpecial(state, rt, unit, CONFIG.units[unit.type].special, null);
+    for (const unit of state.units) {
+        // A voluntary leap only lights its fuse on physical touchdown, even
+        // if it lost its target or absorbed a shove or a chain hit in flight.
+        if (unit.fuseEntryLeap ? !isAirborne(unit) : unit.fuseQueued)
+            beginSpecial(state, rt, unit, CONFIG.units[unit.type].special, null);
+    }
     for (const unit of rt.live) {
         const profile = CONFIG.units[unit.type].special;
         if (!profile || unit.hp <= 0 || unit.special || unit.specialCooldown || staggered(unit) || isAirborne(unit) || unit.hitStopMs > 0 ||
@@ -6211,8 +6243,8 @@ function updateSpecialAttacks(state, rt) {
         const reach = profile.range;
         if (!target || !hostile(unit, target) || (fuse && !target.isCore && !sharesBodyHeight(unit, target)) ||
             (profile.minRange && DISTANCE(unit, target) < profile.minRange)) continue;
-        if (!canStrike(rt, unit, target, reach)) continue;
-        beginSpecial(state, rt, unit, profile, fuse ? null : target);
+        if (canStrike(rt, unit, target, reach)) beginSpecial(state, rt, unit, profile, fuse ? null : target);
+        else if (profile.leap) beginFuseEntryLeap(state, rt, unit, profile, target);
     }
 }
 
@@ -6925,7 +6957,10 @@ function validateUnitAltitude(unit) {
         throw new Error('저장된 공중 높이가 잘못되었습니다.');
     const vzFP = unit.impact?.vzFP;
     if (vzFP !== undefined) {
-        const maxLift = Math.round(CONFIG.impact.launch.maxSpeed * FP * CONFIG.impact.launch.liftRatio);
+        const knockbackLift = CONFIG.impact.launch.maxSpeed * CONFIG.impact.launch.liftRatio;
+        const leapDistance = unit.fuseEntryLeap ? CONFIG.units[unit.type]?.special?.leap?.maxDistance : 0;
+        const leapLift = ActorMotion.launchSpeed(ActorMotion.jumpHeight(leapDistance ?? 0));
+        const maxLift = Math.round(FP * Math.max(knockbackLift, leapLift));
         assertFinite(vzFP, 'impact.vzFP', Number.MIN_SAFE_INTEGER, maxLift);
         if (!Number.isSafeInteger(vzFP) || (z === 0 && vzFP <= 0))
             throw new Error('저장된 수직 속도가 잘못되었습니다.');
@@ -6938,6 +6973,9 @@ function validateEnemyAction(unit, nextId, maxX = CONFIG.worldWidth, maxY = 1500
     validateUnitAltitude(unit);
     const profile = CONFIG.units[unit.type].special;
     const action = unit.special;
+    if (unit.fuseEntryLeap !== undefined &&
+        (unit.fuseEntryLeap !== true || !profile?.leap || action || !isAirborne(unit) || unit.rewarded))
+        throw new Error('저장된 자폭 도약 상태가 잘못되었습니다.');
     if (unit.fuseQueued !== undefined) {
         if (unit.fuseQueued !== true || profile?.kind !== 'fuse' || action || unit.rewarded)
             throw new Error('저장된 퓨즈 예고가 잘못되었습니다.');
@@ -6950,7 +6988,7 @@ function validateEnemyAction(unit, nextId, maxX = CONFIG.worldWidth, maxY = 1500
         if (!profile || !action || action.kind !== profile.kind)
             throw new Error('저장된 특수 공격이 잘못되었습니다.');
         const durations = {
-            warning: [profile.tellMs, profile.chainTellMs],
+            warning: [profile.tellMs, profile.chainTellMs, profile.leap?.tellMs],
             charge: [profile.chargeMs],
             recover: [profile.recoverMs],
         }[action.phase];
@@ -7052,6 +7090,9 @@ function validateFacilityLayout(village, scanned = false) {
             if (!scanned && Object.hasOwn(SOCKET_SHAPES, building.type) &&
                 (building.invested?.parts !== def.cost.parts || building.invested?.energy !== def.cost.energy))
                 throw new Error('저장된 소켓 누적 비용이 잘못되었습니다.');
+            if (!scanned && def.squad &&
+                (building.invested?.parts > def.cost.parts || building.invested?.energy !== def.cost.energy))
+                throw new Error('저장된 병영 누적 비용이 잘못되었습니다.');
             const classify = Object.hasOwn(BARRACKS_SHAPES, building.type) ? barracksType
                 : Object.hasOwn(SOCKET_SHAPES, building.type) ? socketType : null;
             if (!classify || classify(cells) !== building.type || cells[0].col !== 0 || cells[0].row !== 0)
@@ -7327,7 +7368,7 @@ function validateSquads(villages, units, shots, board, world, partialBoard = fal
             if (building.progress !== 1 && building.replenishMs !== 0)
                 throw new Error('공사 중인 시설의 충원 시간이 잘못되었습니다.');
         }
-        if (capacity(village, true) > MAX_VILLAGE_UNITS)
+        if (capacity(village, true) > MAX_RESERVED_VILLAGE_UNITS)
             throw new Error('저장된 부대 편성이 잘못되었습니다.');
     }
     // A turret transformed after firing must not retain the old type's projectiles.

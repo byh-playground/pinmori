@@ -251,7 +251,7 @@ const englishDescriptions = {
     artillery: 'Lobs a shell that pushes units away from the marked impact.',
     piercer: 'Takes aim and fires through a line of enemies.',
     charger: 'Charges into contact and pushes back the enemy frontline.',
-    bomber: 'Lights its fuse next to enemies and explodes. The blast pushes both sides.',
+    bomber: 'Leaps into the fight and ignites on landing. Explosions damage enemies and push nearby units.',
     electric: 'Chains a shock between nearby enemies.',
     repairUnit: 'Uses power to repair damaged allies and the core.',
     orbit: 'Two orbs adjust their path to nearby enemies and knock them back on contact.',
@@ -4267,16 +4267,19 @@ function powerLossNote() {
     return tr('발전소 전환 시 발전 중단 · 최대 전류 −' + capacity,
         'Station conversion stops power · Storage −' + capacity);
 }
-function chainPreviewText({ chain, linked, cost }) {
+function chainPreviewText({ chain, linked, cost, previousCapacity, nextCapacity, replacesSquad }) {
     const group = state.buildings.find(b => b.id === chain.buildingId);
-    const def = CONFIG.buildings[chain.type];
     if (!group) return isBarracks(chain.type)
-        ? tr('새 근거리 부대 · 정원 +' + def.squad.capacity + '명', 'New melee squad · +' + def.squad.capacity + ' capacity')
+        ? tr('새 근거리 부대 · 정원 +' + nextCapacity + '명', 'New melee squad · +' + nextCapacity + ' capacity')
         : tr('다이오드 · 체력이 가장 낮은 적을 먼저 공격해요.', 'Diode · Targets enemies with the least HP.');
     const origin = '(' + (group.col + 1) + ', ' + (group.row + 1) + ') ';
     if (isBarracks(chain.type)) {
         const transition = origin + squadName(group.type) + ' → ' + squadName(chain.type);
-        return transition + tr(' · 정원 ' + def.squad.capacity + '명 유지', ' · Still ' + def.squad.capacity);
+        const roster = replacesSquad ? tr(' · 기존 부대 해산', ' · Replaces the old squad') : '';
+        return transition + roster + tr(
+            ' · 정원 ' + previousCapacity + '→' + nextCapacity + ' · 추가 부품 ' + cost.parts,
+            ' · Capacity ' + previousCapacity + '→' + nextCapacity + ' · ' + cost.parts + ' extra parts',
+        );
     }
     const transition = origin + socketLabel(group.type) + ' → ' + socketLabel(chain.type);
     let note = tr('추가 부품 ', 'Extra parts ') + cost.parts;
@@ -4295,7 +4298,7 @@ function updatePatternList(blockType) {
     const barracks = blockType === 'barracks';
     setText($('pattern-title'), barracks ? tr('병종 조합표', 'Unit shapes') : tr('건물 조합표', 'Building shapes'));
     setText($('pattern-note'), barracks
-        ? tr('회전·뒤집기 가능', 'Rotations and flips count')
+        ? tr('완성 총액·편제 · 회전/뒤집기 가능', 'Full cost and squad size · Rotate or flip')
         : tr('총비용 · ★ 1곳', 'Full cost · ★ one'));
     $('pattern-list').dataset.block = blockType;
     $('pattern-list').innerHTML = Object.entries(group.shapes).map(([type, cells]) => {
@@ -4303,9 +4306,10 @@ function updatePatternList(blockType) {
         const label = barracks ? unitName(unit) : socketLabel(type);
         const def = CONFIG.buildings[type];
         const role = barracks ? tr(...SQUAD_ROLES[unit]) : facilityEffect(type);
-        const caption = barracks ? role : icon('parts') + def.cost.parts + (def.unique ? ' ★' : '');
-        const details = label + ' · ' + cells.length + tr('칸', ' cells') +
-            (barracks ? '' : tr(' · 부품 ', ' · Parts ') + def.cost.parts) + ' · ' + role;
+        const roster = barracks ? tr(' · ' + def.squad.capacity + '기', ' · ' + def.squad.capacity + ' units') : '';
+        const caption = icon('parts') + def.cost.parts + (barracks ? roster : def.unique ? ' ★' : '');
+        const details = label + ' · ' + cells.length + tr('칸 · 총 부품 ', ' cells · Total parts ') +
+            def.cost.parts + roster + ' · ' + role;
         const picture = barracks ? 'units:' + unit : 'buildings:' + type;
         return `<li data-pattern="${type}" role="button" tabindex="0" aria-label="${details}" title="${details}">
             ${patternDiagram(cells)}<img data-art="${picture}" alt=""><span>${label}<small>${caption}</small></span>
@@ -4383,11 +4387,10 @@ function updateFacilityBrowser() {
     }
     const price = check?.chain
         ? tr('부품 ' + cost, cost + ' parts')
-        : barracks ? tr('한 칸에 부품 ' + cost, cost + ' parts/cell')
-          : tr('첫 칸 부품 ' + cost, 'First cell ' + cost);
+        : tr('첫 칸 부품 ' + cost, 'First cell ' + cost);
     setText($('facility-name'), blockLabel(selectedBuilding) + ' · ' + price);
     setText($('facility-description'), barracks
-        ? tr('상하좌우로 연결 · 부대당 최대 10명', 'Connect edges · 10 per squad')
+        ? tr('병종별 정원 · 모양을 바꿀 때 차액만 내요.', 'Capacity varies · Pay the difference to change shape.')
         : tr('모양을 바꿀 때는 차액만 내요.', 'Pay only the difference to change shape.'));
     let reason = barracks
         ? tr('칸 수가 적은 쪽 우선 · 같으면 먼저 지은 쪽', 'Fewest cells first, then the oldest group.')
@@ -4597,9 +4600,7 @@ function updateFacilityPlanning() {
     setText(selection.children[0], groups.length
         ? name + tr(' · 연결 가능 ' + groups.length + '곳', ' · ' + groups.length + ' expandable')
         : tr('새 ' + name, 'New ' + name));
-    setText(selection.children[1], type === 'socket'
-        ? tr('첫 칸 부품 ' + def.cost.parts, 'First cell ' + def.cost.parts)
-        : tr('한 칸에 부품 ' + def.cost.parts, def.cost.parts + ' parts/cell'));
+    setText(selection.children[1], tr('첫 칸 부품 ' + def.cost.parts, 'First cell ' + def.cost.parts));
     if (buildStroke?.dragged) return refreshBuildStroke();
     if (hoveredCell) return previewCell(hoveredCell.col, hoveredCell.row);
     const reason = $('build-reason');
@@ -4612,7 +4613,7 @@ function updateFacilityPlanning() {
                 : tr('탭 한 칸 · 드래그로 연속 배치', 'Tap one cell · Drag to place several'));
     } else {
         setText(reason, groups.length
-            ? tr('붙이면 칸 수가 적은 쪽에 연결 · 띄우면 +10명', 'Link to the smallest group · Build apart for +10')
+            ? tr('붙이면 칸이 적은 쪽에 연결 · 띄우면 새 부대', 'Connect to the smallest group · Leave a gap for a new squad')
             : tr('빈 칸에서 새 근거리 부대를 시작하세요.', 'Start a new melee squad on an empty cell.'));
     }
 }
@@ -4633,7 +4634,7 @@ function buildCheckReason(check) {
             return 'The entire facility needs to fit on the grid.';
         case 'occupied':
             return 'This space overlaps another facility.';
-        case 'capacity': return 'Squad limit reached. Extend an existing group or remove a facility.';
+        case 'capacity': return 'Reserved troops are already at least 300. Other facilities can still be built.';
         case 'connect': return 'Separate single cells from matching groups.';
         case 'target': return 'Choose a different cell.';
         case 'radar-lesson': return check.reason;
@@ -4761,10 +4762,14 @@ function refreshBuildStroke() {
     const label = type
         ? isBarracks(type) ? squadName(type) : socketLabel(type)
         : '';
+    const replacement = buildStroke.replacesSquad ? tr(' · 기존 부대 해산', ' · Replaces the old squad') : '';
+    const roster = type && isBarracks(type)
+        ? tr(' · 정원 ' + CONFIG.buildings[type].squad.capacity, ' · ' + CONFIG.buildings[type].squad.capacity + ' capacity')
+        : '';
     setText($('build-reason'), label ? tr(
-        `놓으면 ${label} · ${count}칸 건설 · 부품 ${cost}`,
-        `Release to build ${label} · ${count} cells · ${cost} parts`,
-    ) : tr(
+        `놓으면 ${label} · ${count}칸 · 부품 ${cost}`,
+        `Release: ${label} · ${count} cells · ${cost} parts`,
+    ) + roster + replacement : tr(
         `놓으면 ${count}칸 건설 · 부품 ${cost}`,
         `Release to build ${count} cells · ${cost} parts`,
     ));
@@ -4797,8 +4802,8 @@ function updateHelp() {
             'sprout',
             tr('병영 모양으로 부대 만들기', 'Shape your squad'),
             tr(
-                '상하좌우로 닿는 1~3칸 병영 중 칸 수가 적은 쪽에 붙어요. 같으면 먼저 지은 쪽에 연결돼요. 4칸이면 완성돼요. 병영 한 곳은 최대 10명이에요. 부대를 늘리려면 소켓으로 간격을 두세요.',
-                'A cell joins the smallest adjacent barracks (1–3 cells). Ties go to the oldest. Four cells complete the shape. Each group holds up to 10 units. Leave a gap or put a socket between groups for more squads.',
+                '칸을 붙이면 병영 모양에 따라 병종이 바뀌어요. 기존 병력은 해산하고 새 편제로 모이며, 비용은 완성 총액에서 이미 낸 금액을 빼요. 예약 인구가 300 이상이면 병력 시설만 더 지을 수 없어요.',
+                'Link cells to change the squad type. It replaces the old squad and costs only the unpaid difference. At 300 reserved troops or more, only troop construction is blocked.',
             ),
         ],
         [

@@ -17,7 +17,11 @@ export function createUnitImpact(fp, time, config, massOf) {
         const maxSpeed = z > 0 || isAirborne(unit) ? launchSpeed : groundCap;
         const scale = Math.min(1, maxSpeed * fp / (Math.hypot(vx, vy) || 1));
         let vzFP = prior?.vzFP;
-        if (z !== 0) vzFP = Math.min(liftLimit, (vzFP ?? 0) + Math.round(z * inverseMass));
+        if (z !== 0) {
+            const previous = vzFP ?? 0;
+            // An upward impact cannot reduce a faster voluntary takeoff.
+            vzFP = Math.min(Math.max(liftLimit, previous), previous + Math.round(z * inverseMass));
+        }
         const remaining = prior
             ? Math.max(prior.remaining, time.start(config.contactMs))
             : time.start(config.durationMs);
@@ -31,6 +35,34 @@ export function createUnitImpact(fp, time, config, massOf) {
             remainingMs: time.remainingMs(remaining),
             durationMs: config.durationMs,
         };
+    }
+
+    function launchArc(unit, dx, dy) {
+        if (unit.impact || isAirborne(unit)) return false;
+        const distance = Math.hypot(dx, dy);
+        const stepMs = time.stepMs;
+        const physicalVz = ActorMotion.launchSpeed(ActorMotion.jumpHeight(distance));
+        const halfStep = config.launch.gravity * stepMs / 2000;
+        // advanceHeight stores old-step sample velocity. Center this launch so
+        // the existing fixed-point integrator samples the same ballistic arc.
+        const vzFP = Math.floor((physicalVz - halfStep) * fp);
+        if (vzFP <= 0) return false;
+        const durationMs = (2000 * (vzFP / fp + halfStep)) / config.launch.gravity;
+        const flightMs = Math.ceil(durationMs / stepMs) * stepMs;
+        const travel = ActorMotion.airTravel(flightMs, stepMs);
+        const scale = Math.min(1 / travel, launchSpeed / distance);
+        const remaining = time.start(config.durationMs);
+        unit.impact = {
+            vxFP: Math.trunc(dx * scale * fp),
+            vyFP: Math.trunc(dy * scale * fp),
+            vzFP,
+            remainderX: 0,
+            remainderY: 0,
+            remaining,
+            remainingMs: time.remainingMs(remaining),
+            durationMs: config.durationMs,
+        };
+        return true;
     }
 
     function advanceHeight(unit, dtMs) {
@@ -86,5 +118,5 @@ export function createUnitImpact(fp, time, config, massOf) {
         unit.impact.vyFP = Math.round(vyFP * scale);
     }
 
-    return { isAirborne, applyImpulse, advanceHeight, storeSolvedVelocity, capGroundVelocity };
+    return { isAirborne, applyImpulse, launchArc, advanceHeight, storeSolvedVelocity, capGroundVelocity };
 }

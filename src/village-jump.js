@@ -6,7 +6,6 @@ export const VILLAGE_JUMP = Object.freeze({
     maxChargeMs: 1500,
     recoveryMs: 500,
     fullHullLengths: 5,
-    heightPerDistance: 1 / 3,
     squash: 16,
     landingMargin: 60,
     momentumHalfLifeMs: 200,
@@ -27,7 +26,7 @@ export class VillageJump {
     }
 
     static launchSpeed(jump) {
-        return ActorMotion.launchSpeed((jump.distance ?? 270) * VILLAGE_JUMP.heightPerDistance);
+        return ActorMotion.launchSpeed(ActorMotion.jumpHeight(jump.distance ?? 270));
     }
 
     static duration(jump) {

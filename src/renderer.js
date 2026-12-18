@@ -99,7 +99,7 @@ const UNIT_FRAME_KEYS = Object.fromEntries(Object.keys(CONFIG.units).map(type =>
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const phaseProgress = ({ remainingMs, durationMs }) => clamp(1 - remainingMs / durationMs, 0, 1);
 const airborne = (unit) => unit.z > 0 || unit.impact?.vzFP > 0;
-const unitScale = (unit) => (SPECIAL_ART[unit.type]?.scale ?? 0.76) *
+const unitScale = (unit) => (CONFIG.units[unit.type].renderScale ?? SPECIAL_ART[unit.type]?.scale ?? 0.76) *
     unitBodyScale(unitLevelOf(unit), unit.boss);
 const groundThreat = (special) =>
     special?.phase === 'warning' && (special.kind === 'charger' || special.kind === 'fuse');
@@ -2617,7 +2617,7 @@ export class GameRenderer {
             : factionColor(unit.factionId ?? 1);
         const ctx = this.ctx;
         const alpha = (unit.side === 0 ? 0.23 : 0.39) * (1 - clearance * 0.52);
-        const radius = unit.boss || unitLevelOf(unit) > 1 ? unit.radius : 9.8;
+        const radius = unit.boss || unitLevelOf(unit) > 1 || CONFIG.units[unit.type].renderScale ? unit.radius : 9.8;
         if (this.primitivePaint(color, alpha)) {
             this.submitFilledPrimitive(0, point.x, point.y + 1, radius, radius * PITCH_SIN, this.worldTransform ?? ctx.getTransform());
             ctx.globalAlpha = 1;
@@ -3877,7 +3877,8 @@ export class GameRenderer {
             if (!presentUnit(unit)) continue;
             const height = unit.z ?? 0;
             const p = project(unit.x, unit.y);
-            const margin = (unit.boss ? 58 : 44) * unitBodyScale(unitLevelOf(unit), unit.boss);
+            const authoredMargin = (unit.boss ? 58 : 44) * unitBodyScale(unitLevelOf(unit), unit.boss);
+            const margin = CONFIG.units[unit.type].renderScale ? Math.max(authoredMargin, unit.radius * 4.4) : authoredMargin;
             if (!this.visible(p.x, p.y, margin) && !(height > 0 && this.visible(p.x, p.y - height * PITCH_COS, margin))) continue;
             if (inCombat(unit)) this.combatUntilMs = now + QUIET_LOOT_MS;
             const pose = this.prepareUnit(unit, p, now);
