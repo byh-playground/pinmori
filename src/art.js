@@ -1,3 +1,4 @@
+import { COMBAT_GLYPHS } from './combat-labels.js';
 import { UnitLighting } from './unit-lighting.js';
 import { unitMaterials } from './unit-materials.js';
 import { CONFIG } from '@game/sim';
@@ -836,6 +837,11 @@ const squadMarks = {
 export const ROLE_MARKS = Object.fromEntries(
     Object.keys(roleMarks).map((type) => [type, 'role:' + type]),
 );
+const combatGlyphSprites = Object.fromEntries(Object.entries(COMBAT_GLYPHS).flatMap(([kind, color]) =>
+    [...'0123456789+'].map(glyph => [
+        `combat:${kind}:${glyph}`, [-9, -12, 18, 24, `<text x="0" y="6" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="900" paint-order="stroke" stroke="#152628" stroke-width="2.8" stroke-linejoin="round" fill="${color}">${glyph}</text>`],
+    ]),
+));
 const SPRITES = {
     // Surface mounts use their own world height with the full board projection.
     'surface:fixedChip': [-61, -65, 132, 112, fixedChip(true)],
@@ -848,6 +854,7 @@ const SPRITES = {
     'surface:ledPink': [-31, -47, 69, 70, led('glass-pink', 'red-glow', true)],
     'surface:ledAmber': [-31, -47, 69, 70, led('glass-amber', 'amber-glow', true)],
     comet: [-11, -16, 22, 30, cometArt()],
+    ...combatGlyphSprites,
     partsMark: [-14, -14, 28, 28, partsMark],
     energyMark: [-14, -14, 28, 28, energyMark],
     shadow: [-34, -12, 68, 24, oval(0, 0, 34, 12, fill('shadow'))],

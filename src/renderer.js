@@ -1,3 +1,4 @@
+import { COMBAT_GLYPH_ADVANCE, COMBAT_LABELS, combatLabelPose } from './combat-labels.js';
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
 import { makeTerrainPresentation, terrainTile } from './campaign-terrain-render.js';
 import { distanceToTerrainRect } from './campaign-terrain.js';
@@ -268,6 +269,7 @@ export class GameRenderer {
         this.orbitRange = [];
         this.launchedCells = new Map();
         this.overlayEffects = [];
+        this.combatLabelBoxes = [];
         this.bossWarnings = [];
         this.fuseWaves = new Map();
         this.map = { width: CONFIG.worldWidth, height: CONFIG.boards[0].h };
@@ -3487,14 +3489,16 @@ export class GameRenderer {
 
     drawContactSparks(effect, point, progress) {
         const defeated = effect.type === 'kill';
-        const strength = defeated ? 1 : clamp(effect.impactStrength ?? 1, 0.65, 1.6);
+        const strength = defeated ? 1 : effect.heavyHit ? 1.55 : clamp(effect.impactStrength ?? 1, 0.65, 1.6);
         const distance = 4 + (this.reducedMotion ? 0.35 : progress) * (defeated ? 17 : 10) * strength;
         const tail = (defeated ? 7 : 5) * (1 - progress);
-        const count = this.reducedMotion ? 1 : defeated ? 4 : 2;
+        const count = this.reducedMotion ? 1 : defeated || effect.heavyHit ? 4 : 2;
         const direction = idPhase(effect.id);
         const glow = effect.side ? 'dangerGlow' : 'glow';
         const y = point.y - 8;
         this.fxGlow(glow, point.x, y, (defeated ? 24 : 13) * strength, defeated ? 0.78 : 0.42);
+        if (effect.heavyHit && !this.reducedMotion && progress < 0.55)
+            this.fxFlash(glow, point.x, y, 19 * (1 - progress), '#fff3cd');
         for (let i = 0; i < count; i++) {
             const angle = direction + i * 2.39;
             const dx = Math.cos(angle);
@@ -3505,6 +3509,53 @@ export class GameRenderer {
                 px + dy * 1.35, py - dx * 1.35, px + dx * tail, py + dy * tail,
                 i % 2 ? (effect.side ? danger : sunlight) : '#fff5c4');
         }
+    }
+
+    drawCombatLabels(effects, localCoreId) {
+        const boxes = this.combatLabelBoxes;
+        boxes.length = 0;
+        this.drawCombatLabelTier(effects, localCoreId, 2, COMBAT_LABELS.maxCore);
+        this.drawCombatLabelTier(effects, localCoreId, 1, COMBAT_LABELS.maxHeavy);
+        this.drawCombatLabelTier(effects, localCoreId, 0, this.narrow ? 9 : COMBAT_LABELS.maxOrdinary);
+        this.ctx.globalAlpha = 1;
+    }
+
+    drawCombatLabelTier(effects, localCoreId, priority, limit) {
+        const invZoom = 1 / this.camera.zoom;
+        let drawn = 0;
+        for (let i = effects.length - 1; i >= 0 && drawn < limit; i--) {
+            const effect = effects[i];
+            const localCore = effect.targetCoreId != null && effect.targetCoreId === localCoreId;
+            if ((localCore ? 2 : effect.heavyHit ? 1 : 0) !== priority) continue;
+            const pose = combatLabelPose(effect, this.reducedMotion);
+            if (!pose) continue;
+            const heal = effect.type === 'repair-beam';
+            const radius = heal ? effect.targetRadius : effect.radius;
+            const z = (heal ? effect.targetZ : effect.z) ?? 0;
+            const point = project(heal ? effect.tx : effect.x, heal ? effect.ty : effect.y, z);
+            if (!this.visible(point.x, point.y, 128)) continue;
+            const y = point.y - Math.max(20, Math.min(60, (radius ?? 10) * 1.65)) - (pose.lift + 9) * invZoom;
+            const step = COMBAT_GLYPH_ADVANCE * pose.scale * invZoom;
+            if (!this.placeCombatLabel(point.x, y, step * pose.text.length, 18 * pose.scale * invZoom)) continue;
+            const ink = heal ? 'repair' : localCore ? 'danger' : effect.heavyHit ? 'heavy' : 'hit';
+            const { y: placedY } = this.combatLabelBoxes.at(-1);
+            this.ctx.globalAlpha = pose.alpha;
+            for (let j = 0; j < pose.text.length; j++)
+                this.sprite(`combat:${ink}:${pose.text[j]}`, point.x + (j - (pose.text.length - 1) / 2) * step,
+                    placedY, pose.scale * invZoom);
+            drawn++;
+        }
+    }
+
+    placeCombatLabel(x, y, width, height) {
+        for (let slot = 0; slot < 3; slot++) {
+            const lifted = y - slot * height;
+            if (this.combatLabelBoxes.some(box => Math.abs(box.x - x) < (box.width + width) / 2 &&
+                Math.abs(box.y - lifted) < (box.height + height) / 2)) continue;
+            this.combatLabelBoxes.push({ x, y: lifted, width, height });
+            return true;
+        }
+        return false;
     }
 
     villageFrame(id = 0) {
@@ -3996,6 +4047,7 @@ export class GameRenderer {
         this.drawThreats(state);
         for (const projectile of state.projectiles) this.drawProjectile(projectile);
         for (const effect of this.overlayEffects) this.drawEffect(effect);
+        if (!options.title) this.drawCombatLabels(this.overlayEffects, state.localVillageId);
         if (this.openCampaign) this.drawCorePressure(state, getCombatAlert(this.displaySource));
         const deviceStats = this.ctx.endFrame();
         this.worldTransform = null;

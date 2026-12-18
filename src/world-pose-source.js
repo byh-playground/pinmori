@@ -1,6 +1,7 @@
 import { RenderObject } from '@gamekit/multiplayer';
 import { CONFIG, getPresentationEnds } from '@game/sim';
 import { presentSalvage } from '@game/salvage';
+import { COMBAT_LABELS, combatLabelLife } from './combat-labels.js';
 
 const HIT_SPARK_MS = CONFIG.timing.simulationStepMs;
 const KILL_SPARK_MS = HIT_SPARK_MS * 2;
@@ -14,8 +15,9 @@ export const presentUnit = (unit) =>
     (unit.special?.kind === 'fuse' && unit.special.phase === 'warning');
 
 export function effectDuration(effect) {
-    if (effect.type === 'hit' && !Number.isFinite(effect.dir))
-        return Math.min(effect.durationMs, HIT_SPARK_MS);
+    if (effect.type === 'hit')
+        return Math.min(effect.durationMs, Number.isFinite(effect.dir) ? COMBAT_LABELS.sparkMs : HIT_SPARK_MS);
+    if (effect.type === 'repair-beam') return Math.min(effect.durationMs, COMBAT_LABELS.repairBeamMs);
     if (effect.type === 'kill')
         return Math.min(effect.durationMs, KILL_SPARK_MS);
     if (effect.attackKind === 'fuse')
@@ -197,6 +199,10 @@ class EffectPose extends RenderObject {
         durationMs: this.STEP,
         value: this.STEP,
         impactStrength: this.STEP,
+        heavyHit: this.STEP,
+        targetCoreId: this.STEP,
+        targetZ: this.STEP,
+        targetRadius: this.STEP,
         side: this.STEP,
         factionId: this.STEP,
         villageId: this.STEP,
@@ -284,7 +290,7 @@ export function collectWorldPoses(state, discontinuity, onScene, queue) {
     }
     for (const fx of state.effects) {
         // Retain the last interval used to interpolate the fade, then retire the pose.
-        if (fx.ageMs - stepMs >= effectDuration(fx) || !onScene(fx)) continue;
+        if (fx.ageMs - stepMs >= Math.max(effectDuration(fx), combatLabelLife(fx)) || !onScene(fx)) continue;
         const initial =
             !discontinuity && fx.ageMs > 0 && fx.ageMs <= stepMs
                 ? {
