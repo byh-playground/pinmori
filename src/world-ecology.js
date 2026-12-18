@@ -34,7 +34,8 @@ export const OPEN_WORLD = Object.freeze({
         depositDistance: 450,
     }),
     respawnMs: Object.freeze([60000, 120000]),
-    villageRespawnMs: Object.freeze([180000, 300000]),
+    villageRespawnMs: Object.freeze([100000, 200000]),
+    villagePressure: Object.freeze({ fullAtMs: 300000, maxRate: 2 }),
     retryMs: 5000,
     attempts: 32,
     exclusion: 1000,
@@ -828,11 +829,17 @@ export function serviceFields(def, ecology, nowMs, adapter, eligible = () => tru
     }
     return created;
 }
-export function villageDeath(def, ecology, slotId, entityId, nowMs) {
+export function villageRespawnRange(survivalMs) {
+    const { fullAtMs, maxRate } = C.villagePressure;
+    const progress = clamp(survivalMs / fullAtMs, 0, 1);
+    return C.villageRespawnMs.map(ms => Math.round(ms * (1 - progress * (1 - 1 / maxRate))));
+}
+
+export function villageDeath(def, ecology, slotId, entityId, nowMs, survivalMs = 0) {
     const slot = ecology.villageSlots[slotId];
     if (!slot || slot.entityId !== entityId) return false;
     slot.entityId = null;
-    slot.dueMs = nowMs + int(rand(def.seed, def.boardId, 501, slot.id, slot.sequence), ...C.villageRespawnMs);
+    slot.dueMs = nowMs + int(rand(def.seed, def.boardId, 501, slot.id, slot.sequence), ...villageRespawnRange(survivalMs));
     return true;
 }
 export const hasDueVillages = (ecology, nowMs, eligible = () => true) =>

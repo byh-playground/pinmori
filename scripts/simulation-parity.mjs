@@ -707,3 +707,62 @@ await import('./lib/orbit-motion-smoke.mjs');
 await import('./lib/bomber-entry-smoke.mjs');
 
 await import('./expedition-goal-smoke.mjs');
+
+{
+    const { villageRespawnRange, villageDeath, serviceVillages } = await import('@game/world-ecology');
+    const { boardDefinition, boardRecord } = await import('@game/board-runtime');
+    const { joinMultiplayer, TIME } = await import('@game/sim');
+    for (const [age, range] of [
+        [0, [100000, 200000]],
+        [75000, [87500, 175000]],
+        [150000, [75000, 150000]],
+        [225000, [62500, 125000]],
+        [300000, [50000, 100000]],
+        [900000, [50000, 100000]],
+    ]) {
+        assert.deepEqual(villageRespawnRange(age), range);
+        const sim = createGame({ seed: 271828 });
+        const def = boardDefinition(sim), ecology = boardRecord(sim).ecology;
+        const slot = ecology.villageSlots[0];
+        const resident = slot.entityId ?? 10;
+        slot.entityId = resident;
+        assert.equal(villageDeath(def, ecology, slot.id, resident, 0, age), true);
+        assert(slot.dueMs >= range[0] && slot.dueMs <= range[1]);
+        assert.equal(villageDeath(def, ecology, slot.id, resident, 0, age), false);
+        const due = slot.dueMs;
+        const generation = slot.sequence;
+        let placements = 0;
+        const adapter = { canPlace: () => true, create: () => { placements++; return resident + 1; } };
+        serviceVillages(def, ecology, due - 1, adapter, s => s === slot);
+        assert.equal(placements, 0);
+        serviceVillages(def, ecology, due, { ...adapter, canPlace: () => false }, s => s === slot);
+        assert.equal(placements, 0);
+        assert(slot.dueMs > due, 'unsafe slots retry without spawning');
+        serviceVillages(def, ecology, slot.dueMs, adapter, s => s === slot);
+        serviceVillages(def, ecology, slot.dueMs, adapter, s => s === slot);
+        assert.equal(placements, 1);
+        assert.equal(slot.sequence, generation + 1);
+    }
+    const shared = createMultiplayerWorld({ seed: 271828, playerId: 'veteran' });
+    shared.elapsedMs = 600000;
+    assert.equal(joinMultiplayer(shared, 'rookie').base.joinedAtMs, 600000,
+        'late join starts its own survival clock');
+    const sim = createGame({ seed: 271828 });
+    const board = boardRecord(sim), def = boardDefinition(sim);
+    const dormant = board.ecology.dormantVillages.find(({ village }) => village.villageSlot != null);
+    assert(dormant, 'opening world has an authored roaming village');
+    const home = def.villages[dormant.village.villageSlot].home;
+    sim.base.x = home.x + (home.x < 38000 ? 1000 : -1000);
+    sim.base.y = home.y;
+    sim.elapsedMs = 300000;
+    sim.tick = Math.round(sim.elapsedMs / TIME.stepMs);
+    stepGame(sim);
+    const resident = board.villages.find(v => v.id === dormant.village.id);
+    assert(resident, 'nearby village wakes before its core can be destroyed');
+    resident.base.hp = 0;
+    stepGame(sim);
+    const slot = board.ecology.villageSlots[resident.villageSlot];
+    assert.equal(slot.entityId, null);
+    assert(slot.dueMs - sim.elapsedMs >= 50000 && slot.dueMs - sim.elapsedMs <= 100000);
+    console.log('Survival-linear village respawn, latest arrival and placement guards PASS');
+}

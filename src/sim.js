@@ -200,7 +200,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.63.0',
+    version: '0.64.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -2022,7 +2022,7 @@ export function joinMultiplayer(world, playerId, assignedFaction = undefined, { 
         const player = { id: nextId(world), name: '플레이어 ' + (factionId === 0 ? 1 : factionId - 3),
             factionId, boardId: 0, status: 'playing', regionPlayer:playerId };
         for (const key of VILLAGE_FIELDS) player[key] = fresh[key];
-        Object.assign(player.base, plan.base);
+        Object.assign(player.base, plan.base, { joinedAtMs: world.elapsedMs });
         player.order = { type: 'follow', ...plan.base, targetId: null };
         attachVillage(world, player);
         players.push({ id: playerId, villageId: player.id });
@@ -6608,6 +6608,20 @@ function dropUnitLoot(state, unit) {
     addNode(state, unit.x, unit.y, unit.loot ?? (hasBoardEcology(state) ? worldLoot(level, baseLoot) : baseLoot));
 }
 
+function nearbySurvivalMs(state, home) {
+    let closest = null, minDistance = OPEN_WORLD.radarRadius;
+    for (const village of state.villages) {
+        if (!playerOwned(village) || village.base.hp <= 0) continue;
+        const distance = DISTANCE(village.base, home);
+        if (distance > minDistance || (distance === minDistance && closest && village.id > closest.id)) continue;
+        closest = village;
+        minDistance = distance;
+    }
+    if (!closest) return 0;
+    const { joinedAtMs = 0, rebuildUntilMs = 0 } = closest.base;
+    return state.elapsedMs - Math.max(joinedAtMs, rebuildUntilMs - REBUILD_ESCAPE_MS);
+}
+
 function cleanDeaths(state, rt) {
     const rules = rulesOf(state);
     const ecology = hasBoardEcology(state) ? boardRecord(state).ecology : null;
@@ -6648,8 +6662,11 @@ function cleanDeaths(state, rt) {
     if (rules.judgeOutcome(state)) return;
     for (const v of state.villages.filter(v => !playerOwned(v))) {
         if (v.base.hp > 0) continue;
-        if (ecology && v.villageSlot != null)
-            villageDeath(boardDefinition(state), ecology, v.villageSlot, v.id, state.elapsedMs);
+        if (ecology && v.villageSlot != null) {
+            const definition = boardDefinition(state);
+            const age = rules.roamingVillages ? nearbySurvivalMs(state, definition.villages[v.villageSlot].home) : 0;
+            villageDeath(definition, ecology, v.villageSlot, v.id, state.elapsedMs, age);
+        }
         noteVillageDefeat(state, v, event);
         recordDefeatedDesign(state, v);
         effect(state, 'ic-collapse', v.base.x, v.base.y, {
@@ -7344,6 +7361,8 @@ function validateTurretShot(shot, weapon, world) {
 
 // Active and sleeping residents share a single roster per facility.
 function validateVillageMotion({ base, order }) {
+    if (base.joinedAtMs !== undefined && (!Number.isSafeInteger(base.joinedAtMs) || base.joinedAtMs < 0))
+        throw new Error('잘못된 마을 합류 시간');
     const speedLimit = 2 * OPEN_WORLD.boardSize * 1000 / TIME.stepMs;
     if (base.jumpAim !== undefined) {
         const aim = base.jumpAim;
