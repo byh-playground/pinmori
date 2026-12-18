@@ -5,8 +5,8 @@ import { expeditionValue } from './expedition-value.js';
 import { boardRecord, playerNeighborhood } from './board-runtime.js';
 import { chunkAt } from './world-ecology.js';
 import { visibleInDuel } from './duel-rules.js';
-import { headingDelta, hullDistance, hullExterior, hullFarthestDistance, villageHeading } from './village-footprint.js';
-import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
+import { hullDistance, hullExterior, hullFarthestDistance } from './village-footprint.js';
+import { escapeJump, finishJump } from './village-jump-policy.js';
 import { unitLevelPower } from './unit-growth.js';
 import { combatPower } from './combat-power.js';
 import { fighterPower } from './campaign-encounters.js';
@@ -62,15 +62,16 @@ function observations(v, options) {
         nearbyForce += fighterPower(CONFIG.units[unit.type], unit.hp, unitLevelPower(unit.level));
         if (!closest || gap < closest.gap) closest = { target: unit, gap };
     }
-    const cores = [];
+    const cores = [], fortifications = [];
     for (const other of v.villages) {
-        if (other.base.hp <= 0 || (roaming && other.stronghold) ||
-            !hostile(v, other) || !sees(other.base)) continue;
+        if (other.base.hp <= 0 || !hostile(v, other) || !sees(other.base)) continue;
+        fortifications.push(other);
+        if (roaming && other.stronghold) continue;
         const gap = hullDistance(v.base, other.base) - other.base.radius;
         const army = enemies.filter(unit => unit.villageId === other.id);
         const power = combatPower(other, army);
         cores.push({
-            target: other.base, gap, strength: other.pendingRoster ? power.full : power.current,
+            target: other.base, village: other, gap, strength: other.pendingRoster ? power.full : power.current,
             full: power.full, fighting: fighting(other.id),
         });
         if (gap > TACTICS.dangerRange) continue;
@@ -96,7 +97,7 @@ function observations(v, options) {
             reports.push({ target: point, gap: distance(v.base, point), strength: point.power, fighting: point.fighting });
         }
     }
-    return { allies, enemies, cores, reports, scan, roaming, sees, allowed, closest, nearbyForce,
+    return { allies, enemies, cores, fortifications, reports, scan, roaming, sees, allowed, closest, nearbyForce,
         power: combatPower(v, allies) };
 }
 
@@ -181,53 +182,6 @@ function retreatPoint(v, danger, allowed) {
     return v.base;
 }
 
-function jumpLandingScore(base, landing, view, retreat) {
-    const margin = VILLAGE_JUMP.landingMargin;
-    const opponents = view.enemies.filter(unit => unit.type !== 'worker');
-    if (retreat) {
-        const threats = opponents.concat(view.cores.map(core => core.target));
-        const clearance = pose => threats.reduce((gap, threat) =>
-            Math.min(gap, hullDistance(pose, threat) - threat.radius), Infinity);
-        return clearance(landing) - clearance(base) - TACTICS.safetyGap;
-    }
-    const countNear = (units, pose) => units.reduce((count, unit) => count +
-        Number(hullDistance(pose, unit) <= margin + unit.radius), 0);
-    const hits = countNear(opponents, landing);
-    const allies = countNear(view.allies, landing);
-    return hits < 2 ? 0 : hits - countNear(opponents, base) - allies;
-}
-
-// Choose an actual aim and hold length, never a synthetic jump destination.
-// Geometry is checked by the same authoritative movement owner as the player.
-function tacticalJump(v, view, options, point, retreat) {
-    const { base } = v;
-    if (typeof options.jumpAllowed !== 'function' || !view.closest ||
-        base.jumpAim || !VillageJump.ready(base, v.elapsedMs) ||
-        (!retreat && view.nearbyForce > view.power.current)) return null;
-    const { minChargeMs, maxChargeMs } = VILLAGE_JUMP;
-    const range = distance(base, point);
-    if (range < TACTICS.movementTolerance) return null;
-    const heading = Math.atan2(point.y - base.y, point.x - base.x);
-    const turn = Math.abs(headingDelta(villageHeading(base), heading));
-    const minimum = Math.max(minChargeMs, turn * 1000 / (Math.PI * 0.8));
-    const step = CONFIG.timing.simulationStepMs;
-    const c = Math.cos(heading), s = Math.sin(heading);
-    let best = null, bestScore = 0;
-    for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
-        const heldMs = Math.min(maxChargeMs, Math.ceil(
-            (minChargeMs + fraction * (maxChargeMs - minChargeMs)) / step) * step);
-        if (heldMs < minimum) continue;
-        const stride = VillageJump.distance(base, heldMs);
-        if (retreat && stride > range + TACTICS.movementTolerance) continue;
-        const landing = { ...base, x: base.x + c * stride, y: base.y + s * stride, heading };
-        const score = jumpLandingScore(base, landing, view, retreat);
-        if (score <= bestScore || !view.allowed(landing) || !options.jumpAllowed(landing)) continue;
-        best = { type: 'village-jump-aim', x: landing.x, y: landing.y, releaseAfterMs: heldMs };
-        bestScore = score;
-    }
-    return best;
-}
-
 export function tacticalDecision(v, brain, options = {}) {
     const now = v.elapsedMs;
     const prior = brain.tactics;
@@ -239,7 +193,7 @@ export function tacticalDecision(v, brain, options = {}) {
     const activeRaid = hasFacility(v, 'orbit') && hasFacility(v, 'engine');
     const respond = (intent, point, targetId, command, duration = TACTICS.commitmentMs) => {
         const same = committed && prior.intent === intent && prior.targetId === targetId;
-        if (same && command && distance(point, prior) < TACTICS.movementTolerance) command = null;
+        if (same && command && command.type !== 'village-jump-aim' && distance(point, prior) < TACTICS.movementTolerance) command = null;
         brain.tactics = {
             intent, targetId, x: point.x, y: point.y,
             untilMs: same ? prior.untilMs : now + duration,
@@ -249,7 +203,7 @@ export function tacticalDecision(v, brain, options = {}) {
     const move = (intent, point, id = null, duration) => {
         const alreadyThere = distance(v.base, point) <= TACTICS.movementTolerance;
         const onCourse = v.base.target && distance(v.base.target, point) <= TACTICS.movementTolerance;
-        const jump = intent === 'recover' ? tacticalJump(v, view, options, point, true) : null;
+        const jump = intent === 'recover' ? escapeJump(v, view, options, point) : null;
         const command = jump ?? (onCourse ? null : alreadyThere
             ? (v.order.type === 'attack' || v.base.target ? { type: 'recall' } : null)
             : { type: 'move', x: point.x, y: point.y });
@@ -300,8 +254,15 @@ export function tacticalDecision(v, brain, options = {}) {
     const target = !haul?.coreLoot && chooseRival(v, view, traits, options, remembered, activeRaid,
         haul ? view.value.gather(haul) : 0);
     if (target) {
-        const jump = tacticalJump(v, view, options, target, false);
-        if (jump) return respond('attack', target, target.id, jump);
+        // Once per opponent in this engagement, and never as an opener.
+        if (target.isCore && committed && prior.intent === 'attack' && prior.targetId === target.id &&
+            brain.finishJumpTargetId !== target.id) {
+            const jump = finishJump(v, view, options, target);
+            if (jump) {
+                brain.finishJumpTargetId = target.id;
+                return respond('attack', target, target.id, jump);
+            }
+        }
         if (activeRaid && target.isCore) {
             const point = hullExterior(target, v.base, v.base.radius + TACTICS.safetyGap);
             if (view.allowed(point)) return move('attack', point, target.id);

@@ -1,5 +1,8 @@
 # 핀모리 (Pinmori) 실행 계약
 
+## 0.60.0 — 원정 IC 점프
+원정 IC는 군대와 걸어서 진격한다. 점프로 전투를 열거나 먼 표적에 접근하지 않는다. 걸어 벗어나기 어려운 현재 사거리에서 아군 쪽 안전 착지가 보이면 짧게 탈출한다. 교전 중 실제로 후퇴하는 낮은 체력 코어를 아군과 즉시 마무리할 사거리가 확보될 때만 한 번 쫓아간다. 낙하 물리, 병력과 시설의 수치는 바뀌지 않는다. 원정 프로토콜 `pinmori-expedition-23`으로 기존 원정 브라우저와 매칭을 분리하며 오프라인 저장 마이그레이션은 없다.
+
 ## 0.59.6
 
 - Settings and Help pause solo simulation without changing manual pause or speed. Online simulation never pauses for a local overlay.

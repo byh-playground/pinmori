@@ -199,7 +199,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.59.6',
+    version: '0.60.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -1314,6 +1314,7 @@ function settlementPolicy(v, allowJump = false) {
     const canChooseJump = allowJump && v.villageSlot != null && rulesOf(v).villageJump &&
         isOpenCampaign(world) && (getCampaignBoard(v) !== 0 || starterChallenge);
     const options = canChooseJump ? {
+        finishShotClear: (origin, target, range) => canStrike(runtime(v), origin, target, range),
         jumpAllowed: (landing) => {
             const terrain = villageNavigation(runtime(v), v.base).terrain;
             const facing = { ...v.base, heading: landing.heading };

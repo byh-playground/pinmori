@@ -34,7 +34,7 @@ export function validBrain(brain, base) {
         !['socket', 'barracks'].includes(plan.buildingType))) return false;
     if (lastCell !== undefined && !cell(lastCell)) return false;
     if (savingLevel !== undefined && (!natural(savingLevel) || plan !== undefined)) return false;
-    for (const n of [brain.savingParts, brain.savingSinceMs, brain.repairAtMs])
+    for (const n of [brain.savingParts, brain.savingSinceMs, brain.repairAtMs, brain.finishJumpTargetId])
         if (n !== undefined && !natural(n)) return false;
     return tactics === undefined || Boolean(tactics && intents.has(tactics.intent) &&
         (tactics.targetId === null || natural(tactics.targetId)) && natural(tactics.untilMs) &&
