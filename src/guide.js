@@ -1,7 +1,7 @@
 import { BARRACKS_SHAPES, canExtendBarracks } from './barracks.js';
 import { SOCKET_SHAPES, canExtendSocket, nextSocket } from './sockets.js';
 import { occupiesCell } from './grid-patterns.js';
-import { CONFIG, campaignVisible } from '@game/sim';
+import { CONFIG, campaignVisible, getDemolitionPreview } from '@game/sim';
 import { boardRecord } from './board-runtime.js';
 import { fieldGroupPower, riskBand } from './combat-power.js';
 import { chunkAt } from './world-ecology.js';
@@ -38,49 +38,86 @@ function squareStep(buildings, group, empty) {
     return null;
 }
 
-function findRadarPlan({ buildings, base }) {
-    const radar = buildings.find((b) => b.type === 'radar');
-    if (radar) return { radar, cost: 0 };
-    const groups = buildings.filter(canExtendSocket).sort((a, b) => b.cells.length - a.cells.length);
-    for (const group of [...groups, null]) {
-        // For an existing group only squares including its anchor can succeed.
-        const firstRow = group ? Math.max(0, group.row - 1) : 0;
-        const firstCol = group ? Math.max(0, group.col - 1) : 0;
-        const lastRow = Math.min(base.rows - 2, group?.row ?? base.rows);
-        const lastCol = Math.min(base.cols - 2, group?.col ?? base.cols);
-        for (let row = lastRow; row >= firstRow; row--) {
-            for (let col = lastCol; col >= firstCol; col--) {
-                const square = SOCKET_SHAPES.radar.map((offset) => ({
-                    col: col + offset.col, row: row + offset.row,
-                }));
-                const empty = square.filter((c) => !group || !occupiesCell(group, c.col, c.row));
-                if (empty.length + (group?.cells.length ?? 0) !== square.length) continue;
-                if (empty.some((c) => buildings.some((b) => occupiesCell(b, c.col, c.row)))) continue;
-                const cell = squareStep(buildings, group, empty);
-                if (cell) return {
-                    cell,
-                    count: square.length - empty.length,
-                    cost: CONFIG.buildings.radar.cost.parts - (group?.invested.parts ?? 0),
-                };
-            }
+function planAt(buildings, square, group = null) {
+    const empty = square.filter((c) => !group || !occupiesCell(group, c.col, c.row));
+    const count = group?.cells.length ?? 0;
+    if (empty.length + count !== square.length) return null;
+    if (empty.some((c) => buildings.some((b) => occupiesCell(b, c.col, c.row)))) return null;
+    const cell = squareStep(buildings, group, empty);
+    return cell ? {
+        cell, square, count, buildingId: group?.id ?? null,
+        cost: CONFIG.buildings.radar.cost.parts - (group?.invested.parts ?? 0),
+    } : null;
+}
+
+function guidedSocket(buildings, previous) {
+    if (!previous) return null;
+    // Only a group started at the original guided cell belongs to this lesson.
+    // Never volunteer somebody else's pre-existing rotor, generator, etc.
+    const { first, buildingId } = previous;
+    return buildings.find((b) => b.col === first.col && b.row === first.row &&
+        canExtendSocket(b) && (buildingId == null || b.id === buildingId)) ?? null;
+}
+
+function findRadarPlan({ buildings, base }, previous = null) {
+    const group = guidedSocket(buildings, previous);
+    if (previous?.square.every(({ col, row }) => col < base.cols && row < base.rows)) {
+        const continued = planAt(buildings, previous.square, group);
+        if (continued) return { ...continued, first: group ? previous.first : continued.cell };
+    }
+    // Preserve a guided partial build even if another facility blocks its first
+    // square; first try all squares that contain this same socket group.
+    const firstRow = group ? Math.max(0, group.row - 1) : 0;
+    const firstCol = group ? Math.max(0, group.col - 1) : 0;
+    const lastRow = Math.min(base.rows - 2, group?.row ?? base.rows);
+    const lastCol = Math.min(base.cols - 2, group?.col ?? base.cols);
+    for (let row = lastRow; row >= firstRow; row--) {
+        for (let col = lastCol; col >= firstCol; col--) {
+            const square = SOCKET_SHAPES.radar.map((offset) => ({
+                col: col + offset.col, row: row + offset.row,
+            }));
+            const plan = planAt(buildings, square, group);
+            if (plan) return { ...plan, first: group ? previous.first : plan.cell };
         }
     }
     return null;
 }
 
+function clearableRadar(state, previous) {
+    const group = guidedSocket(state.buildings, previous);
+    const candidates = state.buildings.filter((item) =>
+        item !== group && getDemolitionPreview(state, item.id).ok);
+    candidates.sort((a, b) => Number(Object.hasOwn(BARRACKS_SHAPES, a.type)) -
+        Number(Object.hasOwn(BARRACKS_SHAPES, b.type)) ||
+        a.invested.parts - b.invested.parts || a.id - b.id);
+    for (const facility of candidates) {
+        const buildings = state.buildings.filter((item) => item !== facility);
+        const plan = findRadarPlan({ base: state.base, buildings }, previous);
+        if (plan) return { facility, cost: plan.cost, count: plan.count };
+    }
+    return null;
+}
+
 export function radarPlan(state, guide) {
+    const radar = state.buildings.find((b) => b.type === 'radar');
+    if (radar) return { radar, cost: 0 };
     const { rows, cols } = state.base;
     const last = guide.layout;
     if (!last || last.rows !== rows || last.cols !== cols || last.cells.length !== state.buildings.length ||
         last.cells.some((record, i) => {
             const b = state.buildings[i];
-            return record.ref !== b || record.col !== b.col || record.row !== b.row || record.type !== b.type;
+            return record.ref !== b || record.col !== b.col || record.row !== b.row ||
+                record.type !== b.type || record.parts !== b.invested?.parts;
         })) {
         guide.layout = {
             rows, cols,
-            cells: state.buildings.map((b) => ({ ref: b, col: b.col, row: b.row, type: b.type })),
+            cells: state.buildings.map((b) => ({
+                ref: b, col: b.col, row: b.row, type: b.type, parts: b.invested?.parts,
+            })),
         };
-        guide.plan = findRadarPlan(state);
+        const plan = findRadarPlan(state, guide.radarSquare);
+        if (plan) guide.radarSquare = plan;
+        guide.plan = plan ?? clearableRadar(state, guide.radarSquare);
     }
     return guide.plan;
 }
