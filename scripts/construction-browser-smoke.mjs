@@ -233,7 +233,17 @@ try {
                 [b, c],
             );
             await p.mouse.move(c.x, c.y, { steps: 1 });
+            await p.waitForFunction(() =>
+                document.querySelector('#build-reason').textContent.includes('3칸'),
+            );
+            // Dragging back along the stroke shrinks the preview instead of
+            // keeping every crossed cell; returning to the first cell would
+            // leave a single-cell build. There is no cancel gesture.
             await p.mouse.move(b.x, b.y, { steps: 3 });
+            await p.waitForFunction(() =>
+                document.querySelector('#build-reason').textContent.includes('2칸'),
+            );
+            await p.mouse.move(c.x, c.y, { steps: 3 });
             await p.waitForFunction(() =>
                 document.querySelector('#build-reason').textContent.includes('3칸'),
             );
