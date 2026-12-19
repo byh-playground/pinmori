@@ -306,7 +306,7 @@ function translate() {
     $('demo-badge').textContent = tr('전투 체험 · 저장 안 함', 'Battle demo · not saved');
     $('parts-info').setAttribute('aria-label', tr('부품 획득 경로 보기', 'Show parts sources'));
     $('energy-info').setAttribute('aria-label', tr('전류 수급 보기', 'Show power balance'));
-    setAttribute($('cmd-attack'), 'aria-label', tr('진격', 'Advance'));
+    setAttribute($('cmd-attack'), 'aria-label', tr('진격', EN.attack));
     setAttribute(
         $('cmd-attack'),
         'title',
@@ -2844,7 +2844,7 @@ function guideContent(id) {
             detail: tr('새 부대를 진격시켜 보세요', 'Try advancing your squad'), target: '#close-growth',
         };
         if (selectedCommand !== 'attack') return {
-            title: tr('진격을 선택하세요', 'Select Advance'),
+            title: tr('진격을 선택하세요', `Select ${EN.attack}`),
             detail: tr('부대가 앞장서고 마을이 따라와요', 'Squads lead, the village follows'), target: '#cmd-attack',
         };
         if (state.order.type === 'attack') return {
@@ -2862,7 +2862,7 @@ function guideContent(id) {
     }
 }
 const trackerActions = {
-    advance: ['진격', 'Attack'], move: ['이동', 'Move'], resume: ['이동 재개', 'Resume'],
+    advance: ['진격', EN.attack], move: ['이동', 'Move'], resume: ['이동 재개', 'Resume'],
     scout: ['정찰', 'Scout'],
 };
 
@@ -2875,7 +2875,7 @@ function renderTrackerAction(button, content) {
         guideFocus = focusHunt ? focusGuideHunt : focusParts ? focusGuideParts : focusVillage;
     }
     if (!guideFocus && target) {
-        const labels = { '#cmd-attack': tr('진격 선택', 'Select Attack'), '#cmd-move': tr('이동 선택', 'Select Move'),
+        const labels = { '#cmd-attack': tr('진격 선택', `Select ${EN.attack}`), '#cmd-move': tr('이동 선택', 'Select Move'),
             '#close-growth': tr('전장', 'Field'),
             '#growth-button': tr('건설', 'Build') };
         label = labels[target] ?? (target.startsWith('[data-pattern')
@@ -3143,7 +3143,7 @@ function updateStrongholdControls() {
     button.hidden = !campaignPlay;
     const advance = $('map-advance');
     advance.hidden = !campaignPlay || target.cleared || !rulesOf(state).localRadar;
-    if (!advance.hidden) setText(advance, tr('진격', 'Attack'));
+    if (!advance.hidden) setText(advance, tr('진격', EN.attack));
     if (!campaignPlay || !renderer) {
         $('gate-layout').hidden = true;
         return;
@@ -3837,7 +3837,7 @@ function updateContactList(radar) {
         setText(preview.firstElementChild, name);
         setText(preview.lastElementChild, detail);
         setAttribute(preview, 'aria-pressed', contact === selected);
-        setText(go, village || contact.kind === 'threat' ? tr('진격', 'Attack') : tr('이동', 'Move'));
+        setText(go, village || contact.kind === 'threat' ? tr('진격', EN.attack) : tr('이동', 'Move'));
         setAttribute(go, 'aria-label', name + ' ' + detail + ' ' + go.textContent);
         go.disabled = scenePaused();
         if (list.children[index] !== row) list.insertBefore(row, list.children[index] ?? null);
