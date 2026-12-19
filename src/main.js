@@ -1,6 +1,6 @@
 import { BuildStroke } from './build-stroke.js';
 import { VillageJumpInput } from './village-jump-input.js';
-import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
+import { VillageJump } from './village-jump.js';
 import { DefeatCinematic } from './defeat-cinematic.js';
 import {
     CONFIG,
@@ -166,13 +166,11 @@ const EN = {
     continue: 'Continue expedition',
     newGame: 'New expedition',
     installApp: 'Install app',
-    homeHint: 'Desktop · mouse & keyboard / Mobile · touch',
     population: 'Units',
     parts: 'Parts',
     energy: 'Power',
     villageCore: 'Village core',
     worldMap: 'Circuit map',
-    mapHint: 'Tap to look around',
     move: 'Move',
     attack: 'Advance',
     recall: 'Rally',
@@ -196,8 +194,7 @@ const EN = {
     performanceHint:
         'Keeps a small, fixed record of recent frames and slow moments. Copy it after a stutter.',
     performanceCopy: 'Copy diagnostic report',
-    guideTitle: 'Small steps. Big adventures.',
-    gotIt: 'Got it. Let’s go!',
+    guideTitle: 'Field guide',
     cancel: 'Cancel',
     confirm: 'Confirm',
 };
@@ -685,8 +682,8 @@ function syncSaveNotice() {
                   `Last saved ${new Date(savedAt).toLocaleString('en-US')}`,
               )
             : tr(
-                  '지금 저장을 누르면 원정 기록과 설정을 이 브라우저에 보관합니다.',
-                  'Select Save now to keep your expedition and settings in this browser.',
+                  '원정은 자동 저장되지 않아요.',
+                  'Expeditions are saved manually.',
               ));
     return message;
 }
@@ -1829,20 +1826,6 @@ function gateReward(target) {
         ? tr(`부품 ${target.loot} 드롭`, `Drops ${target.loot} parts`)
         : tr('지역 목표', 'Regional goal');
 }
-function laneHint(lane) {
-    const speed = Math.round((lane.speedMultiplier - 1) * 100);
-    const power = lane.station.powerPerSecond;
-    return tr(`금빛 화살표 속도 +${speed}% · 청록 패드 전류 +${power}/초`,
-        `Gold arrows +${speed}% speed · Cyan pad +${power} power/s`);
-}
-function travellingHint(travel, lane) {
-    if (travel.held) return tr('위험 감지 · 집결하거나 계속 이동하세요', 'Danger · Rally or resume travel');
-    if (travel.waiting) return tr('도착 지점을 찾고 있어요', 'Finding a landing spot');
-    const active = getCircuitEffect(state);
-    if (active?.powerPerSecond) return tr(`충전 중 · 전류 +${active.powerPerSecond}/초`, `Charging · +${active.powerPerSecond} power/s`);
-    if (active?.speedMultiplier > 1) return tr(`가속 회로 ×${active.speedMultiplier} · 집결로 정지`, `Boost ×${active.speedMultiplier} · Rally to stop`);
-    return lane ? laneHint(lane) : tr('집결을 누르면 멈춰요', 'Rally to stop');
-}
 function observedChallenges(view) {
     const rivals = view.villages.filter(point => !point.fighting && !point.interception);
     if (view.stronghold?.power && !view.stronghold.cleared && !view.stronghold.interception)
@@ -1987,9 +1970,15 @@ function trackExpeditionGoal(kind, point) {
     trackedObjective = { kind, boardId: getCampaignBoard(state), to: point.to, x: point.x, y: point.y };
 }
 
-function goalDirection(point) {
+const joinStatus = (...items) => items.filter(Boolean).join(' · ');
+function goalMarker(point) {
+    const marker = point && screenPoint(point.x, point.y);
+    return marker && document.elementFromPoint(marker.x, marker.y) === $('world') ? marker : null;
+}
+function goalDirection(point, visibleMarker) {
+    if (!point || visibleMarker) return '';
     const { label, distance } = worldDirection(point);
-    return `${label} · ${distance.toLocaleString()}`;
+    return `${label} · ${distance.toLocaleString(settings.language)}`;
 }
 
 function movingToGoal(goal) {
@@ -2010,49 +1999,51 @@ function expeditionGoalContent() {
     const moving = movingToGoal(goal);
     const action = goal.kind === 'fight' && !(view.power.troops > 0) ? null : ExpeditionGoal.action(goal, moving);
     const use = action && (() => useExpeditionGoal(goal, action));
-    const position = goal.point ? goalDirection(goal.point) : '';
+    const position = goalDirection(goal.point);
     if (goal.kind === 'portal') {
         const name = boardName(CONFIG.boards[goal.point.to]);
         return {
             title: goal.travel?.held ? tr(`${name} 이동 중단`, `${name}: travel paused`)
                 : goal.travel ? tr(`${name} 이동 중`, `Travelling to ${name}`) : tr(`${name} 포털`, `${name} portal`),
-            detail: goal.travel ? position + ' · ' + travellingHint(goal.travel, getCircuitLane(state)) : position,
+            detail: joinStatus(position,
+                goal.travel?.held && tr('⚠ 경로에 적이 있어요', '⚠ Enemies on the route'),
+                goal.travel?.waiting && tr('도착 지점 찾는 중', 'Finding a landing spot')),
             action, use,
         };
     }
     if (goal.kind === 'deposit') return {
         title: moving ? tr('광맥으로 이동 중', 'Travelling to deposit') : tr('광맥에서 부품 모으기', 'Gather parts from a deposit'),
-        detail: position + (goal.point.parts ? ' · ' + tr('부품 ', 'Parts ') + Math.floor(goal.point.parts).toLocaleString() : ''),
+        detail: joinStatus(position, goal.point.parts ? tr('부품 ', 'Parts ') + Math.floor(goal.point.parts).toLocaleString() : ''),
         action, use,
     };
     if (goal.kind === 'fight') {
         const target = goal.point;
         const name = target.kind === 'patrol' ? tr('적 순찰대', 'Enemy patrol')
             : target.kind === 'gate' ? strongholdLabel(target) : compactVillageName(target, false);
-        const detail = !(view.power.troops > 0) ? tr(' · 병력 충원 중', ' · Replenishing squads')
-            : target.order && target.strength > view.power.troops * 1.2 ? tr(' · 병력 감소', ' · Reduced forces')
-                : target.routeGate ? tr(' · 다음 기판 개방', ' · Opens the next board') : tr(' · 도전 추천', ' · Suggested challenge');
-        return { title: (moving ? tr('진격 중: ', 'Advancing: ') : tr('추천: ', 'Target: ')) + name,
-            detail: position + detail, action, use, enemyPoint: screenPoint(target.x, target.y) };
+        const warning = !(view.power.troops > 0) ? tr('병력 충원 중', 'Replenishing squads')
+            : target.order && target.strength > view.power.troops * 1.2 ? tr('⚠ 병력 감소', '⚠ Reduced forces')
+                : target.routeGate ? tr('다음 기판 개방', 'Opens the next board') : '';
+        const marker = goalMarker(target);
+        return { title: moving ? tr(`${name} 진격 중`, `Advancing on ${name}`) : name,
+            detail: joinStatus(marker ? '' : position, warning), action, use, enemyPoint: marker };
     }
     if (goal.kind === 'scout') return {
         title: moving ? tr('정찰 중', 'Scouting') : tr('다음 적을 찾아 정찰', 'Scout for the next enemy'),
         detail: position, action, use,
     };
     if (goal.kind === 'reinforce') return {
-        title: tr('병력이 충원되면 진격하세요', 'Wait for reinforcements'),
-        detail: tr('충원 후 다음 상대를 추천해요', 'A new target appears once squads replenish'),
+        title: tr('병력 충원 중', 'Replenishing squads'),
     };
     if (goal.kind === 'gate') {
         const board = boardName(CONFIG.boards[view.boardId]);
         const danger = ['danger', 'extreme'].includes(goal.point.risk) || goal.point.interception;
         return { title: moving ? tr(`${board} 거점으로 진격 중`, `Advancing on the ${board} stronghold`)
             : tr(`${board} 거점 격파`, `Defeat the ${board} stronghold`),
-        detail: position + (danger ? tr(' · ⚠ 위험', ' · ⚠ Danger') : !goal.point.power ? tr(' · 정찰 전', ' · Unscouted') : ''), action, use };
+        detail: joinStatus(position, danger ? tr('⚠ 위험', '⚠ Danger')
+            : !goal.point.power ? tr('정찰 전', 'Unscouted') : ''), action, use };
     }
     return { title: tr('주변 기판 탐험하기', 'Explore nearby circuits'),
-        detail: tr('주변에 추천할 적이 없어요. 미니맵에서 다음 구역을 살펴보세요.',
-            'No suitable targets nearby. Check the map for another area.') };
+        actionLabel: tr('지도', 'Map'), use: () => setMapOpen(true) };
 }
 
 function useExpeditionGoal(presented, action) {
@@ -2298,6 +2289,13 @@ function updateResourceUI(view) {
 
         setText($('detail-working-workers'), `${economy.workingWorkers} / ${economy.workersTotal}`);
     } else {
+        const status = full ? tr('저장 가득 참', 'Storage full')
+            : paused ? tr('일시정지', 'Paused')
+            : tr(`저장 ${Math.floor(state.resources.energy)}/${state.energyCap}`,
+                `Stored ${Math.floor(state.resources.energy)}/${state.energyCap}`);
+        setText($('detail-power-status'), status);
+        setText($('detail-power-supply'), powerRate(economy.powerPerSecond));
+        if (!$('resource-power-diagnostics').open) return;
         const recent = economy.recentRates;
         const windowSeconds = economy.recentEnergyWindowMs / 1000;
         setText($('detail-power-total'), powerRate(economy.powerPerSecond));
@@ -2349,10 +2347,11 @@ function buildResourceDetails(kind) {
                 <span>${tr('완편 시', 'Full strength')}<b id="detail-combat-full"></b></span>
             </div>
             <p><b>${tr('병력 / 정원', 'Units / capacity')}</b><br><span id="detail-combat-roles"></span></p>
+            <details><summary>${tr('전투력 계산 기준', 'How strength is estimated')}</summary>
             <p class="resource-note">${tr(
                 '병력과 전투 시설을 합친 추정치예요. 레이더는 현재 전투력을 필드 IC의 완편 전투력과 비교해요. 병종 상성과 범위 공격에 따라 결과가 달라져요.',
                 'Estimated from squads and combat facilities. Radar compares your current strength with a field IC at full strength. Unit matchups and area attacks can change the outcome.',
-            )}</p>`;
+            )}</p></details>`;
         return;
     }
     const parts = kind === 'parts';
@@ -2372,14 +2371,24 @@ function buildResourceDetails(kind) {
         ? `
         <div class="resource-flow"><span>${icon('parts')}<b>${tr('채굴·전리품', 'Mine & loot')}</b></span><i>›</i><span>${icon('swarm')}<b id="detail-hauling"></b></span><i>›</i><span>${icon('chip')}<b>${tr('마을 입고', 'Delivery')}</b></span></div>
         <div class="resource-facts"><span>${tr('운반 중', 'In transit')}<b id="detail-parts-in-transit"></b></span><span>${tr('회수 중인 일꾼', 'Working workers')}<b id="detail-working-workers"></b></span></div>
-        <p id="detail-mining" class="resource-note"></p>`
+        <details><summary>${tr('일꾼·회수 방식', 'Workers and collection')}</summary>
+        <p id="detail-mining" class="resource-note"></p></details>`
         : `
+        <div class="resource-facts">
+            <span>${tr('전류 상태', 'Power status')}<b id="detail-power-status"></b></span>
+            <span>${tr('공급', 'Supply')}<b id="detail-power-supply"></b></span>
+        </div>
+        <details id="resource-power-diagnostics">
+        <summary>${tr('공급·소비 상세', 'Supply and usage details')}</summary>
         <dl class="power-breakdown">
-            <div><dt>${tr('공급', 'Supply')}<small id="detail-power-sources"></small></dt><dd id="detail-power-total"></dd></div>
+            <div><dt>${tr('공급원', 'Supply sources')}<small id="detail-power-sources"></small></dt><dd id="detail-power-total"></dd></div>
             <div><dt>${tr('실제 소비', 'Actual use')}<small id="detail-power-window"></small><small id="detail-actual-sources"></small></dt><dd id="detail-power-spent"></dd></div>
             <div><dt>${tr('순증감', 'Net change')}<small id="detail-power-generation"></small></dt><dd id="detail-power-net"></dd></div>
             <div><dt>${tr('예상 소비', 'Est. use')}<small id="detail-demand-sources"></small><small id="detail-turret-capacity" hidden></small></dt><dd id="detail-power-demand"></dd></div>
-        </dl>`;
+        </dl></details>`;
+    if (!parts) $('resource-power-diagnostics').ontoggle = () => {
+        if (resourceFocus === 'energy') updateResourceUI(getView(state));
+    };
 }
 function nearbySalvage() {
     const board = usesBoardMinimap() ? null : getWorldMap(state).boards[state.unlockedBoard];
@@ -2605,20 +2614,15 @@ function gatheringGuide(title, cost) {
 }
 function radarGuide() {
     const plan = radarPlan(state, guide);
-    const cells = SOCKET_SHAPES.radar.length;
     if (!plan) return {
         title: tr('레이더를 놓을 자리를 만드세요', 'Make room for the radar'),
         detail: tr('시설을 옮겨 2×2칸을 비우거나 마을을 확장하세요', 'Clear a 2×2 space or expand your village'),
         target: activeScreen === 'build' ? '#facility-mode-manage' : '#growth-button',
     };
-    if (plan.facility) return {
-        ...demolitionGuide('socket', plan.facility, plan.cost),
-        progress: `${plan.count}/${cells}`,
-    };
+    if (plan.facility) return demolitionGuide('socket', plan.facility, plan.cost);
     if (plan.radar) return {
         title: tr('레이더 건설 중', 'Building radar'),
-        detail: tr('완성되면 주변을 탐지해요', 'It scans the area once built'),
-        progress: `${cells}/${cells}`,
+        radarGrid: { square: plan.radar.cells, filled: plan.radar.cells },
     };
     if (state.resources.parts < plan.cost)
         return gatheringGuide(tr('레이더에 쓸 부품을 모으세요', 'Gather parts for the radar'), plan.cost);
@@ -2640,9 +2644,13 @@ function radarGuide() {
         }
     }
     return {
-        title: tr('소켓 2×2로 레이더를 만드세요', 'Build a 2×2 socket radar'),
-        detail: tr(`표시된 칸부터 하나씩 누르거나 2×2로 이어 그리세요 · 부품 ${plan.cost}`, `Tap from the marker or drag around the 2×2 square · ${plan.cost} parts`),
-        progress: `${plan.count}/${cells}`,
+        title: placing ? (plan.count ? tr('레이더 칸 이어 놓기', 'Connect the radar cells')
+            : tr('표시된 칸에 첫 소켓 놓기', 'Place the first socket on the marker'))
+            : tr('레이더 만들기', 'Build the radar'),
+        detail: tr(`부품 ${plan.cost}`, `${plan.cost} parts`),
+        radarGrid: { square: plan.square,
+            filled: state.buildings.find(building => building.id === plan.buildingId)?.cells ?? [],
+            next: plan.cell },
         point, target, focusCell: placing, growthRoute: 'radar',
     };
 }
@@ -2665,10 +2673,10 @@ function scoutFightContent() {
         ? tr('정찰한 적 마을', 'Scouted village')
         : tr('정찰한 적 무리', 'Scouted enemy group');
     const advancing = scoutOrderMatches(state, target);
-    const marker = screenPoint(target.x, target.y);
+    const marker = goalMarker(target);
     return {
         title: advancing ? tr(`${name}로 진격 중`, 'Advancing to the scouted enemy') : tr(`${name} 공략`, `Attack: ${name}`),
-        detail: goalDirection(target),
+        detail: goalDirection(target, marker),
         enemyPoint: marker,
         point: marker,
         action: advancing ? null : 'advance',
@@ -2678,8 +2686,7 @@ function scoutFightContent() {
 
 function scoutSearchContent(view) {
     if (!(view.power.troops > 0)) return {
-        title: tr('병력이 충원되는 중이에요', 'Waiting for reinforcements'),
-        detail: tr('병력이 모이면 상대를 다시 찾아요', 'We will look for a target once squads replenish'),
+        title: tr('병력 충원 중', 'Replenishing squads'),
     };
     const point = scoutingDestination(view, recommendationVisit(view));
     if (!point) return {
@@ -2754,22 +2761,18 @@ function jumpPracticePoint() {
 
 function jumpGuideContent() {
     if (activeScreen === 'build') return {
-        title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
-        detail: tr('마을로 한 번 뛰어볼 차례예요', 'Try a village jump'), target: '#close-growth',
+        title: tr('전장으로 돌아가세요', 'Return to the battlefield'), target: '#close-growth',
     };
     if (state.base.jump) return {
         title: tr('마을이 뛰는 중', 'Village in the air'),
-        detail: tr('착지하면 첫 사냥으로 이어져요', 'Land to continue to your first hunt'),
     };
     if (state.base.jumpAim) return {
-        title: tr('손을 떼면 뛰어요', 'Release to jump'),
-        detail: tr('마을이 지금 바라보는 방향으로 뛰어요', 'Jump in the direction the village faces'),
+        title: tr('놓아서 앞방향으로 점프', 'Release to jump forward'),
     };
     const point = jumpPracticePoint();
     return {
-        title: tr('마을 점프해 보기', 'Try a village jump'),
-        detail: point ? tr('표시된 바닥을 꾹 누르세요', 'Hold the marked ground')
-            : tr('마을 앞의 빈 바닥을 꾹 누르세요', 'Hold an open spot in front of the village'),
+        title: point ? tr('표시된 바닥을 꾹 누르기', 'Hold the marked ground')
+            : tr('마을 앞 빈 바닥을 꾹 누르기', 'Hold the ground in front of your village'),
         point,
     };
 }
@@ -2809,17 +2812,6 @@ function demolitionGuide(type, chosen, remainingCost) {
         },
     };
 }
-// The linked cell replaces the original squad; a separated cell adds one new
-// squad. Show its own full roster, not both squads' combined or current count.
-function barracksChoiceHint() {
-    const { range, barracks } = CONFIG.buildings;
-    const linked = unitName(range.squad.type);
-    const separate = unitName(barracks.squad.type);
-    return tr(
-        `병영 옆 → ${linked} 최대 ${range.squad.capacity}기 · 한 칸 띄워 → ${separate} 최대 ${barracks.squad.capacity}기 추가`,
-        `Beside barracks → up to ${range.squad.capacity} ${linked.toLowerCase()} · Gap → add up to ${barracks.squad.capacity} ${separate.toLowerCase()}`,
-    );
-}
 function guideContent(id) {
     if (id === 'jump') return jumpGuideContent();
     if (id === 'radar') return radarGuide();
@@ -2841,9 +2833,6 @@ function guideContent(id) {
             title: !hasGroup ? tr('빈 칸에 병영을 지으세요', 'Start a barracks')
                 : separating ? tr('한 칸 띄워 새 부대를 만드세요', 'Leave a gap for another squad')
                 : tr('병영을 한 칸 더 지으세요', 'Add a barracks cell'),
-            detail: !hasGroup ? tr('병영 하나로 첫 부대를 만들어요', 'One barracks starts a squad')
-                : separating ? tr('사이에 소켓을 놓아도 돼요', 'A socket can fill the gap')
-                : barracksChoiceHint(),
             point: placing ? freeCellPoint('barracks') : null,
             target,
             growthRoute: 'build',
@@ -2902,6 +2891,43 @@ function renderTrackerAction(button, content) {
     if (label) setAttribute(button, 'aria-label', label + ' · ' + content.title);
 }
 
+function renderRadarGrid(anchor, grid) {
+    let diagram = $('guide-radar-grid');
+    if (!grid?.square?.length) {
+        if (diagram) diagram.hidden = true;
+        return;
+    }
+    if (!diagram) {
+        diagram = document.createElement('span');
+        diagram.id = 'guide-radar-grid';
+        diagram.className = 'guide-radar-grid';
+        diagram.setAttribute('role', 'img');
+        anchor.after(diagram);
+    }
+    diagram.hidden = false;
+    const { square, filled, next } = grid;
+    const label = tr(`레이더: ${square.length}칸 중 ${filled.length}칸 배치`,
+        `Radar: ${filled.length} of ${square.length} cells placed`);
+    setAttribute(diagram, 'aria-label', label);
+    const sameCell = (a, b) => b && a.col === b.col && a.row === b.row;
+    const left = Math.min(...square.map(c => c.col));
+    const top = Math.min(...square.map(c => c.row));
+    let signature = '';
+    for (const cell of square) signature += filled.some(b => sameCell(cell, b)) ? 'F'
+        : sameCell(cell, next) ? 'N' : 'O';
+    if (diagram.dataset.layout === signature) return;
+    diagram.dataset.layout = signature;
+    const cells = square.map(cell => {
+        const x = 1 + (cell.col - left) * 11;
+        const y = 1 + (cell.row - top) * 11;
+        const fill = filled.some(b => sameCell(cell, b)) ? 'currentColor' : 'none';
+        const stroke = sameCell(cell, next) ? 'currentColor' : '#75829a';
+        return `<rect x="${x}" y="${y}" width="8" height="8" rx="1" fill="${fill}" stroke="${stroke}"/>`;
+    }).join('');
+    const image = `<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">${cells}</svg>`;
+    diagram.innerHTML = image;
+}
+
 function renderGuide() {
     const root = $('guide');
     syncGuide(state);
@@ -2924,7 +2950,6 @@ function renderGuide() {
     if (shown && wasScoutFight && guide.scout?.won && step === GUIDE_STEPS.length)
         guide.scout.announced = true;
     if (shown && !teaching && guide.scout?.announced && content.action === 'advance') {
-        content.detail = tr('다음 교전 · ', 'Next fight · ') + content.detail;
         const advance = content.use;
         content.use = () => { guide.scout.announced = false; advance(); };
     }
@@ -2937,19 +2962,28 @@ function renderGuide() {
         guidedGrowthRoute = null;
         return;
     }
-    const { title, detail, target, point, enemyPoint, growthRoute, progress } = content;
+    const { title, detail, target, point, enemyPoint, growthRoute, radarGrid } = content;
     guidedGrowthRoute = growthRoute ?? null;
     renderTrackerAction(locate, content);
     setText($('guide-title'), title);
-    setText($('guide-detail'), detail);
-    $('guide-count').hidden = !teaching;
-    if (teaching) setText($('guide-count'), progress ?? `${step + 1}/${GUIDE_STEPS.length}`);
+    const guideDetail = $('guide-detail');
+    setText(guideDetail, detail ?? '');
+    guideDetail.hidden = !detail;
+    renderRadarGrid(guideDetail, radarGrid);
+    const count = $('guide-count');
+    count.hidden = !teaching;
+    if (teaching) {
+        setText(count, `${step + 1}/${GUIDE_STEPS.length}`);
+        setAttribute(count, 'aria-label', tr(`튜토리얼 ${GUIDE_STEPS.length}단계 중 ${step + 1}단계`,
+            `Tutorial step ${step + 1} of ${GUIDE_STEPS.length}`));
+    }
     $('guide-skip').hidden = !teaching;
     setText($('guide-skip'), tr('건너뛰기', 'Skip'));
+    setAttribute($('guide-skip'), 'aria-label', tr('튜토리얼 건너뛰기', 'Skip tutorial'));
     const enemyLabel = $('guide-enemy');
     enemyLabel.hidden = !enemyPoint;
     if (enemyPoint) {
-        setText(enemyLabel.lastElementChild, (id === 'scout-fight' || !teaching) ? tr('추천 대상', 'Recommended target') : tr('적 무리', 'Enemy group'));
+        setText(enemyLabel.lastElementChild, teaching && id !== 'scout-fight' ? tr('적 무리', 'Enemy group') : '');
         const x = Math.round(enemyPoint.x);
         const y = Math.round(enemyPoint.y - 8);
         enemyLabel.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
@@ -4288,31 +4322,23 @@ const SQUAD_ROLES = {
     electric: ['연쇄 공격', 'Chain'],
     bomber: ['폭발', 'Blast'],
 };
-function powerLossNote() {
-    const capacity = CONFIG.buildings.generator.storageCapacity;
-    return tr('발전소 전환 시 발전 중단 · 최대 전류 −' + capacity,
-        'Station conversion stops power · Storage −' + capacity);
+function placementPrice(parts) {
+    return tr(`부품 ${parts}`, `${parts} parts`);
 }
-function chainPreviewText({ chain, linked, cost, previousCapacity, nextCapacity, replacesSquad }) {
+function squadPlacement(result, parts, previous = null, replacesSquad = false) {
+    const outcome = previous
+        ? squadName(previous) + ' → ' + squadName(result)
+        : tr(`새 ${squadName(result)} 부대`, `New ${squadName(result).toLowerCase()} squad`);
+    return joinStatus(outcome, placementPrice(parts),
+        replacesSquad && tr('기존 부대 해산', 'Old squad disbands'));
+}
+function chainPreviewText({ chain, linked, cost, replacesSquad }) {
     const group = state.buildings.find(b => b.id === chain.buildingId);
-    if (!group) return isBarracks(chain.type)
-        ? tr(`새 ${squadName(chain.type)} 부대 · 정원 +${nextCapacity}기`, `New ${squadName(chain.type).toLowerCase()} squad · +${nextCapacity} capacity`)
-        : tr('다이오드 · 체력이 가장 낮은 적을 먼저 공격해요.', 'Diode · Targets enemies with the least HP.');
-    const origin = '(' + (group.col + 1) + ', ' + (group.row + 1) + ') ';
-    if (isBarracks(chain.type)) {
-        const transition = origin + squadName(group.type) + ' → ' + squadName(chain.type);
-        const roster = replacesSquad ? tr(' · 기존 부대 해산', ' · Replaces the old squad') : '';
-        return transition + roster + tr(
-            ' · 정원 ' + previousCapacity + '→' + nextCapacity + ' · 추가 부품 ' + cost.parts,
-            ' · Capacity ' + previousCapacity + '→' + nextCapacity + ' · ' + cost.parts + ' extra parts',
-        );
-    }
-    const transition = origin + socketLabel(group.type) + ' → ' + socketLabel(chain.type);
-    let note = tr('추가 부품 ', 'Extra parts ') + cost.parts;
-    if (group.type === 'generator' && group.progress >= 1)
-        note += tr(' · 발전 중단, 저장 −', ' · Power stops, storage −') + CONFIG.buildings.generator.storageCapacity;
-    if (linked) note += ' · ' + powerLinkLabel();
-    return transition + ' · ' + note;
+    if (isBarracks(chain.type)) return squadPlacement(chain.type, cost.parts, group?.type, replacesSquad);
+    const outcome = group ? socketLabel(group.type) + ' → ' + socketLabel(chain.type) : socketLabel(chain.type);
+    const powerLoss = group?.type === 'generator' && group.progress >= 1
+        ? tr('발전 중단, 저장 −', 'Power stops, storage −') + CONFIG.buildings.generator.storageCapacity : '';
+    return joinStatus(outcome, placementPrice(cost.parts), powerLoss, linked && powerLinkLabel());
 }
 
 let facilityLanguage = null;
@@ -4394,7 +4420,6 @@ function updateFacilityBrowser() {
     updateFacilityMode();
     updateVillageExpansion();
     const def = CONFIG.buildings[selectedBuilding];
-    const barracks = selectedBuilding === 'barracks';
     updatePatternList(selectedBuilding);
     const cell = selectedBuildCell;
     const check = cell && getBuildPreview(state, selectedBuilding, cell.col, cell.row);
@@ -4411,16 +4436,10 @@ function updateFacilityBrowser() {
         el.querySelector('small').innerHTML = owned ? tr('보유 1/1', 'Owned 1/1') : icon('parts') + CONFIG.buildings[type].cost.parts + ' ★';
         setAttribute(el, 'aria-label', el.title + (owned ? tr(' · 보유 중', ' · Owned') : ''));
     }
-    const price = check?.chain
-        ? tr('부품 ' + cost, cost + ' parts')
-        : tr('첫 칸 부품 ' + cost, 'First cell ' + cost);
-    setText($('facility-name'), blockLabel(selectedBuilding) + ' · ' + price);
-    setText($('facility-description'), barracks
-        ? tr('병종별 정원 · 모양을 바꿀 때 차액만 내요.', 'Capacity varies · Pay the difference to change shape.')
-        : tr('모양을 바꿀 때는 차액만 내요.', 'Pay only the difference to change shape.'));
-    let reason = barracks
-        ? tr('칸 수가 적은 쪽 우선 · 같으면 먼저 지은 쪽', 'Fewest cells first, then the oldest group.')
-        : tr('회전·뒤집기 가능 · 이전 기능은 사라져요.', 'Rotate or flip · Replaces the old effect.');
+    const price = !check?.chain && tr(`첫 칸 부품 ${cost}`, `First cell ${cost} parts`);
+    setText($('facility-name'), joinStatus(blockLabel(selectedBuilding), price));
+    setText($('facility-description'), '');
+    let reason = '';
     if (check) reason = check.ok ? chainPreviewText(check) : buildCheckReason(check);
     else if (partsShort) reason = tr('부품 ' + partsShort + ' 부족', 'Need ' + partsShort + ' more parts');
     setText(status, reason);
@@ -4620,28 +4639,14 @@ function updateFacilityPlanning() {
         else setText($('build-reason'), tr('첫 칸을 놓을 곳을 누르세요. 모양은 그대로 유지돼요.', 'Tap a destination for the first cell. The shape stays intact.'));
         return;
     }
-    const block = BLOCKS[type];
-    const groups = state.buildings.filter(block.canExtend);
-    const name = blockLabel(type);
-    setText(selection.children[0], groups.length
-        ? name + tr(' · 연결 가능 ' + groups.length + '곳', ' · ' + groups.length + ' expandable')
-        : tr('새 ' + name, 'New ' + name));
-    setText(selection.children[1], tr('첫 칸 부품 ' + def.cost.parts, 'First cell ' + def.cost.parts));
+    setText(selection.children[0], blockLabel(type));
+    setText(selection.children[1], hoveredCell || buildStroke?.dragged ? ''
+        : tr('첫 칸 부품 ' + def.cost.parts, 'First cell ' + def.cost.parts));
     if (buildStroke?.dragged) return refreshBuildStroke();
     if (hoveredCell) return previewCell(hoveredCell.col, hoveredCell.row);
     const reason = $('build-reason');
     reason.classList.remove('invalid');
-    if (type === 'socket') {
-        setText(reason, groups.some(b => b.type === 'generator' && b.progress >= 1)
-            ? powerLossNote()
-            : groups.length
-                ? tr('탭 한 칸 · 드래그로 연속 배치', 'Tap one cell · Drag to place several')
-                : tr('탭 한 칸 · 드래그로 연속 배치', 'Tap one cell · Drag to place several'));
-    } else {
-        setText(reason, groups.length
-            ? tr('붙이면 칸이 적은 쪽에 연결 · 띄우면 새 부대', 'Connect to the smallest group · Leave a gap for a new squad')
-            : tr('빈 칸에서 새 근거리 부대를 시작하세요.', 'Start a new melee squad on an empty cell.'));
-    }
+    setText(reason, tr('한 칸 누르기 · 이어서 드래그', 'Tap a cell · Drag to connect'));
 }
 function buildCheckReason(check) {
     if (check.code === 'unique') {
@@ -4677,11 +4682,7 @@ function previewCell(col, row) {
         reason: tr('레이더 안내가 표시한 칸부터 연결하세요.', 'Start from the radar marker and connect the square.') }
         : facilityMode === 'move' ? getMovePreview(state, inspectedBuildingId, col, row)
         : getBuildPreview(state, selectedBuilding, col, row);
-    if (selectedBuilding === 'socket' && facilityMode === 'place') {
-        const quote = check.chain && check.code !== 'unique'
-            ? tr('부품 ' + check.cost.parts, check.cost.parts + ' parts') : '';
-        setText($('build-selection').children[1], quote);
-    }
+    if (facilityMode === 'place') setText($('build-selection').children[1], '');
     for (const el of $('pattern-list').children)
         el.classList.toggle('highlighted', el.dataset.pattern === check.chain?.type);
     $('build-reason').classList.toggle('invalid', !check.ok);
@@ -4775,9 +4776,13 @@ function buildStrokeCell(x, y) {
 }
 function refreshBuildStroke() {
     const radar = activeRadarPlacement();
-    buildStroke.update(state, radar ? (draft, type, col, row) =>
-        radar.square && allowsRadarPlacement(draft, radar, col, row)
-            ? getBuildPreview(draft, type, col, row) : { ok: false } : getBuildPreview);
+    let first;
+    buildStroke.update(state, (draft, type, col, row) => {
+        if (radar && (!radar.square || !allowsRadarPlacement(draft, radar, col, row))) return { ok: false };
+        const check = getBuildPreview(draft, type, col, row);
+        if (check.ok) first ??= check;
+        return check;
+    });
     const count = buildStroke.accepted.length;
     const cost = buildStroke.cost;
     const type = buildStroke.resultType;
@@ -4785,20 +4790,16 @@ function refreshBuildStroke() {
     // the shape in real time as cells join or leave the preview.
     for (const el of $('pattern-list').children)
         el.classList.toggle('highlighted', el.dataset.pattern === type);
-    const label = type
-        ? isBarracks(type) ? squadName(type) : socketLabel(type)
+    const outcome = type && first
+        ? chainPreviewText({
+              chain: { type, buildingId: first.chain.buildingId }, cost: { parts: cost },
+              replacesSquad: buildStroke.replacesSquad,
+          })
         : '';
-    const replacement = buildStroke.replacesSquad ? tr(' · 기존 부대 해산', ' · Replaces the old squad') : '';
-    const roster = type && isBarracks(type)
-        ? tr(' · 정원 ' + CONFIG.buildings[type].squad.capacity, ' · ' + CONFIG.buildings[type].squad.capacity + ' capacity')
-        : '';
-    setText($('build-reason'), label ? tr(
-        `놓으면 ${label} · ${count}칸 · 부품 ${cost}`,
-        `Release: ${label} · ${count} cells · ${cost} parts`,
-    ) + roster + replacement : tr(
-        `놓으면 ${count}칸 건설 · 부품 ${cost}`,
-        `Release to build ${count} cells · ${cost} parts`,
-    ));
+    setText($('build-selection').children[1], '');
+    $('build-reason').classList.toggle('invalid', !count);
+    setText($('build-reason'), count ? outcome
+        : tr('배치할 수 있는 칸을 지나가세요.', 'Drag through a valid cell.'));
 }
 function requestConstruction({ col, row }) {
     if (facilityMode !== 'build' && facilityMode !== 'place') return;
@@ -4807,91 +4808,26 @@ function requestConstruction({ col, row }) {
     issue({ type: 'build', buildingType: selectedBuilding, col, row });
 }
 function updateHelp() {
-    const data = [
-        [
-            'sword',
-            tr('유닛이 앞장서고 마을이 따라와요', 'Your units lead and the village follows.'),
-            tr(
-                '빈 땅을 누르면 전투 유닛이 진격하고, 적을 누르면 그 적을 겨냥해요. 전투 유닛이 충분히 앞서면 마을이 뒤따라요. 마을 이동을 선택하면 누른 곳으로 마을이 직접 이동해요. 집결은 유닛을 마을 둘레로 펼쳐서 불러와요.',
-                'Tap empty ground to advance, or tap an enemy to target it. The village follows once your combat units are far enough ahead. Select Move to send the village directly to the spot you tap. Rally calls your units back to the village.',
-            ),
-        ],
-        [
-            'parts',
-            tr('광맥을 캐고 전리품을 모아요', 'Mine deposits and collect loot'),
-            tr(
-                '일꾼은 코어에서 최대 ' + CORE_WORKER_CAPACITY + '명까지 충원돼요. 광맥은 일꾼이 채굴해야 해요. 전자석은 가까운 전리품과 채굴한 부품을 자동으로 회수해요. 전류가 부족하면 일꾼이 직접 운반해요.',
-                'The core provides up to ' + CORE_WORKER_CAPACITY + ' workers. They mine deposits. The magnet collects loose loot and mined parts. Workers haul them home when power runs low.',
-            ),
-        ],
-        [
-            'sprout',
-            tr('병영 모양으로 부대 만들기', 'Shape your squad'),
-            tr(
-                `칸을 붙이면 병영 모양에 따라 병종이 바뀌어요. 기존 부대는 해산하고 새 부대가 충원돼요. 부품은 차액만 들어요. 병력 정원이 ${MAX_VILLAGE_UNITS} 이상이면 병영만 더 지을 수 없어요.`,
-                `Link cells to replace a squad with a new type. Pay only the difference in parts. At ${MAX_VILLAGE_UNITS} troop capacity or more, only troop construction is blocked.`,
-            ),
-        ],
-        [
-            'energy',
-            tr('소켓은 모양에 따라 기능이 바뀌어요', 'Shape your facilities'),
-            tr(
-                `첫 칸은 다이오드, 두 칸은 ${socketLabel('orbit')}예요. 세 칸을 일자로 이으면 포격포, 꺾으면 발전소가 돼요. 모양을 바꿀 때는 차액만 내요. 격자를 누르면 한 칸, 드래그하고 놓으면 표시된 여러 칸을 지어요.`,
-                `One socket is a diode, two form an ${socketLabel('orbit')}. Three in a line form a mortar, a corner makes a power station. Pay only the difference to change shape. Tap a cell to build one, or drag and release to build the highlighted cells.`,
-            ),
-        ],
-        [
-            'chip',
-            tr('네 칸 시설과 전류', 'Four cells and power'),
-            tr(
-                `레이더·엔진·전자석은 마을당 하나씩만 지을 수 있어요. 엔진은 계속 움직일 때 가속하고 정지하면 초기화돼요. 시설은 작동할 때 전류를 써요. ${socketLabel('orbit')}는 적이 접근할 때만 전류를 써서 빨라져요.`,
-                `Each village can have one radar, one overclock engine and one magnet. The engine accelerates as you move and resets when you stop. Facilities draw power when active. ${socketLabel('orbit')}s accelerate only near enemies.`,
-            ),
-        ],
-        [
-            'flag',
-            tr('새 기판을 자유롭게 탐험하세요', 'Explore connected circuits freely'),
-            tr(
-                '소켓을 2×2로 이으면 레이더가 마을과 광맥, 포털을 탐지해요. 외곽에서 기판 안쪽으로 갈수록 풍부한 광맥과 강한 마을이 많아요. 지도에서 목표와 진격 경로 주변의 마을을 함께 확인하세요.',
-                'Build a 2×2 radar to find villages, deposits and portals in fog. Richer deposits and stronger villages tend to cluster inland. Check the target and nearby villages along your route.',
-            ),
-        ],
-        [
-            'energy',
-            tr('첫 원정의 가속 회로와 마을 점프', 'Speed lane and village jump'),
-            tr(
-                `금빛 화살표를 따라가면 빨라지고 청록 패드에서 전류를 충전해요. 뛰고 싶은 방향의 바닥을 길게 누르면 마을이 서서히 돌아요. 손을 떼는 순간 마을이 바라보는 방향으로 뛰어요. 최대 ${VILLAGE_JUMP.maxChargeMs / 1000}초까지 오래 누를수록 멀리 뛰고, 착지하면 가까운 아군과 적을 피해 없이 밀어내요.`,
-                `Follow gold arrows for speed and recharge on the cyan pad. Hold a point on the ground to turn the village toward it. Release to jump in the direction it faces. Hold for up to ${VILLAGE_JUMP.maxChargeMs / 1000} seconds to jump farther. Landing pushes nearby allies and enemies without hurting them.`,
-            ),
-        ],
-        [
-            'chip',
-            tr(
-                '코어가 파괴되면 안전한 곳에서 재건해요',
-                'Rebuild somewhere safe if your core falls',
-            ),
-            tr(
-                '패배해도 시설과 탐험 기록이 남아요. 각 부대는 절반부터 다시 충원돼요. 원정은 설정에서 직접 저장하세요.',
-                'Keep facilities and progress after defeat. Each squad starts at half strength and refills. Save manually in Settings.',
-            ),
-        ],
-        [
-            'threat',
-            tr('적의 공격 예고를 읽어요', 'Watch for enemy attack warnings.'),
-            tr(
-                `돌파병의 직선과 포격·미사일의 착탄 원을 피하세요. 적 ${socketLabel('orbit')}는 접근한 부대까지 궤도를 조절해요. 자폭병은 멀리서 공격하세요.`,
-                `Avoid charge lanes and the impact circles of shells and missiles. Enemy ${socketLabel('orbit')}s adjust to nearby squads. Pick off bombers from afar.`,
-            ),
-        ],
+    const groups = [
+        ['pointer', tr('조작', 'Controls'), [
+            [tr('진격 · 집결', 'Advance · Rally'), tr('적을 누르면 부대가 공격해요. 집결하면 마을로 돌아와요.', 'Tap an enemy to send troops. Rally brings them home.')],
+            [tr('이동 · 점프', 'Move · Jump'), tr('마을 이동으로 목적지를 찍어요. 땅을 길게 눌러 방향을 잡고, 놓으면 마을 정면으로 뛰어요.', 'Use Move to choose a destination. Hold the ground to turn, then release to jump forward.')],
+            [tr('카메라', 'Camera'), tr('드래그로 이동 · 휠이나 두 손가락으로 확대·축소', 'Drag to pan · wheel or pinch to zoom')],
+            [tr('단축키', 'Keyboard'), tr('1 진격 · 2 이동 · 3 집결 · F 마을 보기 · G/B 건설 · Space 일시정지', '1 Advance · 2 Move · 3 Rally · F Focus · G/B Build · Space Pause')],
+        ]],
+        ['chip', tr('건설', 'Building'), [
+            [tr('칸 잇기', 'Link cells'), tr('한 칸은 누르고, 여러 칸은 한 번에 드래그하고 놓아요. 이어진 모양이 병종이나 시설을 정해요.', 'Tap for one cell. For a shape, drag across its cells and release. Its shape sets the squad or facility.')],
+            [tr('병영 변경', 'Reshape a barracks'), tr('모양을 바꾸면 기존 부대가 해산하고 새 병종이 충원돼요. 비용은 부품 차액이에요.', 'Changing shape disbands the old squad and recruits the new type. Pay the difference in parts.')],
+        ]],
+        ['flag', tr('탐험', 'Exploration'), [
+            [tr('레이더', 'Radar'), tr('소켓을 정사각형으로 이어 레이더를 지으면 지도에 주변 마을·광맥·포털이 나타나요.', 'Build a square of sockets for a radar. It reveals nearby villages, deposits and portals on the map.')],
+            [tr('부품', 'Parts'), tr('광맥은 일꾼이 캐요. 전자석은 주변 전리품을 끌어와요.', 'Workers mine deposits. A magnet draws in nearby loot.')],
+            [tr('재건', 'Rebuild'), tr('코어가 파괴돼도 시설과 탐험 기록은 남아요.', 'Your facilities and exploration progress survive the loss of your core.')],
+        ]],
     ];
-    $('help-content').innerHTML =
-        data
-            .map(
-                ([ic, title, text]) =>
-                    `<div class="help-item"><i>${icon(ic)}</i><div><b>${title}</b><p>${text}</p></div></div>`,
-            )
-            .join('') +
-        `<div class="help-keys">${tr('드래그로 화면 이동 · 휠 / 두 손가락으로 확대·축소<br>1 진격 · 2 마을 이동 · 3 집결 · F 마을 보기 · G/B 건설 · Space 일시정지', 'Drag to pan · Scroll or pinch to zoom<br>1 Advance · 2 Move village · 3 Rally · F Focus · G/B Build · Space Pause')}</div>`;
+    $('help-content').innerHTML = groups.map(([glyph, title, rows]) =>
+        `<details class="help-section" name="pinmori-help"><summary>${icon(glyph)} ${title}</summary><dl>${rows.map(([action, hint]) => `<dt>${action}</dt><dd>${hint}</dd>`).join('')}</dl></details>`
+    ).join('');
 }
 function syncSettings() {
     $('volume').value = settings.volume;
@@ -5271,7 +5207,7 @@ function bindButtons() {
         navigate('help');
     };
     $('close-settings').onclick = returnToPriorRoute;
-    $('close-help').onclick = $('help-done').onclick = returnToPriorRoute;
+    $('close-help').onclick = returnToPriorRoute;
     $('growth-button').onclick = openGuidedGrowth;
     $('close-growth').onclick = closeToPlay;
     $('village-expand').onclick = () => {
