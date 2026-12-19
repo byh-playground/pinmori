@@ -3494,7 +3494,7 @@ export function applyCommand(state, command) {
         }
         const cost = CORE_REPAIR_COST;
         if (!costAvailable(state, cost)) {
-            event(state, 'warning', '긴급 수리에는 부품 25 · 전류 10이 필요합니다.');
+            event(state, 'warning', `긴급 수리 비용: 부품 ${cost.parts} · 전류 ${cost.energy}`, { code: 'repair-cost' });
             return;
         }
         spend(state, cost, 'repair');

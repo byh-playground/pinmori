@@ -1467,6 +1467,7 @@ function playWorldCues(current, shown, frame) {
     cueStepPhase = phase;
 }
 function eventEnglish(event) {
+    if (event.code === 'repair-cost') return `Repair needs ${CORE_REPAIR_COST.parts} parts and ${CORE_REPAIR_COST.energy} power.`;
     if (event.code === 'unique') return 'Only one ' + socketLabel(event.buildingType) + ' per village.';
     if (event.type === 'move-recovery') return 'Making room to turn.';
     if (event.code === 'move-route-blocked' && event.turnRecoveryExhausted)
