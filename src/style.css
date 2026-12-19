@@ -537,34 +537,33 @@ body:has(#home[hidden]) #pwa-install {
     color: var(--muted);
     margin-top: 13px;
 }
-.help-item {
-    display: flex;
-    align-items: flex-start;
-    gap: 15px;
-    margin: 24px 0;
+.help-section {
+    border-bottom: 1px solid #e3e8d8;
 }
-.help-item > i {
-    background: var(--surface-soft);
-    border-radius: 12px;
-    padding: 10px;
+.help-section summary {
+    padding: 13px 4px;
+    min-height: 44px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.help-section summary .icon {
+    display: inline-block;
+    vertical-align: middle;
     color: var(--primary);
+    margin: 0 6px;
 }
-.help-item b {
-    display: block;
-    font-size: 15px;
-    margin-bottom: 5px;
+.help-section dl {
+    margin: 0 0 16px 22px;
 }
-.help-item p {
-    font-size: 12px;
-    line-height: 1.9;
+.help-section dt {
+    font-size: 13px;
+    font-weight: 700;
+}
+.help-section dd {
+    margin: 2px 0 10px;
+    font-size: 13px;
+    line-height: 1.55;
     color: var(--muted);
-}
-.help-keys {
-    font-size: 11px;
-    line-height: 2;
-    color: var(--muted);
-    border-top: 1px solid #e3e8d8;
-    padding: 14px 0 20px;
 }
 .result-dialog {
     text-align: center;
@@ -1249,14 +1248,6 @@ input[type='range']::-moz-range-thumb {
         min-height: 44px;
         font-size: 13px;
         padding: 6px;
-    }
-    .help-item {
-        margin: 16px 0;
-        gap: 10px;
-    }
-    .help-item p,
-    .help-keys {
-        font-size: 12px;
     }
     .two-buttons > button,
     .menu-link {
@@ -2038,6 +2029,20 @@ body:has(#hud:not([hidden])) #demo-badge {
     font-size: 12px;
     line-height: 1.4;
     color: var(--muted);
+}
+.guide-copy > div:has(.guide-radar-grid:not([hidden])) #guide-title {
+    display: block;
+}
+#guide-detail:not([hidden]):has(+ .guide-radar-grid:not([hidden])) {
+    display: inline-block;
+}
+.guide-radar-grid:not([hidden]) {
+    display: inline-block;
+    width: 22px;
+    height: 22px;
+    margin-inline-start: 6px;
+    vertical-align: middle;
+    color: var(--primary);
 }
 #guide-count {
     flex: none;
