@@ -200,7 +200,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.64.0',
+    version: '0.64.1',
     villageSpeed: 60,
     units: {
         worker: {
@@ -260,7 +260,7 @@ export const CONFIG = {
         orbit: {
             ...socketDefinition('orbit', 100),
             name: '궤도 회전기',
-            description: '구체 2개가 마을 둘레를 돌며 가까운 적에 맞춰 궤도를 조절합니다. 전류를 써서 가속하고 밀어냅니다.',
+            description: '구체가 마을 둘레를 돌며 가까운 적에 맞춰 궤도를 조절합니다. 전류를 써서 가속하고 밀어냅니다.',
             color: '#64ecff',
             weapon: { kind: 'orbit', range: 150, damage: 25, intervalMs: 1000, energy: 1,
                 idleSpeed: 80, activeSpeed: 320, idleClearance: 35, orbRadius: 14, count: 2,
@@ -269,7 +269,7 @@ export const CONFIG = {
         generator: {
             ...socketDefinition('generator', 150),
             name: '발전소',
-            description: '전류 +5/초 · 최대 전류 +100',
+            description: '전류를 생산하고 저장 용량을 늘립니다.',
             storageCapacity: 100,
             powerPerSecond: 5,
             color: '#64c8b2',
@@ -285,7 +285,7 @@ export const CONFIG = {
         missileTurret: {
             ...socketDefinition('missileTurret', 300),
             name: '유도 미사일',
-            description: '네 발이 적을 나눠 추적하고 착탄 지점 주변에 작은 폭발을 일으킵니다.',
+            description: '미사일이 적을 나눠 추적하고 착탄 지점 주변에 작은 폭발을 일으킵니다.',
             color: '#ff9962',
             weapon: { kind: 'swarm', range: 900, damage: UNIT_BASE.damage, intervalMs: 3000,
                 energy: 8, count: 4, staggerMs: 100, riseMs: 400, hoverMs: 300, hoverHeight: 130,
@@ -301,7 +301,7 @@ export const CONFIG = {
         engine: {
             ...socketDefinition('engine', 600),
             unique: true, name: '오버클록 엔진', color: '#6294ff',
-            description: '8초간 이동하면 최고 2배속. 멈추면 가속이 초기화됩니다.',
+            description: '이동을 계속하면 가속하고 멈추면 가속이 초기화됩니다.',
             speedMultiplier: 2, rampMs: 8000, energyPerSecond: 8,
         },
         magnet: {
@@ -3494,12 +3494,12 @@ export function applyCommand(state, command) {
         }
         const cost = CORE_REPAIR_COST;
         if (!costAvailable(state, cost)) {
-            event(state, 'warning', '긴급 수리에는 부품 25 · 전류 10이 필요합니다.');
+            event(state, 'warning', `긴급 수리 비용: 부품 ${cost.parts} · 전류 ${cost.energy}`, { code: 'repair-cost' });
             return;
         }
         spend(state, cost, 'repair');
         state.base.hp = Math.min(state.base.maxHp, state.base.hp + CORE_REPAIR_HP);
-        event(state, 'repair', '코어 체력 +' + CORE_REPAIR_HP);
+        event(state, 'repair', '코어 수리 완료');
     }
 }
 
