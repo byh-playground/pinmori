@@ -549,6 +549,7 @@ let paused = false,
     speed = 1,
     hoverWorld = null,
     hoveredCell = null,
+    guidedBuildPreview = null,
     resultShown = false;
 let resourceFocus = null,
     facilityMode = null,
@@ -2478,7 +2479,7 @@ function freeCellPoint(type) {
         const point = screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown));
         if (!point || document.elementFromPoint(point.x, point.y) !== $('world')) return null;
         const pick = renderer.screenToBuildCell(point.x, point.y, state);
-        return pick.col === col && pick.row === row ? point : null;
+        return pick.col === col && pick.row === row ? { ...point, buildPreview: preview } : null;
     };
     if (extend) {
         for (const group of state.buildings) {
@@ -2947,6 +2948,9 @@ function renderGuide() {
     }
     let content = {};
     if (shown) content = teaching ? guideContent(id) : expeditionGoalContent();
+    // The visible ring and the panel share the same approved placement, not a synthetic hover.
+    guidedBuildPreview = teaching && (id === 'connect' || id === 'separate')
+        ? content.point?.buildPreview ?? null : null;
     if (shown && wasScoutFight && guide.scout?.won && step === GUIDE_STEPS.length)
         guide.scout.announced = true;
     if (shown && !teaching && guide.scout?.announced && content.action === 'advance') {
@@ -4640,10 +4644,11 @@ function updateFacilityPlanning() {
         return;
     }
     setText(selection.children[0], blockLabel(type));
-    setText(selection.children[1], hoveredCell || buildStroke?.dragged ? ''
-        : tr('첫 칸 부품 ' + def.cost.parts, 'First cell ' + def.cost.parts));
     if (buildStroke?.dragged) return refreshBuildStroke();
     if (hoveredCell) return previewCell(hoveredCell.col, hoveredCell.row);
+    if (type === 'barracks' && guidedBuildPreview) return renderCellPreview(guidedBuildPreview);
+    setText(selection.children[1], tr('첫 칸 부품 ' + def.cost.parts, 'First cell ' + def.cost.parts));
+    for (const el of $('pattern-list').querySelectorAll('.highlighted')) el.classList.remove('highlighted');
     const reason = $('build-reason');
     reason.classList.remove('invalid');
     setText(reason, tr('한 칸 누르기 · 이어서 드래그', 'Tap a cell · Drag to connect'));
@@ -4682,6 +4687,10 @@ function previewCell(col, row) {
         reason: tr('레이더 안내가 표시한 칸부터 연결하세요.', 'Start from the radar marker and connect the square.') }
         : facilityMode === 'move' ? getMovePreview(state, inspectedBuildingId, col, row)
         : getBuildPreview(state, selectedBuilding, col, row);
+    renderCellPreview(check);
+    return check;
+}
+function renderCellPreview(check) {
     if (facilityMode === 'place') setText($('build-selection').children[1], '');
     for (const el of $('pattern-list').children)
         el.classList.toggle('highlighted', el.dataset.pattern === check.chain?.type);
@@ -4693,7 +4702,6 @@ function previewCell(col, row) {
             : chainPreviewText(check)
             : buildCheckReason(check),
     );
-    return check;
 }
 function frameVillageInPanel() {
     if (!renderer || !state || !follow || activeScreen !== 'build') return;
