@@ -1,0 +1,52 @@
+{
+    "version": 3,
+    "sdk": 3,
+    "id": "pinmori",
+    "name": "핀모리",
+    "building": "building.json",
+    "interior": "interior.json",
+    "actions": [
+        {
+            "id": "showcase",
+            "name": "쇼케이스",
+            "surface": "panel"
+        },
+        {
+            "id": "new",
+            "name": "새 원정",
+            "surface": "game"
+        },
+        {
+            "id": "continue",
+            "name": "이어하기",
+            "surface": "game"
+        },
+        {
+            "id": "expedition",
+            "name": "멀티 원정",
+            "surface": "game",
+            "party": true
+        }
+    ],
+    "rooms": [
+        {
+            "minPlayers": 1,
+            "maxPlayers": 1,
+            "actions": [
+                "showcase",
+                "new",
+                "continue",
+                "expedition"
+            ]
+        },
+        {
+            "minPlayers": 2,
+            "maxPlayers": 8,
+            "actions": [
+                "showcase",
+                "ready"
+            ],
+            "startAction": "expedition"
+        }
+    ]
+}

@@ -42,7 +42,8 @@ import { updateCombatHUD, renderEncounter } from './combat-hud.js';
 import { boardRecord, hasBoardEcology, simulationChunks } from '@game/board-runtime';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { openExpeditionClient, warmExpeditionAssets } from './expedition-client.js';
-import { EXPEDITION_MANAGEMENT_COMMANDS } from './multiplayer-protocol.js';
+import { openParty } from './community/community.generated.js';
+import { MULTIPLAYER_PROTOCOL, EXPEDITION_MANAGEMENT_COMMANDS } from './multiplayer-protocol.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { createMultiplayerAvailability, createHttpMultiplayerProbe, createGuestProfile } from '@gamekit/transport';
 import { hullFarthestDistance, villageHeading, villageShape } from '@game/village-footprint';
@@ -285,6 +286,10 @@ function descFor(id, def) {
 function translate() {
     document.documentElement.lang = settings.language;
     document.querySelectorAll('[data-t]').forEach((el) => {
+        if (community && el.dataset.t === 'backMenu') {
+            el.textContent = tr('대기방으로', 'Return to hall');
+            return;
+        }
         if (!originalText.has(el)) originalText.set(el, el.innerHTML);
         el.innerHTML =
             settings.language === 'en'
@@ -351,6 +356,7 @@ function toast(text, warning = false, highlight = false, construction = false) {
 }
 function fail(error) {
     console.error(error);
+    community?.fail('핀모리를 실행하지 못했어요.');
     $('boot').hidden = true;
     $('fatal').hidden = false;
     $('fatal-message').textContent = String(error?.message).startsWith('WebGL 2 required')
@@ -367,7 +373,8 @@ function fail(error) {
 }
 const query = new URLSearchParams(location.search);
 const debugMode = query.get('debug') === '1';
-const memoryOnly = debugMode || query.get('save') === 'memory';
+const showcaseDemo = query.get('showcaseDemo') === '1';
+const memoryOnly = showcaseDemo || debugMode || query.get('save') === 'memory';
 const diagnosticsEnabled = debugMode || query.get('diagnostics') === '1';
 // Numeric, fixed-capacity SDK rings. Formatting and copying happen only on request.
 const renderCounters = ['drawCalls', 'vertices', 'uploadedBytes', 'textureUploads', 'vectorSubmissions', 'visibleUnits'];
@@ -1001,6 +1008,10 @@ function returnToPriorRoute() {
 }
 function setRoute(route) {
     const old = activeScreen;
+    if (community && route.screen === 'main' && old !== 'main') {
+        void community.requestReturn();
+        return;
+    }
     const wasPlanning = facilityPlanning();
     activeScreen = route.screen;
     if (activeScreen === 'main' && multiplayer) closeMultiplayer();
@@ -1175,6 +1186,7 @@ function launchCampaign(save, completed = false) {
             if (campaignClient === next) campaignClient = null;
             next.close();
             saveError(error);
+            if (community) return community.fail(tr('원정을 열 수 없어요.', 'Could not load the expedition.'));
             if (!campaignClient && activeScreen !== 'main') navigate('main');
         },
         onWorld(client, cause) {
@@ -1186,6 +1198,7 @@ function launchCampaign(save, completed = false) {
                 sentLocalControl = null;
                 beginCampaign(view, completed);
                 if (activeScreen === 'main') navigate('play');
+                community?.ready();
             } else if (campaignClient === client) {
                 if (guideState === state) guidesByState.set(view, guide);
                 state = view;
@@ -5065,7 +5078,7 @@ function renderMultiplayerEntry() {
     setText(notice, notice.hidden ? '' : multiplayerAvailabilityLabel(availability?.status));
 }
 function syncMultiplayerEntry() {
-    if (activeScreen === 'main' && !document.hidden && $('multiplayer-lobby').hidden && !debugMode)
+    if (!community && activeScreen === 'main' && !document.hidden && $('multiplayer-lobby').hidden && !debugMode)
         multiplayerAvailability?.start();
     else multiplayerAvailability?.stop();
     renderMultiplayerEntry();
@@ -5145,6 +5158,12 @@ function beginMultiplayer(active) {
     loop?.resetTiming();updateCommandBar();updateHUD();
 }
 function multiplayerJoinFailure(error) {
+    if (community) {
+        closeMultiplayer();
+        if (community.party) return void community.requestReturn();
+        community.fail(tr('멀티 원정에 연결하지 못했어요.', 'Could not join the expedition.'));
+        return;
+    }
     const wasPlaying = multiplayerMode();
     closeMultiplayer();
     if (wasPlaying) navigate('main');
@@ -5158,18 +5177,23 @@ function multiplayerJoinFailure(error) {
         tr('멀티 서버에 연결하지 못했어요.', 'Could not connect to multiplayer.'), true);
 }
 async function joinMultiplayerUI() {
-    if (joinPending || multiplayer || !multiplayerAvailability || activeScreen !== 'main' || document.hidden) return;
-    if ($('multiplayer-lobby').hidden && !multiplayerAvailability.state.canJoin) return;
+    if (joinPending || multiplayer || !multiplayerAvailability || activeScreen !== 'main' || document.hidden) {
+        if (community) multiplayerJoinFailure();
+        return;
+    }
+    if (!community && $('multiplayer-lobby').hidden && !multiplayerAvailability.state.canJoin) return;
     joinPending = true;
     const attempt = ++joinAttempt;
     showMultiplayerJoinStatus(tr('서버 확인 후 바로 입장해요.', 'Checking the server, then joining.'));
     const result = await multiplayerAvailability.check();
     if (attempt !== joinAttempt) return;
     if (document.hidden || activeScreen !== 'main') {
+        if (community) return multiplayerJoinFailure();
         closeMultiplayer();
         return;
     }
     if (!result.canJoin) {
+        if (community) return multiplayerJoinFailure();
         joinPending = false;
         showMultiplayerJoinStatus(multiplayerAvailabilityLabel(result.status), true);
         return;
@@ -5183,11 +5207,32 @@ async function joinMultiplayerUI() {
     };
     try {
         multiplayerGuestProfile ??= createGuestProfile({ gameCode: 'pinmori', locale: settings.language });
+        let partySeat;
+        if (community?.party) {
+            party = await openParty({
+                healthUrl: multiplayerEndpoint,
+                party: community.party,
+                protocol: MULTIPLAYER_PROTOCOL,
+                signal: community.signal,
+                onAbort: multiplayerJoinFailure,
+            });
+            partySeat = await party.reserve();
+            if (attempt !== joinAttempt || community.signal.aborted) return;
+        }
         multiplayer = openExpeditionClient({
             url: multiplayerEndpoint,
+            partySeat,
             profile: multiplayerGuestProfile.get(),
             initiallyHidden: document.hidden,
-            onWorld: beginMultiplayer,
+            onWorld(active) {
+                const joining = joinPending;
+                beginMultiplayer(active);
+                if (!community || !joining) return;
+                if (!party) community.ready();
+                else void party.admitted().then(() => {
+                    if (multiplayer === active && !community.signal.aborted) community.ready();
+                }, multiplayerJoinFailure);
+            },
             onLanded() {
                 if (multiplayer?.player === state && guideState === state) guide.jumped = true;
             },
@@ -5203,6 +5248,7 @@ function bindButtons() {
     $('multiplayer-button').onclick = joinMultiplayerUI;
     $('multiplayer-retry').onclick = joinMultiplayerUI;
     $('multiplayer-close').onclick = () => {
+        if (community) return void community.requestReturn();
         closeMultiplayer();
         ($('multiplayer-button').disabled ? $('start-button') : $('multiplayer-button')).focus();
     };
@@ -5401,15 +5447,19 @@ function bindButtons() {
                 translate();
             }),
     );
-    $('save-button').onclick = saveGame;
+    $('save-button').onclick = () => {
+        if (!$('save-button').disabled) pendingSave = saveGame();
+    };
     $('performance-copy').onclick = copyPerformanceReport;
     $('menu-button').onclick = () => {
+        if (community) return void leaveCommunity();
         paused = false;
         modalOpen = false;
         $('result-overlay').hidden = true;
         navigate('main');
     };
     $('result-menu').onclick = () => {
+        if (community) return void leaveCommunity();
         modalOpen = false;
         $('result-overlay').hidden = true;
         navigate('main');
@@ -5662,6 +5712,44 @@ function createGameLoop() {
     });
 }
 
+let community, party, pendingSave;
+
+async function leaveCommunity() {
+    if (campaignClient && !(await confirmAction(
+        tr('대기방으로 돌아갈까요?', 'Return to the hall?'),
+        tr('저장하지 않은 진행은 사라집니다. 계속하려면 설정에서 먼저 저장하세요.',
+            'Unsaved progress will be lost. Save in Settings first to resume later.'),
+    ))) return;
+    await community.requestReturn();
+}
+
+async function enterCommunity() {
+    if (community.signal.aborted) return;
+    if (community.action === 'expedition') return joinMultiplayerUI();
+    if (community.action === 'continue' && !savedCampaign) {
+        community.fail(outdatedSave ? outdatedCampaignMessage() :
+            tr('이어 할 저장 기록이 없어요. 새 원정 장판으로 시작하세요.',
+                'No expedition saved. Use the New expedition pad.'));
+        return;
+    }
+    if (community.action === 'new' && (savedCampaign || outdatedSave)) {
+        community.ready();
+        if (!(await confirmAction(
+            tr('새 원정을 시작할까요?', 'Start a new expedition?'),
+            tr('설정에서 직접 저장하기 전까지 기존 기록은 유지됩니다.',
+                'Your existing record is kept until you manually save in Settings.'),
+        ))) return community.requestReturn();
+    }
+    launchCampaign(community.action === 'continue' ? savedCampaign : null,
+        community.action === 'continue' && storage.data?.firstExpeditionGuideComplete);
+}
+
+function frameShowcase() {
+    // Both armies should be visible together even in the narrow hall panel.
+    renderer.camera.zoom = Math.min(0.82, innerWidth / 800, innerHeight / 500);
+    renderer.focus(875, 750, true);
+}
+
 async function boot() {
     hydrateIcons();
     try {
@@ -5680,10 +5768,17 @@ async function boot() {
     syncContinueButton();
     setRoute(navigation.snapshot());
     translate();
-    bindButtons();
+    if (showcaseDemo) {
+        // Reuse the title's looping battle. The parent panel owns its controls.
+        $('home').hidden = true;
+        $('brandbar').hidden = true;
+        document.body.inert = true;
+        frameShowcase();
+    } else bindButtons();
     if (outdatedSave) syncSaveNotice();
     window.addEventListener('resize', () => {
         renderer.resize();
+        if (showcaseDemo) frameShowcase();
         scheduleVillageFrame();
     });
     const panelObserver = new ResizeObserver(scheduleVillageFrame);
@@ -5708,7 +5803,7 @@ async function boot() {
         loop?.resetTiming();
     });
     loop = createGameLoop();
-    navigation.subscribe(setRoute);
+    if (!showcaseDemo) navigation.subscribe(setRoute);
     $('boot').hidden = true;
     window.__pinVillageReady = true;
     if (debugMode) {
@@ -5721,8 +5816,11 @@ async function boot() {
         await debug.done;
     } else {
         loop.start();
-        configureMultiplayerEntry();
-        syncMultiplayerEntry();
+        if (!showcaseDemo) {
+            configureMultiplayerEntry();
+            syncMultiplayerEntry();
+        }
+        if (community) await enterCommunity();
     }
     // Read-only diagnostics; gameplay remains controlled through the actual UI/command path.
     window.__pinVillage = {
@@ -5810,6 +5908,7 @@ if (
     window.self === window.top &&
     !query.has('debug') &&
     !query.has('showcase') &&
+    !showcaseDemo &&
     window.isSecureContext &&
     /^https?:$/.test(location.protocol) &&
     document.querySelector('link[rel="manifest"]')
@@ -5821,4 +5920,18 @@ if (
         }))
         .catch((error) => console.warn('[Pinmori PWA]', error));
 }
-boot().catch(fail);
+export async function startPinmori(connection) {
+    community = connection;
+    community?.onDeactivate(async () => {
+        await pendingSave;
+        party?.close();
+        closeMultiplayer();
+        startingCampaign?.close();
+        campaignClient?.close();
+        multiplayerAvailability?.close();
+        loop?.stop();
+        storage.dispose();
+        await audio.dispose();
+    });
+    await boot().catch(fail);
+}

@@ -1,0 +1,12 @@
+{
+    "sdk": 3,
+    "gamekit": {
+        "tag": "v0.69.11",
+        "distCommit": "8067763eb61a6b61a86c84af6cf31cfacaa3330b",
+        "module": "community.js"
+    },
+    "files": {
+        "bridge.js": "5c242fd97c0faef0034da019c1219eeeedff60a051fcb13321b4cc33d2bad483",
+        "community.generated.js": "c5d138304c43573b644879a04a51067ed7e9c67f6a1b2ff2a47f604a280cb28c"
+    }
+}

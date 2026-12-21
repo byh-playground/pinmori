@@ -1,3 +1,4 @@
+import { createPartyLobby } from '../../src/community/community.generated.js';
 import { DurableObject } from 'cloudflare:workers';
 import { createCloudflareRelayAdapter } from '../../.qa-gamekit/game-server-cloudflare.js';
 import { createChannelDirectory, createStarRelayClock } from '../../.qa-gamekit/game-server.js';
@@ -5,7 +6,7 @@ import * as sdk from '../../.qa-gamekit/region-sync.js';
 import { parseGuestProfile } from '../../.qa-gamekit/transport.js';
 import { createMultiplayerRelayCore } from '../region-relay-core.mjs';
 import { readMultiplayerHealth } from '../multiplayer-health.mjs';
-import { MULTIPLAYER_PROTOCOL, PINMORI_NETWORK_SETTINGS } from '../../src/multiplayer-protocol.js';
+import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_CAPACITY, privateExpedition, PINMORI_NETWORK_SETTINGS } from '../../src/multiplayer-protocol.js';
 
 const socketAdmissions=new WeakMap();
 const channelHeader='x-pinmori-channel',ticketHeader='x-pinmori-ticket',resumeHeader='x-pinmori-recovery';
@@ -13,6 +14,7 @@ const reservationRpcMs=1500;
 const locationHint=env=>env.PINMORI_ROOM_LOCATION_HINT||'apac-ne';
 const roomName=env=>(env.PINMORI_ROOM_NAME||'public-world-apac-ne-v1')+':'+MULTIPLAYER_PROTOCOL;
 const channelName=(env,index)=>index===0?roomName(env):roomName(env)+':channel:'+String(index+1);
+const privateName=(env,channel)=>roomName(env)+':'+channel;
 const enabled=env=>env.PINMORI_MULTIPLAYER_ENABLED!=='0';
 function channelCount(env){
     const value=Number(env.PINMORI_MAX_CHANNELS??2);
@@ -65,8 +67,40 @@ export class PinmoriRoom extends relay.Room {
         }
         return this.directory.assign();
     }
+    async privateRequest(channel,operation,size) {
+        const response=await roomStub(this.env,privateName(this.env,channel)).fetch('https://pinmori.internal/'+operation,{
+            method:'POST',body:JSON.stringify({size}),signal:AbortSignal.timeout(reservationRpcMs),
+        });
+        if(!response.ok)throw new Error('Private expedition unavailable');
+        return response.json();
+    }
+    acceptParty(){
+        this.lobby??=createPartyLobby({
+            protocol:MULTIPLAYER_PROTOCOL,
+            maxPartySize:MULTIPLAYER_CAPACITY,
+            assign:async(_negotiated,size)=>{
+                const channel='private-'+crypto.randomUUID();
+                const lease=await this.privateRequest(channel,'reserve-party',size);
+                return lease?{status:'assigned',channel,...lease}:{status:'unavailable'};
+            },
+            cancel:(_negotiated,lease)=>this.privateRequest(lease.channel,'cancel-party'),
+        });
+        const [client,server]=Object.values(new globalThis.WebSocketPair());
+        server.accept();
+        this.lobby(server);
+        return new Response(null,{status:101,webSocket:client});
+    }
     async fetch(request){
         const path=new URL(request.url).pathname,env=this.env;
+        if(path==='/party'&&request.headers.get('Upgrade')?.toLowerCase()==='websocket')return this.acceptParty();
+        if(path==='/reserve-party'&&request.method==='POST'){
+            if(!enabled(env))return new Response(null,{status:503});
+            return Response.json(this.runtime.inspect().reserveParty((await request.json()).size));
+        }
+        if(path==='/cancel-party'&&request.method==='POST'){
+            this.runtime.inspect().cancelParty();
+            return Response.json(true);
+        }
         if(path==='/assign'&&request.method==='POST'){
             if(!enabled(env))return new Response(null,{status:503});
             return Response.json(await this.assign());
@@ -86,6 +120,7 @@ export class PinmoriRoom extends relay.Room {
             channel:request.headers.get(channelHeader),
             ticket:request.headers.get(ticketHeader),
             resumeOnly:request.headers.get(resumeHeader)==='1',
+            party:request.headers.get(resumeHeader)==='party',
         });
         try{
             this.runtime.connect(server);
@@ -101,6 +136,13 @@ export class PinmoriRoom extends relay.Room {
 export default {
     async fetch(request,env){
         const url=new URL(request.url);
+        if(url.pathname==='/party'){
+            if(!enabled(env))return new Response('Relay unavailable',{status:503});
+            if(request.method!=='GET'||request.headers.get('Upgrade')?.toLowerCase()!=='websocket'){
+                return new Response('WebSocket required',{status:426});
+            }
+            return roomStub(env,roomName(env)+':party-lobby').fetch(request);
+        }
         if(url.pathname!=='/multiplayer'){
             if(url.pathname!=='/health'||request.method!=='GET'||!enabled(env))return relay.worker.fetch(request,env);
             let primary;
@@ -123,6 +165,17 @@ export default {
         const hint=url.searchParams.get('channel');
         const headers=new Headers(request.headers);
         for(const key of [channelHeader,ticketHeader,resumeHeader])headers.delete(key);
+        const party=url.searchParams.get('partyChannel');
+        if(party!==null||privateExpedition(hint)){
+            const id=party??hint;
+            if(!privateExpedition(id)||(party!==null&&hint!==null)||
+                url.searchParams.has('channels')||url.searchParams.has('deployment-check')){
+                return new Response('Invalid private route',{status:400});
+            }
+            headers.set(channelHeader,id);
+            headers.set(resumeHeader,party?'party':'1');
+            return roomStub(env,privateName(env,id)).fetch(new Request(request,{headers}));
+        }
         let channel=roomName(env);
         // One fixed, isolated room exercises the real relay without joining a player's world.
         if(url.searchParams.get('deployment-check')==='1'){

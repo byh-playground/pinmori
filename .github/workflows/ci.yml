@@ -31,7 +31,9 @@ jobs:
           root = Path('.')
           html = (root / 'index.html').read_text(encoding='utf-8')
           imports = json.loads(re.search(r'<script type="importmap">\s*(.*?)\s*</script>', html, re.S).group(1))['imports']
-          assert re.search(r'src="\./src/main\.js\?release=[a-f0-9]{24}"', html)
+          assert re.search(r'src="\./src/entry\.js\?release=[a-f0-9]{24}"', html)
+          for module in ('entry', 'main', 'community/bridge', 'community/community.generated'):
+              assert f'./src/{module}.js' in imports
           assert re.search(r'href="\./src/style\.css\?release=[a-f0-9]{24}"', html)
           assert not re.search(r'data:text/javascript|__IMPORTMAP__|__MAIN__|__CSS__|GAME_VERSION', html)
           pins = set()

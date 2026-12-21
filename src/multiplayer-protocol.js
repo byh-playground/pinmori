@@ -10,6 +10,9 @@ export const PINMORI_NETWORK_SETTINGS = Object.freeze({
 export const MULTIPLAYER_PROTOCOL = PINMORI_NETWORK_SETTINGS.protocol;
 export const MULTIPLAYER_TICK_MS = 1000 / PINMORI_NETWORK_SETTINGS.tickRate;
 export const MULTIPLAYER_CAPACITY = PINMORI_NETWORK_SETTINGS.capacity;
+export function privateExpedition(channel) {
+    return typeof channel === 'string' && /^private-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(channel);
+}
 export const MULTIPLAYER_LIMITS = PINMORI_NETWORK_SETTINGS.inputLimits;
 export const SNAPSHOT_MARKER = 255;
 export const SNAPSHOT_LIMIT = 32 * 1024 * 1024;

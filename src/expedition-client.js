@@ -24,6 +24,7 @@ export async function warmExpeditionAssets() {
 
 export function openExpeditionClient({
     url,
+    partySeat,
     profile,
     save,
     initiallyHidden,
@@ -110,7 +111,7 @@ export function openExpeditionClient({
         workerUrl,
         runtimeModuleUrl,
         frameBytes: EXPEDITION_POSE_BYTES,
-        init: { endpoint: url, profile, save, hidden: initiallyHidden },
+        init: { endpoint: url, partySeat, profile, save, hidden: initiallyHidden },
         onEvent,
         onError: reject,
     }).then((active) => {
