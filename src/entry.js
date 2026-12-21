@@ -25,8 +25,8 @@ await bootCommunityGame({
         ],
         ready: (win) => win.__pinVillage?.diagnostics().tick > 1,
     },
-    async load(connection) {
-        const { startPinmori } = await import('./main.js');
+    async load(connection, importGame) {
+        const { startPinmori } = await importGame();
         await startPinmori(connection);
     },
 });

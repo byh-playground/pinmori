@@ -43,6 +43,6 @@ export function serveGame(root = project) {
 // Keep all other resource checks intact; the normal entry retains integrity.
 export function allowInstrumentedMain(html) {
     return html
-        .replace(/(<script[^>]*\bsrc="\.\/src\/main\.js(?:\?[^"]*)?") integrity="[^"]+"/, '$1')
+        .replace(/(<link[^>]*\bdata-community-entry[^>]*\bhref="\.\/src\/main\.js(?:\?[^"]*)?") integrity="[^"]+"/, '$1')
         .replace(/^ +"\.\/src\/main\.js\?[^"]+": "sha256-[^"]+",\r?\n/gm, '');
 }
