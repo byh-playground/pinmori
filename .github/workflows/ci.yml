@@ -30,7 +30,12 @@ jobs:
           from pathlib import Path
           root = Path('.')
           html = (root / 'index.html').read_text(encoding='utf-8')
-          imports = json.loads(re.search(r'<script type="importmap">\s*(.*?)\s*</script>', html, re.S).group(1))['imports']
+          module_map = json.loads(re.search(r'<script type="importmap">\s*(.*?)\s*</script>', html, re.S).group(1))
+          imports = module_map['imports']
+          game = imports['./src/main.js']
+          integrity = module_map['integrity'][game]
+          assert html.count('data-community-entry') == 1
+          assert f'<link rel="modulepreload" data-community-entry href="{game}" integrity="{integrity}"' in html.split('</head>')[0]
           assert re.search(r'src="\./src/entry\.js\?release=[a-f0-9]{24}"', html)
           for module in ('entry', 'main', 'community/bridge', 'community/community.generated'):
               assert f'./src/{module}.js' in imports
