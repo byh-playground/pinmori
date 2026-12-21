@@ -3,7 +3,7 @@ import {
     createMultiplayerWorld, createColdMultiplayerRegion, multiplayerPlayer, joinMultiplayer, leaveMultiplayer, snapshotMultiplayer, serializeMultiplayerCheckpoint, restoreMultiplayer, stepGame,
     configureMultiplayerRegion, composeMultiplayerRegions, recoverAbandonedMultiplayerRegions, multiplayerRegionReport,
 } from '@game/sim';
-import { acceptsExpeditionCommand, MULTIPLAYER_CAPACITY, SNAPSHOT_MARKER, COMMAND_LIMIT, REGION_REPORT_INTERVAL, MULTIPLAYER_RECOVERY_ATTEMPT_MS, LIVE_JOIN_TAIL_BYTES, LIVE_JOIN_TAIL_PACKETS } from './multiplayer-protocol.js';
+import { privateExpedition, acceptsExpeditionCommand, MULTIPLAYER_CAPACITY, SNAPSHOT_MARKER, COMMAND_LIMIT, REGION_REPORT_INTERVAL, MULTIPLAYER_RECOVERY_ATTEMPT_MS, LIVE_JOIN_TAIL_BYTES, LIVE_JOIN_TAIL_PACKETS } from './multiplayer-protocol.js';
 import { parseGuestProfile, formatGuestDisplayTag } from '@gamekit/transport';
 import { encodeRegionCheckpoint, decodeRegionCheckpoint } from './multiplayer-checkpoint.js';
 
@@ -11,7 +11,7 @@ import { createMultiplayerDiagnostics } from './multiplayer-diagnostics.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder();
-export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,WebSocketClass=globalThis.WebSocket,initiallyHidden=false,onStatus=()=>{},onWorld=()=>{},onError=()=>{},onQaCommand=()=>{}}) {
+export function connectMultiplayer({url,partySeat,profile,controller=pinmoriMultiplayer,WebSocketClass=globalThis.WebSocket,initiallyHidden=false,onStatus=()=>{},onWorld=()=>{},onError=()=>{},onQaCommand=()=>{}}) {
     const ownProfile=parseGuestProfile(profile), profileLabels=new Map();
     const formatProfile=value=>{
         const tag=value&&formatGuestDisplayTag(value.displayId);
@@ -28,6 +28,10 @@ export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,We
         }
     }
     const endpoint=new URL(url);
+    if(partySeat!==undefined&&(!privateExpedition(partySeat?.channel)||typeof partySeat.ticket!=='string'||!partySeat.ticket)){
+        throw new Error('Invalid private expedition seat');
+    }
+    if(partySeat)endpoint.search='';
     if(!['ws:','wss:'].includes(endpoint.protocol))throw new Error('WebSocket server required');
     let socket=null,resumeKey=null,relayChannel=null,recovering=false;
     let hidden=Boolean(initiallyHidden);
@@ -303,6 +307,7 @@ export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,We
     async function receiveControl(message){
         switch(message.type){
         case 'welcome':
+            if(partySeat&&message.channel!==partySeat.channel)throw new Error('Unexpected private expedition channel');
             streamEnabled=message.commandStream===1;
             tabVisibility=message.tabVisibility===1;
             if(tabVisibility&&hidden)control({type:'tab-visibility',hidden:true});
@@ -439,11 +444,12 @@ export function connectMultiplayer({url,profile,controller=pinmoriMultiplayer,We
     function openLink(key=null) {
         const destination=new URL(endpoint);
         if(key&&relayChannel)destination.searchParams.set('channel',relayChannel);
+        else if(partySeat)destination.searchParams.set('partyChannel',partySeat.channel);
         else if(!key)destination.searchParams.set('channels','1');
         const link=new WebSocketClass(destination.href);
         socket=link;link.binaryType='arraybuffer';
         link.addEventListener('open',()=>{
-            if(socket===link)control({type:'hello',version:protocol,recovery:1,netDiagnostics:1,commandStream:1,tabVisibility:1,...(ownProfile&&{profile:ownProfile}),...(key&&{resume:key})});
+            if(socket===link)control({type:'hello',version:protocol,recovery:1,netDiagnostics:1,commandStream:1,tabVisibility:1,...(ownProfile&&{profile:ownProfile}),...(key?{resume:key}:partySeat&&{partyTicket:partySeat.ticket})});
         });
         link.addEventListener('message',event=>{
             if(socket===link)void receive(event.data).catch(error=>{if(socket===link)fail(error);});

@@ -14,7 +14,7 @@ const PUMP_MS = 1000 / 60;
 
 export function createSimulationRuntime(
     io,
-    { endpoint, profile, save, hidden: initiallyHidden = false },
+    { endpoint, partySeat, profile, save, hidden: initiallyHidden = false },
 ) {
     let hidden = Boolean(initiallyHidden);
     let closed = false;
@@ -51,6 +51,7 @@ export function createSimulationRuntime(
     const net = endpoint
         ? connectMultiplayer({
               url: endpoint,
+              partySeat,
               profile,
               initiallyHidden: hidden,
               ...callbacks,

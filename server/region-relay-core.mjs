@@ -26,6 +26,22 @@ export function createMultiplayerRelayCore({sdk, parseGuestProfile, clock: relay
     let seed=randomSeed(), epoch=0, serial=0, clock=0, transition=null, closed=false, entryZones=null;
     const metrics={sealedTicks:0,inputBytes:0,checkpointBytes:0,checkpointTransfers:0,transitions:0,splits:0,merges:0,abandonedZones:0,liveJoins:0,liveLeaves:0,observerRestarts:0,inputFanoutFrames:0,inputFanoutBytes:0,earlyCommandFrames:0};
     const admissionTickets=new Map();
+    let privateSize=0;
+    // Each reserved party has an unlisted room. Never send a party ticket in the URL.
+    function reserveParty(size) {
+        if(closed||privateSize||peers.size||!Number.isInteger(size)||size<2||size>MULTIPLAYER_CAPACITY)return null;
+        const tickets=new Set(Array.from({length:size},()=>crypto.randomUUID()));
+        if(tickets.size!==size)return null;
+        const expiresAt=now()+HELLO_TIMEOUT;
+        for(const ticket of tickets)admissionTickets.set(ticket,expiresAt);
+        privateSize=size;
+        return {tickets:[...tickets],expiresAt};
+    }
+    function cancelParty() {
+        if(!privateSize)return;
+        admissionTickets.clear();
+        for(const peer of peers.values())if(peer.socket)kick(peer,'Party admission cancelled');
+    }
     function pruneAdmissions() {
         const at=now();
         for(const [ticket,expiresAt] of admissionTickets)if(expiresAt<=at)admissionTickets.delete(ticket);
@@ -36,7 +52,7 @@ export function createMultiplayerRelayCore({sdk, parseGuestProfile, clock: relay
             (p.hello||p.holdUntil>now()||(p.socket&&p.reservedAdmission))).length;
     }
     function reserveAdmission() {
-        if(closed||admissionCount()>=MULTIPLAYER_CAPACITY)return null;
+        if(closed||privateSize||admissionCount()>=MULTIPLAYER_CAPACITY)return null;
         const ticket=crypto.randomUUID(),expiresAt=now()+HELLO_TIMEOUT;
         admissionTickets.set(ticket,expiresAt);
         return {ticket,expiresAt};
@@ -141,7 +157,7 @@ export function createMultiplayerRelayCore({sdk, parseGuestProfile, clock: relay
     function plan() {
         const pending=active().filter(p=>!p.groupId).map(p=>p.id).sort();
         if(!groups.size){
-            if(!pending.length)return;
+            if(!pending.length||(privateSize&&pending.length!==privateSize))return;
             resetWorld();
             const used=new Set();for(const id of pending){const p=peers.get(id);p.factionId=factionSlots.find(f=>!used.has(f));used.add(p.factionId);}
             startTransition({sources:[],partitions:[{players:pending,zones:ALL_ZONES}],joins:pending,kind:'initial'});
@@ -684,6 +700,11 @@ export function createMultiplayerRelayCore({sdk, parseGuestProfile, clock: relay
                 if(m?.type==='hello'){
                     if(m.version!==MULTIPLAYER_PROTOCOL)return kick(p,'Version mismatch');
                     if(admission?.resumeOnly&&m.resume===undefined)return kick(p,'Recovery credential required');
+                    if(admission?.party){
+                        pruneAdmissions();
+                        if(!privateSize||m.resume!==undefined||!admissionTickets.delete(m.partyTicket))return kick(p,'Invalid party seat');
+                        p.reservedAdmission=true;
+                    }else if(m.partyTicket!==undefined||(privateSize&&!admission?.resumeOnly))return kick(p,'Private expedition requires a seat');
                     if(m.resume!==undefined){
                         const old=typeof m.resume==='string'&&m.resume.length>0
                             ? [...peers.values()].find(q=>q!==p&&q.resumeKey===m.resume)
@@ -722,6 +743,6 @@ export function createMultiplayerRelayCore({sdk, parseGuestProfile, clock: relay
         return true;
     }
     const pulse = relayClock?.createPulse({ forwardInputs, sealTick }) ?? (() => { forwardInputs(); sealTick(); });
-    return {connect,pulse,reserveAdmission,get size(){return peers.size;},get metrics(){return {...metrics,players:[...groups.values()].reduce((n,g)=>n+g.group.players.length,0),groups:groups.size,tick:clock,dispatch:[...groups.values()].map(g=>g.dispatcher?.snapshot()).filter(Boolean)};},
+    return {connect,pulse,reserveAdmission,reserveParty,cancelParty,get size(){return peers.size;},get metrics(){return {...metrics,players:[...groups.values()].reduce((n,g)=>n+g.group.players.length,0),groups:groups.size,tick:clock,dispatch:[...groups.values()].map(g=>g.dispatcher?.snapshot()).filter(Boolean)};},
         close(){diagnostics.flush(clock,groups.values(),transition,true);closed=true;admissionTickets.clear();if(transition)abort();for(const g of [...groups.values()])deleteGroup(g);for(const p of peers.values())try{p.socket?.close();}catch{}peers.clear();}};
 }

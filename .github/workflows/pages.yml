@@ -51,6 +51,9 @@ jobs:
                   test -s manifest.webmanifest
                   test -s sw.js
                   test -s src/main.js
+                  test -s community/hd.json
+                  test -s src/community/bridge.js
+                  test -s src/community/community.generated.js
                   test -s src/style.css
                   test -d assets
                   test -d pwa
@@ -78,6 +81,7 @@ jobs:
             smoke_script: smoke:relay
             server_paths: |
                 server/cloudflare
+                src/community/community.generated.js
                 server/region-relay-core.mjs
                 server/multiplayer-health.mjs
                 server/multiplayer-diagnostics.mjs
