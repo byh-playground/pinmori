@@ -11,6 +11,7 @@
         "smoke:battle-worker": "node scripts/battle-worker-smoke.mjs",
         "test:simulation": "node scripts/simulation-parity.mjs && node scripts/troop-balance-smoke.mjs && node scripts/combat-labels-smoke.mjs && node scripts/attack-path-smoke.mjs && node scripts/squad-launch-smoke.mjs && node scripts/defeat-cinematic-smoke.mjs",
         "smoke:startup": "node scripts/startup-smoke.mjs",
+        "smoke:showcase-zero": "node scripts/showcase-zero-size-smoke.mjs",
         "smoke:construction": "node scripts/construction-browser-smoke.mjs",
         "smoke:multiplayer": "node scripts/multiplayer-smoke.mjs",
         "server:multiplayer": "node server/multiplayer-relay.mjs",

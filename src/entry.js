@@ -23,7 +23,9 @@ await bootCommunityGame({
                 en: 'Tap an enemy to focus fire. Jump your entire village out of danger.',
             },
         ],
-        ready: (win) => win.__pinVillage?.diagnostics().tick > 1,
+        // Set by the demo document once its boot loop is running
+        // (src/main.js); polling must not build the full diagnostics object.
+        ready: (win) => win.document?.documentElement?.dataset.pinmoriShowcaseReady === '1',
     },
     async load(connection, importGame) {
         const { startPinmori } = await importGame();

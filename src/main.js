@@ -5746,7 +5746,11 @@ async function enterCommunity() {
 
 function frameShowcase() {
     // Both armies should be visible together even in the narrow hall panel.
-    renderer.camera.zoom = Math.min(0.82, innerWidth / 800, innerHeight / 500);
+    // The hall prepares the demo while its panel is hidden, so this can run
+    // at 0×0: keep the current zoom then and let the resize handler reframe
+    // once the panel is revealed with a real size.
+    if (innerWidth > 0 && innerHeight > 0)
+        renderer.camera.zoom = Math.min(0.82, innerWidth / 800, innerHeight / 500);
     renderer.focus(875, 750, true);
 }
 
@@ -5816,6 +5820,9 @@ async function boot() {
         await debug.done;
     } else {
         loop.start();
+        // Lightweight ready flag for the showcase host (src/entry.js); the
+        // host polls this instead of building the full diagnostics object.
+        if (showcaseDemo) document.documentElement.dataset.pinmoriShowcaseReady = '1';
         if (!showcaseDemo) {
             configureMultiplayerEntry();
             syncMultiplayerEntry();
