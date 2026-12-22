@@ -1,6 +1,6 @@
 # 핀모리 멀티 입력 중계 배포
 
-공개 게임은 GitHub Pages 정적 원본과 byh-playground 계정의 [pinmori-relay](https://pinmori-relay.byh-playground.workers.dev/health)를 사용한다. 한 계정에서만 배포한다.
+공개 게임은 GitHub Pages의 검증된 브라우저 번들과 byh-playground 계정의 [pinmori-relay](https://pinmori-relay.byh-playground.workers.dev/health)를 사용한다. 한 계정에서만 배포한다.
 
 ## 목차
 
@@ -40,7 +40,7 @@
 
 ## 런타임
 
-- GitHub Pages 게임 원본은 현재처럼 정적 배포한다. 별도의 게임 서버 렌더/물리/AI 계산 및 DB는 없다.
+- GitHub Pages에는 검증한 정적 배포물을 게시한다. 별도의 게임 서버 렌더/물리/AI 계산 및 DB는 없다.
 - `server/region-relay-core.mjs`는 Node 검수와 Cloudflare의 동일 입력/영역 조정기를 소유한다. `server/cloudflare/worker.mjs`는 표준 WebSocket API와 채널별 Durable Object 타이머를 연결한다.
 - GameKit의 `createStarRelayClock` 하나를 로컬 Node와 Worker에서 사용한다. 전투와 최종 입력 확정은 10 TPS(100ms), 입력 중계는 기본 20Hz(50ms)다. 50ms는 대기 시간 추가가 아니다. 평시 입력은 즉시 중계하고, 부하 시 큐만 앞당겨 비운다. 확정 직전에도 미확정 입력을 먼저 비운다.
 - 주기는 이전 콜백 종료 시각이 아니라 절대 마감 기준이다. 짧은 지연은 누락된 마감을 따라가고, 긴 중단 뒤에는 GameKit이 밀린 전체 시간을 한 번에 실행하지 않는다. 전환/리포트 게이트와 관전 입장 계약은 동일하며, 연결이 없으면 타이머를 중지한다.

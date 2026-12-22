@@ -77,7 +77,7 @@ WebGL2를 지원하는 PC·모바일 브라우저와 초기 인터넷 연결이 
 python -m http.server 8000
 ```
 
-게임은 별도 번들 없이 원본 HTML과 모듈을 HTTP 서버에서 읽습니다. `npm run smoke:startup`으로 시작 화면과 원정 진입을 확인합니다.
+개발 시 게임은 원본 HTML과 모듈을 HTTP 서버에서 읽습니다. `npm run smoke:startup`으로 시작 화면과 원정 진입을 확인합니다.
 
 ## 관련 문서
 
@@ -108,3 +108,5 @@ PINMORI_GAMEKIT_DIR=.qa-gamekit npm run server:multiplayer
 http://127.0.0.1:8787/ 을 여러 브라우저 창에서 열어 멀티 원정을 선택합니다. 로컬은 같은 출처의 `/multiplayer`로 연결되며 `?relay=`로 검증 서버를 지정할 수 있습니다. [Cloudflare 배포 및 검증 방법](docs/multiplayer-deployment.md)
 
 멀티 원정 테스트에 실제 클라이언트 AI를 투입하는 방법은 [로컬 AI 운영 도구](docs/multiplayer-deployment.md#이동-ai를-필요할-때-동원하기)를 참고하세요.
+
+공개 배포는 [Pages 워크플로](.github/workflows/pages.yml)처럼 GameKit v0.69.13의 `browser-build.mjs`와 `browser-loader.js`를 `.browser-kit/`에 준비하고 `npm ci`, `npm run build:pages` 순서로 실행합니다. 비어 있는 `dist/`에만 생성하며 브라우저 번들과 PWA 릴리스 검사를 통과한 결과물을 게시합니다.
