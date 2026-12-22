@@ -47,7 +47,7 @@ jobs:
                   assert re.fullmatch(r'\./(?:src|pwa/expedition)/[^?]+\?release=[a-f0-9]{24}', target), (key, target)
                   assert (root / target.split('?')[0]).is_file(), (key, target)
               else:
-                  pin = re.fullmatch(r'https://cdn\.jsdelivr\.net/gh/byh-playground/bloom-gamekit@([0-9a-f]{40})/[a-z0-9-]+\.js', target)
+                  pin = re.fullmatch(r'https://cdn\.jsdelivr\.net/gh/byh-playground/bloom-gamekit@([0-9]+\.[0-9]+\.[0-9]+)/[a-z0-9-]+\.js', target)
                   assert pin, (key, target)
                   pins.add(pin.group(1))
           assert len(pins) == 1
