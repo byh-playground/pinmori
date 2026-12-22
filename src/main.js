@@ -43,6 +43,7 @@ import { boardRecord, hasBoardEcology, simulationChunks } from '@game/board-runt
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { openExpeditionClient, warmExpeditionAssets } from './expedition-client.js';
 import { openParty } from './community/community.generated.js';
+import { bindShowcasePause } from './community/bridge.js';
 import { MULTIPLAYER_PROTOCOL, EXPEDITION_MANAGEMENT_COMMANDS } from './multiplayer-protocol.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { createMultiplayerAvailability, createHttpMultiplayerProbe, createGuestProfile } from '@gamekit/transport';
@@ -374,6 +375,7 @@ function fail(error) {
 const query = new URLSearchParams(location.search);
 const debugMode = query.get('debug') === '1';
 const showcaseDemo = query.get('showcaseDemo') === '1';
+let showcasePaused = false;
 const memoryOnly = showcaseDemo || debugMode || query.get('save') === 'memory';
 const diagnosticsEnabled = debugMode || query.get('diagnostics') === '1';
 // Numeric, fixed-capacity SDK rings. Formatting and copying happen only on request.
@@ -5819,7 +5821,26 @@ async function boot() {
         const debug = installDebugHost({ scenes });
         await debug.done;
     } else {
-        loop.start();
+        if (showcaseDemo) {
+            // The hall panel keeps this demo document alive while closed;
+            // stopping the loop halts simulation and rendering together.
+            // start() resets loop timing, so resume has no dt jump. Binding
+            // before start() also covers a host that is already paused.
+            bindShowcasePause({
+                pause: () => {
+                    showcasePaused = true;
+                    loop.stop();
+                },
+                resume: () => {
+                    if (!showcasePaused) return;
+                    showcasePaused = false;
+                    lastFrame = 0;
+                    frameMetrics.skipInterval();
+                    loop.start();
+                },
+            });
+        }
+        if (!showcasePaused) loop.start();
         // Lightweight ready flag for the showcase host (src/entry.js); the
         // host polls this instead of building the full diagnostics object.
         if (showcaseDemo) document.documentElement.dataset.showcaseReady = '1';
@@ -5856,6 +5877,7 @@ async function boot() {
             freeBuildCell: placingFacility() ? freeCellPoint(selectedBuilding) : null,
             tick: state.tick,
             saveBlocked: Boolean(saveIssue),
+            showcasePaused,
         }),
         performance: performanceReport,
         connection: () => ({ connected: multiplayer?.connected ?? false, transitioning: multiplayer?.transitioning ?? false, error: multiplayer?.error?.message ?? null }),
