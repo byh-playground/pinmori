@@ -1,4 +1,4 @@
-// Local-only generator. GitHub Pages serves committed output, without a deployment build.
+// Generates source snapshots. Pages stamps the staged graph separately.
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildPwa, buildPwaRelease } from './vendor/gamekit/pwa-build.mjs';

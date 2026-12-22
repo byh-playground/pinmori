@@ -2,6 +2,7 @@
     "name": "pinmori-pwa-tools",
     "private": true,
     "scripts": {
+        "build:pages": "node scripts/stage-pages.mjs",
         "pwa:build": "node scripts/pwa.mjs",
         "pwa:check": "node scripts/pwa.mjs --check",
         "prepare:relay": "node scripts/prepare-relay.mjs",
