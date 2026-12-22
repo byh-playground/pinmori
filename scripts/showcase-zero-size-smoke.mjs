@@ -48,7 +48,7 @@ async function snapshot(page) {
             innerHeight: win.innerHeight,
             fatalHidden: doc.querySelector('#fatal')?.hidden,
             fatalText: doc.querySelector('#fatal-message')?.textContent?.trim() ?? null,
-            datasetReady: doc.documentElement.dataset.pinmoriShowcaseReady ?? null,
+            datasetReady: doc.documentElement.dataset.showcaseReady ?? null,
             tick: diag?.tick ?? null,
             zoom: diag?.camera?.zoom ?? null,
         };

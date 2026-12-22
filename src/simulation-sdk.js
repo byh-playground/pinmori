@@ -9,7 +9,7 @@ if (
 ) {
     const anchor = new URL(self.location.href).searchParams.get('sdk');
     if (
-        !/^https:\/\/cdn\.jsdelivr\.net\/gh\/byh-playground\/bloom-gamekit@[a-f0-9]{40}\/deterministic\.js$/.test(
+        !/^https:\/\/cdn\.jsdelivr\.net\/gh\/byh-playground\/bloom-gamekit@\d+\.\d+\.\d+\/deterministic\.js$/.test(
             anchor,
         )
     ) {
