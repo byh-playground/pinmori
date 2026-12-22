@@ -1,14 +1,10 @@
+import { actions } from './community/actions.js';
 import { bootCommunityGame } from './community/bridge.js';
 
 await bootCommunityGame({
-    actions: [
-        { id: 'new', surface: 'game' },
-        { id: 'continue', surface: 'game' },
-        { id: 'expedition', surface: 'game', party: true },
-    ],
+    actions,
     showcase: {
-        src: './?showcaseDemo=1',
-        title: '핀모리 · Pinmori',
+        title: { ko: '핀모리 · 마을 원정', en: 'Pinmori · Village expedition' },
         tips: [
             {
                 ko: '마을을 움직여 부품을 줍고 기판을 탐험하세요.',
@@ -23,9 +19,6 @@ await bootCommunityGame({
                 en: 'Tap an enemy to focus fire. Jump your entire village out of danger.',
             },
         ],
-        // Set by the demo document once its boot loop is running
-        // (src/main.js); polling must not build the full diagnostics object.
-        ready: (win) => win.document?.documentElement?.dataset.pinmoriShowcaseReady === '1',
     },
     async load(connection, importGame) {
         const { startPinmori } = await importGame();

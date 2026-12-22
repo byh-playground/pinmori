@@ -30,7 +30,7 @@
 
 ## 분리 런타임 검수
 
-`npm ci` 뒤 검증된 GameKit v0.69.2 배포 파일을 지정해 `PINMORI_GAMEKIT_DIR=/path/to/dist npm run smoke:expedition-runtime`을 실행한다.
+`npm ci` 뒤 검증된 GameKit 0.69.16 배포 파일을 지정해 `PINMORI_GAMEKIT_DIR=/path/to/dist npm run smoke:expedition-runtime`을 실행한다.
 Playwright 기본 Chromium이 없으면 `PINMORI_CHROMIUM_PATH`로 실행 파일을 지정한다. 테스트 페이지는 같은 출처에서 GameKit과 게임 런타임의 해시가 붙은 파일을 읽는다.
 격리 페이지의 공유 메모리, 일반 페이지의 전송 버퍼, Worker가 없는 페이지의 인라인 세 모드에서 같은 로컬 WebSocket 릴레이를 쓴다.
 늦게 들어온 참가자에게 기존 두 마을이 보이고, 사격장 합성 미리보기와 합성이 세 클라이언트에 같게 보이면서 소유자만 합성 이벤트를 받으며, 퇴장 후 권위 참여자 목록에서 해당 참가자만 빠지고 다른 클라이언트의 시뮬이 계속되는지 확인한다. NPC 마을 수는 이 검사의 기준이 아니다.

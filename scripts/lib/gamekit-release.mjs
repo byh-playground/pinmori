@@ -1,6 +1,7 @@
 // One immutable release for the window, worker assets, relay and PWA generator.
+// The pin is the GameKit version tag (PM-015); the manifest digest is the
+// reproduction evidence that the tag still serves the verified release.
 export const PINMORI_GAMEKIT = Object.freeze({
-    pin: 'b206fe96007aac3504301dc5e8d682f89a52bba0',
-    manifest:
-        'edcb1c3c4bfd500ca9a49d6b8ec6c286f58c50db19e8ca3ca48abb32120af361',
+    pin: '0.69.16',
+    manifest: '4fd171ab764ae7ad3187987b8a96cfa16699a454e5c7aef52bc3d3bd295de857',
 });

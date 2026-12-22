@@ -5822,7 +5822,7 @@ async function boot() {
         loop.start();
         // Lightweight ready flag for the showcase host (src/entry.js); the
         // host polls this instead of building the full diagnostics object.
-        if (showcaseDemo) document.documentElement.dataset.pinmoriShowcaseReady = '1';
+        if (showcaseDemo) document.documentElement.dataset.showcaseReady = '1';
         if (!showcaseDemo) {
             configureMultiplayerEntry();
             syncMultiplayerEntry();

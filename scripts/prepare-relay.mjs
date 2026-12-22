@@ -7,12 +7,12 @@ const root = new URL('../', import.meta.url);
 const sdk = new URL('.qa-gamekit/', root);
 const html = await readFile(new URL('index.html', root), 'utf8');
 const { imports } = JSON.parse(html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
-const pin = imports['@gamekit/transport'].match(/bloom-gamekit@([a-f0-9]{40})\/transport\.js$/)?.[1];
+const pin = imports['@gamekit/transport'].match(/bloom-gamekit@(\d+\.\d+\.\d+)\/transport\.js$/)?.[1];
 if (pin !== PINMORI_GAMEKIT.pin) throw Error('Pinmori import map does not match the verified GameKit release');
 const manifestHash = PINMORI_GAMEKIT.manifest;
 
 async function verified(file, sha256) {
-    const response = await fetch(`https://raw.githubusercontent.com/byh-playground/bloom-gamekit/${pin}/${file}`, {
+    const response = await fetch(`https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@${pin}/${file}`, {
         signal: AbortSignal.timeout(30000),
     });
     if (!response.ok) throw Error(`GameKit ${file}: HTTP ${response.status}`);
