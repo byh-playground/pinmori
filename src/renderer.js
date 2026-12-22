@@ -638,9 +638,12 @@ export class GameRenderer {
             const bottom = Math.max(...corners.map((p) => p.y));
             if (planning || targets.length) {
                 const fit = Math.min((width - 40) / (right - left), (height - 40) / (bottom - top));
-                this.camera.zoom = targets.length
-                    ? Math.min(this.camera.zoom, fit)
-                    : clamp(fit, 0.44, 1.65);
+                // A hidden/tiny area can make fit non-positive; keep the
+                // current zoom instead of poisoning the camera with it.
+                if (Number.isFinite(fit) && fit > 0)
+                    this.camera.zoom = targets.length
+                        ? Math.min(this.camera.zoom, fit)
+                        : clamp(fit, 0.44, 1.65);
             }
             const planeX =
                 (left + right) / 2 - (centerX - this.viewport.width / 2) / this.camera.zoom;
@@ -802,6 +805,12 @@ export class GameRenderer {
     }
 
     syncCamera() {
+        // Booting inside a hidden (0×0) showcase panel can leave a
+        // non-positive zoom; GameKit's setCamera throws on that and would
+        // kill the boot. Fall back to the default framing zoom until a
+        // resize with a real size recomputes it.
+        if (!Number.isFinite(this.camera.zoom) || this.camera.zoom <= 0)
+            this.camera.zoom = this.narrow ? 0.79 : 1.02;
         const plane = project(this.camera.x, this.camera.y);
         this.viewport.setCamera({ x: plane.x, y: plane.y, zoom: this.camera.zoom });
     }
