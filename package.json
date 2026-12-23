@@ -2,7 +2,7 @@
     "name": "pinmori-pwa-tools",
     "private": true,
     "scripts": {
-        "build:pages": "node scripts/check-community-actions.mjs && node scripts/stage-pages.mjs",
+        "build:pages": "node scripts/check-coplanar.mjs && node scripts/check-community-actions.mjs && node scripts/stage-pages.mjs",
         "pwa:build": "node scripts/pwa.mjs",
         "pwa:check": "node scripts/pwa.mjs --check",
         "prepare:relay": "node scripts/prepare-relay.mjs",
@@ -25,7 +25,7 @@
         "expedition:check": "node scripts/verify-community-sdk.mjs && node scripts/expedition-assets.mjs --check",
         "smoke:expedition-pwa": "node scripts/expedition-pwa-browser-smoke.mjs && node scripts/expedition-pwa-browser-smoke.mjs --cold-solo",
         "lint:bloom": "node tools/vendor/bloom-lint/run.mjs",
-        "check:community": "node scripts/check-community-actions.mjs"
+        "check:community": "node scripts/check-coplanar.mjs && node scripts/check-community-actions.mjs"
     },
     "devDependencies": {
         "esbuild": "0.28.2",
