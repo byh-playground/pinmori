@@ -35,7 +35,7 @@ import {
 import { MULTIPLAYER_TICK_MS } from './multiplayer-protocol.js';
 import {
     OPEN_WORLD, createEcology, worldLoot, zoneAt, fieldDeath, villageDeath, survivalWait,
-    serviceFields, serviceVillages, hasDueFields, hasDueVillages, withinOrigin, fieldGroupRules, fieldGroupHomeAllowed,
+    serviceFields, serviceVillages, hasDueFields, hasDueVillages, withinOrigin, fieldGroupRules, fieldGroupHomeAllowed, openingGuards,
     createPlacementIndex, sleepingNear, chunkAt, putSleeping,
 } from './world-ecology.js';
 import {
@@ -200,7 +200,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.64.15',
+    version: '0.64.16',
     villageSpeed: 60,
     units: {
         worker: {
@@ -1734,11 +1734,14 @@ function initializeOpenBoard(state, id, player = null, preferred = null) {
     return record;
 }
 
-function initializeOpenCampaign(state, generation) {
+function initializeOpenCampaign(state, generation, solo) {
     const player = state.villages[0];
     startCampaignWorld(state, CONFIG, 0, generation);
     const def = boardDefinition(state, 0);
-    initializeOpenBoard(state, 0, player, campaignOpening(def));
+    const opening = campaignOpening(def);
+    if (solo && opening.openingPatrol)
+        opening.openingPatrol.guards = openingGuards(def, opening.openingPatrol.id);
+    initializeOpenBoard(state, 0, player, opening);
     return state;
 }
 
@@ -1859,14 +1862,18 @@ export function createBattleWorld({ a, b, distance = 750 }) {
     return world;
 }
 
-export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 100, idBase = 0, campaignGeneration = CAMPAIGN_TERRAIN_GENERATION } = {}) {
+export function createGame(options = {}) {
+    return initializeGame(options, true);
+}
+
+function initializeGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 100, idBase = 0, campaignGeneration = CAMPAIGN_TERRAIN_GENERATION }, solo) {
     const state = initialGameState(mode, seed);
     state.nextId=idBase;
     initializeWorld(state);
     if (mode === 'campaign') state.portalWorld = true;
     if (mode === 'duel') return initializeDuel(state);
     installStartingBuildings(state);
-    if (mode === 'campaign') return initializeOpenCampaign(state, campaignGeneration);
+    if (mode === 'campaign') return initializeOpenCampaign(state, campaignGeneration, solo);
     if (mode === 'showcase') {
         state.base.x = 560;
         state.base.y = 880;
@@ -1945,7 +1952,7 @@ export function multiplayerPlayer(world, playerId) {
 }
 export function createMultiplayerWorld({ seed = CONFIG.seed, playerId, idBase = 0 } = {}) {
     if (typeof playerId !== 'string' || !playerId) throw new Error('Player ID required');
-    const world = createGame({ mode: 'campaign', seed, idBase });
+    const world = initializeGame({ mode: 'campaign', seed, idBase }, false);
     const first = world.villages[0];
     first.status = 'playing';
     first.name = '플레이어 1';
@@ -4117,6 +4124,14 @@ function siteAccess(state, rt, node, base = state.base) {
     return node;
 }
 
+// Use the same standoff for a map order and a worker's approach query.
+// Terrain and path acceptance remain authoritative in commandDestination.
+export function salvageStagingPoint(base, node) {
+    const radius = Math.min(SALVAGE.villageRadius, SALVAGE.searchRadius) / 2;
+    const heading = Math.atan2(base.y - node.y, base.x - node.x);
+    return { x: node.x + radius * Math.cos(heading), y: node.y + radius * Math.sin(heading) };
+}
+
 export function getSalvageApproach(state, node) {
     if (node.force !== 1) return null;
     const rt = runtime(state);
@@ -4127,13 +4142,7 @@ export function getSalvageApproach(state, node) {
     )) return { node, point: null };
 
     // Leave room for the deck while keeping the workers well inside their search radius.
-    const radius = Math.min(SALVAGE.villageRadius, SALVAGE.searchRadius) / 2;
-    const heading = Math.atan2(state.base.y - node.y, state.base.x - node.x);
-    const point = commandDestination(state, {
-        type: 'move',
-        x: node.x + radius * Math.cos(heading),
-        y: node.y + radius * Math.sin(heading),
-    });
+    const point = commandDestination(state, { type: 'move', ...salvageStagingPoint(state.base, node) });
     return !point.warning && siteAccess(state, rt, node, point) ? { node, point } : null;
 }
 
@@ -7898,6 +7907,7 @@ function restoreOpenCampaign(snapshot) {
                 (u.hp <= 0 && !awaitingFuseBurst(u) && !isAirborneCorpse(u)) ||
                 String(chunkAt(u.x,u.y))!==key) fail();
         }
+        const guards = openingGuards(def, campaignOpening(def).openingPatrol?.id);
         let occupied=0;
         ec.groups.forEach((group,index)=>{
             const template=def.groups[index];
@@ -7917,7 +7927,8 @@ function restoreOpenCampaign(snapshot) {
                 if (!member) fail();
                 const validType = i < bossCount
                     ? member.boss === true && CAMPAIGN_BOSS.types.includes(member.type)
-                    : member.boss === undefined && pool.includes(member.type);
+                    : member.boss === undefined && (pool.includes(member.type) ||
+                        (i === 0 && group.generation === 1 && guards.get(index)?.type === member.type));
                 if (!validType || !validUnitLevel(member.level) || member.level < lo || member.level > hi ||
                     !deadline(member.dueMs) || !deadline(member.attempt)) fail();
                 if (member.entityId===null) return;

@@ -94,6 +94,8 @@ const BOSS_PATTERN_ART = {
 const FLOOR_YAW = Math.atan2(YAW_SIN, YAW_COS);
 const HOSTILE_COLORS = ['#ff8c92', '#ffb06f', '#c1a3ff', '#85d8f0'];
 const factionColor = (id = 0) => id === 0 ? '#91e6c7' : HOSTILE_COLORS[(id - 1) % HOSTILE_COLORS.length];
+const mineCapacity = OPEN_WORLD.depositProfiles.at(-1).max;
+const mineSwing = clock => (clock % CONFIG.economy.mineMs) / CONFIG.economy.mineMs * 8 % 4;
 const UNIT_FRAME_KEYS = Object.fromEntries(Object.keys(CONFIG.units).map(type => [type,
     ['', ':enemy'].map(side => Object.fromEntries(['idle', 'hurt', 'attack', 'walk'].map(motion => [motion,
         Array.from({ length: motion === 'walk' ? 6 : 4 }, (_, i) => `unit:${type}:${motion}:${i}${side}`),
@@ -379,6 +381,7 @@ export class GameRenderer {
             this.invalidatePresentation();
         }
         this.openCampaign = !!state.openWorld;
+        this.showFieldWork = this.openCampaign && rulesOf(state).roamingVillages && !multiplayer;
         this.openBoard = hasBoardEcology(state) ? this.map.boards[0] : null;
         if (this.duelMode && this.visibilityMap !== this.map) {
             this.visibilityMap = this.map;
@@ -708,7 +711,7 @@ export class GameRenderer {
         for (const node of shown.nodes) {
             if (node.deposit === undefined || !hasSalvage(node)) continue;
             // The label clears the atlas badge even on the taller stacked crate.
-            const badgeTop = (node.force > 1 ? 36 : 30) + 8;
+            const badgeTop = this.depositBadgeHeight(node) + 8;
             this.viewport.worldToScreenInto(node.x, node.y, badgeTop / PITCH_COS, point);
             point.y -= 2;
             if (!inside(point)) continue;
@@ -752,6 +755,7 @@ export class GameRenderer {
         const deposits = [];
         for (const fx of shown.effects) {
             if (fx.type !== 'deposit' || !(fx.value > 0)) continue;
+            if (this.showFieldWork && fx.side) continue;
             const lift = this.reducedMotion ? 0 : (fx.ageMs / fx.durationMs) * 35;
             const p = this.worldToScreen(fx.x, fx.y, 110 + lift);
             if (!inside(p)) continue;
@@ -2796,7 +2800,35 @@ export class GameRenderer {
         this.ctx.drawQuads(fill);
     }
 
-    drawUnit(unit, point, pose) {
+    drawFieldWork(unit, pose, now) {
+        const { sx, sy } = pose;
+        const clock = now + idPhase(unit.id) * 97;
+        // Match the strike frame of the actual pick animation, never a timer on the mine.
+        if (unit.action === 'mine' && !pose.hit && !this.quietLoot && !this.reducedMotion) {
+            const swing = mineSwing(clock);
+            if (swing >= 2 && swing < 3)
+                this.fxFlash('glow', sx + (pose.flip ? -13 : 13), sy - 4, 11 * (3 - swing), '#fff6bb');
+        }
+        if (!(unit.carry > 0)) return;
+        const sign = pose.flip ? 1 : -1;
+        const x = sx + sign * 11;
+        const bob = !this.reducedMotion && unit.action === 'haul' ? Math.cos(clock * TAU / 240) : 0;
+        const y = sy - 22 + bob * 1.5;
+        this.sprite('crate', x, y, 0.5, 0.5, false, sign * bob * 0.07);
+        // Use only this frame's fog-filtered villages. The little pennant is
+        // the same colour as the owning deck, and never points into the fog.
+        const crest = unit.side && this.displayVillageById.get(unit.villageId)?.crest;
+        if (crest) {
+            // In a fight keep the owner's colours attached to the box,
+            // below the health bars instead of drawing a second overhead icon.
+            const top = y - (this.quietLoot ? 14 : 25);
+            if (!this.quietLoot) this.line(x, y - 8, x, top + 1, '#fff4d5', 1.8);
+            this.painter.tri(x, top, x + sign * 15, top + 5, x, top + 11, '#392b3a');
+            this.painter.tri(x, top + 1, x + sign * 12, top + 5, x, top + 9, crest.color);
+        } else if (!this.quietLoot) this.sprite('partsMark', sx, sy - 41, 0.56);
+    }
+
+    drawUnit(unit, point, pose, now) {
         const { sx, sy, magnitude, squash, tilt, flip, sprite, hit, attack, windup, windupFraction } = pose;
         const specialArt = SPECIAL_ART[unit.type];
         if (!unit.z) this.drawUnitGroundMarks(unit, point, 0, specialArt, magnitude);
@@ -2809,7 +2841,9 @@ export class GameRenderer {
         this.ctx.globalAlpha = 1;
         if (specialArt && windup)
             this.drawSpecialUnitCue(unit.type, sx, sy, magnitude, windupFraction, flip);
-        if (unit.carry > 0) {
+        if (this.showFieldWork && unit.type === 'worker' && unit.hp > 0) {
+            this.drawFieldWork(unit, pose, now);
+        } else if (unit.carry > 0) {
             this.sprite('crate', sx + (pose.facingLeft ? 10 : -10), sy - 22, 0.5);
             if (!this.quietLoot) this.sprite('partsMark', sx, sy - 41, 0.56);
         }
@@ -2932,7 +2966,7 @@ export class GameRenderer {
             } else if (hit && unit.hp > 0) motion = 'hurt';
             else if (unit.action === 'mine') {
                 motion = 'attack';
-                index = Math.floor((clock % CONFIG.economy.mineMs) / CONFIG.economy.mineMs * 8) % 4;
+                index = Math.floor(mineSwing(clock));
             }
             else if (moving) {
                 motion = 'walk';
@@ -3013,6 +3047,11 @@ export class GameRenderer {
         ctx.restore();
     }
 
+    depositBadgeHeight(node) {
+        if (node.force > 1) return 36;
+        return this.showFieldWork && node.parts > mineCapacity / 2 ? 38 : 30;
+    }
+
     drawLoot(node, point, now) {
         const mine = node.deposit !== undefined;
         if (mine) this.drawDeposit(node);
@@ -3039,11 +3078,20 @@ export class GameRenderer {
         this.fxGlow('glow', point.x, point.y, scale * 32, (focus ? 0.8 : 0.5) + pulse * 0.16, 0.6);
         if (focus)
             this.ring(node.x, node.y, radius + 7 + pulse * 1.5, '#fff8ce', 1.4 / this.camera.zoom, true);
-        // Reservation does not move a box. Its sampled ground position and body
-        // scale are independent of reservation, including cooperative hauling.
-        if (heavy) this.sprite('crate', point.x + 9, point.y + 2, scale * 0.67);
-        this.sprite(heavy ? 'heavyCrate' : 'crate', point.x, point.y, scale);
-        this.sprite('partsMark', point.x, point.y - (heavy ? 36 : 30), 0.65);
+        // The rim measures refill relative to this vein. The stack instead
+        // compares the actual parts left across rich and poor veins.
+        if (this.showFieldWork && !heavy) {
+            const stock = clamp(node.parts / mineCapacity, 0, 1);
+            if (stock > .5) {
+                this.sprite('crate', point.x - 11, point.y, .64);
+                this.sprite('crate', point.x + 11, point.y, .64);
+                this.sprite('crate', point.x, point.y - 12, .64);
+            } else this.sprite('crate', point.x, point.y, .42 + stock * .8);
+        } else {
+            if (heavy) this.sprite('crate', point.x + 9, point.y + 2, scale * 0.67);
+            this.sprite(heavy ? 'heavyCrate' : 'crate', point.x, point.y, scale);
+        }
+        this.sprite('partsMark', point.x, point.y - this.depositBadgeHeight(node), 0.65);
         if (pulse > 0 && !node.carriers?.length) {
             this.ctx.globalAlpha = pulse * 0.85;
             this.fxFlash('glow', point.x + 6, point.y - scale * 19, 10, '#fffce2');
@@ -3534,7 +3582,13 @@ export class GameRenderer {
             }
         } else if (effect.type === 'deposit' || effect.type === 'produce') {
             const deposit = effect.type === 'deposit';
-            const color = deposit ? sunlight : cyan;
+            const delivery = deposit && this.showFieldWork && effect.side;
+            const color = delivery ? this.displayVillageById.get(effect.villageId)?.crest?.color ?? danger
+                : deposit ? sunlight : cyan;
+            if (delivery && !this.quietLoot) {
+                const height = this.reducedMotion ? 0 : Math.sin(t * Math.PI) * 12;
+                this.sprite('crate', p.x, p.y - 44 - height, .55 * (1 - t));
+            }
             const glow = deposit ? 'glow' : 'mintGlow';
             this.ring(effect.x, effect.y, this.reducedMotion ? 24 : 10 + 28 * t, color, 2.1);
             this.fxGlow(glow, p.x, p.y, 32, 0.64, PITCH_SIN);
@@ -4171,7 +4225,7 @@ export class GameRenderer {
             }
             if (kind === 'base') this.drawBase(state, options, now);
             if (kind === 'village') this.drawBase(item, {}, now);
-            if (kind === 'unit') this.drawUnit(item, p, pose);
+            if (kind === 'unit') this.drawUnit(item, p, pose, now);
         }
         this.drawRolePins();
         if (aiming) this.drawJumpAim(state, options.jumpHeldMs);

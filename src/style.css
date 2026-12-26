@@ -857,6 +857,51 @@ body:has(#home[hidden]) #pwa-install {
     pointer-events: none;
     z-index: 6;
 }
+#field-sights button {
+    position: fixed;
+    top: 0;
+    left: 0;
+    min-width: 46px;
+    height: 46px;
+    background: transparent;
+    padding: 0;
+    color: #ffd7cd;
+    --plate: #5c2432f2;
+}
+#field-sights button[data-kind="mine"] {
+    color: #ffe194;
+    --plate: #473517f2;
+}
+#field-sights button[data-kind="haul"] {
+    color: #bffff3;
+    --plate: #143e44f2;
+}
+#field-sights span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    font-size: 13px;
+    background: var(--plate);
+    border: 1.5px solid currentColor;
+    border-radius: 16px;
+    padding: 5px 8px;
+    box-shadow: 0 2px 4px #10281f88;
+}
+#field-sights button:is(:focus-visible,:hover) span { box-shadow: 0 0 0 2px white; }
+#field-sights span svg { width: 16px; height: 16px; }
+#field-sights span svg:last-child { color: #ff9b86; stroke-width: 2.5; }
+#field-sights button > svg {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 18px;
+    height: 18px;
+    stroke-width: 3;
+    filter: drop-shadow(0 1px 1px #10281f);
+    transform: translate(-50%, -50%) rotate(var(--bearing)) translateX(var(--reach, 30px));
+}
+#field-sights button[data-kind="mine"] { --reach: 42px; }
 .world-label {
     position: absolute;
     left: 0;

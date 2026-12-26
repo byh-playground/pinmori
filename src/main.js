@@ -18,6 +18,7 @@ import {
     getSquadStatus,
     getMovePreview,
     getSalvageApproach as getLocalSalvageApproach,
+    salvageStagingPoint,
     getVillageExpansion as getLocalVillageExpansion,
     getRegionalStronghold,
     getCircuitLane,
@@ -55,6 +56,7 @@ import { createMinimapSpace, minimapViewBox } from '@game/minimap-projection';
 import { menuPictures } from '@game/art';
 import { rulesOf } from './mode-rules.js';
 import { exploration, battleTarget, mapObjective } from './exploration.js';
+import { fieldSights, edgeSights } from './field-sights.js';
 import { ExpeditionGoal } from './expedition-goal.js';
 import { radarForecast, pruneRadarForecast, resetRadarForecast } from './radar-forecast.js';
 import { BATTLE_HORIZON_MS } from './battle-forecast.js';
@@ -976,6 +978,7 @@ function resetInput() {
     loop?.resetTiming();
 }
 function setMapOpen(open) {
+    if (open && inspectedSite) focusVillage();
     if (open) fieldJump.reset();
     document.body.classList.toggle('map-open', open);
     $('map-portal-controls').hidden = !open || !state?.openWorld;
@@ -1268,7 +1271,15 @@ function issue(command) {
         document.hidden
     )
         return;
-    if (['recall', 'move', 'portal', 'attack'].includes(command.type)) raidView = null;
+    if (['recall', 'move', 'portal', 'attack'].includes(command.type)) {
+        raidView = null;
+        if (inspectedSite) {
+            inspectedSite = null;
+            follow = true;
+        }
+        if (trackedObjective?.kind === 'deposit' && (command.type !== 'move' ||
+            command.x !== trackedObjective.moveX || command.y !== trackedObjective.moveY)) trackedObjective = null;
+    }
     if (guideState === state && !settings.guideOff && !scenePaused()) noteHuntOrder(guide, state, command);
     if (state.expeditionDisplay) {
         if (!multiplayerMode() || !scenePaused()) activeExpeditionClient()?.command(command);
@@ -1697,6 +1708,7 @@ const device = createDOMInput({
             // has no village-view button to recover a panned camera.
             if (activeScreen === 'build') return;
             if (points.size === 2) {
+                inspectedSite = null;
                 const [a, b] = [...points.values()];
                 const distance = Math.hypot(a.x - b.x, a.y - b.y);
                 const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
@@ -1707,6 +1719,7 @@ const device = createDOMInput({
                 pinchCenter = center;
                 follow = false;
             } else if (old.dragged) {
+                inspectedSite = null;
                 renderer.pan(dx, dy);
                 follow = false;
             }
@@ -1761,6 +1774,7 @@ $('world').addEventListener(
         if (fieldRoutes.includes(activeScreen) && !modalOpen && !defeatCinematic.active) {
             event.preventDefault();
             if (activeScreen === 'build') return;
+            inspectedSite = null;
             renderer.zoomBy(Math.exp(-event.deltaY * 0.001), event.clientX, event.clientY);
             follow = false;
         }
@@ -2178,6 +2192,7 @@ function updateMultiplayerBadge(now) {
     });
 }
 function updateHUD() {
+    updateFieldSights();
     updateDefeatCinematic(performance.now());
     if (!state || (activeScreen === 'main' && !diagnosticsEnabled)) return;
     const view = getView(state);
@@ -2965,6 +2980,124 @@ function renderRadarGrid(anchor, grid) {
     diagram.innerHTML = image;
 }
 
+let inspectedSite = null;
+function sightName(site) {
+    if (site.kind === 'mine') return tr('광맥', 'Deposit') + ' · ' + Math.floor(site.point.parts);
+    if (site.kind === 'patrol')
+        return Array.from(site.roles, ([type, count]) => unitName(type) + ' ×' + count).join(' · ');
+    const name = site.identity ? identityName(site.identity, settings.language) : tr('다른 마을', 'Rival');
+    return joinStatus(name, site.kind === 'fight' ? tr('교전 중', 'Fighting') : tr('운반 중', 'Hauling'));
+}
+
+function liveSight(key) {
+    const shown = displayedWorld();
+    if (!shown?.base || scenePaused() || activeScreen !== 'play' || state !== campaign) return null;
+    return fieldSights(shown).find(item => item.key === key && sees(item.point));
+}
+
+function inspectSite(key) {
+    const site = liveSight(key);
+    if (!site) return;
+    // A peek moves only the camera. Leave the order, zoom and tutorial intact.
+    inspectedSite = site;
+    raidView = null;
+    follow = false;
+    const other = site.guard?.point ?? site.point;
+    renderer.focus((site.point.x + other.x) / 2, (site.point.y + other.y) / 2, true);
+    $('field-sights').hidden = true;
+    renderGuide();
+}
+
+function sightContent(site) {
+    const mine = site.kind === 'mine';
+    const patrol = site.kind === 'patrol';
+    return {
+        title: sightName(site),
+        detail: site.guard ? sightName(site.guard) : '',
+        action: mine ? 'move' : patrol ? 'advance' : null,
+        use: !mine && !patrol ? null : () => {
+            if (scenePaused() || inspectedSite?.key !== site.key) return;
+            const current = liveSight(site.key);
+            if (!current) return focusVillage();
+            if (mine) return moveToDeposit(current.point);
+            const { id, x, y } = current.point;
+            const view = exploration(state);
+            const origin = current.point.spawnOrigin;
+            const patrol = observedPatrols(state, view).find(p =>
+                p.id === origin.groupId && p.generation === origin.generation);
+            if (patrol) {
+                const visit = recommendationVisit(view);
+                visit.view = null;
+                visit.target = { ...patrol, x, y, unitId: id, order: { x, y }, selectedStrength: view.power.troops };
+                if (view.reading && !settings.guideOff && GUIDE_STEPS[guide.step]?.id === 'scout-fight')
+                    guide.scout = { ...visit.target, kills: state.stats.kills };
+            }
+            selectedCommand = 'attack';
+            updateCommandBar();
+            issue({ type: 'attack', x, y, targetId: id });
+        },
+    };
+}
+
+function updateFieldSights() {
+    const root = $('field-sights');
+    const shown = displayedWorld();
+    const visible = state && state === campaign && activeScreen === 'play' && shown?.base &&
+        !resourceFocus && !scenePaused() && !defeatCinematic.active && !document.body.classList.contains('map-open');
+    if (!visible) {
+        root.hidden = true;
+        if (activeScreen !== 'play' || state !== campaign || state?.status !== 'playing') inspectedSite = null;
+        return;
+    }
+    if (getCombatAlert(state)?.danger || getBattleReport(state)?.warningUntilMs > state.elapsedMs ||
+        shown.base.jump || shown.base.jumpAim || getPortalTravel(state)) {
+        root.hidden = true;
+        if (inspectedSite) focusVillage();
+        return;
+    }
+    if (raidView || !follow) {
+        root.hidden = true;
+        if (inspectedSite) {
+            const current = liveSight(inspectedSite.key);
+            if (!current) return focusVillage();
+            inspectedSite = current;
+        }
+        return;
+    }
+    const choices = edgeSights(fieldSights(shown), p => renderer.worldToScreen(p.x, p.y), innerWidth, innerHeight);
+    for (const button of Array.from(root.children)) {
+        if (!choices.some(site => site.key === button.dataset.key)) button.remove();
+    }
+    for (const site of choices) {
+        const { key, kind, edge, point, guard } = site;
+        let button = Array.from(root.children).find(item => item.dataset.key === key);
+        if (!button) {
+            button = document.createElement('button');
+            button.type = 'button';
+            button.dataset.key = key;
+            button.onclick = () => inspectSite(key);
+            root.append(button);
+        }
+        const tag = kind + ':' + Boolean(guard);
+        if (button.dataset.tag !== tag) {
+            button.dataset.tag = tag;
+            button.dataset.kind = kind;
+            button.innerHTML = '<span>' + icon(kind === 'mine' || kind === 'haul' ? 'parts' : 'sword') +
+                '<b></b>' + (guard ? icon('threat') : '') + '</span>' + icon('arrow');
+        }
+        const title = joinStatus(sightName(site), guard && sightName(guard));
+        setAttribute(button, 'aria-label', tr('둘러보기 · ', 'Look at ') + title);
+        setAttribute(button, 'title', title);
+        setText(button.querySelector('b'), kind === 'mine' ? Math.floor(point.parts)
+            : kind === 'patrol' ? site.count : site.crest?.mark ?? tr('마을', 'IC'));
+        const transform = `translate(${edge.x}px,${edge.y}px) translate(-50%,-50%)`;
+        if (button.style.transform !== transform) button.style.transform = transform;
+        const bearing = edge.angle.toFixed(2) + 'rad';
+        if (button.style.getPropertyValue('--bearing') !== bearing) button.style.setProperty('--bearing', bearing);
+    }
+    root.hidden = !choices.length;
+}
+
 function renderGuide() {
     const root = $('guide');
     syncGuide(state);
@@ -2976,7 +3109,8 @@ function renderGuide() {
     const step = active && expedition && !settings.guideOff ? advanceGuide(guide, state) : GUIDE_STEPS.length;
     const id = GUIDE_STEPS[step]?.id;
     const open = document.body.classList.contains('map-open');
-    const teaching = Boolean(id) && !getPortalTravel(state);
+    const looking = inspectedSite && activeScreen === 'play' && state === campaign;
+    const teaching = !looking && Boolean(id) && !getPortalTravel(state);
     // Rally and a distant scout objective must not compete for the same tap.
     const defending = active && activeScreen === 'play' && id === 'scout-fight' &&
         (getCombatAlert(state)?.danger || getBattleReport(state)?.warningUntilMs > state.elapsedMs);
@@ -2986,7 +3120,7 @@ function renderGuide() {
         if (state.order.type !== 'attack') selectCommand('move');
     }
     let content = {};
-    if (shown) content = teaching ? guideContent(id) : expeditionGoalContent();
+    if (shown) content = looking ? sightContent(inspectedSite) : teaching ? guideContent(id) : expeditionGoalContent();
     // The visible ring and the panel share the same approved placement, not a synthetic hover.
     const previousPreview = guidedBuildPreview;
     guidedBuildPreview = teaching && (id === 'connect' || id === 'separate')
@@ -2996,7 +3130,7 @@ function renderGuide() {
         renderCellPreview(guidedBuildPreview);
     if (shown && wasScoutFight && guide.scout?.won && step === GUIDE_STEPS.length)
         guide.scout.announced = true;
-    if (shown && !teaching && guide.scout?.announced && content.action === 'advance') {
+    if (shown && !teaching && !looking && guide.scout?.announced && content.action === 'advance') {
         const advance = content.use;
         content.use = () => { guide.scout.announced = false; advance(); };
     }
@@ -3024,9 +3158,9 @@ function renderGuide() {
         setAttribute(count, 'aria-label', tr(`튜토리얼 ${GUIDE_STEPS.length}단계 중 ${step + 1}단계`,
             `Tutorial step ${step + 1} of ${GUIDE_STEPS.length}`));
     }
-    $('guide-skip').hidden = !teaching;
-    setText($('guide-skip'), tr('건너뛰기', 'Skip'));
-    setAttribute($('guide-skip'), 'aria-label', tr('튜토리얼 건너뛰기', 'Skip tutorial'));
+    $('guide-skip').hidden = !teaching && !looking;
+    setText($('guide-skip'), looking ? tr('복귀', 'Back') : tr('건너뛰기', 'Skip'));
+    setAttribute($('guide-skip'), 'aria-label', looking ? tr('내 마을로 복귀', 'Back to village') : tr('튜토리얼 건너뛰기', 'Skip tutorial'));
     const enemyLabel = $('guide-enemy');
     enemyLabel.hidden = !enemyPoint;
     if (enemyPoint) {
@@ -4057,7 +4191,8 @@ function moveToDeposit(point) {
     const approach = getSalvageApproach(state, { ...point, force: 1, parts: point.parts ?? 1 });
     if (approach?.point === null) return toast(tr('이미 채굴 범위 안이에요.', 'The deposit is already within reach.'));
     trackExpeditionGoal('deposit', point);
-    const destination = approach?.point ?? point;
+    // Worker observation may not have returned yet. Never park over the ore.
+    const destination = approach?.point ?? salvageStagingPoint(state.base, point);
     if (state.openWorld && rulesOf(state).localRadar && trackedObjective?.kind === 'deposit') {
         trackedObjective.moveX = destination.x;
         trackedObjective.moveY = destination.y;
@@ -4863,6 +4998,7 @@ function scheduleVillageFrame() {
     });
 }
 function focusVillage() {
+    inspectedSite = null;
     raidView = null;
     follow = true;
     if (activeScreen === 'build') frameVillageInPanel();
@@ -5495,6 +5631,11 @@ function bindButtons() {
     $('map-close').onclick = closeMapToField;
     $('guide-action').onclick = () => guideFocus?.();
     $('guide-skip').onclick = () => {
+        if (inspectedSite) {
+            focusVillage();
+            renderGuide();
+            return;
+        }
         settings.guideOff = true;
         renderGuide();
         if (!$('guide-action').hidden) $('guide-action').focus({ preventScroll: true });
