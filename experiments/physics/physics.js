@@ -1,4 +1,5 @@
 // Standalone worker simulation. +local X follows the copper lane towards screen right.
+import { horizontal, vertical } from './mounts.js';
 export const STEP = 1 / 120;
 const AXIS = Math.PI / 4;
 const BOOST_SPEED = 810;
@@ -8,6 +9,9 @@ const JUMP_SPEED = 650;
 export const COOLDOWN_MS = 1250;
 const MIN_IMPACT = 75;
 const SAW_INTERVAL_MS = 75;
+// A full-speed central lift defeats a light soldier on landing. A glancing
+// tap or a heavier shield unit survives the first fall.
+const FALL_DAMAGE_PER_SPEED = 0.095;
 const CHAIN_MS = 1100;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const length = Math.hypot;
@@ -90,7 +94,7 @@ export function createLab(scenario = 'chain') {
         bodies,
         time: 0,
         events: [],
-        parts: { ram: true, boost: false, saw: false },
+        parts: { ram: true, boost: false, saw: false, vertical: false },
         stats: { chain: 0, best: 0, broken: 0, peak: 0, turn: 0, crates: 0 },
         chainUntilMs: 0,
     };
@@ -241,6 +245,12 @@ function solve(state, a, b, hit, part) {
     const ram = part === 'ram' && nx * Math.cos(a.heading) + ny * Math.sin(a.heading) > 0.5;
     if (saw && !b.cutMs) {
         b.cutMs = SAW_INTERVAL_MS;
+        // The two leading edges turn outwards and shear the front row apart.
+        const lateral = -(b.x - a.x) * Math.sin(a.heading) + (b.y - a.y) * Math.cos(a.heading);
+        const kick = (Math.abs(lateral) < 1 ? (b.id % 2 ? 1 : -1) : Math.sign(lateral)) * 240 * b.inv;
+        b.vx -= Math.sin(a.heading) * kick;
+        b.vy += Math.cos(a.heading) * kick;
+        chain(state, a, b);
         event(state, 'cut', b, 0.55, nx, ny, x, y);
         damage(state, b, 34, nx, ny);
     }
@@ -275,22 +285,69 @@ function solve(state, a, b, hit, part) {
     }
 }
 
+const height = (b) => (b.kind === 'heavy' ? 62 : b.kind === 'wall' ? 36 : b.kind === 'player' ? 40 : 26);
+
+function liftContact(state, a, b, target) {
+    // Cross-section of the vertical wheel at the height occupied by the target.
+    const center = a.z + vertical.z;
+    const dz = center - clamp(center, b.z, b.z + height(b));
+    if (Math.abs(dz) >= vertical.r) return;
+    const reach = Math.sqrt(vertical.r ** 2 - dz ** 2);
+    const wheel = box(a, vertical.x, reach, vertical.halfWidth);
+    const hit = contact(wheel, target);
+    if (!hit) return;
+    const forward = hit.nx * wheel.c + hit.ny * wheel.s;
+    if (forward < 0.25 || b.liftMs > 0 || b.z > 0) {
+        solve(state, a, b, hit, 'hull');
+        return;
+    }
+    if (!b.inv) {
+        // A fixed wall absorbs the teeth without becoming a projectile.
+        if (!b.cutMs) {
+            b.cutMs = SAW_INTERVAL_MS * 2;
+            damage(state, b, 20, hit.nx, hit.ny);
+            event(state, 'cut', b, 0.6, hit.nx, hit.ny, hit.x, hit.y);
+        }
+        if (b.hp) solve(state, a, b, hit, 'hull');
+        return;
+    }
+    const run = clamp((a.vx - b.vx) * wheel.c + (a.vy - b.vy) * wheel.s, 0, BOOST_SPEED);
+    const impulse = (640 + run * 0.3) / Math.sqrt(b.mass);
+    b.vz = impulse;
+    b.liftMs = 850;
+    const launch = (230 + run * 0.85) / Math.sqrt(b.mass);
+    b.vx += wheel.c * launch;
+    b.vy += wheel.s * launch;
+    a.vx -= wheel.c * launch * a.inv;
+    a.vy -= wheel.s * launch * a.inv;
+    chain(state, a, b);
+    event(state, 'lift', b, impulse / 800, wheel.c, wheel.s, hit.x, hit.y);
+    damage(state, b, 18, hit.nx, hit.ny);
+}
+
 function collide(state, a, b) {
     if (!a.hp || !b.hp || (!a.inv && !b.inv)) return;
     const player = a === state.player;
-    if (player && a.z > (b.kind === 'heavy' ? 62 : b.kind === 'wall' ? 36 : 26)) return;
-    if (length(b.x - a.x, b.y - a.y) > (player ? 170 : a.r) + b.r) return;
+    if (a.z > b.z + height(b)) return;
+    if (length(b.x - a.x, b.y - a.y) > (player ? vertical.x + vertical.r : a.r) + b.r) return;
     const target = b.w ? box(b) : b;
-    if (player && state.parts.ram) {
-        const hit = contact(box(a, 132.5, 19.5, 65), target);
-        if (hit) solve(state, a, b, hit, 'ram');
+    if (player && state.parts.vertical && !b.vz) {
+        liftContact(state, a, b, target);
+        if (!b.hp || b.vz > 0) return;
     }
+    if (b.z > a.z + height(a)) return;
     if (player && state.parts.saw && b.hp) {
-        const { x, y, c, s } = box(a, 25);
-        for (const side of [-94, 94]) {
-            const hit = contact({ x: x - s * side, y: y + c * side, r: 39 }, b.w ? box(b) : b);
+        const mount = horizontal(state.parts);
+        const { x, y, c, s } = box(a, mount.x);
+        for (const side of [-mount.offset, mount.offset]) {
+            const hit = contact({ x: x - s * side, y: y + c * side, r: mount.r }, b.w ? box(b) : b);
             if (hit) solve(state, a, b, hit, 'saw');
+            if (!b.hp) return;
         }
+    }
+    if (player && state.parts.ram) {
+        const hit = contact(box(a, 132.5, 19.5, 65), b.w ? box(b) : b);
+        if (hit) solve(state, a, b, hit, 'ram');
     }
     if (!b.hp) return;
     const hull = contact(a.w ? box(a) : a, b.w ? box(b) : b);
@@ -305,7 +362,7 @@ function land(state) {
             dy = b.y - p.y;
         const d = length(dx, dy);
         const strength = clamp((260 - d) / 180, 0, 1);
-        if (!strength) continue;
+        if (!strength || b.z > 0) continue;
         const nx = d ? dx / d : Math.cos(p.heading);
         const ny = d ? dy / d : Math.sin(p.heading);
         b.vx += nx * 820 * strength * b.inv;
@@ -377,6 +434,7 @@ export function stepLab(state, input = {}, dt = STEP) {
     for (const b of all) {
         b.hitMs = Math.max(0, b.hitMs - dt * 1000);
         b.cutMs = Math.max(0, b.cutMs - dt * 1000);
+        b.liftMs = Math.max(0, (b.liftMs ?? 0) - dt * 1000);
         if (!b.inv) continue;
         b.x += b.vx * dt;
         b.y += b.vy * dt;
@@ -390,18 +448,23 @@ export function stepLab(state, input = {}, dt = STEP) {
         }
         b.spin *= Math.exp(-dt * (b === player ? 7 : 3));
         if (b !== player) {
-            const drag = Math.exp(-dt * (b.kind === 'heavy' ? 1.35 : 1.95));
+            const drag = Math.exp(-dt * (b.z > 0 ? 0.15 : b.kind === 'heavy' ? 1.35 : 1.95));
             b.vx *= drag;
             b.vy *= drag;
         }
     }
-    if (player.z || player.vz) {
-        player.z += player.vz * dt - GRAVITY * dt * dt * 0.5;
-        player.vz -= GRAVITY * dt;
-        if (player.z <= 0) {
-            player.z = 0;
-            player.vz = 0;
-            land(state);
+    for (const b of all) {
+        if (!b.z && !b.vz) continue;
+        b.z += b.vz * dt - GRAVITY * dt * dt * 0.5;
+        b.vz -= GRAVITY * dt;
+        if (b.z <= 0) {
+            const impact = -b.vz;
+            b.z = b.vz = 0;
+            if (b === player) land(state);
+            else {
+                event(state, 'drop', b, impact / 850, 0, 0);
+                damage(state, b, impact * FALL_DAMAGE_PER_SPEED, 0, 0);
+            }
         }
     }
     for (let pass = 0; pass < 2; pass++) {

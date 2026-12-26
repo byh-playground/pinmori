@@ -124,6 +124,15 @@ export class Arena extends GameRenderer {
             }
         }
         this.ctx.globalAlpha = 1;
+        // Keep a visible ground reference as tossed targets cross other rows.
+        for (const body of [...s.units, ...s.nodes]) {
+            if (body.z < 12) continue;
+            const ground = project(body.x, body.y);
+            this.ctx.globalAlpha = 0.62;
+            this.ring(body.x, body.y, body.radius ?? body.r, '#8affec', 2);
+            this.line(ground.x, ground.y, ground.x, ground.y - body.z * C, '#9cfff399', 1.6);
+            this.ctx.globalAlpha = 1;
+        }
         if (this.target) this.marker(this.target.x, this.target.y, 'move', s.elapsedMs, true);
     }
     orderAroundVillages(list, state) {
@@ -148,8 +157,9 @@ export class Arena extends GameRenderer {
     drawLoot(b, p, now) {
         if (b.kind === 'crate') {
             this.ring(b.x, b.y, 24, '#f8d170', 2);
-            this.sprite('crate', p.x, p.y - 2, 1.04);
-            this.sprite('partsMark', p.x, p.y - 35 + Math.sin(now * 0.004 + b.id) * 2, 0.58);
+            const y = p.y - b.z * C;
+            this.sprite('crate', p.x, y - 2, 1.04);
+            this.sprite('partsMark', p.x, y - 35 + Math.sin(now * 0.004 + b.id) * 2, 0.58);
             return;
         }
         const x = p.x,
@@ -177,9 +187,18 @@ export class Arena extends GameRenderer {
                 boom = e.kind === 'break',
                 land = e.kind === 'land',
                 cut = e.kind === 'cut';
-            const shade = land ? '#75fffc' : cut ? '#fff2ae' : '#ffbc4d';
+            const lift = e.kind === 'lift';
+            const shade = land || lift ? '#75fffc' : cut ? '#fff2ae' : '#ffbc4d';
             const p = project(e.x, e.y);
             this.ctx.globalAlpha = 1 - t;
+            if (e.kind === 'drop') this.ring(e.x, e.y, 18 + 62 * t, shade, 3 * (1 - t));
+            if (lift && !this.reduced) {
+                for (const i of [-1, 0, 1]) {
+                    const x = p.x + i * 13,
+                        y = p.y - 20 - (1 - (1 - t) ** 3) * 82;
+                    this.line(x, y, x, y + 30 * (1 - t), shade, 2);
+                }
+            }
             if (land || e.kind === 'jump')
                 this.ring(e.x, e.y, (land ? 260 : 125) * (1 - (1 - t) ** 3), shade, 6 * (1 - t));
             if (t < 0.4) this.fxFlash(land ? 'mintGlow' : 'glow', p.x, p.y - 10, 52 * (1 - t * 2.5), shade);

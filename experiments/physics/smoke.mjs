@@ -47,6 +47,12 @@ try {
         await press('[data-part=boost]');
         await press('[data-part=saw]');
         await page.waitForFunction(() => document.getElementById('world').dataset.gear === 'ram boost saw');
+        await capture('horizontal');
+        if (mobile) await press('[data-part=vertical]');
+        else await page.keyboard.press('4');
+        await page.waitForFunction(
+            () => document.getElementById('world').dataset.gear === 'ram boost saw vertical',
+        );
         await capture('gear');
         if (!mobile) await page.keyboard.down('Shift');
         else await page.touchscreen.tap(367, 420);
@@ -58,7 +64,7 @@ try {
         await press('#reset');
         await page.waitForFunction(() => document.querySelector('#broken').textContent === '0');
         assert(await page.locator('#last').isVisible());
-        assert.equal(await page.locator('[data-part][aria-pressed=true]').count(), 3);
+        assert.equal(await page.locator('[data-part][aria-pressed=true]').count(), 4);
         await press('[data-scene=heavy]');
         await press('#jump');
         await page.waitForFunction(

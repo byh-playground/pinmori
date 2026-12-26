@@ -3,7 +3,7 @@ import { COOLDOWN_MS } from './physics.js';
 import { AudioPlayer } from '@gamekit/audio';
 const $ = (id) => document.getElementById(id);
 const canvas = $('world');
-const parts = { ram: true, boost: false, saw: false };
+const parts = { ram: true, boost: false, saw: false, vertical: false };
 const tips = {
     chain: '오른쪽 병사들을 한 번에 밀어 보세요',
     heavy: '큰 마을을 비스듬히 들이받아 돌려 보세요',
@@ -31,6 +31,8 @@ const sound = new AudioPlayer({
             hit: [190, 52, 126, 1300],
             break: [240, 36, 200, 2400],
             cut: [900, 170, 80, 3600],
+            lift: [130, 960, 215, 2600],
+            drop: [180, 48, 130, 810],
             boost: [112, 370, 295, 450],
             jump: [175, 680, 190, 950],
             land: [170, 35, 250, 550],
@@ -118,7 +120,8 @@ function toggle(part) {
     $('tip').textContent = parts[part]
         ? {
               ram: '앞쪽 충각으로 정면을 노리세요',
-              saw: '옆면의 톱날로 스치면 연속 절삭',
+              saw: '전방 쌍톱날로 앞줄을 양옆으로 밀어내세요',
+              vertical: '가운데 톱날을 적 아래로 밀어 넣어 띄우세요',
               boost: '추진 버튼이나 Shift를 길게 누르세요',
           }[part]
         : tips[scene];
