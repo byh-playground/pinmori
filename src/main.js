@@ -1,4 +1,5 @@
 import { BuildStroke } from './build-stroke.js';
+import { buildPatternPlan } from './build-pattern-plan.js';
 import { VillageJumpInput } from './village-jump-input.js';
 import { VillageJump } from './village-jump.js';
 import { DefeatCinematic } from './defeat-cinematic.js';
@@ -63,6 +64,9 @@ import { newsText, villageNews } from './village-news.js';
 import {
     GUIDE_STEPS,
     advanceGuide,
+    noteHuntOrder,
+    huntAdvancing,
+    squadInAction,
     createGuide,
     radarPlan,
     allowsRadarPlacement,
@@ -1027,6 +1031,7 @@ function setRoute(route) {
     selectedBuildCell = cell ? { col: Number(cell[1]), row: Number(cell[2]) } : null;
     if (!['settings', 'help'].includes(activeScreen)) priorRoute = route;
     if (activeScreen === 'build') selectedBuilding = route.item;
+    if (facilityMode !== 'place' || selectedBuilding !== 'barracks') selectedRecipe = null;
     if (old === 'build' && activeScreen === 'build' && !wasPlanning && !facilityPlanning()) {
         updateFacilityBrowser();
         scheduleVillageFrame();
@@ -1198,6 +1203,7 @@ function launchCampaign(save, completed = false) {
                 campaignClient = client;
                 previous?.close();
                 sentLocalControl = null;
+                minimap.firstScan = save ? null : { startedMs: null };
                 beginCampaign(view, completed);
                 if (activeScreen === 'main') navigate('play');
                 community?.ready();
@@ -1263,6 +1269,7 @@ function issue(command) {
     )
         return;
     if (['recall', 'move', 'portal', 'attack'].includes(command.type)) raidView = null;
+    if (guideState === state && !settings.guideOff && !scenePaused()) noteHuntOrder(guide, state, command);
     if (state.expeditionDisplay) {
         if (!multiplayerMode() || !scenePaused()) activeExpeditionClient()?.command(command);
         return;
@@ -1374,6 +1381,8 @@ function handleEvents(current, events = current.events.splice(0)) {
         if (placed && facilityPlanning()) {
             hoveredCell = null;
             hoverWorld = null;
+            if (selectedRecipe && event.buildingType === selectedRecipe.type)
+                selectedRecipe = null;
         }
         if (placed && facilityMode === 'build' && selectedBuildCell)
             navigation.replace({ screen: 'build', item: selectedBuilding });
@@ -2516,6 +2525,10 @@ function freeCellPoint(type) {
 }
 function guideHuntTarget() {
     const shown = displayedWorld(), base = shown?.base ?? state.base;
+    if (state.stats.kills && !huntAdvancing(state, guide)) {
+        const drop = nearbySalvage().find(node => node.deposit == null && node.force === 1);
+        if (drop) return { x: drop.x, y: drop.y, loot: true };
+    }
     const groups = state.openWorld?.boards?.[getCampaignBoard(state)]?.ecology.groups;
     const lane = getCircuitLane(state);
     const mine = lane && nearbySalvage().find(node => node.deposit != null && node.force === 1);
@@ -2783,11 +2796,11 @@ function jumpGuideContent() {
         title: tr('마을이 뛰는 중', 'Village in the air'),
     };
     if (state.base.jumpAim) return {
-        title: tr('놓아서 앞방향으로 점프', 'Release to jump forward'),
+        title: tr('놓으면 점프', 'Release to jump'),
     };
     const point = jumpPracticePoint();
     return {
-        title: point ? tr('표시된 바닥을 꾹 누르기', 'Hold the marked ground')
+        title: point ? tr('꾹 눌러 점프 조준', 'Hold to aim your jump')
             : tr('마을 앞 빈 바닥을 꾹 누르기', 'Hold the ground in front of your village'),
         point,
     };
@@ -2863,17 +2876,23 @@ function guideContent(id) {
             title: tr('진격을 선택하세요', `Select ${EN.attack}`),
             detail: tr('부대가 앞장서고 마을이 따라와요', 'Squads lead, the village follows'), target: '#cmd-attack',
         };
-        if (state.order.type === 'attack') return {
+        const hunt = guideHuntTarget();
+        const point = goalMarker(hunt);
+        if (huntAdvancing(state, guide) && (state.base.moving || squadInAction(state))) return {
             title: tr('부대가 진격 중이에요', 'Squads advancing'),
             detail: tr('부대가 앞장서고 마을이 따라와요', 'Squads lead, the village follows'),
         };
-        const hunt = guideHuntTarget();
-        const enemyPoint = hunt && screenPoint(hunt.x, hunt.y);
+        if (!hunt) return {
+            title: tr('빈 땅을 눌러 진격하세요', 'Tap open ground to advance'),
+            detail: tr('부대가 앞장서고 마을이 따라와요', 'Squads lead, the village follows'),
+        };
         return {
-            title: tr('작은 적 무리를 누르세요', 'Tap a small group of enemies'),
-            detail: tr('부대가 싸우고 결원은 자동 충원돼요', 'Squads fight and replenish automatically'),
-            point: enemyPoint, enemyPoint,
-            focusHunt: Boolean(hunt && !enemyPoint),
+            title: hunt.loot ? tr('떨어진 부품 쪽으로 진격하세요', 'Advance toward the dropped parts')
+                : tr('작은 적 무리를 누르세요', 'Tap a small group of enemies'),
+            detail: goalDirection(hunt, point),
+            point, enemyPoint: hunt.loot ? null : point,
+            focusHunt: !point,
+            actionLabel: hunt.loot && !point ? tr('부품 위치', 'Find parts') : null,
         };
     }
 }
@@ -2887,7 +2906,7 @@ function renderTrackerAction(button, content) {
     let label = content.actionLabel ?? (action ? tr(...trackerActions[action]) : '');
     guideFocus = use ?? null;
     if (!use && (focusHunt || focusParts || focusCell)) {
-        label = focusHunt ? tr('사냥터', 'Hunt site') : focusParts ? tr('부품 위치', 'Find parts') : tr('자리 보기', 'Show cell');
+        label ||= focusHunt ? tr('사냥터', 'Hunt site') : focusParts ? tr('부품 위치', 'Find parts') : tr('자리 보기', 'Show cell');
         guideFocus = focusHunt ? focusGuideHunt : focusParts ? focusGuideParts : focusVillage;
     }
     if (!guideFocus && target) {
@@ -2956,7 +2975,10 @@ function renderGuide() {
     const id = GUIDE_STEPS[step]?.id;
     const open = document.body.classList.contains('map-open');
     const teaching = Boolean(id) && !getPortalTravel(state);
-    const shown = active && !open && (teaching || activeScreen === 'play');
+    // Rally and a distant scout objective must not compete for the same tap.
+    const defending = active && activeScreen === 'play' && id === 'scout-fight' &&
+        (getCombatAlert(state)?.danger || getBattleReport(state)?.warningUntilMs > state.elapsedMs);
+    const shown = active && !open && !selectedRecipe && !defending && (teaching || activeScreen === 'play');
     if (shown && teaching && id === 'jump' && activeScreen === 'play' && !guide.jumpLessonShown) {
         guide.jumpLessonShown = true;
         if (state.order.type !== 'attack') selectCommand('move');
@@ -2964,8 +2986,12 @@ function renderGuide() {
     let content = {};
     if (shown) content = teaching ? guideContent(id) : expeditionGoalContent();
     // The visible ring and the panel share the same approved placement, not a synthetic hover.
+    const previousPreview = guidedBuildPreview;
     guidedBuildPreview = teaching && (id === 'connect' || id === 'separate')
         ? content.point?.buildPreview ?? null : null;
+    if (guidedBuildPreview && !hoveredCell && !buildStroke &&
+        previousPreview?.chain?.type !== guidedBuildPreview.chain?.type)
+        renderCellPreview(guidedBuildPreview);
     if (shown && wasScoutFight && guide.scout?.won && step === GUIDE_STEPS.length)
         guide.scout.announced = true;
     if (shown && !teaching && guide.scout?.announced && content.action === 'advance') {
@@ -3012,6 +3038,11 @@ function renderGuide() {
         ? element.getBoundingClientRect()
         : point && { x: point.x - 28, y: point.y - 28, width: 56, height: 56 };
     const ring = $('guide-ring');
+    const aim = id === 'jump' && Boolean(point);
+    if (ring.classList.contains('jump-aim') !== aim) {
+        ring.classList.toggle('jump-aim', aim);
+        ring.innerHTML = aim ? icon('pointer') : '';
+    }
     ring.hidden = !box;
     if (!box) return;
     ring.style.transform = `translate(${Math.round(box.x - 5)}px, ${Math.round(box.y - 5)}px)`;
@@ -3880,6 +3911,22 @@ function updateRadar(snapshot, expanded) {
     $('map-radar').hidden = !expanded || (!snapshot && !facility);
     const stale = reading && (state.tick - reading.tick) * CONFIG.timing.simulationStepMs >=
         CONFIG.buildings.radar.scanIntervalMs;
+    // Placement hides the map. Present the first paid return when the player can
+    // actually see both surfaces, even if construction finished several scans ago.
+    const first = minimap.firstScan;
+    if (first && state === campaign && activeScreen === 'play' && minimap.visible) {
+        if (first.startedMs == null && facility && reading && !stale) {
+            first.startedMs = state.elapsedMs;
+            first.boardId = reading.boardId;
+            first.x = reading.x;
+            first.y = reading.y;
+        }
+        if (first.startedMs != null && (!facility || !reading || first.boardId !== reading.boardId ||
+            state.elapsedMs - first.startedMs >= CONFIG.buildings.radar.scanIntervalMs / 2)) {
+            minimap.firstScan = null;
+        }
+    }
+    $('minimap').classList.toggle('first-scan', state === campaign && minimap.firstScan?.startedMs != null);
     setAttribute(radar.layer, 'visibility', snapshot || reading ? 'visible' : 'hidden');
     setAttribute(radar.layer, 'opacity', stale ? 0.55 : 1);
     setAttribute(radar.villages, 'opacity', stale ? 0.55 : 1);
@@ -3934,7 +3981,8 @@ function drawRadarWave(shown) {
     const radar = minimap.radar;
     if (!radar?.reading) return;
     const period = CONFIG.buildings.radar.scanIntervalMs;
-    const age = shown.elapsedMs - radar.reading.tick * CONFIG.timing.simulationStepMs;
+    const start = state === campaign ? minimap.firstScan?.startedMs : null;
+    const age = shown.elapsedMs - (start ?? radar.reading.tick * CONFIG.timing.simulationStepMs);
     const progress = age / (period / 2);
     if (settings.reducedMotion || progress < 0 || progress >= 1) {
         setAttribute(radar.wave, 'visibility', 'hidden');
@@ -4362,6 +4410,57 @@ function chainPreviewText({ chain, linked, cost, replacesSquad }) {
 
 let facilityLanguage = null;
 let displayedPatterns = null;
+let selectedRecipe = null;
+
+function updateRecipe() {
+    if (!selectedRecipe) return;
+    const { base, buildings } = state;
+    const layout = [base.cols, base.rows, ...buildings.map(b => [b.id, b.col, b.row, b.type].join(','))].join('|');
+    if (selectedRecipe.layout === layout) return;
+    const { type } = selectedRecipe;
+    const plan = buildPatternPlan(state, 'barracks', type, BARRACKS_SHAPES[type].length, selectedRecipe.plan?.path);
+    hoveredCell = hoverWorld = null;
+    selectedRecipe = { type, layout, plan };
+}
+
+function choosePattern(element) {
+    const block = $('pattern-list').dataset.block;
+    if (facilityMode !== 'place') enterPlacement(block);
+    if (block !== 'barracks') return;
+    const type = element.dataset.pattern;
+    selectedRecipe = selectedRecipe?.type === type ? null : { type };
+    hoveredCell = hoverWorld = null;
+    updateFacilityPlanning();
+}
+
+// Show the roster change before committing. Both icons come from the same
+// preloaded images as the pattern table. The number is full squad capacity.
+function showRoster(chain) {
+    const slot = $('build-selection').children[1];
+    if (!chain || !isBarracks(chain.type)) {
+        setText(slot, '');
+        return;
+    }
+    const before = state.buildings.find(b => b.id === chain.buildingId)?.type;
+    const key = (before ?? '+') + ':' + chain.type;
+    if (slot.firstElementChild?.dataset.roster === key) return;
+    const roster = document.createElement('b');
+    roster.className = 'squad-preview';
+    roster.dataset.roster = key;
+    roster.setAttribute('aria-hidden', 'true');
+    const add = type => {
+        const squad = CONFIG.buildings[type].squad;
+        const image = document.createElement('img');
+        image.alt = '';
+        image.dataset.art = 'units:' + squad.type;
+        roster.append(image, '×' + squad.capacity);
+    };
+    if (before) add(before);
+    roster.append(before ? ' → ' : '+ ');
+    add(chain.type);
+    slot.replaceChildren(roster);
+    fillPictures();
+}
 function updatePatternList(blockType) {
     if (displayedPatterns === blockType) return;
     displayedPatterns = blockType;
@@ -4591,6 +4690,9 @@ function updateFacilityPlanning() {
     if (facilityMode === 'place') {
         buildConstructionUI();
         updatePatternList(selectedBuilding);
+        updateRecipe();
+        for (const el of $('pattern-list').children)
+            setAttribute(el, 'aria-pressed', el.dataset.pattern === selectedRecipe?.type);
     }
     $('facility-manage-selection').hidden = !inspected || grouped;
     $('move-facility').hidden = !grouped || inspected.progress < 1;
@@ -4661,6 +4763,12 @@ function updateFacilityPlanning() {
     setText(selection.children[0], blockLabel(type));
     if (buildStroke?.dragged) return refreshBuildStroke();
     if (hoveredCell) return previewCell(hoveredCell.col, hoveredCell.row);
+    if (selectedRecipe) {
+        const first = selectedRecipe.plan?.path[0];
+        if (first) return renderCellPreview(getBuildPreview(state, 'barracks', first.col, first.row));
+        renderCellPreview({ ok: false, code: 'no-layout', reason: tr('배치 공간 또는 정원 부족', 'No room or squad capacity') });
+        return;
+    }
     if (type === 'barracks' && guidedBuildPreview) return renderCellPreview(guidedBuildPreview);
     setText(selection.children[1], tr('첫 칸 부품 ' + def.cost.parts, 'First cell ' + def.cost.parts));
     for (const el of $('pattern-list').querySelectorAll('.highlighted')) el.classList.remove('highlighted');
@@ -4688,6 +4796,7 @@ function buildCheckReason(check) {
         case 'capacity': return `Troop capacity is already ${MAX_VILLAGE_UNITS} or more. Other facilities can still be built.`;
         case 'connect': return 'Separate single cells from matching groups.';
         case 'target': return 'Choose a different cell.';
+        case 'no-layout':
         case 'radar-lesson': return check.reason;
         default:
             return 'This facility cannot be placed.';
@@ -4706,7 +4815,7 @@ function previewCell(col, row) {
     return check;
 }
 function renderCellPreview(check) {
-    if (facilityMode === 'place') setText($('build-selection').children[1], '');
+    if (facilityMode === 'place') showRoster(check.chain);
     for (const el of $('pattern-list').children)
         el.classList.toggle('highlighted', el.dataset.pattern === check.chain?.type);
     $('build-reason').classList.toggle('invalid', !check.ok);
@@ -4819,7 +4928,7 @@ function refreshBuildStroke() {
               replacesSquad: buildStroke.replacesSquad,
           })
         : '';
-    setText($('build-selection').children[1], '');
+    showRoster(type && first ? { type, buildingId: first.chain.buildingId } : null);
     $('build-reason').classList.toggle('invalid', !count);
     setText($('build-reason'), count ? outcome
         : tr('배치할 수 있는 칸을 지나가세요.', 'Drag through a valid cell.'));
@@ -5291,15 +5400,15 @@ function bindButtons() {
     $('facility-mode-build').onclick = () => chooseCategory('barracks');
     $('facility-mode-utility').onclick = () => chooseCategory('socket');
     $('pattern-list').onclick = ({ target }) => {
-        if (!target.closest('[data-pattern]')) return;
-        enterPlacement($('pattern-list').dataset.block);
+        const item = target.closest('[data-pattern]');
+        if (item) choosePattern(item);
     };
     $('pattern-list').onkeydown = (event) => {
         if (!['Enter', ' '].includes(event.key)) return;
         if (!event.target.closest?.('[data-pattern]')) return;
         event.preventDefault();
         event.stopPropagation();
-        enterPlacement($('pattern-list').dataset.block);
+        choosePattern(event.target.closest('[data-pattern]'));
     };
     $('move-facility').onclick = () => {
         if (facilityMode !== 'manage' || inspectedBuildingId == null) return;
@@ -5566,10 +5675,16 @@ function render(frameTimeMs) {
     let started = performance.now();
     const previousStats = renderer.stats;
     const presented = renderer.draw(state, {
+        jumpHeldMs: fieldJump.previewMs(frameTimeMs),
         selectedCommand,
+        firstScan: state === campaign && activeScreen === 'play' && !settings.reducedMotion &&
+            minimap.firstScan?.startedMs != null && state.exploration?.reading?.boardId === minimap.firstScan.boardId
+            ? minimap.firstScan : null,
         buildType: facilityMode === 'move' ? state.buildings.find(b => b.id === inspectedBuildingId)?.type
             : placingFacility() || selectedBuildCell ? selectedBuilding : null,
         buildStroke: buildStroke?.dragged ? buildStroke.accepted : null,
+        recipePath: selectedRecipe?.plan?.path,
+        radarSquare: activeRadarPlacement()?.square,
         movingBuildingId: facilityMode === 'move' ? inspectedBuildingId : null,
         inspectedBuildingId: facilityMode === 'manage' ? inspectedBuildingId : null,
         hoverWorld: facilityMode === 'manage' ? null : selectedBuildCell || hoveredCell || hoverWorld,

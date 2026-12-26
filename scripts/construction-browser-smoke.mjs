@@ -360,8 +360,11 @@ try {
             await p.waitForFunction(
                 () => document.querySelector('#growth-panel').dataset.facilityMode === 'place',
             );
-            await p.waitForFunction(() => window.__pinVillage.diagnostics().freeBuildCell);
-            const cell = await p.evaluate(() => window.__pinVillage.diagnostics().freeBuildCell);
+            // The next frame may be relaying out the panel. Use the cell from
+            // the frame that actually passed the visibility check.
+            const available = await p.waitForFunction(() => window.__pinVillage.diagnostics().freeBuildCell);
+            const cell = await available.jsonValue();
+            await available.dispose();
             const picked = await p.evaluate(({ x, y }) => pinPlayTest.cell(x, y), cell);
             await p.mouse.click(cell.x, cell.y);
             await p.waitForFunction(({ col, row }) => pinPlayTest.occupied(col, row), picked);
