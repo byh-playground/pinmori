@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+const root = resolve(import.meta.dirname, '..');
+registerHooks({
+    resolve(spec, context, next) {
+        if (spec.startsWith('@game/'))
+            return {
+                url: pathToFileURL(resolve(root, 'src', spec.slice(6) + '.js')).href,
+                shortCircuit: true,
+            };
+        if (spec.startsWith('@gamekit/'))
+            return {
+                url: pathToFileURL(
+                    resolve(
+                        process.env.PINMORI_GAMEKIT_DIR || resolve(root, '.qa-gamekit'),
+                        spec.slice(9) + '.js',
+                    ),
+                ).href,
+                shortCircuit: true,
+            };
+        return next(spec, context);
+    },
+});
+const {
+    CONFIG,
+    createGame,
+    stepGame,
+    snapshotGame,
+    restoreGame,
+    getRectPreview,
+    getMovePreview,
+    applyCommand,
+    getVillageExpansion,
+    forkGame,
+} = await import('../src/sim.js');
+const { rectangleSizes, rectangleTypes } = await import('../src/rect-build.js');
+const test = createGame({ seed: 271828 });
+const cmd = (buildingType, w, h, col = 0, row = 0) => ({ type: 'buildRect', col, row, w, h, buildingType });
+for (const command of [
+    cmd('ram', 1, 1),
+    cmd('ram', 2, 2),
+    cmd('range', 1, 2, 2, 1),
+    cmd('core', 2, 2),
+    cmd('barracks', 1, 1, -1, 0),
+    cmd('range', 2, 1, 5, 3),
+]) {
+    const count = test.buildings.length,
+        parts = test.resources.parts;
+    applyCommand(test, command);
+    assert.equal(test.buildings.length, count);
+    assert.equal(test.resources.parts, parts);
+}
+applyCommand(test, cmd('barracks', 1, 1, 5, 2));
+assert.equal(test.buildings.length, 3);
+assert.equal(test.resources.parts, 100);
+assert.equal(getMovePreview(test, test.buildings[1].id, 4, 2).ok, true);
+restoreGame(snapshotGame(test));
+const state = createGame({ seed: 271828 });
+state.resources.parts = 30000;
+for (let n = 1; n <= 2; n++) {
+    const plan = getVillageExpansion(state);
+    assert(plan.ok, plan.code);
+    applyCommand(state, { type: 'expand-village', level: n });
+}
+let count = 0;
+for (const [w, h] of rectangleSizes)
+    for (const type of rectangleTypes(w, h)) {
+        const v = forkGame(state);
+        const cost = CONFIG.buildings[type].cost.parts;
+        const budget = v.resources.parts;
+        const preview = getRectPreview(v, type, 0, 0, w, h);
+        assert(preview.ok, type + ' ' + preview.reason);
+        applyCommand(v, cmd(type, w, h));
+        assert.equal(v.buildings.length, 3);
+        const b = v.buildings.at(-1);
+        assert.equal(b.type, type);
+        assert.equal(v.resources.parts, budget - cost);
+        assert.equal(b.cells.length, w * h);
+        assert.equal(getRectPreview(v, type, 0, 0, w, h).code, 'occupied');
+        if (CONFIG.buildings[type].unique) {
+            const full = forkGame(v);
+            applyCommand(full, { type: 'demolish', buildingId: full.buildings[1].id });
+            assert.equal(getRectPreview(full, type, 6, 0, w, h).code, 'unique');
+        }
+        restoreGame(snapshotGame(v));
+        count++;
+    }
+assert.equal(count, 31);
+console.log('All 31 construction choices and campaign saves passed');
+for (const type of ['arm', 'hammer', 'boost', 'wire', 'saw', 'ring', 'range', 'generator', 'radar']) {
+    const [w, h] = rectangleSizes.find(([w, h]) => rectangleTypes(w, h).includes(type));
+    const v = forkGame(state);
+    applyCommand(v, cmd(type, w, h));
+    for (let n = 0; n < 5 * CONFIG.tickRate; n++) stepGame(v);
+    assert.equal(v.buildings.at(-1).progress, 1);
+    const restored = restoreGame(snapshotGame(v));
+    assert.equal(restored.buildings.at(-1).type, type);
+    console.log('Completion + restore', type);
+}

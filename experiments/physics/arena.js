@@ -1,7 +1,7 @@
 import { GameRenderer } from '@game/renderer';
 import { createGame } from '@game/sim';
 import { project } from '@game/art';
-import { drawGear } from './gear.js';
+import { drawGear } from '../../src/machine-gear.js';
 import { TOOLS } from './physics.js';
 import { GUNNERS } from './specials.js';
 import { FIST_SIZE } from './fist.js';

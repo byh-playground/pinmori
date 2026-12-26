@@ -1,5 +1,5 @@
 import { worldToLocal } from '@game/village-footprint';
-import { fistPose, FIST_HIT } from './fist.js';
+import { fistPose, FIST_HIT } from './machine-fist.js';
 
 const tau = 2 * Math.PI;
 const inkBlue = '#314360',

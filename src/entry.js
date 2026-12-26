@@ -11,8 +11,8 @@ await bootCommunityGame({
                 en: 'Move your village to collect parts and explore the board.',
             },
             {
-                ko: '같은 병영을 이어 붙이면 부대가 성장합니다.',
-                en: 'Connect barracks of the same type to upgrade their squad.',
+                ko: '기판에 사각형을 그려 부대와 기계를 만드세요.',
+                en: 'Drag a rectangle to build a squad or machine.',
             },
             {
                 ko: '적을 눌러 집중 공격하고, 위험할 땐 마을째 점프하세요.',

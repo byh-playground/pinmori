@@ -63,8 +63,12 @@ export function combatPower(village, units) {
     let facilities = 0;
     for (const building of village.buildings) {
         if (building.progress < 1) continue;
-        const { squad, weapon } = CONFIG.buildings[building.type];
+        const { squad, weapon, machine } = CONFIG.buildings[building.type];
         if (weapon) facilities += facilityValue(weapon);
+        if (machine) {
+            const hits = Math.min(estimate.areaTargets, machine.hits);
+            facilities += machine.damage * hits / machine.intervalMs / referenceRate * reachFactor(machine.reach);
+        }
         if (!squad) continue;
         const { type, capacity } = squad;
         if (!squads.has(type)) {

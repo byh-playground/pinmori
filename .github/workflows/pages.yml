@@ -98,6 +98,7 @@ jobs:
                 server/multiplayer-health.mjs
                 server/multiplayer-diagnostics.mjs
                 src/multiplayer-protocol.js
+                src/rect-build.js
                 src/multiplayer-grid.js
                 src/multiplayer-tick-metrics.js
                 scripts/prepare-relay.mjs

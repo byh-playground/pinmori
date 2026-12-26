@@ -1,3 +1,4 @@
+import { machineIcons } from './machine-icons.js';
 import { COMBAT_GLYPHS } from './combat-labels.js';
 import { UnitLighting } from './unit-lighting.js';
 import { unitMaterials } from './unit-materials.js';
@@ -298,6 +299,7 @@ function dish(x, y, z, scale = 1, primitives = SVG_PRIMITIVES) {
 }
 
 export const FACILITY_HEIGHTS = {
+    ...Object.fromEntries(Object.keys(machineIcons).map(type => [type, 9])),
     core: 64,
     socket: 9,
     generator: 28,
@@ -486,6 +488,12 @@ function facilityArt(type, state, primitives = SVG_PRIMITIVES) {
     const w = spec.w * CELL.width - 6;
     const d = spec.h * CELL.height - 6;
     const footprint = `${spec.w * CELL.width} ${spec.h * CELL.height}`;
+    if (spec.machine) {
+        // One low, chamfered steel bed per cell, with the control badge centered once per module.
+        return box3(0, 0, 0, w + 4, d + 4, 5, '#61798d', '#283d57', '#1d2e47') +
+            box3(0, 0, 5, w + 1, d + 1, 4, '#415776', '#c98736', '#945a30') +
+            topSurface(0, 0, 9.2, '<path d="M-12-6v-6h6M6-12h6v6M12 6v6H6M-6 12h-6V6" fill="none" stroke="#ffd274" stroke-width="2"/>');
+    }
     if (state === 'link' && !spec.squad && type !== 'missileTurret')
         return socketPad(w, d, spec.color, primitives);
     if (socketAttachments[type]) {
@@ -886,6 +894,10 @@ const SPRITES = {
         ROLE_MARKS[type],
         [-14, -14, 28, 30, path('M0 15-5 10H-10Q-12 10-12 8V-9Q-12-12-9-12H9Q12-12 12-9V8Q12 10 10 10H5Z', '#132a44', `stroke="${color}" stroke-width="1.6"`) + path(shape, color)],
     ])),
+    ...Object.entries(machineIcons).reduce((sprites, [type, icon]) => {
+        sprites['machine:' + type] = [-24, -21, 48, 42, '<g transform="translate(-24 -21)" fill="none" stroke-linecap="round" stroke-linejoin="round">' + icon + '</g>'];
+        return sprites;
+    }, {}),
     // Bake compact socket previews into the existing sprite batch before play.
     // Like their menu counterparts, they use the actual anchor artwork.
     ...Object.fromEntries(Object.keys(SOCKET_SHAPES).filter(type => type !== 'socket').map(type => {
@@ -1167,6 +1179,11 @@ export async function menuPictures() {
     const buildings = {};
     for (const type of Object.keys(CONFIG.buildings)) {
         if (type === 'core' || CONFIG.buildings[type].enemyOnly) continue;
+        if (CONFIG.buildings[type].machine) {
+            buildings[type] = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+                svg(144, 126, '0 0 48 42', '', '<g fill="none" stroke-linecap="round" stroke-linejoin="round">' + machineIcons[type] + '</g>'));
+            continue;
+        }
         const [left, top, w, h] = FACILITY_BOUNDS[type];
         const markup = facilityArt(type);
         const image = await decoded(

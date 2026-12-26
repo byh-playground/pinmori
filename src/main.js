@@ -1,5 +1,5 @@
-import { BuildStroke } from './build-stroke.js';
-import { buildPatternPlan } from './build-pattern-plan.js';
+import { rectangleBetween, rectangleTypes, machineTypes, rectangleSizes } from './rect-build.js';
+import { RectPicker } from './rect-picker.js';
 import { VillageJumpInput } from './village-jump-input.js';
 import { VillageJump } from './village-jump.js';
 import { DefeatCinematic } from './defeat-cinematic.js';
@@ -14,7 +14,7 @@ import {
     getView,
     hasFacility,
     engineActive,
-    getBuildPreview,
+    getRectPreview,
     getSquadStatus,
     getMovePreview,
     getSalvageApproach as getLocalSalvageApproach,
@@ -71,13 +71,13 @@ import {
     squadInAction,
     createGuide,
     radarPlan,
-    allowsRadarPlacement,
+    squadPlan,
     scoutRecommendation,
     scoutOrderMatches,
     observedPatrols,
 } from '@game/guide';
-import { BARRACKS_SHAPES, canExtendBarracks } from './barracks.js';
-import { SOCKET_SHAPES, canExtendSocket } from './sockets.js';
+import { BARRACKS_SHAPES } from './barracks.js';
+
 import { createLoop } from '@gamekit/simloop';
 import { ActionState, createDOMInput } from '@gamekit/input';
 import { createSave, indexedDbAdapter, memoryAdapter, SaveError } from '@gamekit/save';
@@ -170,7 +170,7 @@ const EN = {
     backToBattlefield: 'Return to battlefield',
     closeSettings: 'Close settings',
     closeHelp: 'Close help',
-    heroDescription: 'Connect barracks for squads and sockets for facilities.',
+    heroDescription: 'Drag a rectangle to build squads, facilities and machines.',
     continue: 'Continue expedition',
     newGame: 'New expedition',
     installApp: 'Install app',
@@ -249,6 +249,19 @@ const englishNames = {
     engine: 'Overclock engine',
     radar: 'Radar',
     magnet: 'Magnetic collector',
+    ram: 'Ram',
+    boost: 'Thruster',
+    saw: 'Flat saw',
+    vertical: 'Vert. saw',
+    flip: 'Flipper',
+    wire: 'Tow cable',
+    bar: 'Spin bar',
+    drum: 'Drum',
+    hammer: 'Hammer',
+    claw: 'Claw',
+    crusher: 'Crusher',
+    arm: 'Punch arm',
+    ring: 'Spinner',
 };
 const englishDescriptions = {
     socket: 'Targets enemies with the least HP left.',
@@ -266,6 +279,19 @@ const englishDescriptions = {
     capacitorTurret: 'Marks a crowd and fires at the ground. Moving enemies can dodge.',
     missileTurret: 'Homing missiles split between enemies and burst on impact.',
     coilTurret: 'Chain lightning slows enemies.',
+    ram: 'Drive into enemies to ram them.',
+    boost: 'Gives the village a burst of speed while moving.',
+    saw: 'Slices across the front of the village.',
+    vertical: 'A vertical blade strikes enemies from below.',
+    flip: 'Flips nearby enemies over the front plate.',
+    wire: 'Pulls in a soldier or reels your village toward an enemy village.',
+    bar: 'Sweeps nearby enemies away with a spinning bar.',
+    drum: 'A rotating drum strikes the front line.',
+    hammer: 'Slams the ground to hit a group of enemies.',
+    claw: 'Clamps down on multiple enemies at once.',
+    crusher: 'Crushes a single target between its jaws.',
+    arm: 'Punches the ground to hit nearby enemies.',
+    ring: 'Hits enemies around the village.',
 };
 const tr = (ko, en) => (settings.language === 'en' ? en : ko);
 function unitName(type) {
@@ -564,11 +590,9 @@ let paused = false,
     speed = 1,
     hoverWorld = null,
     hoveredCell = null,
-    guidedBuildPreview = null,
     resultShown = false;
 let resourceFocus = null,
     facilityMode = null,
-    selectedBuildCell = null,
     buildReturnView = null,
     frameLayout = 0;
 const facilityPlanning = () => ['place', 'manage', 'move'].includes(facilityMode);
@@ -577,7 +601,17 @@ const fieldRoutes = ['play', 'showcase', 'build'];
 const managementCommands = EXPEDITION_MANAGEMENT_COMMANDS;
 const worldLabels = { elements: new Map(), frame: 0 };
 let raidView = null;
-let buildStroke = null;
+let dragRect = null, rectBuild = null, releasePoint = null;
+const rectPicker = new RectPicker(confirmRectangle, clearRectangle);
+window.addEventListener('blur', () => { if (dragRect) clearRectangle(); });
+window.addEventListener('resize', () => {
+    if (dragRect) clearRectangle();
+    else if (releasePoint && rectBuild)
+        rectPicker.position(renderer.buildRectBounds(state, rectBuild), releasePoint);
+});
+document.addEventListener('pointerdown', event => {
+    if (!rectPicker.panel.hidden && !rectPicker.panel.contains(event.target)) clearRectangle();
+}, true);
 let guidedDemolition = null;
 const minimap = {
     visible: false,
@@ -604,11 +638,6 @@ let lastHUDMs = 0,
     lastFrame = 0,
     resourceDetailsKey = null;
 const pending = [];
-const BLOCKS = {
-    barracks: { shapes: BARRACKS_SHAPES, canExtend: canExtendBarracks },
-    socket: { shapes: SOCKET_SHAPES, canExtend: canExtendSocket },
-};
-const CORE_WORKER_CAPACITY = CONFIG.buildings.core.workers.capacity;
 const isBarracks = type => Object.hasOwn(BARRACKS_SHAPES, type);
 const blockOf = type => isBarracks(type) ? 'barracks' : 'socket';
 function validateRecord(record) {
@@ -948,7 +977,7 @@ const navigation = createNavigation({
             return { screen: 'main' };
         if (screen === 'build') {
             query.delete('mode');
-            if (!Object.hasOwn(BLOCKS, item)) item = 'barracks';
+            if (!['barracks','socket'].includes(item)) item = 'barracks';
         }
         return { screen, item, query };
     },
@@ -1021,6 +1050,7 @@ function setRoute(route) {
         void community.requestReturn();
         return;
     }
+    clearRectangle();
     const wasPlanning = facilityPlanning();
     activeScreen = route.screen;
     if (activeScreen === 'main' && multiplayer) closeMultiplayer();
@@ -1029,16 +1059,11 @@ function setRoute(route) {
         ? null
         : ['place', 'manage', 'move'].includes(stage)
           ? stage
-          : 'build';
-    const cell = facilityMode === 'build' && /^(\d{1,2}),(\d{1,2})$/.exec(route.query.get('cell'));
-    selectedBuildCell = cell ? { col: Number(cell[1]), row: Number(cell[2]) } : null;
+          : 'place';
     if (!['settings', 'help'].includes(activeScreen)) priorRoute = route;
-    if (activeScreen === 'build') selectedBuilding = route.item;
-    if (facilityMode !== 'place' || selectedBuilding !== 'barracks') selectedRecipe = null;
-    if (old === 'build' && activeScreen === 'build' && !wasPlanning && !facilityPlanning()) {
-        updateFacilityBrowser();
-        scheduleVillageFrame();
-        return;
+    if (activeScreen === 'build') {
+        selectedBuilding = route.item;
+        if (old !== 'build') referenceTab = selectedBuilding;
     }
     if (wasPlanning && !facilityPlanning() && buildReturnView && renderer && state) {
         renderer.camera.zoom = buildReturnView.zoom;
@@ -1392,11 +1417,7 @@ function handleEvents(current, events = current.events.splice(0)) {
         if (placed && facilityPlanning()) {
             hoveredCell = null;
             hoverWorld = null;
-            if (selectedRecipe && event.buildingType === selectedRecipe.type)
-                selectedRecipe = null;
         }
-        if (placed && facilityMode === 'build' && selectedBuildCell)
-            navigation.replace({ screen: 'build', item: selectedBuilding });
         if (event.type === 'demolish') {
             if (event.refund.parts > 0) pulseResource('parts');
             if (event.refund.energy > 0) pulseResource('energy');
@@ -1645,7 +1666,8 @@ const device = createDOMInput({
     gestures: { tap: 'point', tapMs: 500, dragSlop: POINTER_DRAG_SLOP },
     onGesture: (event) => {
         if (suppressTap === event.pointerId) { suppressTap = null; return; }
-        if (placingFacility()) placeOnVillage(event.x, event.y);
+        if (facilityMode === 'place') return;
+        if (facilityMode === 'move') placeOnVillage(event.x, event.y);
         else if (facilityMode === 'manage') manageOnVillage(event.x, event.y);
         else pointCommand(event.x, event.y, true);
     },
@@ -1667,25 +1689,22 @@ const device = createDOMInput({
             if (points.size > 1) {
                 fieldJump.reset();
                 for (const point of points.values()) point.pinched = true;
-                buildStroke = null;
+                clearRectangle();
             } else if (facilityMode === 'place' && event.originalEvent.button === 0 &&
-                document.elementFromPoint(x, y) === $('world') &&
-                renderer.screenToBuildCell(x, y, state).inBounds) {
-                const first = renderer.screenToBuildCell(x, y, state);
-                const radar = activeRadarPlacement();
-                if (!radar || (radar.square && allowsRadarPlacement(state, radar, first.col, first.row)))
-                    buildStroke = new BuildStroke(pointerId, selectedBuilding, POINTER_DRAG_SLOP);
-                buildStroke?.samplePointer(event, buildStrokeCell);
+                !modalOpen && document.elementFromPoint(x,y) === $('world')) {
+                const first = renderer.screenToBuildCell(x,y,state);
+                if (first.inBounds) {
+                    dragRect = {pointerId,first};
+                    sampleRectangle(x,y);
+                }
             } else if (event.originalEvent.button === 0 && fieldJumpAllowed(x, y))
                 fieldJump.begin(pointerId, { x, y, timeStamp: event.originalEvent.timeStamp });
         }
-        // GameKit cancels the tap after 500 ms. Touch-and-hold lets players
-        // inspect the exact cell price without committing the placement.
         if (type === 'down' || type === 'move') {
-            if (placingFacility() && renderer && state) {
+            if (facilityMode === 'move' && renderer && state) {
                 const cell = renderer.screenToBuildCell(x, y, state);
                 hoverWorld = cell.inBounds ? cell : null;
-                if (cell.inBounds && !buildStroke?.dragged) previewCell(cell.col, cell.row);
+                if (cell.inBounds) previewCell(cell.col, cell.row);
                 else hoveredCell = null;
             } else if (type === 'move' && facilityMode !== 'manage') hoverWorld = renderer?.screenToWorld(x, y);
         }
@@ -1698,9 +1717,8 @@ const device = createDOMInput({
             old.y = y;
             if (Math.hypot(x - old.startX, y - old.startY) > POINTER_DRAG_SLOP) old.dragged = true;
             if (!fieldRoutes.includes(activeScreen) || modalOpen || defeatCinematic.active) return;
-            if (buildStroke?.pointerId === pointerId) {
-                buildStroke.samplePointer(event, buildStrokeCell);
-                if (buildStroke.dragged) refreshBuildStroke();
+            if (dragRect?.pointerId === pointerId) {
+                sampleRectangle(x,y);
                 return;
             }
             if (points.size === 1 && fieldJump.move(pointerId, x, y, old.dragged)) return;
@@ -1726,22 +1744,18 @@ const device = createDOMInput({
         }
         if (type === 'up' || type === 'cancel') {
             const old = points.get(pointerId);
-            if (buildStroke?.pointerId === pointerId) {
-                if (type === 'up') {
-                    buildStroke.samplePointer(event, buildStrokeCell);
-                    if (buildStroke.dragged) {
-                        suppressTap = pointerId;
-                        // No cancel gesture: releasing anywhere, including over
-                        // the build panel, builds the previewed combination.
-                        // A mistaken building is removed with demolition.
-                        if (facilityMode === 'place' && buildStroke.buildingType === selectedBuilding &&
-                            !modalOpen && !document.hidden) {
-                            refreshBuildStroke();
-                            for (const cell of buildStroke.accepted) requestConstruction(cell);
-                        }
+            if (dragRect?.pointerId === pointerId) {
+                suppressTap = pointerId;
+                if (type === 'up' && !modalOpen && !document.hidden && facilityMode === 'place') {
+                    sampleRectangle(x,y);
+                    dragRect = null;
+                    releasePoint = {x,y};
+                    if (rectBuild?.valid) showRectangle();
+                    else {
+                        if (rectBuild) toast(rectangleMessage(), true);
+                        clearRectangle();
                     }
-                }
-                buildStroke = null;
+                } else clearRectangle();
             }
             if (old?.pinched) suppressTap = pointerId;
             if (fieldJump.finish(pointerId, event.originalEvent, type !== 'up' || !fieldJumpAllowed(x, y)))
@@ -1754,7 +1768,7 @@ const device = createDOMInput({
         }
     },
     onRelease: () => {
-        buildStroke = null;
+        if (dragRect) clearRectangle();
         fieldJump.reset();
         points.clear();
         pinchDistance = 0;
@@ -1805,7 +1819,8 @@ function collectInput() {
             } else if (document.body.classList.contains('map-open')) closeMapToField();
             else if (facilityMode === 'manage' && inspectedBuildingId !== null)
                 navigation.replace({ screen: 'build', item: selectedBuilding, query: { stage: 'manage' } });
-            else if (facilityPlanning()) navigate('build');
+            else if (rectBuild) clearRectangle();
+            else if (facilityPlanning()) closeToPlay();
             else if (activeScreen === 'settings' || activeScreen === 'help') returnToPriorRoute();
             else if (activeScreen === 'build') closeToPlay();
             else if (activeScreen !== 'main') togglePause();
@@ -2503,41 +2518,28 @@ function screenPoint(x, y, z = 20) {
         point.x > 30 && point.x < innerWidth - 30 && point.y > 130 && point.y < innerHeight - 90;
     return inside ? { x: point.x, y: point.y } : null;
 }
-function freeCellPoint(type) {
+function freeCellPoint(type, width = 1) {
     const shown = displayedWorld();
-    // A pending HUD resize is not a missing cell. Round-trip the projection
-    // against this frame's picking coordinates, including while the bar resizes.
     if (!shown?.base) return null;
-    const def = CONFIG.buildings[type];
-    const block = BLOCKS[type];
-    const extend = facilityMode !== 'move' && block &&
-        (type === 'socket' || settings.guideOff || GUIDE_STEPS[guide.step]?.id !== 'separate');
-    const pointAt = (col, row, requireExtension) => {
-        const preview = facilityMode === 'move' ? getMovePreview(state, inspectedBuildingId, col, row)
-            : getBuildPreview(state, type, col, row);
-        if (!preview.ok || (preview.chain && (preview.chain.buildingId != null) !== requireExtension)) return null;
+    const projected = (col, row) => {
         const spot = getBuildingPosition(shown.base, { col, row, w: 1, h: 1 });
         const point = screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown));
         if (!point || document.elementFromPoint(point.x, point.y) !== $('world')) return null;
         const pick = renderer.screenToBuildCell(point.x, point.y, state);
-        return pick.col === col && pick.row === row ? { ...point, buildPreview: preview } : null;
+        return pick.col === col && pick.row === row ? point : null;
     };
-    if (extend) {
-        for (const group of state.buildings) {
-            if (!block.canExtend(group)) continue;
-            for (const cell of group.cells) {
-                for (const [dx, dy] of [[0, 1], [-1, 0], [1, 0], [0, -1]]) {
-                    const point = pointAt(group.col + cell.col + dx, group.row + cell.row + dy, true);
-                    if (point) return point;
-                }
-            }
+    for (let row = state.base.rows - 1; row >= 0; row--) {
+        for (let col = state.base.cols - width; col >= 0; col--) {
+            const preview = facilityMode === 'move' ? getMovePreview(state, inspectedBuildingId, col, row)
+                : getRectPreview(state, type, col, row, width, 1);
+            if (!preview.ok) continue;
+            const first = projected(col, row);
+            if (!first) continue;
+            if (width === 1) return first;
+            const last = projected(col + width - 1, row);
+            if (last) return [first, last];
         }
     }
-    for (let row = state.base.rows - def.h; row >= 0; row--)
-        for (let col = state.base.cols - def.w; col >= 0; col--) {
-            const point = pointAt(col, row, false);
-            if (point) return point;
-        }
     return null;
 }
 function guideHuntTarget() {
@@ -2658,6 +2660,37 @@ function gatheringGuide(title, cost) {
         point,
     } : controls;
 }
+function guideRect() {
+    if (!state?.openWorld || settings.guideOff || facilityMode !== 'place' || !rulesOf(state).localRadar)
+        return null;
+    const id = GUIDE_STEPS[guide.step]?.id;
+    const plan = id === 'squad' ? squadPlan(state) : id === 'radar' ? radarPlan(state, guide) : null;
+    return plan?.type && state.resources.parts >= plan.cost ? { ...plan, valid: true } : null;
+}
+
+function buildLesson(plan) {
+    const radar = plan.type === 'radar';
+    const label = radar ? socketLabel('radar') : unitName(CONFIG.buildings[plan.type].squad.type);
+    const growthRoute = radar ? 'radar' : 'build';
+    if (activeScreen !== 'build' || facilityMode !== 'place') return {
+        title: radar ? tr('레이더를 지으세요', 'Build a radar') : tr('새 부대를 만드세요', 'Add a squad'),
+        detail: tr(label + ' · 부품 ' + plan.cost, label + ' · ' + plan.cost + ' parts'),
+        target: activeScreen !== 'build' ? '#growth-button' : radar ? '#facility-mode-utility' : '#facility-mode-build',
+        growthRoute,
+    };
+    const picker = $('rect-picker');
+    if (picker && !picker.hidden && picker.querySelector('[data-place-type="' + plan.type + '"]:enabled'))
+        return { title: tr(label + ' 선택', 'Choose ' + label), growthRoute };
+    const size = plan.w + '×' + plan.h;
+    return {
+        title: plan.type === 'barracks' ? tr('빈 한 칸을 누르세요', 'Tap one free cell')
+            : tr(size + '칸을 드래그하세요', 'Drag over ' + size + ' cells'),
+        detail: tr(label + ' 선택', 'Choose ' + label),
+        focusCell: true,
+        growthRoute,
+    };
+}
+
 function radarGuide() {
     const plan = radarPlan(state, guide);
     if (!plan) return {
@@ -2666,39 +2699,10 @@ function radarGuide() {
         target: activeScreen === 'build' ? '#facility-mode-manage' : '#growth-button',
     };
     if (plan.facility) return demolitionGuide('socket', plan.facility, plan.cost);
-    if (plan.radar) return {
-        title: tr('레이더 건설 중', 'Building radar'),
-        radarGrid: { square: plan.radar.cells, filled: plan.radar.cells },
-    };
+    if (plan.radar) return { title: tr('레이더 건설 중', 'Building radar') };
     if (state.resources.parts < plan.cost)
         return gatheringGuide(tr('레이더에 쓸 부품을 모으세요', 'Gather parts for the radar'), plan.cost);
-    const placing = facilityMode === 'place' && selectedBuilding === 'socket';
-    const target = placing ? null : activeScreen !== 'build' ? '#growth-button'
-        : facilityMode === 'place' ? '#pattern-list'
-        : selectedBuilding === 'socket' ? '[data-pattern="radar"]'
-        : '#facility-mode-utility';
-    const { col, row } = plan.cell;
-    let point = null;
-    const shown = placing && displayedWorld();
-    const check = placing && getBuildPreview(state, 'socket', col, row);
-    if (shown?.base && check?.ok && check.chain?.buildingId === plan.buildingId) {
-        const spot = getBuildingPosition(shown.base, { col, row, w: 1, h: 1 });
-        const projected = screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown));
-        if (projected && document.elementFromPoint(projected.x, projected.y) === $('world')) {
-            const picked = renderer.screenToBuildCell(projected.x, projected.y, state);
-            if (picked.inBounds && picked.col === col && picked.row === row) point = projected;
-        }
-    }
-    return {
-        title: placing ? (plan.count ? tr('레이더 칸 이어 놓기', 'Connect the radar cells')
-            : tr('표시된 칸에 첫 소켓 놓기', 'Place the first socket on the marker'))
-            : tr('레이더 만들기', 'Build the radar'),
-        detail: tr(`부품 ${plan.cost}`, `${plan.cost} parts`),
-        radarGrid: { square: plan.square,
-            filled: state.buildings.find(building => building.id === plan.buildingId)?.cells ?? [],
-            next: plan.cell },
-        point, target, focusCell: placing, growthRoute: 'radar',
-    };
+    return buildLesson(plan);
 }
 
 function scoutFightContent() {
@@ -2862,27 +2866,12 @@ function guideContent(id) {
     if (id === 'jump') return jumpGuideContent();
     if (id === 'radar') return radarGuide();
     if (id === 'scout-fight') return scoutFightContent();
-    if (id === 'connect' || id === 'separate') {
-        const full = fullDeckGuide('barracks');
-        if (full) return full;
-        const cost = CONFIG.buildings.barracks.cost.parts;
-        if (state.resources.parts < cost)
-            return gatheringGuide(tr('병영을 지을 부품을 모으세요', 'Gather parts for barracks'), cost);
-        const hasGroup = state.buildings.some(b => isBarracks(b.type));
-        const placing = facilityMode === 'place' && selectedBuilding === 'barracks';
-        const target = placing ? null : activeScreen !== 'build' ? '#growth-button'
-            : facilityMode === 'place' ? '#pattern-list'
-            : selectedBuilding === 'barracks' ? '[data-pattern="barracks"]'
-            : '#facility-mode-build';
-        const separating = id === 'separate';
-        return {
-            title: !hasGroup ? tr('빈 칸에 병영을 지으세요', 'Start a barracks')
-                : separating ? tr('한 칸 띄워 새 부대를 만드세요', 'Leave a gap for another squad')
-                : tr('병영을 한 칸 더 지으세요', 'Add a barracks cell'),
-            point: placing ? freeCellPoint('barracks') : null,
-            target,
-            growthRoute: 'build',
-        };
+    if (id === 'squad') {
+        const plan = squadPlan(state);
+        if (!plan) return fullDeckGuide('barracks') ?? {};
+        if (state.resources.parts < plan.cost)
+            return gatheringGuide(tr('병영을 지을 부품을 모으세요', 'Gather parts for barracks'), plan.cost);
+        return buildLesson(plan);
     }
     if (id === 'hunt') {
         if (activeScreen === 'build') return {
@@ -2941,43 +2930,6 @@ function renderTrackerAction(button, content) {
     setText(button, label);
     setAttribute(button, 'data-action', action ?? '');
     if (label) setAttribute(button, 'aria-label', label + ' · ' + content.title);
-}
-
-function renderRadarGrid(anchor, grid) {
-    let diagram = $('guide-radar-grid');
-    if (!grid?.square?.length) {
-        if (diagram) diagram.hidden = true;
-        return;
-    }
-    if (!diagram) {
-        diagram = document.createElement('span');
-        diagram.id = 'guide-radar-grid';
-        diagram.className = 'guide-radar-grid';
-        diagram.setAttribute('role', 'img');
-        anchor.after(diagram);
-    }
-    diagram.hidden = false;
-    const { square, filled, next } = grid;
-    const label = tr(`레이더: ${square.length}칸 중 ${filled.length}칸 배치`,
-        `Radar: ${filled.length} of ${square.length} cells placed`);
-    setAttribute(diagram, 'aria-label', label);
-    const sameCell = (a, b) => b && a.col === b.col && a.row === b.row;
-    const left = Math.min(...square.map(c => c.col));
-    const top = Math.min(...square.map(c => c.row));
-    let signature = '';
-    for (const cell of square) signature += filled.some(b => sameCell(cell, b)) ? 'F'
-        : sameCell(cell, next) ? 'N' : 'O';
-    if (diagram.dataset.layout === signature) return;
-    diagram.dataset.layout = signature;
-    const cells = square.map(cell => {
-        const x = 1 + (cell.col - left) * 11;
-        const y = 1 + (cell.row - top) * 11;
-        const fill = filled.some(b => sameCell(cell, b)) ? 'currentColor' : 'none';
-        const stroke = sameCell(cell, next) ? 'currentColor' : '#75829a';
-        return `<rect x="${x}" y="${y}" width="8" height="8" rx="1" fill="${fill}" stroke="${stroke}"/>`;
-    }).join('');
-    const image = `<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">${cells}</svg>`;
-    diagram.innerHTML = image;
 }
 
 let inspectedSite = null;
@@ -3114,20 +3066,13 @@ function renderGuide() {
     // Rally and a distant scout objective must not compete for the same tap.
     const defending = active && activeScreen === 'play' && id === 'scout-fight' &&
         (getCombatAlert(state)?.danger || getBattleReport(state)?.warningUntilMs > state.elapsedMs);
-    const shown = active && !open && !selectedRecipe && !defending && (teaching || activeScreen === 'play');
+    const shown = active && !open && !defending && (teaching || activeScreen === 'play');
     if (shown && teaching && id === 'jump' && activeScreen === 'play' && !guide.jumpLessonShown) {
         guide.jumpLessonShown = true;
         if (state.order.type !== 'attack') selectCommand('move');
     }
     let content = {};
     if (shown) content = looking ? sightContent(inspectedSite) : teaching ? guideContent(id) : expeditionGoalContent();
-    // The visible ring and the panel share the same approved placement, not a synthetic hover.
-    const previousPreview = guidedBuildPreview;
-    guidedBuildPreview = teaching && (id === 'connect' || id === 'separate')
-        ? content.point?.buildPreview ?? null : null;
-    if (guidedBuildPreview && !hoveredCell && !buildStroke &&
-        previousPreview?.chain?.type !== guidedBuildPreview.chain?.type)
-        renderCellPreview(guidedBuildPreview);
     if (shown && wasScoutFight && guide.scout?.won && step === GUIDE_STEPS.length)
         guide.scout.announced = true;
     if (shown && !teaching && !looking && guide.scout?.announced && content.action === 'advance') {
@@ -3143,14 +3088,13 @@ function renderGuide() {
         guidedGrowthRoute = null;
         return;
     }
-    const { title, detail, target, point, enemyPoint, growthRoute, radarGrid } = content;
+    const { title, detail, target, point, enemyPoint, growthRoute } = content;
     guidedGrowthRoute = growthRoute ?? null;
     renderTrackerAction(locate, content);
     setText($('guide-title'), title);
     const guideDetail = $('guide-detail');
     setText(guideDetail, detail ?? '');
     guideDetail.hidden = !detail;
-    renderRadarGrid(guideDetail, radarGrid);
     const count = $('guide-count');
     count.hidden = !teaching;
     if (teaching) {
@@ -4487,6 +4431,7 @@ function facilityEffect(type) {
 function utilityStatus(building) {
     if (paused) return tr('일시정지', 'Paused');
     const def = CONFIG.buildings[building.type];
+    if (def.machine) return tr('장착 완료', 'Equipped');
     const low = tr('전류 부족', 'Low power');
     if (building.type === 'radar') {
         if (building.scan?.boardId !== minimapBoardId()) return tr('탐지 대기', 'Awaiting scan');
@@ -4503,18 +4448,22 @@ function utilityStatus(building) {
     return state.resources.energy < def.energyPerPickup ? low : tr('자동 회수', 'Collecting');
 }
 
-function patternDiagram(cells) {
-    const left = Math.min(...cells.map(c => c.col));
-    const top = Math.min(...cells.map(c => c.row));
-    const width = Math.max(...cells.map(c => c.col)) - left + 1;
-    const height = Math.max(...cells.map(c => c.row)) - top + 1;
-    const blocks = cells.map(({col, row}) =>
-        `<rect x="${(col - left) * 10}" y="${(row - top) * 10}" width="9" height="9" rx="1.8"/>`
-    ).join('');
-    return `<svg viewBox="0 0 40 30" aria-hidden="true" fill="currentColor"><g transform="translate(${20 - width * 5} ${15 - height * 5})">${blocks}</g></svg>`;
+function patternDiagram(w, h, machine) {
+    // Draw actual deck cells, with slightly wider seams between machine modules.
+    let blocks = '';
+    for (let y = 0; y < w; y++) {
+        for (let x = 0; x < h; x++) {
+            const wide = machine && x % 2 === 0;
+            const tall = machine && y % 2 === 0;
+            blocks += `<rect x="${x * 10}" y="${y * 10}" width="${wide ? 9 : 8}" height="${tall ? 9 : 8}" rx="1.5"/>`;
+        }
+    }
+    return `<b class="footprint" aria-hidden="true"><svg viewBox="0 0 ${Math.max(h, 3) * 10} ${Math.max(w, 2) * 10}" fill="currentColor">
+        <g transform="translate(${Math.max(0, 3 - h) * 5 + 1} ${Math.max(0, 2 - w) * 5 + 1})">${blocks}</g>
+    </svg>${w}×${h}</b>`;
 }
 
-const squadName = type => unitName(CONFIG.buildings[type].squad.type);
+
 const SQUAD_ROLES = {
     melee: ['근접전', 'Melee'],
     ranged: ['후방 사격', 'Support'],
@@ -4526,104 +4475,61 @@ const SQUAD_ROLES = {
     electric: ['연쇄 공격', 'Chain'],
     bomber: ['폭발', 'Blast'],
 };
-function placementPrice(parts) {
-    return tr(`부품 ${parts}`, `${parts} parts`);
-}
-function squadPlacement(result, parts, previous = null, replacesSquad = false) {
-    const outcome = previous
-        ? squadName(previous) + ' → ' + squadName(result)
-        : tr(`새 ${squadName(result)} 부대`, `New ${squadName(result).toLowerCase()} squad`);
-    return joinStatus(outcome, placementPrice(parts),
-        replacesSquad && tr('기존 부대 해산', 'Old squad disbands'));
-}
-function chainPreviewText({ chain, linked, cost, replacesSquad }) {
-    const group = state.buildings.find(b => b.id === chain.buildingId);
-    if (isBarracks(chain.type)) return squadPlacement(chain.type, cost.parts, group?.type, replacesSquad);
-    const outcome = group ? socketLabel(group.type) + ' → ' + socketLabel(chain.type) : socketLabel(chain.type);
-    const powerLoss = group?.type === 'generator' && group.progress >= 1
-        ? tr('발전 중단, 저장 −', 'Power stops, storage −') + CONFIG.buildings.generator.storageCapacity : '';
-    return joinStatus(outcome, placementPrice(cost.parts), powerLoss, linked && powerLinkLabel());
-}
-
 let facilityLanguage = null;
 let displayedPatterns = null;
-let selectedRecipe = null;
+let referenceTab = 'barracks';
 
-function updateRecipe() {
-    if (!selectedRecipe) return;
-    const { base, buildings } = state;
-    const layout = [base.cols, base.rows, ...buildings.map(b => [b.id, b.col, b.row, b.type].join(','))].join('|');
-    if (selectedRecipe.layout === layout) return;
-    const { type } = selectedRecipe;
-    const plan = buildPatternPlan(state, 'barracks', type, BARRACKS_SHAPES[type].length, selectedRecipe.plan?.path);
-    hoveredCell = hoverWorld = null;
-    selectedRecipe = { type, layout, plan };
+function highlightPatterns(types) {
+    for (const item of $('pattern-list').children)
+        item.classList.toggle('highlighted', types.includes(item.dataset.pattern));
 }
 
-function choosePattern(element) {
-    const block = $('pattern-list').dataset.block;
-    if (facilityMode !== 'place') enterPlacement(block);
-    if (block !== 'barracks') return;
-    const type = element.dataset.pattern;
-    selectedRecipe = selectedRecipe?.type === type ? null : { type };
-    hoveredCell = hoverWorld = null;
-    updateFacilityPlanning();
-}
-
-// Show the roster change before committing. Both icons come from the same
-// preloaded images as the pattern table. The number is full squad capacity.
-function showRoster(chain) {
-    const slot = $('build-selection').children[1];
-    if (!chain || !isBarracks(chain.type)) {
-        setText(slot, '');
-        return;
+// A reference tab only changes the legend. The drag determines every available choice.
+function updatePatternList() {
+    const list = $('pattern-list');
+    if (displayedPatterns !== referenceTab) {
+        displayedPatterns = referenceTab;
+        const barracks = referenceTab === 'barracks';
+        const machine = referenceTab === 'machine';
+        setText($('pattern-title'), tr('필요한 공간', 'Deck cells'));
+        setText($('pattern-note'), machine
+            ? tr('기계 1칸 = 2×2 · 종류별 1개', '1 module = 2×2 · One each')
+            : barracks
+              ? tr('부품 · ×부대 인원', 'Parts · ×Squad size')
+              : tr('부품 · ★ 마을당 1개', 'Parts · ★ One per village'));
+        list.dataset.block = referenceTab;
+        list.innerHTML = rectangleSizes.map(([w, h]) => {
+            const entries = rectangleTypes(w, h).filter(type => {
+                const def = CONFIG.buildings[type];
+                return barracks ? def.squad : machine ? def.machine : !def.squad && !def.machine;
+            });
+            return entries.map((type, index) => {
+                const def = CONFIG.buildings[type];
+                const unit = def.squad?.type;
+                const label = barracks ? unitName(unit) : socketLabel(type);
+                const role = barracks ? tr(...SQUAD_ROLES[unit]) : facilityEffect(type);
+                const roster = barracks ? ' · ×' + def.squad.capacity : '';
+                const caption = icon('parts') + def.cost.parts + (def.unique ? ' ★' : roster);
+                const details = label + ' · ' + w + '×' + h + tr('칸 · 총 부품 ', ' cells · Total parts ') +
+                    def.cost.parts + roster + ' · ' + role;
+                const picture = barracks ? 'units:' + unit : 'buildings:' + type;
+                return `<li data-pattern="${type}" data-count="${entries.length}" aria-label="${details}" title="${details}">
+                    ${index ? '' : patternDiagram(w, h, machine)}<img data-art="${picture}" alt="">
+                    <span>${label}<small>${caption}</small></span>
+                </li>`;
+            }).join('');
+        }).join('');
+        fillPictures();
     }
-    const before = state.buildings.find(b => b.id === chain.buildingId)?.type;
-    const key = (before ?? '+') + ':' + chain.type;
-    if (slot.firstElementChild?.dataset.roster === key) return;
-    const roster = document.createElement('b');
-    roster.className = 'squad-preview';
-    roster.dataset.roster = key;
-    roster.setAttribute('aria-hidden', 'true');
-    const add = type => {
-        const squad = CONFIG.buildings[type].squad;
-        const image = document.createElement('img');
-        image.alt = '';
-        image.dataset.art = 'units:' + squad.type;
-        roster.append(image, '×' + squad.capacity);
-    };
-    if (before) add(before);
-    roster.append(before ? ' → ' : '+ ');
-    add(chain.type);
-    slot.replaceChildren(roster);
-    fillPictures();
-}
-function updatePatternList(blockType) {
-    if (displayedPatterns === blockType) return;
-    displayedPatterns = blockType;
-    const group = BLOCKS[blockType];
-    const barracks = blockType === 'barracks';
-    setText($('pattern-title'), barracks ? tr('병종 조합표', 'Unit shapes') : tr('건물 조합표', 'Building shapes'));
-    setText($('pattern-note'), barracks
-        ? tr('완성 총액·편제 · 회전/뒤집기 가능', 'Full cost and squad size · Rotate or flip')
-        : tr('총비용 · ★ 1곳', 'Full cost · ★ one'));
-    $('pattern-list').dataset.block = blockType;
-    $('pattern-list').innerHTML = Object.entries(group.shapes).map(([type, cells]) => {
-        const unit = barracks && CONFIG.buildings[type].squad.type;
-        const label = barracks ? unitName(unit) : socketLabel(type);
-        const def = CONFIG.buildings[type];
-        const role = barracks ? tr(...SQUAD_ROLES[unit]) : facilityEffect(type);
-        const roster = barracks ? tr(' · ' + def.squad.capacity + '기', ' · ' + def.squad.capacity + ' units') : '';
-        const caption = icon('parts') + def.cost.parts + (barracks ? roster : def.unique ? ' ★' : '');
-        const details = label + ' · ' + cells.length + tr('칸 · 총 부품 ', ' cells · Total parts ') +
-            def.cost.parts + roster + ' · ' + role;
-        const picture = barracks ? 'units:' + unit : 'buildings:' + type;
-        return `<li data-pattern="${type}" role="button" tabindex="0" aria-label="${details}" title="${details}">
-            ${patternDiagram(cells)}<img data-art="${picture}" alt=""><span>${label}<small>${caption}</small></span>
-        </li>`;
-    }).join('');
-    $('facility-picture').dataset.art = 'buildings:' + blockType;
-    fillPictures();
+    for (const el of list.children) {
+        const type = el.dataset.pattern;
+        if (!CONFIG.buildings[type].unique) continue;
+        const owned = state.buildings.some(b => b.type === type);
+        if (el.classList.contains('owned') === owned) continue;
+        el.classList.toggle('owned', owned);
+        el.querySelector('small').innerHTML = owned ? tr('보유 1/1', 'Owned') : icon('parts') + CONFIG.buildings[type].cost.parts + ' ★';
+        setAttribute(el, 'aria-label', el.title + (owned ? tr(' · 보유 중', ' · Owned') : ''));
+    }
 }
 
 function buildConstructionUI() {
@@ -4673,33 +4579,7 @@ function updateVillageExpansion() {
 function updateFacilityBrowser() {
     buildConstructionUI();
     updateFacilityMode();
-    updateVillageExpansion();
-    const def = CONFIG.buildings[selectedBuilding];
-    updatePatternList(selectedBuilding);
-    const cell = selectedBuildCell;
-    const check = cell && getBuildPreview(state, selectedBuilding, cell.col, cell.row);
-    const cost = check?.cost.parts ?? def.cost.parts;
-    const partsShort = Math.max(0, Math.ceil(cost - state.resources.parts));
-    const status = $('facility-status');
-    for (const el of $('pattern-list').children) {
-        const type = el.dataset.pattern;
-        el.classList.toggle('highlighted', type === check?.chain?.type);
-        if (!CONFIG.buildings[type].unique) continue;
-        const owned = state.buildings.some(b => b.type === type);
-        if (el.classList.contains('owned') === owned) continue;
-        el.classList.toggle('owned', owned);
-        el.querySelector('small').innerHTML = owned ? tr('보유 1/1', 'Owned 1/1') : icon('parts') + CONFIG.buildings[type].cost.parts + ' ★';
-        setAttribute(el, 'aria-label', el.title + (owned ? tr(' · 보유 중', ' · Owned') : ''));
-    }
-    const price = !check?.chain && tr(`첫 칸 부품 ${cost}`, `First cell ${cost} parts`);
-    setText($('facility-name'), joinStatus(blockLabel(selectedBuilding), price));
-    setText($('facility-description'), '');
-    let reason = '';
-    if (check) reason = check.ok ? chainPreviewText(check) : buildCheckReason(check);
-    else if (partsShort) reason = tr('부품 ' + partsShort + ' 부족', 'Need ' + partsShort + ' more parts');
-    setText(status, reason);
-    status.classList.toggle('invalid', Boolean(check && !check.ok));
-    status.hidden = !reason;
+    updatePatternList();
 }
 function openConstructionCell(x, y) {
     const cell = renderer.screenToBuildCell(x, y, state);
@@ -4710,11 +4590,7 @@ function openConstructionCell(x, y) {
         inspectBuilding(building);
         return true;
     }
-    navigation.navigate({
-        screen: 'build',
-        item: selectedBuilding,
-        query: { cell: `${col},${row}` },
-    });
+    enterPlacement(selectedBuilding);
     return true;
 }
 function enterPlacement(item = selectedBuilding) {
@@ -4732,13 +4608,14 @@ function inspectBuilding(building) {
 }
 function updateFacilityMode() {
     const editing = facilityMode === 'manage' || facilityMode === 'move';
-    const barracks = selectedBuilding === 'barracks';
     $('growth-panel').dataset.facilityMode = facilityMode;
     $('facility-mode-build').innerHTML = icon('swarm') + tr('병종', 'Units');
     $('facility-mode-utility').innerHTML = icon('build') + tr('건물', 'Buildings');
+    $('facility-mode-machine').innerHTML = icon('chip') + tr('기계', 'Machines');
     $('facility-mode-manage').innerHTML = icon('settings') + tr('관리', 'Manage');
-    setAttribute($('facility-mode-build'), 'aria-pressed', !editing && barracks);
-    setAttribute($('facility-mode-utility'), 'aria-pressed', !editing && !barracks);
+    setAttribute($('facility-mode-build'), 'aria-pressed', !editing && referenceTab === 'barracks');
+    setAttribute($('facility-mode-utility'), 'aria-pressed', !editing && referenceTab === 'socket');
+    setAttribute($('facility-mode-machine'), 'aria-pressed', !editing && referenceTab === 'machine');
     setAttribute($('facility-mode-manage'), 'aria-pressed', editing);
 }
 
@@ -4805,7 +4682,7 @@ function updateSquadDetails(building) {
         : tr(`충원 ${Math.floor(squad.progress * 100)}%`, `Filling ${Math.floor(squad.progress * 100)}%`);
     setText($('build-selection').children[1], `${unitName(squad.type)} ${squad.count}/${squad.capacity} · ${status}`);
     if (building.cells) {
-        const label = canExtendBarracks(building) ? tr('연결 가능', 'Can extend') : tr(`${building.cells.length}칸 완성`, 'Complete');
+        const label = tr(`${building.cells.length}칸`, `${building.cells.length} cells`);
         setText($('build-selection').children[0], nameFor(building.type, CONFIG.buildings[building.type]) + ' · ' + label);
     }
     setText($('build-reason'), squadBenefit(squad));
@@ -4826,10 +4703,8 @@ function updateFacilityPlanning() {
     if (!inspected || !def.weapon) selection.classList.remove('power-shortage');
     if (facilityMode === 'place') {
         buildConstructionUI();
-        updatePatternList(selectedBuilding);
-        updateRecipe();
-        for (const el of $('pattern-list').children)
-            setAttribute(el, 'aria-pressed', el.dataset.pattern === selectedRecipe?.type);
+        updatePatternList();
+        if (releasePoint && rectBuild) showRectangle();
     }
     $('facility-manage-selection').hidden = !inspected || grouped;
     $('move-facility').hidden = !grouped || inspected.progress < 1;
@@ -4897,21 +4772,12 @@ function updateFacilityPlanning() {
         else setText($('build-reason'), tr('첫 칸을 놓을 곳을 누르세요. 모양은 그대로 유지돼요.', 'Tap a destination for the first cell. The shape stays intact.'));
         return;
     }
-    setText(selection.children[0], blockLabel(type));
-    if (buildStroke?.dragged) return refreshBuildStroke();
-    if (hoveredCell) return previewCell(hoveredCell.col, hoveredCell.row);
-    if (selectedRecipe) {
-        const first = selectedRecipe.plan?.path[0];
-        if (first) return renderCellPreview(getBuildPreview(state, 'barracks', first.col, first.row));
-        renderCellPreview({ ok: false, code: 'no-layout', reason: tr('배치 공간 또는 정원 부족', 'No room or squad capacity') });
-        return;
-    }
-    if (type === 'barracks' && guidedBuildPreview) return renderCellPreview(guidedBuildPreview);
-    setText(selection.children[1], tr('첫 칸 부품 ' + def.cost.parts, 'First cell ' + def.cost.parts));
-    for (const el of $('pattern-list').querySelectorAll('.highlighted')) el.classList.remove('highlighted');
+    setText(selection.children[0], rectBuild ? rectangleTitle() : tr('건설','Build'));
+    setText(selection.children[1], '');
     const reason = $('build-reason');
-    reason.classList.remove('invalid');
-    setText(reason, tr('한 칸 누르기 · 이어서 드래그', 'Tap a cell · Drag to connect'));
+    reason.classList.toggle('invalid', Boolean(rectBuild && !rectBuild.valid));
+    setText(reason, rectBuild ? rectangleMessage() : tr('빈칸을 누르거나 사각형으로 드래그하세요', 'Tap or drag a rectangle on empty cells'));
+    highlightPatterns(rectBuild ? rectangleTypes(rectBuild.w, rectBuild.h) : []);
 }
 function buildCheckReason(check) {
     if (check.code === 'unique') {
@@ -4942,27 +4808,10 @@ function buildCheckReason(check) {
 function previewCell(col, row) {
     if (!placingFacility()) return;
     hoveredCell = { col, row };
-    const radar = activeRadarPlacement();
-    const outsideLesson = radar && (!radar.square || !allowsRadarPlacement(state, radar, col, row));
-    const check = outsideLesson ? { ok: false, code: 'radar-lesson',
-        reason: tr('레이더 안내가 표시한 칸부터 연결하세요.', 'Start from the radar marker and connect the square.') }
-        : facilityMode === 'move' ? getMovePreview(state, inspectedBuildingId, col, row)
-        : getBuildPreview(state, selectedBuilding, col, row);
-    renderCellPreview(check);
-    return check;
-}
-function renderCellPreview(check) {
-    if (facilityMode === 'place') showRoster(check.chain);
-    for (const el of $('pattern-list').children)
-        el.classList.toggle('highlighted', el.dataset.pattern === check.chain?.type);
+    const check = getMovePreview(state, inspectedBuildingId, col, row);
     $('build-reason').classList.toggle('invalid', !check.ok);
-    setText(
-        $('build-reason'),
-        check.ok
-            ? facilityMode === 'move' ? tr('이 칸으로 재배치', 'Move to this cell')
-            : chainPreviewText(check)
-            : buildCheckReason(check),
-    );
+    setText($('build-reason'),check.ok ? tr('이 칸으로 재배치', 'Move to this cell') : buildCheckReason(check));
+    return check;
 }
 function frameVillageInPanel() {
     if (!renderer || !state || !follow || activeScreen !== 'build') return;
@@ -5032,50 +4881,62 @@ function placeOnVillage(x, y) {
         return;
     }
     if (facilityMode === 'move') issue({ type: 'moveFacility', buildingId: inspectedBuildingId, col: cell.col, row: cell.row });
-    else requestConstruction(cell);
 }
-function activeRadarPlacement() {
-    if (facilityMode !== 'place' || selectedBuilding !== 'socket' ||
-        settings.guideOff || GUIDE_STEPS[guide.step]?.id !== 'radar') return null;
-    const plan = radarPlan(state, guide);
-    return plan?.radar ? null : plan ?? {};
+
+function clearRectangle() {
+    dragRect = rectBuild = releasePoint = null;
+    rectPicker.close();
 }
-function buildStrokeCell(x, y) {
-    if (document.elementFromPoint(x, y) !== $('world')) return null;
-    return renderer.screenToBuildCell(x, y, state);
+function sampleRectangle(x, y) {
+    const end = renderer.screenToBuildCell(x, y, state);
+    if (!end.inBounds || document.elementFromPoint(x, y) !== $('world')) {
+        rectBuild = null;
+        return;
+    }
+    const { col, row, w, h } = rectangleBetween(dragRect.first, end);
+    const types = rectangleTypes(w, h);
+    const valid = types.length > 0 &&
+        !['bounds', 'occupied', 'inactive'].includes(getRectPreview(state, types[0], col, row, w, h).code);
+    rectBuild = { col, row, w, h, valid, machine: machineTypes(w, h).length > 0 };
 }
-function refreshBuildStroke() {
-    const radar = activeRadarPlacement();
-    let first;
-    buildStroke.update(state, (draft, type, col, row) => {
-        if (radar && (!radar.square || !allowsRadarPlacement(draft, radar, col, row))) return { ok: false };
-        const check = getBuildPreview(draft, type, col, row);
-        if (check.ok) first ??= check;
-        return check;
+function rectangleTitle() {
+    const { w, h, machine } = rectBuild;
+    return w + '×' + h + (machine ? tr(' · 기계 ', ' · Machine ') + w / 2 + '×' + h / 2 : '');
+}
+function rectangleMessage() {
+    if (!rectBuild.valid) return rectangleTypes(rectBuild.w, rectBuild.h).length
+        ? tr('다른 시설과 겹쳐요', 'Space occupied') : tr('조합표에 있는 크기로 그려보세요', 'Try a size shown in the table');
+    return releasePoint ? tr('지을 시설을 선택하세요', 'Choose a facility') : tr('놓아서 선택', 'Release to choose');
+}
+function showRectangle() {
+    if (state.status !== 'playing' || modalOpen || facilityMode !== 'place') return clearRectangle();
+    const { col, row, w, h } = rectBuild;
+    const suggested = guideRect()?.type;
+    const items = rectangleTypes(w, h).map(type => {
+        const check = getRectPreview(state, type, col, row, w, h);
+        const squad = CONFIG.buildings[type].squad;
+        const price = check.cost.parts + tr(' 부품', ' parts');
+        return {
+            type, price, recommended: suggested === type,
+            label: squad ? unitName(squad.type) : socketLabel(type),
+            art: squad ? 'units:' + squad.type : 'buildings:' + type,
+            reason: check.ok ? '' : check.code === 'parts' ? price + tr(' 필요', ' needed')
+                : check.code === 'unique' ? tr('설치됨', 'Owned')
+                : check.code === 'capacity' ? tr('정원 초과', 'At capacity') : tr('설치 불가', 'Unavailable'),
+        };
     });
-    const count = buildStroke.accepted.length;
-    const cost = buildStroke.cost;
-    const type = buildStroke.resultType;
-    // Highlight the pattern-table row this drag shape becomes, following
-    // the shape in real time as cells join or leave the preview.
-    for (const el of $('pattern-list').children)
-        el.classList.toggle('highlighted', el.dataset.pattern === type);
-    const outcome = type && first
-        ? chainPreviewText({
-              chain: { type, buildingId: first.chain.buildingId }, cost: { parts: cost },
-              replacesSquad: buildStroke.replacesSquad,
-          })
-        : '';
-    showRoster(type && first ? { type, buildingId: first.chain.buildingId } : null);
-    $('build-reason').classList.toggle('invalid', !count);
-    setText($('build-reason'), count ? outcome
-        : tr('배치할 수 있는 칸을 지나가세요.', 'Drag through a valid cell.'));
+    rectPicker.show({
+        title: rectangleTitle(), dismiss: tr('취소', 'Cancel'), items,
+        box: renderer.buildRectBounds(state, rectBuild), release: releasePoint, fillPictures,
+    });
 }
-function requestConstruction({ col, row }) {
-    if (facilityMode !== 'build' && facilityMode !== 'place') return;
-    if (pending.some((c) => c.type === 'build' && c.col === col && c.row === row))
-        return toast(tr('이미 건설을 시작했어요.', 'Construction already started there.'), true);
-    issue({ type: 'build', buildingType: selectedBuilding, col, row });
+function confirmRectangle(buildingType) {
+    if (!rectBuild || !releasePoint || facilityMode !== 'place') return;
+    const { col, row, w, h } = rectBuild;
+    const check = getRectPreview(state, buildingType, col, row, w, h);
+    clearRectangle();
+    if (!check.ok) return toast(buildCheckReason({ ...check, chain: { type: buildingType } }), true);
+    issue({ type: 'buildRect', buildingType, col, row, w, h });
 }
 function updateHelp() {
     const groups = [
@@ -5086,11 +4947,11 @@ function updateHelp() {
             [tr('단축키', 'Keyboard'), tr('1 진격 · 2 이동 · 3 집결 · F 마을 보기 · G/B 건설 · Space 일시정지', '1 Advance · 2 Move · 3 Rally · F Focus · G/B Build · Space Pause')],
         ]],
         ['chip', tr('건설', 'Building'), [
-            [tr('칸 잇기', 'Link cells'), tr('한 칸은 누르고, 여러 칸은 한 번에 드래그하고 놓아요. 이어진 모양이 병종이나 시설을 정해요.', 'Tap for one cell. For a shape, drag across its cells and release. Its shape sets the squad or facility.')],
-            [tr('병영 변경', 'Reshape a barracks'), tr('모양을 바꾸면 기존 부대가 해산하고 새 병종이 충원돼요. 비용은 부품 차액이에요.', 'Changing shape disbands the old squad and recruits the new type. Pay the difference in parts.')],
+            [tr('사각형 건설', 'Build'), tr('빈칸에서 드래그하고 놓은 뒤 원하는 시설을 고르세요. 한 칸은 누르기만 해도 돼요.', 'Drag a rectangle and choose a facility. Tap for one cell.')],
+            [tr('기계', 'Machines'), tr('기계 한 칸은 일반 2×2예요. 같은 기계는 하나만 설치할 수 있어요.', 'Each machine tile covers 2×2 cells. Build one of each type.')],
         ]],
         ['flag', tr('탐험', 'Exploration'), [
-            [tr('레이더', 'Radar'), tr('소켓을 정사각형으로 이어 레이더를 지으면 지도에 주변 마을·광맥·포털이 나타나요.', 'Build a square of sockets for a radar. It reveals nearby villages, deposits and portals on the map.')],
+            [tr('레이더', 'Radar'), tr('2×2를 그려 레이더를 고르면 지도에 주변 마을·광맥·포털이 나타나요.', 'Choose Radar in a 2×2 area. It reveals nearby villages, deposits and portals on the map.')],
             [tr('부품', 'Parts'), tr('광맥은 일꾼이 캐요. 전자석은 주변 전리품을 끌어와요.', 'Workers mine deposits. A magnet draws in nearby loot.')],
             [tr('재건', 'Rebuild'), tr('코어가 파괴돼도 시설과 탐험 기록은 남아요.', 'Your facilities and exploration progress survive the loss of your core.')],
         ]],
@@ -5529,25 +5390,17 @@ function bindButtons() {
         navigation.replace({ screen: 'build', item: selectedBuilding, query: { stage: 'manage' } });
     };
     function chooseCategory(item) {
-        // Tab press goes straight to placement with its table visible.
-        if (facilityMode === 'place' && item === selectedBuilding) return;
-        if (facilityMode === 'place' || facilityMode === 'manage' || facilityMode === 'move')
-            navigation.replace({ screen: 'build', item, query: 'stage=place' });
-        else enterPlacement(item);
+        referenceTab = item;
+        if (facilityMode !== 'place') {
+            navigation.replace({ screen: 'build', item: selectedBuilding, query: 'stage=place' });
+            return;
+        }
+        updateFacilityMode();
+        updatePatternList();
     }
     $('facility-mode-build').onclick = () => chooseCategory('barracks');
     $('facility-mode-utility').onclick = () => chooseCategory('socket');
-    $('pattern-list').onclick = ({ target }) => {
-        const item = target.closest('[data-pattern]');
-        if (item) choosePattern(item);
-    };
-    $('pattern-list').onkeydown = (event) => {
-        if (!['Enter', ' '].includes(event.key)) return;
-        if (!event.target.closest?.('[data-pattern]')) return;
-        event.preventDefault();
-        event.stopPropagation();
-        choosePattern(event.target.closest('[data-pattern]'));
-    };
+    $('facility-mode-machine').onclick = () => chooseCategory('machine');
     $('move-facility').onclick = () => {
         if (facilityMode !== 'manage' || inspectedBuildingId == null) return;
         navigation.navigate({ screen: 'build', item: selectedBuilding,
@@ -5824,13 +5677,11 @@ function render(frameTimeMs) {
             minimap.firstScan?.startedMs != null && state.exploration?.reading?.boardId === minimap.firstScan.boardId
             ? minimap.firstScan : null,
         buildType: facilityMode === 'move' ? state.buildings.find(b => b.id === inspectedBuildingId)?.type
-            : placingFacility() || selectedBuildCell ? selectedBuilding : null,
-        buildStroke: buildStroke?.dragged ? buildStroke.accepted : null,
-        recipePath: selectedRecipe?.plan?.path,
-        radarSquare: activeRadarPlacement()?.square,
+            : placingFacility() ? selectedBuilding : null,
+        rectBuild: facilityMode === 'place' ? rectBuild ?? (dragRect ? null : guideRect()) : null,
         movingBuildingId: facilityMode === 'move' ? inspectedBuildingId : null,
         inspectedBuildingId: facilityMode === 'manage' ? inspectedBuildingId : null,
-        hoverWorld: facilityMode === 'manage' ? null : selectedBuildCell || hoveredCell || hoverWorld,
+        hoverWorld: facilityMode === 'manage' ? null : hoveredCell || hoverWorld,
         frameTimeMs: frameDeltaMs,
         frameNowMs: frameTimeMs,
         multiplayerConnection:multiplayer,
@@ -6132,6 +5983,7 @@ async function boot() {
             presentationBuffer: renderer?.presentation.pacing ?? null,
             headroomFeedback: renderer?.presentation.headroomFeedback ?? null,
             facilities: state.buildings.map(b => b.type),
+            freeBuildPair: facilityMode === 'place' ? freeCellPoint('orbit', 2) : null,
             freeBuildCell: placingFacility() ? freeCellPoint(selectedBuilding) : null,
             tick: state.tick,
             saveBlocked: Boolean(saveIssue),

@@ -1,3 +1,4 @@
+import { machineIcons } from '../../src/machine-icons.js';
 import { Arena } from './arena.js';
 import { COOLDOWN_MS, TOOLS } from './physics.js';
 import { ROUND_SECONDS } from './duel.js';
@@ -34,6 +35,9 @@ const metrics = {
 const scenes = [...document.querySelectorAll('[data-scene]')];
 const equipment = [...document.querySelectorAll('[data-part]')];
 const tools = [...document.querySelectorAll('[data-tool]')];
+for (const button of [...equipment, ...tools]) {
+    button.querySelector('svg').innerHTML = machineIcons[button.dataset.part ?? button.dataset.tool];
+}
 const sound = new AudioPlayer({
     volume: 0.7,
     maxVoices: 8,

@@ -57,8 +57,8 @@ try {
         window.pinPlayTest = {
             cell: (x,y)=>renderer.screenToBuildCell(x,y,state),
             occupied: (c,r)=>!!getBuildingAtCell(state,c,r),
-            startsSquad: (c,r)=>{const p=getBuildPreview(state,'barracks',c,r);return p.ok&&p.chain.buildingId==null;},
-            status: ()=>({parts:state.resources.parts, dimensions:[state.base.cols,state.base.rows]}),
+            canBuild: (c,r)=>getRectPreview(state,'barracks',c,r,1,1).ok,
+            status: ()=>({parts:state.resources.parts}),
             account: async (cell) => {
                 const save = await campaignClient.snapshot();
                 const board = save.openWorld.boards[save.openWorld.currentBoardId];
@@ -68,6 +68,7 @@ try {
                     parts: village.resources.parts,
                     collected: village.stats.partsCollected,
                     invested: selected?.invested.parts,
+                    type: selected?.type,
                 };
             },
             loadConstructionBudget: ()=>{
@@ -85,7 +86,7 @@ try {
                 fixture.resources.parts=5000;
                 for(let row=0;row<fixture.base.rows;row++)for(let col=0;col<fixture.base.cols;col++){
                     if(!getBuildingAtCell(fixture,col,row))
-                        applyCommand(fixture,{type:'build',buildingType:'socket',col,row});
+                        applyCommand(fixture,{type:'buildRect',buildingType:'socket',col,row,w:1,h:1});
                 }
                 launchCampaign(snapshotGame(fixture));
             },
@@ -119,7 +120,7 @@ try {
         const target = p.locator('#facility-mode-build');
         if (await target.isVisible()) await target.click();
         // Unified construction: the unit table stays up while placing, the
-        // toggle swaps to the building table (and placement target), and back.
+        // toggle swaps only the reference table, never the placement target.
         await p.waitForFunction(
             () =>
                 document.querySelector('#pattern-list').dataset.block === 'barracks' &&
@@ -136,10 +137,13 @@ try {
         await p.waitForFunction(
             () => document.querySelector('#pattern-list').dataset.block === 'barracks',
         );
+        await p.locator('#facility-mode-machine').click();
+        await p.waitForFunction(() => document.querySelector('#pattern-list').dataset.block === 'machine');
+        assert.equal(await p.locator('#pattern-list [data-pattern]').count(), 13);
+        await p.locator('#facility-mode-build').click();
         await p.waitForFunction(() => window.__pinVillage.diagnostics().freeBuildCell);
         function coordinates() {
             const result = new Map();
-            const { dimensions } = pinPlayTest.status();
             for (let y = 80; y < innerHeight - 65; y += 4)
                 for (let x = 10; x < innerWidth - 10; x += 4) {
                     if (document.elementFromPoint(x, y)?.id !== 'world') continue;
@@ -154,31 +158,26 @@ try {
                 }
             return [...result.values()]
                 .filter((v) => v.n > 8)
-                .map((v) => ({ ...v, x: v.x / v.n, y: v.y / v.n, dimensions,
-                    startsSquad: pinPlayTest.startsSquad(v.col, v.row) }));
+                .map((v) => ({ ...v, x: v.x / v.n, y: v.y / v.n,
+                    canBuild: pinPlayTest.canBuild(v.col, v.row) }));
         }
         const options = await p.evaluate(coordinates);
-        const pairs = options.filter((a) => a.startsSquad).flatMap((a) =>
-            options.filter((b) => b.startsSquad && b.row === a.row && b.col === a.col + 1).map((b) => [a, b]),
+        const pairs = options.filter((a) => a.canBuild).flatMap((a) =>
+            options.filter((b) => b.canBuild && b.row === a.row && b.col === a.col + 1).map((b) => [a, b]),
         );
-        const path = mobile
-            ? pairs[0]
-            : pairs
-                  .map(([a, b]) => [
-                      a,
-                      b,
-                      options.find((c) => c.startsSquad && c.col === b.col && c.row === b.row + 1),
-                  ])
-                  .find(([, , c]) => c);
-        assert.ok(path, mobile ? 'visible pair' : 'visible L stroke');
+        const path = mobile ? pairs[0] : pairs.map(([a, b]) => [
+            a, b,
+            options.find((c) => c.col === b.col && c.row === b.row + 1),
+            options.find((d) => d.col === a.col && d.row === a.row + 1),
+        ]).find(([, , c, d]) => c && d);
+        assert.ok(path, mobile ? 'visible pair' : 'visible 2×2 rectangle');
         const [a, b, c] = path;
-        const expectedInvestment = mobile ? 125 : 200;
-        const resultType = mobile ? 'range' : 'shieldHall';
-        const resultCapacity = mobile ? 10 : 5;
-        assert.match(
-            await p.locator(`#pattern-list [data-pattern="${resultType}"]`).getAttribute('aria-label'),
-            new RegExp(`총 부품 ${expectedInvestment} · ${resultCapacity}기`),
+        const resultType = mobile ? 'range' : 'ram';
+        const expectedInvestment = await p.evaluate(
+            type => window.__pinVillage.config.buildings[type].cost.parts, resultType,
         );
+        const choose = type => p.locator('#rect-picker [data-place-type="' + type + '"]');
+        const picker = p.locator('#rect-picker');
         const initialAccount = await p.evaluate(() => pinPlayTest.account());
         if (mobile) {
             const session = await context.newCDPSession(p);
@@ -205,6 +204,7 @@ try {
                 await p.evaluate(({ col, row }) => pinPlayTest.occupied(col, row), a),
                 false,
             );
+            assert.equal(await picker.isVisible(), false);
             const send = (type, points) =>
                 session.send('Input.dispatchTouchEvent', { type, touchPoints: points });
             await send('touchStart', [{ x: a.x, y: a.y }]);
@@ -218,88 +218,30 @@ try {
             );
             await send('touchEnd', []);
         } else {
-            await p.evaluate(() => {
-                document.addEventListener(
-                    'pointerdown',
-                    ({ pointerId }) => {
-                        window.constructionPointer = pointerId;
-                    },
-                    { once: true, capture: true },
-                );
-            });
             await p.mouse.move(a.x, a.y);
             await p.mouse.down();
-            // The OS coalesces the corner into the endpoint event. The route must
-            // still pass through b, not cut diagonally across the three-cell L.
-            await p.evaluate(
-                ([b, c]) => {
-                    const event = new PointerEvent('pointermove', {
-                        bubbles: true,
-                        pointerId: window.constructionPointer,
-                        pointerType: 'mouse',
-                        buttons: 1,
-                        clientX: c.x,
-                        clientY: c.y,
-                    });
-                    Object.defineProperty(event, 'getCoalescedEvents', {
-                        value: () => [
-                            { clientX: b.x, clientY: b.y },
-                            { clientX: c.x, clientY: c.y },
-                        ],
-                    });
-                    document.getElementById('world').dispatchEvent(event);
-                },
-                [b, c],
-            );
-            await p.mouse.move(c.x, c.y, { steps: 1 });
-            await p.waitForFunction(() =>
-                document.querySelector('#pattern-list .highlighted')?.dataset.pattern === 'shieldHall',
-            );
-            // The pattern row this shape becomes is highlighted live, and
-            // the release hint names it before the player lets go.
-            assert.equal(
-                await p.evaluate(
-                    () =>
-                        document.querySelector('#pattern-list .highlighted')?.dataset
-                            .pattern,
-                ),
-                'shieldHall',
-            );
-            assert.match(
-                await p.locator('#build-reason').textContent(),
-                /새 .+ 부대 · 부품 200/,
-            );
-            // Dragging back along the stroke shrinks the preview instead of
-            // keeping every crossed cell; returning to the first cell would
-            // leave a single-cell build. There is no cancel gesture.
             await p.mouse.move(b.x, b.y, { steps: 3 });
-            await p.waitForFunction(() =>
-                document.querySelector('#pattern-list .highlighted')?.dataset.pattern === 'range',
-            );
-            // Shrinking the shape moves the highlight to the new result.
-            assert.equal(
-                await p.evaluate(
-                    () =>
-                        document.querySelector('#pattern-list .highlighted')?.dataset
-                            .pattern,
-                ),
-                'range',
-            );
             await p.mouse.move(c.x, c.y, { steps: 3 });
-            await p.waitForFunction(() =>
-                document.querySelector('#pattern-list .highlighted')?.dataset.pattern === 'shieldHall',
-            );
-            assert.equal(
-                await p.evaluate(({ col, row }) => pinPlayTest.occupied(col, row), a),
-                false,
-            );
+            await p.waitForSelector('#pattern-list [data-pattern="repairHall"].highlighted');
+            await p.mouse.move(b.x, b.y, { steps: 3 });
+            await p.waitForSelector('#pattern-list [data-pattern="range"].highlighted');
+            await p.mouse.move(c.x, c.y, { steps: 3 });
             await p.mouse.up();
         }
+        await choose(resultType).waitFor({ state: 'visible' });
+        assert.equal(await choose(mobile ? 'orbit' : 'radar').isVisible(), true);
+        assert.equal(await p.evaluate((cells) =>
+            cells.some(({col, row}) => pinPlayTest.occupied(col, row)), path), false);
+        const pending = await p.evaluate(() => pinPlayTest.account());
+        assert.equal(initialAccount.parts - pending.parts + pending.collected - initialAccount.collected, 0);
+        if (mobile) await choose(resultType).tap();
+        else await choose(resultType).click();
         await p.waitForFunction(
             (cells) => cells.every(({ col, row }) => pinPlayTest.occupied(col, row)),
             path,
         );
         const builtAccount = await p.evaluate((cell) => pinPlayTest.account(cell), a);
+        assert.equal(builtAccount.type, resultType);
         assert.equal(builtAccount.invested, expectedInvestment);
         assert.equal(
             initialAccount.parts - builtAccount.parts + builtAccount.collected - initialAccount.collected,
@@ -307,8 +249,7 @@ try {
         );
         assert.deepEqual(errors, []);
         if (!mobile) {
-            // A stroke with enough parts for one of two valid cells must keep the
-            // first crossed cell and may not spend below zero.
+            // With enough parts for a single cell, a pair cannot spend even one part.
             const exactPrice = await p.evaluate(
                 () => window.__pinVillage.config.buildings.barracks.cost.parts,
             );
@@ -318,7 +259,7 @@ try {
             await p.locator('#growth-button').click();
             await p.waitForFunction(() => window.__pinVillage.diagnostics().freeBuildCell);
             const empty = await p.evaluate(coordinates);
-            const ordered = empty.filter((a) => a.startsSquad).flatMap((a) =>
+            const ordered = empty.filter((a) => a.canBuild).flatMap((a) =>
                 empty.filter((b) => b.row === a.row && b.col === a.col + 1).map((b) => [a, b]),
             )[0];
             assert.ok(ordered, 'visible low-budget pair');
@@ -327,24 +268,17 @@ try {
             await p.mouse.move(first.x, first.y);
             await p.mouse.down();
             await p.mouse.move(last.x, last.y, { steps: 4 });
-            await p.waitForFunction(() =>
-                document.querySelector('#pattern-list .highlighted')?.dataset.pattern === 'barracks',
-            );
             await p.mouse.up();
-            await p.waitForFunction(({ col, row }) => pinPlayTest.occupied(col, row), first);
-            assert.equal(
-                await p.evaluate(({ col, row }) => pinPlayTest.occupied(col, row), last),
-                false,
-            );
-            // Ask the worker for one authoritative snapshot rather than
-            // pairing facilities and bank totals from different observations.
-            const after = await p.evaluate((cell) => pinPlayTest.account(cell), first);
-            assert.equal(after.invested, exactPrice);
-            assert.equal(
-                before.parts - after.parts + after.collected - before.collected,
-                exactPrice,
-            );
-            console.log('Budget-limited drag preserves crossing order without overspending');
+            await choose('range').waitFor({ state: 'visible' });
+            assert.equal(await choose('range').isDisabled(), true);
+            assert.equal(await choose('orbit').isDisabled(), true);
+            await p.keyboard.press('Escape');
+            await picker.waitFor({ state: 'hidden' });
+            for (const cell of ordered)
+                assert.equal(await p.evaluate(({ col, row }) => pinPlayTest.occupied(col, row), cell), false);
+            const after = await p.evaluate(() => pinPlayTest.account());
+            assert.equal(before.parts - after.parts + after.collected - before.collected, 0);
+            console.log('Unaffordable rectangle and cancel spend nothing');
 
             // Seed a full valid board through authoritative socket build commands,
             // then let actual tracked UI actions remove and replace a facility.
@@ -367,6 +301,7 @@ try {
             await available.dispose();
             const picked = await p.evaluate(({ x, y }) => pinPlayTest.cell(x, y), cell);
             await p.mouse.click(cell.x, cell.y);
+            await choose('barracks').click();
             await p.waitForFunction(({ col, row }) => pinPlayTest.occupied(col, row), picked);
             console.log(
                 'Full deck guide → inspect → demolish → original barracks placement → replacement PASS',
@@ -379,8 +314,8 @@ try {
                 viewport,
                 cells: path.map(({ col, row }) => [col, row]),
                 passed: mobile
-                    ? 'touch cancel, preview and release'
-                    : 'coalesced L path, drag revisit, preview and release',
+                    ? 'touch cancel, preview, menu and tap'
+                    : 'rectangle corners, drag revisit, menu and machine placement',
             }),
         );
         if (process.env.PINMORI_CAPTURE_DIR)

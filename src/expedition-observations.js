@@ -1,6 +1,6 @@
 import {
     getBattleReport,
-    getBuildPreview,
+    getRectPreview,
     getChargingPad,
     getCombatAlert,
     getCircuitLane,
@@ -162,12 +162,14 @@ export function readExpeditionObservation(player, request) {
             return readHUD(player);
         case 'facilities':
             return readFacilities(player);
-        case 'build':
-            return getBuildPreview(
+        case 'buildRect':
+            return getRectPreview(
                 player,
                 request.buildingType,
                 request.col,
                 request.row,
+                request.w,
+                request.h,
             );
         case 'move-facility':
             return getMovePreview(

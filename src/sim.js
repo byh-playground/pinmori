@@ -71,6 +71,8 @@ import { createUnitImpact } from './unit-impact.js';
 import { BARRACKS_SHAPES, canExtendBarracks, barracksType, nextBarracks } from './barracks.js';
 import { RADAR_LIMITS, inScanRange, sampleRadar, surveyedDeposits } from './radar.js';
 import { SOCKET_SHAPES, canExtendSocket, nextSocket, socketType } from './sockets.js';
+import { rectangleTypes, rectangleCells, fitsRectangle } from './rect-build.js';
+import { MACHINE_BUILDINGS, stepMachines, machineDrive } from './machines.js';
 import { occupiesCell, touchesCell } from './grid-patterns.js';
 import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGap, orbitGeometry, orbitTargetClearance } from './orbit.js';
 import { buildRallySlots } from './rally-formation.js';
@@ -200,7 +202,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.64.16',
+    version: '0.65.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -250,6 +252,7 @@ export const CONFIG = {
             color: '#f1c46a',
         },
         ...SQUAD_BUILDINGS,
+        ...MACHINE_BUILDINGS,
         socket: {
             ...socketDefinition('socket', 50),
             name: '다이오드',
@@ -464,8 +467,8 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const DUEL_FORMAT = 22;
-export const MULTIPLAYER_FORMAT = 27;
+export const DUEL_FORMAT = 23;
+export const MULTIPLAYER_FORMAT = 28;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -2910,27 +2913,11 @@ function turretEnergy(state, building, weapon) {
     return weapon.energy * (powerLink(state, building) ? 1 - LINK_SAVING : 1);
 }
 
-// Moving an existing group must not bypass the rule for placing a single block.
-function touchesSingleton(buildings, moving, col, row) {
-    const barracks = canExtendBarracks(moving);
-    const eligible = barracks ? canExtendBarracks : canExtendSocket;
-    if (!eligible(moving)) return false;
-    const next = barracks ? nextBarracks : nextSocket;
-    const destination = { ...moving, col, row };
-    // A single beside an unrecognized shape is legal if placing it there would
-    // also have started a separate group. Apply the same rule in both directions.
-    return buildings.some(other => {
-        if (other === moving || !eligible(other)) return false;
-        if (moving.cells.length === 1) return next([other], col, row).buildingId != null;
-        return other.cells.length === 1 && next([destination], other.col, other.row).buildingId != null;
-    });
-}
-
 export function getMovePreview(state, buildingId, col, row) {
     const building = state.buildings.find(b => b.id === buildingId);
     const result = { ok: false, w: 1, h: 1, cost: { parts: 0, energy: 0 } };
     if (!building?.cells || building.progress < 1 || state.status !== 'playing')
-        return { ...result, code: 'missing', reason: '완공된 병영이나 소켓 시설만 옮길 수 있습니다.' };
+        return { ...result, code: 'missing', reason: '완공된 시설만 옮길 수 있습니다.' };
     result.cells = building.cells;
     if (!Number.isInteger(col) || !Number.isInteger(row) || (col === building.col && row === building.row))
         return { ...result, code: 'target', reason: '다른 칸을 선택하세요.' };
@@ -2942,9 +2929,32 @@ export function getMovePreview(state, buildingId, col, row) {
         if (other && other !== building)
             return { ...result, code: 'occupied', reason: '다른 시설과 겹칩니다.' };
     }
-    if (touchesSingleton(state.buildings, building, col, row))
-        return { ...result, code: 'connect', reason: '같은 종류의 한 칸 블록과 간격을 두세요.' };
     return { ...result, ok: true, code: 'ready', reason: '이 칸으로 이동' };
+}
+
+// A rectangle is a single purchase. Its neighbours never change identity.
+export function getRectPreview(state, buildingType, col, row, w, h) {
+    const result = { ok: false, w, h, cost: { parts: 0, energy: 0 } };
+    if (!rectangleTypes(w, h).includes(buildingType))
+        return { ...result, code: 'shape', reason: '이 크기로 지을 수 없는 시설입니다.' };
+    const def = CONFIG.buildings[buildingType];
+    result.cost = { ...def.cost };
+    if (state.status !== 'playing' || state.base.hp <= 0)
+        return { ...result, code: 'inactive', reason: '지금은 건설할 수 없습니다.' };
+    if (!Number.isSafeInteger(col) || !Number.isSafeInteger(row) || col < 0 || row < 0 ||
+        col + w > state.base.cols || row + h > state.base.rows)
+        return { ...result, code: 'bounds', reason: '격자 안에 시설 전체가 들어가야 합니다.' };
+    if (findBuildingOverlap(state, col, row, w, h))
+        return { ...result, code: 'occupied', reason: '다른 시설과 겹칩니다.' };
+    if (def.unique && state.buildings.some(b => b.type === buildingType))
+        return { ...result, code: 'unique', reason: '이미 설치됨' };
+    if (def.squad && capacity(state, true) >= MAX_VILLAGE_UNITS)
+        return { ...result, code: 'capacity', reason: '병력 정원 초과' };
+    if (!costAvailable(state, result.cost))
+        return { ...result, code: 'parts', reason: '부품 부족' };
+    const cells = rectangleCells(w, h);
+    const linked = powerLink(state, { col, row, type: buildingType, cells });
+    return { ...result, ok: true, code: 'ready', reason: '', cells, linked };
 }
 
 export function getBuildPreview(state, type, col, row) {
@@ -3454,6 +3464,20 @@ export function applyCommand(state, command) {
                 if (unit.type === 'worker') dropWorkerCargo(state, unit);
             }
         event(state, 'command', '모든 유닛이 마을로 돌아옵니다.', { command: 'recall' });
+    } else if (command.type === 'buildRect') {
+        const { buildingType, col, row, w, h } = command;
+        const preview = getRectPreview(state, buildingType, col, row, w, h);
+        if (!preview.ok) {
+            event(state, 'warning', preview.reason, { code: preview.code });
+            return;
+        }
+        spend(state, preview.cost);
+        const building = makeBuilding(state, buildingType, col, row, false);
+        building.cells = preview.cells;
+        state.buildings.push(building);
+        event(state, 'build', CONFIG.buildings[buildingType].name + ' 건설 시작', {
+            buildingType, complete: false,
+        });
     } else if (command.type === 'build') {
         const preview = getBuildPreview(state, command.buildingType, command.col, command.row);
         if (!preview.ok) {
@@ -5322,7 +5346,8 @@ function moveBodies(state, rt, dtMs) {
             pose.compactGrid = base.compactGrid;
         }
         decayVillageMomentum(base, dtMs);
-        const desired = villageMomentum(base, baseGoal(v, rt, dtMs), dtMs, state.elapsedMs);
+        const drive = machineDrive(v, rt, machineHooks, baseGoal(v, rt, dtMs), dtMs);
+        const desired = villageMomentum(base, drive, dtMs, state.elapsedMs);
         const terrain = villageNavigation(rt, base).terrain;
         const moving = desired.x !== base.x || desired.y !== base.y;
         let motion = { x:base.x,y:base.y,heading:villageHeading(base) };
@@ -5575,13 +5600,14 @@ function fire(state, unit, target) {
 
 // Use the same visibility, terrain and hostility tests for ordinary fire and
 // delayed effects. Only the ranking policy differs between the four sockets.
-function turretEnemy(state, rt, origin, range, minRange = 0, visited = null, attacker = state, mode, splash = 0) {
+function turretEnemy(state, rt, origin, range, minRange = 0, visited = null, attacker = state, mode, splash = 0, accept = null) {
     queryHostileUnits(rt, attacker, origin.x, origin.y, range);
     const needsSight = rulesOf(state).sight && playerOwned(state);
     let picked = null, bestRank = Infinity, bestDistance = Infinity;
     const cluster = splash > 0 ? [] : null;
     function consider(enemy) {
         if (!hostile(attacker, enemy) || enemy.hp <= 0 || visited?.includes(enemy)) return;
+        if (accept && !accept(enemy)) return;
         const distance = enemy.isCore ? hullDistance(enemy, origin) : DISTANCE(origin, enemy);
         if (distance < minRange || distance > range) return;
         if (needsSight && !visibleInDuel(enemy, state, state.units)) return;
@@ -6471,6 +6497,7 @@ function advanceFacilityShot(state, rt, shot, weapon, dtMs) {
     if (landed) projectileImpact(state, rt, shot);
 }
 
+const machineHooks = { damage, effect, TIME, turretEnemy, periodDue };
 function updateCombat(state, rt, dtMs) {
     // Snapshot eligibility before applying hits; a same-tick strike does not unfairly
     // cancel an already-ready opposing strike just because of array iteration order.
@@ -6542,7 +6569,10 @@ function updateCombat(state, rt, dtMs) {
     }
     rt.turretTargets.clear();
     rt.firedTurrets.clear();
-    for (const v of state.villages) if (v.base.hp > 0) updateTurrets(v, rt);
+    for (const v of state.villages) if (v.base.hp > 0) {
+        updateTurrets(v, rt);
+        stepMachines(v, rt, machineHooks);
+    }
     for (const projectile of state.projectiles) {
         if (projectile.special === 'artillery') {
             advanceLob(state, rt, projectile);
@@ -7221,7 +7251,6 @@ function validateFacilityLayout(village, scanned = false) {
         throw new Error('저장된 시설 목록이 잘못되었습니다.');
     const occupied = new Set();
     const unique = new Set();
-    const singles = [];
     let coreCount = 0;
     function claim(col, row) {
         if (col < 0 || row < 0 || col >= base.cols || row >= base.rows)
@@ -7248,21 +7277,22 @@ function validateFacilityLayout(village, scanned = false) {
                 throw new Error('저장된 코어의 일꾼 정보가 잘못되었습니다.');
         }
         if (building.type !== 'core') {
-            if (!scanned && Object.hasOwn(SOCKET_SHAPES, building.type) &&
+            if (!scanned && (def.machine || Object.hasOwn(SOCKET_SHAPES, building.type)) &&
                 (building.invested?.parts !== def.cost.parts || building.invested?.energy !== def.cost.energy))
-                throw new Error('저장된 소켓 누적 비용이 잘못되었습니다.');
+                throw new Error('저장된 시설 누적 비용이 잘못되었습니다.');
             if (!scanned && def.squad &&
                 (building.invested?.parts > def.cost.parts || building.invested?.energy !== def.cost.energy))
                 throw new Error('저장된 병영 누적 비용이 잘못되었습니다.');
-            const classify = Object.hasOwn(BARRACKS_SHAPES, building.type) ? barracksType
-                : Object.hasOwn(SOCKET_SHAPES, building.type) ? socketType : null;
-            if (!classify || classify(cells) !== building.type || cells[0].col !== 0 || cells[0].row !== 0)
-                throw new Error('저장된 시설 모양이 잘못되었습니다.');
-            // The ordered prefixes must each be reachable within the same pattern family.
-            for (let n = 2; n < cells.length; n++)
-                if (!classify(cells.slice(0, n))) throw new Error('시설 연결 순서가 잘못되었습니다.');
+            if (!fitsRectangle(building.type, cells)) {
+                // NPCs and older saves retain their original ordered pattern.
+                const classify = Object.hasOwn(BARRACKS_SHAPES, building.type) ? barracksType
+                    : Object.hasOwn(SOCKET_SHAPES, building.type) ? socketType : null;
+                if (!classify || classify(cells) !== building.type || cells[0].col !== 0 || cells[0].row !== 0)
+                    throw new Error('저장된 시설 모양이 잘못되었습니다.');
+                for (let n = 2; n < cells.length; n++)
+                    if (!classify(cells.slice(0, n))) throw new Error('시설 연결 순서가 잘못되었습니다.');
+            }
             for (const cell of cells) claim(col + cell.col, row + cell.row);
-            if (cells.length === 1) singles.push(building);
         } else {
             if (cells !== undefined)
                 throw new Error('연결할 수 없는 시설에 블록 정보가 있습니다.');
@@ -7276,8 +7306,6 @@ function validateFacilityLayout(village, scanned = false) {
         if (base.overclock > 0 && !buildings.some(b => b.type === 'engine' && b.progress === 1))
             throw new Error('가속 중인 마을에 완공된 엔진이 없습니다.');
     }
-    if (singles.some(b => touchesSingleton(singles, b, b.col, b.row)))
-        throw new Error('같은 종류의 한 칸 시설 두 곳이 서로 붙어 있습니다.');
 }
 
 function validateFacilityState(building) {
