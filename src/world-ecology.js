@@ -566,6 +566,33 @@ export function fieldGroupRules(def, group, growthForce = group.growthForce) {
     return { size, levels, mix, pool: z.pool, maxBosses: def.starts || def.starter ? 0 : 1 };
 }
 
+// Keep the first hunt clear. Two other squads watch the nearest deposit and
+// the approach to the survey mine. Only their first formation is staged;
+// seed-owned homes, vein stocks and later generations stay unchanged.
+export function openingGuards(def, firstId) {
+    const guards = new Map();
+    if (!def.landing || !def.starter) return guards;
+    const { start, groups, deposits } = def;
+    const available = groups.filter(g => g.starterHome && g.id !== firstId);
+    const [near] = deposits.filter(p => p.clusterId == null && distance2(start, p) >
+        C.starter.depositDistance[1] ** 2).sort((a, b) => distance2(a, start) - distance2(b, start));
+    const [min, max] = C.starter.distance;
+    const margin = C.formationSpacing * 2;
+    for (const [site, type] of [[near, 'ranged'], [STARTER_ROUTE.surveyMine, 'shield']]) {
+        if (!site || !available.length) continue;
+        const distance = Math.sqrt(distance2(site, start));
+        const radius = clamp(distance - C.starter.patrolClearance, min + margin, max - margin);
+        const point = {
+            x: Math.round(start.x + (site.x - start.x) * radius / distance),
+            y: Math.round(start.y + (site.y - start.y) * radius / distance),
+        };
+        available.sort((a, b) => distance2(a.starterHome, point) - distance2(b.starterHome, point));
+        const slot = available.shift();
+        guards.set(slot.id, { point, type });
+    }
+    return guards;
+}
+
 // Stochastic rounding is deterministic for a generation. The quota is within
 // one actor of the ideal and placement retries never reroll it.
 function mixedLevels(def, group, generation, count, mix, fallbackLevel) {
@@ -651,6 +678,8 @@ function formationPoints(home, count, mirror = false, layout = null, starterOrig
 function planEncounterGroup(def, group, adapter, near, growthForce) {
     const generation = group.generation + 1;
     const { levels, types, bossCount } = generationTemplate(def, group, generation, growthForce);
+    const guard = adapter.openingPatrol?.guards?.get(group.id);
+    if (guard) types[0] = guard.type;
     const continuous = growthForce != null;
     const z = def.zones[group.zoneId];
     const slot = def.groups[group.id];
@@ -673,7 +702,7 @@ function planEncounterGroup(def, group, adapter, near, growthForce) {
         if (!away(home, starterHome ? def.ecologyAnchors : def.reserved, C.portalClearance + (continuous ? 0 : margin))) continue;
         // Stage only the first patrol ahead of its fixed respawn home. Every
         // formation, including this forward position, uses the same safety checks.
-        const front = adapter.openingPatrol?.id === group.id ? adapter.openingPatrol.point : null;
+        const front = adapter.openingPatrol?.id === group.id ? adapter.openingPatrol.point : guard?.point;
         for (let center = front ?? home; center; center = center === home ? null : home) {
             const points = formationPoints(center, types.length, slot.mirrorFormation, layout, starterOrigin);
             if (points.every((p, index) => (growthForce == null || near(p)) && fieldSpawnAllowed(def, group, p) &&
