@@ -7,10 +7,11 @@ let state,
 self.onmessage = ({ data }) => {
     if (data.type === 'reset') {
         epoch = data.epoch;
-        state = createLab(data.scene);
+        state = createLab(data.scene, data.weapon);
         remainder = last = 0;
     }
     if (!state || epoch !== data.epoch) return;
+    if (state.duel?.result) return;
     setParts(state, data.parts);
     if (data.type === 'frame') {
         const dt = last ? Math.max(0, Math.min(0.08, (data.now - last) / 1000)) : STEP;

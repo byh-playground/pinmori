@@ -2,6 +2,7 @@ import { project, PITCH_SIN, PITCH_COS } from '@game/art';
 import { localToWorld } from '@game/village-footprint';
 import { horizontal, vertical } from './mounts.js';
 import { drawTool } from './tool-art.js';
+import { drawSpecial } from './special-art.js';
 
 // World-space solids submitted to the same painter and atlas as Pinmori's IC.
 // The upper deck sits at z=37. The plugs meet the sidewall just below it.
@@ -348,7 +349,7 @@ export function drawGear(renderer, player, parts, time, pass) {
     attachments.sort((a, b) => a.depth - b.depth);
     for (const { depth, draw } of attachments) if (depth >= 0 === front) draw();
     if (player.tool?.kind) {
-        drawTool(renderer, player.tool, time, front, {
+        const helpers = {
             point,
             stroke,
             plate,
@@ -361,6 +362,8 @@ export function drawGear(renderer, player, parts, time, pass) {
             brass,
             cream,
             chrome,
-        });
+        };
+        if (!drawSpecial(renderer, player, time, front, helpers))
+            drawTool(renderer, player.tool, time, front, helpers);
     }
 }

@@ -5,6 +5,7 @@
     --gold: #ffd366;
     --shadow: 0 3px 0 #05262c70, 0 5px 15px #041c232b;
     --gap: 16px;
+    --panel-width: 212px;
     --top: max(var(--gap), env(safe-area-inset-top));
     --left: max(var(--gap), env(safe-area-inset-left));
     --right: max(var(--gap), env(safe-area-inset-right));
@@ -150,7 +151,6 @@ h1 small {
     padding: 4px;
 }
 .tracks,
-.parts,
 #tip,
 #callout {
     left: 50%;
@@ -241,18 +241,24 @@ h1 small {
     left: var(--left);
     right: var(--right);
     pointer-events: none;
+    justify-content: center;
+    gap: 14px;
+    max-width: 1700px;
+    margin: auto;
 }
 .parts,
 .drive {
     pointer-events: auto;
 }
 .parts {
-    position: relative;
+    gap: 4px;
+    flex: 1;
 }
 .parts button {
     position: relative;
     flex-direction: column;
-    width: clamp(62px, calc((100vw - 660px) / 9), 92px);
+    flex: 1;
+    font-size: 13px;
     height: 76px;
     padding: 0;
     gap: 3px;
@@ -306,6 +312,7 @@ h1 small {
 }
 .steer {
     left: var(--left);
+    bottom: calc(var(--bottom) + 97px);
     font-size: 12px;
     text-shadow: 0 1px 4px #15332e;
 }
@@ -316,7 +323,6 @@ h1 small {
     padding: 4px 6px;
 }
 .drive {
-    margin-left: auto;
     gap: 12px;
 }
 .drive button {
@@ -423,45 +429,166 @@ h1 small {
         background: #d7fff3;
     }
 }
-@media (max-width: 1239px) {
-    .parts {
-        left: 0;
-        transform: none;
+body.dueling :is(.readings, #last) {
+    display: none;
+}
+#duel-panel {
+    inset: 0;
+    pointer-events: none;
+}
+.duel-health,
+.rival-picker,
+#duel-status {
+    position: absolute;
+    top: calc(var(--top) + 60px);
+    background: var(--panel);
+    box-shadow: var(--shadow);
+    border: 1px solid #acd6cd75;
+    border-radius: 13px;
+}
+.duel-health {
+    left: var(--left);
+    width: var(--panel-width);
+    display: grid;
+    padding: 8px 10px;
+    gap: 5px;
+}
+.duel-health label {
+    display: grid;
+    grid-template-columns: 3.5em 1fr;
+    font-size: 12px;
+    align-items: center;
+    color: var(--mint);
+}
+.duel-health label + label {
+    color: #ffaea7;
+}
+progress {
+    width: 100%;
+    min-width: 0;
+    height: 10px;
+    appearance: none;
+    background: #061e2f;
+    border: 0;
+    border-radius: 5px;
+    overflow: hidden;
+    --hp: var(--mint);
+}
+#enemy-hp {
+    --hp: #ff7669;
+}
+progress::-webkit-progress-bar {
+    background: transparent;
+}
+progress::-webkit-progress-value {
+    background: var(--hp);
+    border-radius: 5px;
+}
+progress::-moz-progress-bar {
+    background: var(--hp);
+    border-radius: 5px;
+}
+.rival-picker {
+    right: var(--right);
+    width: var(--panel-width);
+    display: flex;
+    padding: 4px 4px 4px 12px;
+    justify-content: space-between;
+    align-items: center;
+    color: #ffcec2;
+    font-size: 13px;
+    white-space: nowrap;
+    gap: 6px;
+    pointer-events: auto;
+}
+#rival-weapon {
+    flex: 1;
+    min-width: 0;
+    height: 44px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 9px;
+    color: var(--ink);
+    background: #ffede3;
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+#duel-status {
+    top: calc(var(--top) + 91px);
+    left: 50%;
+    transform: translateX(-50%);
+    text-align: center;
+    font-size: 13px;
+    padding: 6px 12px;
+    color: var(--gold);
+    max-width: calc(100% - 475px);
+    word-break: keep-all;
+}
+#duel-status:empty {
+    display: none;
+}
+.dueling #callout {
+    top: max(146px, 27%);
+}
+.tracks {
+    white-space: nowrap;
+}
+.parts button[data-tool='wire'] > span {
+    font-size: 0.92em;
+}
+@media (max-width: 1499px) {
+    .parts kbd {
+        padding: 1px 3px;
+        font-size: 10px;
+    }
+    .parts svg {
+        width: 34px;
+        height: 31px;
     }
     .parts button {
-        width: clamp(60px, calc((100vw - 388px) / 9), 92px);
+        height: 70px;
         font-size: 12px;
     }
+    .parts button::after {
+        top: 5px;
+        right: 4px;
+        width: 6px;
+        height: 6px;
+    }
     .steer {
-        top: calc(var(--top) + 174px);
-        bottom: auto;
+        bottom: calc(var(--bottom) + 90px);
+    }
+    .drive {
+        gap: 8px;
+    }
+    .drive button {
+        width: 78px;
+        height: 78px;
     }
 }
-@media (max-width: 960px), (max-height: 520px) {
-    #last {
-        top: calc(var(--top) + 62px);
+@media (max-width: 1300px) {
+    .parts button {
         font-size: 11px;
     }
+    .parts button[data-tool='wire'] span {
+        font-size: 10px;
+    }
+    .parts svg {
+        margin-top: 7px;
+    }
+    .dock {
+        gap: 8px;
+    }
+}
+@media (max-width: 1180px), (max-height: 520px) {
     :root {
         --gap: 9px;
     }
-    .brand,
     .steer,
     kbd {
         display: none;
-    }
-    .readings {
-        top: var(--top);
-        height: 46px;
-        padding: 2px 0;
-    }
-    .readings div {
-        min-width: 49px;
-        font-size: 10px;
-    }
-    .readings b {
-        font-size: 16px;
-        margin-top: 1px;
     }
     .tracks {
         gap: 1px;
@@ -470,22 +597,18 @@ h1 small {
     .tracks button {
         gap: 4px;
         font-size: 13px;
-        padding: 0 8px;
+        padding: 0 9px;
     }
     #tip {
-        top: calc(var(--top) + 55px);
+        top: calc(var(--top) + 56px);
         font-size: 12px;
-        width: calc(100% - 365px);
     }
     .parts {
-        left: 0;
-        transform: none;
         gap: 3px;
         padding: 3px;
     }
     .parts button {
-        width: clamp(44px, calc((100vw - var(--left) - var(--right) - 250px) / 9), 62px);
-        height: 59px;
+        height: 58px;
         font-size: 11px;
     }
     .parts button::after {
@@ -497,6 +620,7 @@ h1 small {
     .parts svg {
         width: 32px;
         height: 28px;
+        margin: 0;
     }
     .drive {
         gap: 6px;
@@ -507,7 +631,91 @@ h1 small {
         font-size: 13px;
     }
 }
-@media (max-width: 680px) {
+@media (max-width: 1085px) {
+    .parts {
+        display: grid;
+        grid-template-columns: repeat(9, minmax(44px, 1fr));
+    }
+    .parts button {
+        height: 52px;
+    }
+    .parts button[aria-keyshortcuts='Z'] {
+        grid-column: 3;
+    }
+    .parts button {
+        font-size: 12px;
+    }
+    .parts button[data-tool='wire'] span {
+        font-size: 11px;
+    }
+}
+@media (max-width: 926px), (max-height: 520px) {
+    :root {
+        --panel-width: 164px;
+    }
+    .brand {
+        display: none;
+    }
+    .readings,
+    .duel-health {
+        top: var(--top);
+        padding: 2px 0;
+        height: 46px;
+    }
+    .readings div {
+        min-width: 49px;
+        font-size: 10px;
+    }
+    .readings b {
+        font-size: 16px;
+        margin-top: 1px;
+    }
+    .duel-health {
+        padding: 5px 8px;
+    }
+    .duel-health label {
+        font-size: 10px;
+    }
+    .rival-picker {
+        top: calc(var(--top) + 50px);
+        font-size: 11px;
+        padding: 2px 2px 2px 7px;
+    }
+    #rival-weapon {
+        padding: 0 3px;
+        font-size: 12px;
+    }
+    #duel-status {
+        max-width: calc(100% - 365px);
+        top: calc(var(--top) + 81px);
+        font-size: 11px;
+    }
+    #tip {
+        width: calc(100% - 365px);
+    }
+    #last {
+        top: calc(var(--top) + 56px);
+        font-size: 11px;
+    }
+    .tracks button {
+        padding: 0 6px;
+    }
+}
+@media (max-width: 840px) {
+    .tracks i {
+        display: none;
+    }
+    .parts button {
+        font-size: 10px;
+    }
+    .parts button[data-tool='wire'] span {
+        font-size: 10px;
+    }
+    .optional {
+        display: none;
+    }
+}
+@media (max-width: 705px), (max-height: 520px) and (max-width: 1085px) {
     .tools {
         gap: 3px;
     }
@@ -517,26 +725,14 @@ h1 small {
     .readings div {
         min-width: 45px;
     }
-    #last {
-        top: calc(var(--top) + 137px);
-        left: 50%;
-        transform: translateX(-50%);
-        white-space: nowrap;
-    }
-    .tracks {
-        top: calc(var(--top) + 53px);
-    }
-    #tip {
-        top: calc(var(--top) + 109px);
-        width: 92%;
-    }
-    #callout {
-        top: 33%;
+    .tracks button {
+        font-size: 12px;
+        padding: 0 6px;
     }
     .dock {
         display: grid;
-        grid-template-columns: repeat(6, minmax(44px, 1fr));
-        grid-template-rows: repeat(2, clamp(48px, 7.4vh, 60px));
+        grid-template-columns: repeat(9, minmax(44px, 1fr));
+        grid-template-rows: repeat(2, clamp(46px, 7.4vh, 60px));
         align-items: stretch;
         gap: 3px;
         padding: 3px;
@@ -555,15 +751,15 @@ h1 small {
         border-radius: 10px;
         pointer-events: auto;
     }
-    .parts button[data-tool] {
-        grid-row: 2;
+    .parts button[aria-keyshortcuts='Z'] {
+        grid-column: auto;
     }
     .drive button {
         font-size: 12px;
         padding: 0;
     }
     #fire {
-        grid-area: 1 / 5;
+        grid-area: 2 / 7;
     }
     #fire.ready {
         box-shadow:
@@ -571,62 +767,170 @@ h1 small {
             0 0 8px #49ffc680;
     }
     #jump {
-        grid-area: 1 / 6;
+        grid-area: 2 / 8;
     }
     #boost {
-        grid-area: 2 / 6;
+        grid-area: 2 / 9;
     }
     .dock:has(#fire[hidden]) #jump {
-        grid-column: 5 / 7;
+        grid-column: 7 / 9;
         flex-direction: row;
         gap: 6px;
     }
 }
-@media (max-width: 370px) {
-    .parts button,
-    .drive button {
+@media (max-width: 680px) {
+    :root {
+        --panel-width: min(164px, calc(100vw - 218px));
+    }
+    .tracks {
+        top: calc(var(--top) + 52px);
+        width: calc(100% - var(--left) - var(--right));
+        max-width: 416px;
+    }
+    .tracks button {
+        flex: 1;
+    }
+    #tip {
+        top: calc(var(--top) + 109px);
+        width: 95%;
+    }
+    #last {
+        top: calc(var(--top) + 138px);
+        left: 50%;
+        transform: translateX(-50%);
+        white-space: nowrap;
+    }
+    .rival-picker {
+        top: calc(var(--top) + 108px);
+        left: var(--left);
+        right: auto;
+        width: 158px;
+    }
+    #duel-status {
+        left: auto;
+        right: var(--right);
+        width: calc(100% - 187px);
+        max-width: none;
+        transform: none;
+        top: calc(var(--top) + 117px);
+        font-size: 12px;
+        padding: 6px;
+    }
+    .dueling #tip {
+        top: calc(var(--top) + 165px);
+    }
+    #callout,
+    .dueling #callout {
+        top: max(195px, 30%);
+    }
+}
+@media (max-width: 480px) {
+    .dock {
+        grid-template-columns: repeat(6, minmax(44px, 1fr));
+        grid-template-rows: repeat(3, clamp(45px, 6.8vh, 57px));
+    }
+    #fire {
+        grid-area: 2 / 6;
+    }
+    #jump {
+        grid-area: 1 / 5;
+    }
+    #boost {
+        grid-area: 1 / 6;
+    }
+    .dock:has(#fire[hidden]) #jump {
+        grid-area: 1 / 5;
+        flex-direction: column;
+        gap: 2px;
+    }
+    .parts button:nth-child(n + 10) {
+        grid-row: 3;
+    }
+    .parts button[aria-keyshortcuts='Z'] {
+        grid-column: 1;
+    }
+    .parts button {
+        font-size: 11px;
+    }
+    .parts button[data-tool='wire'] span {
         font-size: 10px;
     }
 }
-@media (max-width: 680px) and (max-height: 520px) {
-    #last {
+@media (max-width: 365px) {
+    :root {
+        --panel-width: 145px;
+    }
+    .parts button {
+        font-size: 10px;
+    }
+    #slow {
+        position: fixed;
+        top: calc(var(--top) + 108px);
+        right: var(--right);
+    }
+    .dueling #slow {
+        top: calc(var(--top) + 164px);
+    }
+    #tip {
+        left: var(--left);
+        transform: none;
+        width: calc(100% - 68px);
+        text-align: left;
+    }
+}
+@media (max-height: 520px) {
+    .parts svg {
+        height: 23px;
+    }
+    .parts button {
+        gap: 0;
+    }
+    #last,
+    .dueling #tip {
         display: none;
     }
-    .readings {
+    #callout,
+    .dueling #callout {
+        top: 31%;
+    }
+    #duel-status {
         top: calc(var(--top) + 55px);
+    }
+}
+@media (max-width: 680px) and (max-height: 520px) {
+    :root {
+        --panel-width: 144px;
+    }
+    .readings,
+    .duel-health {
+        top: calc(var(--top) + 54px);
     }
     .tracks {
         top: var(--top);
         left: var(--left);
+        width: 290px;
         transform: none;
     }
     .tracks button {
-        font-size: 12px;
-        padding: 0 5px;
+        padding: 0 3px;
+    }
+    .rival-picker {
+        top: calc(var(--top) + 54px);
+        left: auto;
+        right: var(--right);
+        width: 149px;
+    }
+    #duel-status {
+        right: 166px;
+        width: calc(100% - 328px);
+        top: calc(var(--top) + 59px);
     }
     #tip {
-        top: calc(var(--top) + 58px);
-        left: 170px;
+        top: calc(var(--top) + 57px);
+        left: 164px;
         transform: none;
-        width: calc(100% - 180px);
+        width: calc(100% - 183px);
         text-align: left;
-    }
-}
-@media (max-width: 365px) {
-    #slow {
-        position: fixed;
-        top: calc(var(--top) + 140px);
-        right: var(--right);
-    }
-}
-@media (max-width: 510px) and (max-height: 520px) {
-    #slow {
-        position: fixed;
-        top: calc(var(--top) + 55px);
-        right: var(--right);
-    }
-    #tip {
-        width: calc(100% - 232px);
     }
 }
 @media (prefers-reduced-motion: reduce) {

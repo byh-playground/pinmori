@@ -34,6 +34,18 @@ export class Arena extends GameRenderer {
         const mobile = w < 750;
         this.camera.zoom = mobile ? Math.max(zoom, Math.min(0.7, w / 720)) : zoom;
         const b = s.base;
+        if (this.duel) {
+            const enemy = this.duel.rival;
+            const delta = project(enemy.x - b.x, enemy.y - b.y);
+            this.camera.zoom = Math.min(
+                (w - 18) / (Math.abs(delta.x) + 470),
+                Math.max(130, h - (mobile ? 310 : 220)) / (Math.abs(delta.y) + 375),
+                mobile ? 0.68 : 1.35,
+            );
+            this.focus((b.x + enemy.x) / 2 + 32, (b.y + enemy.y) / 2 - 32, true);
+            this.snap = false;
+            return;
+        }
         const lead = mobile ? 75 : 45;
         // Keep the whole deck in the playable space even in the two far corners.
         const margin = Math.max(0, Math.min(w / 2 - 48, h / 2 - 110) / this.camera.zoom - 130);
@@ -48,18 +60,19 @@ export class Arena extends GameRenderer {
     paint(sample, dt, target) {
         const { player, parts, time, bodies } = sample;
         this.parts = parts;
+        this.duel = sample.duel;
         this.target = target;
         const now = time * 1000;
         const village = (actor, red) => ({
             base: {
                 ...actor,
-                cols: red ? 10 : 6,
-                rows: red ? 6 : 4,
-                stage: red ? 2 : 0,
+                cols: red && !this.duel ? 10 : 6,
+                rows: red && !this.duel ? 6 : 4,
+                stage: red && !this.duel ? 2 : 0,
                 compactGrid: true,
                 moving: speed(actor) > 20,
             },
-            buildings: red ? this.tiles : this.tiles.slice(0, 2),
+            buildings: red && !this.duel ? this.tiles : this.tiles.slice(0, 2),
             elapsedMs: now,
             effects: [],
             id: actor.id,
@@ -89,7 +102,7 @@ export class Arena extends GameRenderer {
                     hitMs: b.hitMs || 0,
                     attackMs: 0,
                 });
-            else if (b.kind === 'heavy') state.villages.push(village(b, true));
+            else if (b.kind === 'heavy' || b.kind === 'rival') state.villages.push(village(b, true));
             else state.nodes.push({ ...b, parts: 1, force: 1 });
         }
         if (speed(player) > 220 && !player.z && (!this.traces.length || time - this.traces.at(-1).time > 0.04))
@@ -101,12 +114,13 @@ export class Arena extends GameRenderer {
     drawShowcaseFloor(s) {
         super.drawShowcaseFloor(s);
         const u = project(900, 750);
-        for (const sign of [-1, 1]) {
-            const y = u.y + sign * 215;
-            this.line(u.x - 665, y, u.x + 665, y, '#a7dcb558', 2);
-            for (let x = -650; x <= 650; x += 25)
-                this.line(u.x + x, y, u.x + x, y - sign * (x % 100 === 0 ? 16 : 6), '#f5e19588', 2);
-        }
+        if (!this.duel)
+            for (const sign of [-1, 1]) {
+                const y = u.y + sign * 215;
+                this.line(u.x - 665, y, u.x + 665, y, '#a7dcb558', 2);
+                for (let x = -650; x <= 650; x += 25)
+                    this.line(u.x + x, y, u.x + x, y - sign * (x % 100 === 0 ? 16 : 6), '#f5e19588', 2);
+            }
         for (const t of this.traces) {
             const p = project(t.x, t.y);
             this.ctx.globalAlpha = Math.max(0, 0.5 - (s.elapsedMs / 1000 - t.time));
@@ -125,6 +139,25 @@ export class Arena extends GameRenderer {
             }
         }
         this.ctx.globalAlpha = 1;
+        if (this.duel) {
+            const { rival, aim } = this.duel;
+            this.ring(s.base.x, s.base.y, 136, '#64ffdd', 3, true);
+            if (aim) {
+                const start = project(rival.x, rival.y);
+                const tool = TOOLS[rival.tool.kind];
+                const reach = tool ? tool.x + (tool.r ?? tool.w) : 490;
+                const head = project(rival.x + aim.x * reach, rival.y + aim.y * reach);
+                this.line(start.x, start.y, head.x, head.y, '#ff6442a0', 14);
+                this.ring(
+                    rival.x + aim.x * (tool?.x ?? reach),
+                    rival.y + aim.y * (tool?.x ?? reach),
+                    tool?.r ?? tool?.h ?? 94,
+                    '#ff7052',
+                    5,
+                    true,
+                );
+            }
+        }
         const p = s.base;
         const t = p.tool;
         const spec = TOOLS[t.kind];
@@ -135,7 +168,7 @@ export class Arena extends GameRenderer {
             const tint = t.ready ? '#82ffdd' : '#cfebd780';
             if (spec.r) {
                 this.ring(p.x + spec.x * c, p.y + spec.x * sin, spec.r, tint, 2, true);
-            } else if (t.held != null) {
+            } else if (t.kind === 'claw' && t.held != null) {
                 for (let x = 226; x <= 590; x += 34) {
                     const tail = guide(x, 0),
                         head = guide(x + 18, 0);
@@ -149,7 +182,7 @@ export class Arena extends GameRenderer {
                 }
             }
             if (t.ready)
-                for (const obj of [...s.units, ...s.nodes]) {
+                for (const obj of [...s.units, ...s.nodes, ...s.villages.map((v) => v.base)]) {
                     if (t.targets.includes(obj.id)) this.ring(obj.x, obj.y, obj.w ? 48 : 30, '#fff393', 3);
                 }
         }
@@ -186,9 +219,23 @@ export class Arena extends GameRenderer {
     }
     drawBase(s, options, now) {
         const local = !s.factionId;
-        if (local) drawGear(this, s.base, this.parts, now / 1000, 'back');
+        const gear = local ? this.parts : this.duel?.parts;
+        if (gear) drawGear(this, s.base, gear, now / 1000, 'back');
         super.drawBase(s, options, now);
-        if (local) drawGear(this, s.base, this.parts, now / 1000, 'front');
+        if (gear) drawGear(this, s.base, gear, now / 1000, 'front');
+        if (this.duel && !local) {
+            const top = project(s.base.x, s.base.y, s.base.z + 142);
+            const size = 1 / this.camera.zoom;
+            this.painter.tri(
+                top.x - 8 * size,
+                top.y - 10 * size,
+                top.x + 8 * size,
+                top.y - 10 * size,
+                top.x,
+                top.y,
+                '#ff665b',
+            );
+        }
     }
     drawLoot(b, p, now) {
         if (b.kind === 'crate') {
