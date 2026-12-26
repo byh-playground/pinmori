@@ -2,6 +2,7 @@ import { GameRenderer } from '@game/renderer';
 import { createGame } from '@game/sim';
 import { project } from '@game/art';
 import { drawGear } from './gear.js';
+import { TOOLS } from './physics.js';
 
 const C = Math.SQRT1_2;
 const speed = (b) => Math.hypot(b.vx, b.vy);
@@ -124,6 +125,34 @@ export class Arena extends GameRenderer {
             }
         }
         this.ctx.globalAlpha = 1;
+        const p = s.base;
+        const t = p.tool;
+        const spec = TOOLS[t.kind];
+        if (spec && !t.cooldown && !p.z) {
+            const c = Math.cos(p.heading),
+                sin = Math.sin(p.heading);
+            const guide = (x, y) => project(p.x + x * c - y * sin, p.y + x * sin + y * c);
+            const tint = t.ready ? '#82ffdd' : '#cfebd780';
+            if (spec.r) {
+                this.ring(p.x + spec.x * c, p.y + spec.x * sin, spec.r, tint, 2, true);
+            } else if (t.held != null) {
+                for (let x = 226; x <= 590; x += 34) {
+                    const tail = guide(x, 0),
+                        head = guide(x + 18, 0);
+                    this.line(tail.x, tail.y, head.x, head.y, tint, 3);
+                }
+            } else {
+                for (const side of [-1, 1]) {
+                    const x = spec.x + spec.w,
+                        y = side * spec.h;
+                    this.drawProjectedLine([guide(x - 25, y), guide(x, y), guide(x, y - side * 24)], tint, 3);
+                }
+            }
+            if (t.ready)
+                for (const obj of [...s.units, ...s.nodes]) {
+                    if (t.targets.includes(obj.id)) this.ring(obj.x, obj.y, obj.w ? 48 : 30, '#fff393', 3);
+                }
+        }
         // Keep a visible ground reference as tossed targets cross other rows.
         for (const body of [...s.units, ...s.nodes]) {
             if (body.z < 12) continue;
@@ -134,6 +163,12 @@ export class Arena extends GameRenderer {
             this.ctx.globalAlpha = 1;
         }
         if (this.target) this.marker(this.target.x, this.target.y, 'move', s.elapsedMs, true);
+    }
+    prepareUnit(unit, point, now) {
+        const pose = super.prepareUnit(unit, point, now);
+        if (unit.flipStart != null && !this.reduced)
+            pose.tilt += (Math.PI * 2 * (now / 1000 - unit.flipStart)) / unit.flight;
+        return pose;
     }
     orderAroundVillages(list, state) {
         // Decorative chips must not obscure a contact or look like targets.
@@ -147,6 +182,7 @@ export class Arena extends GameRenderer {
                 list.splice(i, 1);
         }
         super.orderAroundVillages(list, state);
+        for (const entry of list) if (entry.kind === 'loot' && entry.item.z > 0) entry.p.depth += entry.item.z;
     }
     drawBase(s, options, now) {
         const local = !s.factionId;
@@ -191,6 +227,10 @@ export class Arena extends GameRenderer {
             const shade = land || lift ? '#75fffc' : cut ? '#fff2ae' : '#ffbc4d';
             const p = project(e.x, e.y);
             this.ctx.globalAlpha = 1 - t;
+            if (e.kind === 'slam') {
+                this.ring(e.x, e.y, 77 * (1 - (1 - t) ** 4), '#ffe9a4', 6 * (1 - t));
+                this.ring(e.x, e.y, 98 * t, '#fff8db', 2 * (1 - t));
+            }
             if (e.kind === 'drop') this.ring(e.x, e.y, 18 + 62 * t, shade, 3 * (1 - t));
             if (lift && !this.reduced) {
                 for (const i of [-1, 0, 1]) {

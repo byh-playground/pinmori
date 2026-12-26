@@ -1,9 +1,18 @@
 import { Arena } from './arena.js';
-import { COOLDOWN_MS } from './physics.js';
+import { COOLDOWN_MS, TOOLS } from './physics.js';
 import { AudioPlayer } from '@gamekit/audio';
 const $ = (id) => document.getElementById(id);
 const canvas = $('world');
 const parts = { ram: true, boost: false, saw: false, vertical: false };
+let tool = null,
+    fire = false;
+const verbs = {
+    flip: ['뒤집기', '넓은 판으로 앞줄을 머리 뒤로 넘기세요'],
+    hammer: ['내려찍기', '원 안에 표적이 모이면 내려찍으세요'],
+    claw: ['잡기', '병사나 상자를 잡고 방향을 바꿔 다시 던지세요'],
+    crusher: ['물기', '턱 사이에 표적을 넣고 깨물어 보세요'],
+    ring: ['회전', '무리 속에서 회전해 사방으로 튕겨내세요'],
+};
 const tips = {
     chain: '오른쪽 병사들을 한 번에 밀어 보세요',
     heavy: '큰 마을을 비스듬히 들이받아 돌려 보세요',
@@ -18,6 +27,7 @@ const metrics = {
 };
 const scenes = [...document.querySelectorAll('[data-scene]')];
 const equipment = [...document.querySelectorAll('[data-part]')];
+const tools = [...document.querySelectorAll('[data-tool]')];
 const sound = new AudioPlayer({
     volume: 0.7,
     maxVoices: 8,
@@ -33,6 +43,11 @@ const sound = new AudioPlayer({
             cut: [900, 170, 80, 3600],
             lift: [130, 960, 215, 2600],
             drop: [180, 48, 130, 810],
+            arm: [245, 530, 110, 800],
+            grip: [510, 230, 95, 1600],
+            throw: [145, 680, 230, 750],
+            crush: [440, 46, 285, 3100],
+            slam: [150, 28, 330, 1400],
             boost: [112, 370, 295, 450],
             jump: [175, 680, 190, 950],
             land: [170, 35, 250, 550],
@@ -74,10 +89,17 @@ function fail(error) {
     worker?.terminate();
 }
 function send(type, extra = {}) {
-    worker.postMessage({ type, epoch, parts, scene, ...extra });
+    worker.postMessage({ type, epoch, parts: { ...parts, tool }, scene, ...extra });
 }
 function refresh() {
-    for (const button of equipment) button.setAttribute('aria-pressed', parts[button.dataset.part]);
+    for (const button of equipment)
+        button.setAttribute(
+            'aria-pressed',
+            parts[button.dataset.part] && (!tool || button.dataset.part === 'boost'),
+        );
+    for (const button of tools) button.setAttribute('aria-pressed', tool === button.dataset.tool);
+    $('fire').hidden = !tool;
+    if (tool) $('verb').textContent = verbs[tool][0];
     for (const button of scenes) button.setAttribute('aria-pressed', scene === button.dataset.scene);
     $('boost').disabled = !parts.boost;
     $('sound').setAttribute('aria-pressed', audible);
@@ -85,13 +107,13 @@ function refresh() {
 }
 function release() {
     keys.clear();
-    pressing = jump = false;
+    pressing = jump = fire = false;
     pointer = target = stick = null;
     $('stick').hidden = true;
     $('boost').classList.remove('held');
 }
 function reset(name) {
-    if (sample && sample.stats.peak > 0) {
+    if (sample && (sample.stats.peak > 0 || sample.stats.broken || sample.stats.best)) {
         const s = sample.stats;
         attempts.set(scene, '직전  ' + metrics[scene][1](s) + '  ·  파괴 ' + s.broken);
     }
@@ -102,7 +124,7 @@ function reset(name) {
     $('last').hidden = !attempts.has(scene);
     $('last').textContent = attempts.get(scene) ?? '';
     chain = 0;
-    $('tip').textContent = tips[name];
+    $('tip').textContent = tool ? verbs[tool][1] : tips[name];
     $('callout').hidden = true;
     arena.traces.length = arena.effects.length = 0;
     arena.shake = 0;
@@ -112,8 +134,20 @@ function reset(name) {
     refresh();
     send('reset');
 }
+function selectTool(kind) {
+    if (!ready || paused) return;
+    tool = tool === kind ? null : kind;
+    fire = false;
+    refresh();
+    $('tip').textContent = tool ? verbs[tool][1] : tips[scene];
+}
 function toggle(part) {
     if (!ready || paused) return;
+    if (tool && part !== 'boost') {
+        tool = null;
+        fire = false;
+        parts.ram = parts.saw = parts.vertical = false;
+    }
     parts[part] = !parts[part];
     if (!parts.boost) pressing = false;
     refresh();
@@ -152,7 +186,7 @@ function receive({ data }) {
     }
     for (const event of events.slice(-28)) {
         if (audible) sound.play(event.kind, 0.52 + 0.42 * event.power);
-        if (['jump', 'boost'].includes(event.kind)) continue;
+        if (['jump', 'boost', 'arm'].includes(event.kind)) continue;
         if (!arena.reduced) arena.shake = Math.max(arena.shake, event.power * 6);
         arena.effects.push({ ...event, time });
     }
@@ -166,6 +200,14 @@ function receive({ data }) {
     $('broken').textContent = stats.broken;
     $('jump').style.setProperty('--cool', ((player.jumpCooldown * 1000) / COOLDOWN_MS) * 100 + '%');
     $('boost').classList.toggle('held', player.boosting);
+    if (tool && player.tool.kind === tool) {
+        const arm = player.tool;
+        const throwing = tool === 'claw' && arm.held !== null;
+        const verb = throwing ? '던지기' : verbs[tool][0];
+        if ($('verb').textContent !== verb) $('verb').textContent = verb;
+        $('fire').classList.toggle('ready', arm.ready);
+        $('fire').style.setProperty('--cool', (arm.cooldown / TOOLS[tool].interval) * 100 + '%');
+    }
 }
 
 function input() {
@@ -196,8 +238,8 @@ function animate(now) {
         if (!busy) {
             busy = true;
             const boost = pressing || keys.has('ShiftLeft') || keys.has('ShiftRight');
-            send('frame', { now, slow, input: { ...input(), boost, jump } });
-            jump = false;
+            send('frame', { now, slow, input: { ...input(), boost, jump, fire } });
+            jump = fire = false;
         }
         try {
             arena.paint(sample, Math.min(50, now - lastFrame), target);
@@ -205,6 +247,8 @@ function animate(now) {
                 .filter((key) => sample.parts[key])
                 .join(' ');
             if (canvas.dataset.gear !== gear) canvas.dataset.gear = gear;
+            const kind = sample.player.tool.kind ?? '';
+            if (canvas.dataset.tool !== kind) canvas.dataset.tool = kind;
         } catch (err) {
             fail(err);
             throw err;
@@ -226,6 +270,12 @@ function control(event) {
     if (code === 'KeyT') return $('slow').click();
     if (code === 'KeyR') return reset(scene);
     if (code === 'Space') return jumpOnce();
+    if (code === 'KeyE' && tool) {
+        fire = true;
+        return;
+    }
+    const mount = tools.find((b) => code === 'Digit' + b.getAttribute('aria-keyshortcuts'));
+    if (mount) return selectTool(mount.dataset.tool);
     const part = equipment.find((b, i) => code === 'Digit' + (i + 1));
     if (part) return toggle(part.dataset.part);
     keys.add(code);
@@ -241,6 +291,10 @@ function bind() {
     for (const type of ['keydown', 'pointerdown'])
         window.addEventListener(type, () => sound.unlock(), { once: true });
     for (const b of equipment) b.onclick = () => toggle(b.dataset.part);
+    for (const b of tools) b.onclick = () => selectTool(b.dataset.tool);
+    $('fire').onclick = () => {
+        if (ready && !paused && tool) fire = true;
+    };
     for (const b of scenes) b.onclick = () => reset(b.dataset.scene);
     $('reset').onclick = () => reset(scene);
     $('slow').onclick = () => {

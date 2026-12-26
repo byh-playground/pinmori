@@ -55,7 +55,7 @@ function actor(id, kind, x, y, type) {
 
 export function createLab(scenario = 'chain') {
     const player = actor(0, 'player', 540, 390);
-    Object.assign(player, { boosting: false, jumpCooldown: 0 });
+    Object.assign(player, { boosting: false, jumpCooldown: 0, tool: idleTool(null) });
     const bodies = [];
     const put = (kind, u, v, type) =>
         bodies.push(
@@ -101,9 +101,14 @@ export function createLab(scenario = 'chain') {
 }
 
 export function setParts(state, parts = {}) {
+    if (Object.hasOwn(parts, 'tool') && state.player.tool.kind !== parts.tool) {
+        releaseGrip(state, false);
+        state.player.tool = idleTool(parts.tool);
+    }
     for (const key of Object.keys(state.parts)) {
         if (typeof parts[key] === 'boolean') state.parts[key] = parts[key];
     }
+    if (state.player.tool.kind) state.parts.ram = state.parts.saw = state.parts.vertical = false;
     if (!state.parts.boost) state.player.boosting = false;
 }
 
@@ -327,6 +332,7 @@ function liftContact(state, a, b, target) {
 
 function collide(state, a, b) {
     if (!a.hp || !b.hp || (!a.inv && !b.inv)) return;
+    if (a.carried || b.carried) return;
     const player = a === state.player;
     if (a.z > b.z + height(b)) return;
     if (length(b.x - a.x, b.y - a.y) > (player ? vertical.x + vertical.r : a.r) + b.r) return;
@@ -362,13 +368,169 @@ function land(state) {
             dy = b.y - p.y;
         const d = length(dx, dy);
         const strength = clamp((260 - d) / 180, 0, 1);
-        if (!strength || b.z > 0) continue;
+        if (!strength || b.z > 0 || b.carried) continue;
         const nx = d ? dx / d : Math.cos(p.heading);
         const ny = d ? dy / d : Math.sin(p.heading);
         b.vx += nx * 820 * strength * b.inv;
         b.vy += ny * 820 * strength * b.inv;
         chain(state, p, b);
         damage(state, b, (b.kind === 'wall' ? 145 : 72) * strength, nx, ny);
+    }
+}
+
+// One powered mount can be combined with the rear booster. Durations use
+// simulation seconds. The renderer consumes the same phase as contact tests.
+export const TOOLS = {
+    flip: { duration: 0.64, hit: 0.25, interval: 0.85, x: 175, w: 70, h: 75 },
+    hammer: { duration: 0.76, hit: 0.4, interval: 1, x: 245, r: 77 },
+    claw: { duration: 0.28, hit: 0.32, interval: 0.38, x: 185, w: 73, h: 65 },
+    crusher: { duration: 0.86, hit: 0.55, interval: 1.05, x: 170, w: 62, h: 55 },
+    ring: { duration: 1.55, interval: 2.35, x: 0, r: 175 },
+};
+
+function idleTool(kind) {
+    return { kind, phase: 0, held: null, ready: false, cooldown: 0, targets: [] };
+}
+
+function releaseGrip(state, launch) {
+    const { player: p, bodies } = state;
+    const t = p.tool;
+    const b = bodies.find((item) => item.id === t.held);
+    t.held = null;
+    if (!b || !b.carried) return;
+    b.carried = false;
+    b.vx = p.vx;
+    b.vy = p.vy;
+    if (!launch) return;
+    const c = Math.cos(p.heading),
+        s = Math.sin(p.heading);
+    const force = 970 / Math.sqrt(b.mass);
+    b.vx += c * force;
+    b.vy += s * force;
+    b.vz = 108;
+    p.vx -= c * force * p.inv;
+    p.vy -= s * force * p.inv;
+    chain(state, p, b);
+    event(state, 'throw', b, 1, c, s);
+}
+
+function carry(state, b) {
+    const { player: p } = state;
+    const hand = box(p, TOOLS[p.tool.kind].x);
+    b.x = hand.x;
+    b.y = hand.y;
+    b.z = p.z + (p.tool.kind === 'crusher' ? 18 : 55);
+    b.vx = b.vy = b.vz = 0;
+    b.carried = true;
+    p.tool.held = b.id;
+    // A wall at the edge of the board must not let a carried object escape.
+    if (b.x < b.r || b.y < b.r || b.x > 1750 - b.r || b.y > 1500 - b.r) {
+        releaseGrip(state, false);
+        keepInside(b);
+    }
+}
+
+function updateTool(state, input, dt) {
+    const { player: p, bodies, time } = state;
+    const t = p.tool;
+    const spec = TOOLS[t.kind];
+    if (!spec) return;
+    const head = box(p, spec.x, spec.w, spec.h);
+    const area = spec.r ? { x: head.x, y: head.y, r: spec.r } : head;
+    const targets = [];
+    for (const b of bodies) {
+        if (!b.hp || b.carried || p.z > height(b) || b.z > p.z + 40) continue;
+        if (t.kind === 'flip' && !b.inv) continue;
+        if (t.kind === 'claw' && b.w) continue;
+        const hit = contact(area, b.w ? box(b) : b);
+        if (hit) targets.push({ b, hit, distance: length(b.x - head.x, b.y - head.y) });
+    }
+    targets.sort((a, b) => a.distance - b.distance);
+    const single = t.kind === 'claw' || t.kind === 'crusher';
+    if (single) targets.length = Math.min(targets.length, 1);
+    t.targets = targets.map((item) => item.b.id);
+    t.cooldown = Math.max(0, t.cooldown - dt);
+    if (t.held !== null) {
+        const b = bodies.find((item) => item.id === t.held);
+        if (!b?.hp) t.held = null;
+        else if (b.carried) carry(state, b);
+    }
+    t.ready = !t.cooldown && (t.held !== null || targets.length > 0);
+    if (input.fire && !t.cooldown) {
+        t.started = time;
+        t.struck = false;
+        t.cooldown = spec.interval;
+        t.ready = false;
+        t.releasing = t.kind === 'claw' && t.held !== null;
+        if (t.releasing) releaseGrip(state, true);
+        if (t.kind === 'ring') t.swept = [];
+        if (t.kind === 'crusher' && targets[0]) {
+            const b = targets[0].b;
+            if (b.w) t.held = b.id;
+            else carry(state, b);
+        }
+        event(state, 'arm', p, 0.5, head.c, head.s);
+    }
+    if (t.started == null) return;
+    t.phase = (time - t.started) / spec.duration;
+    if (t.phase >= 1) {
+        t.phase = 0;
+        t.started = null;
+        return;
+    }
+    if (t.kind === 'ring') {
+        for (const { b, hit } of targets) {
+            if (t.swept.includes(b.id)) continue;
+            t.swept.push(b.id);
+            const { nx, ny } = hit;
+            const force = 600 * Math.sqrt(b.inv);
+            b.vx += (nx - ny * 0.95) * force;
+            b.vy += (ny + nx * 0.95) * force;
+            b.spin += b.inv ? force / 100 : 0;
+            chain(state, p, b);
+            event(state, 'cut', b, 0.85, nx, ny, hit.x, hit.y);
+            damage(state, b, 56, nx, ny);
+        }
+        return;
+    }
+    if (t.phase < spec.hit || t.struck || t.releasing) return;
+    t.struck = true;
+    if (t.kind === 'hammer') event(state, 'slam', p, 1, head.c, head.s, head.x, head.y);
+    if (t.kind === 'crusher') {
+        // Rigid targets can escape before the jaws close. Light ones are held.
+        const prey = bodies.find(
+            (item) => item.id === t.held && item.hp && (item.carried || t.targets.includes(item.id)),
+        );
+        releaseGrip(state, false);
+        if (prey) {
+            chain(state, p, prey);
+            event(state, 'crush', prey, 1, head.c, head.s);
+            damage(state, prey, 185, head.c, head.s);
+        }
+        return;
+    }
+    for (const { b, hit } of targets) {
+        const { nx, ny } = hit;
+        if (t.kind === 'claw') {
+            carry(state, b);
+            event(state, 'grip', b, 0.6, nx, ny);
+        } else if (t.kind === 'hammer') {
+            chain(state, p, b);
+            const force = 440 * Math.sqrt(b.inv);
+            b.vx += nx * force;
+            b.vy += ny * force;
+            b.spin += (nx * head.s - ny * head.c) * force * 0.03;
+            damage(state, b, 100, nx, ny);
+        } else if (t.kind === 'flip') {
+            chain(state, p, b);
+            const scale = 1 / Math.sqrt(b.mass);
+            b.vz = 930 * scale;
+            b.vx = -head.c * 620 * scale;
+            b.vy = -head.s * 620 * scale;
+            b.flipStart = time;
+            b.flight = (2 * b.vz) / GRAVITY;
+            event(state, 'lift', b, 1, -head.c, -head.s);
+        }
     }
 }
 
@@ -435,7 +597,7 @@ export function stepLab(state, input = {}, dt = STEP) {
         b.hitMs = Math.max(0, b.hitMs - dt * 1000);
         b.cutMs = Math.max(0, b.cutMs - dt * 1000);
         b.liftMs = Math.max(0, (b.liftMs ?? 0) - dt * 1000);
-        if (!b.inv) continue;
+        if (!b.inv || b.carried) continue;
         b.x += b.vx * dt;
         b.y += b.vy * dt;
         b.heading += b.spin * dt;
@@ -454,12 +616,13 @@ export function stepLab(state, input = {}, dt = STEP) {
         }
     }
     for (const b of all) {
-        if (!b.z && !b.vz) continue;
+        if (b.carried || (!b.z && !b.vz)) continue;
         b.z += b.vz * dt - GRAVITY * dt * dt * 0.5;
         b.vz -= GRAVITY * dt;
         if (b.z <= 0) {
             const impact = -b.vz;
             b.z = b.vz = 0;
+            b.flipStart = null;
             if (b === player) land(state);
             else {
                 event(state, 'drop', b, impact / 850, 0, 0);
@@ -467,10 +630,11 @@ export function stepLab(state, input = {}, dt = STEP) {
             }
         }
     }
+    updateTool(state, input, dt);
     for (let pass = 0; pass < 2; pass++) {
         for (let i = 0; i < all.length; i++) {
             for (let j = i + 1; j < all.length; j++) collide(state, all[i], all[j]);
-            keepInside(all[i]);
+            if (!all[i].carried) keepInside(all[i]);
         }
     }
     state.bodies = bodies.filter((b) => b.hp > 0);

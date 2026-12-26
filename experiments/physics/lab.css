@@ -179,7 +179,7 @@ h1 small {
     text-shadow:
         0 1px 4px #052323,
         0 1px 2px #052323;
-    width: 92%;
+    width: min(560px, calc(100% - 470px));
     word-break: keep-all;
 }
 .tools {
@@ -231,16 +231,30 @@ h1 small {
     font-size: 12px;
     pointer-events: none;
 }
-.parts,
-.drive,
+.dock,
 .steer {
     bottom: var(--bottom);
+}
+.dock {
+    display: flex;
+    align-items: end;
+    left: var(--left);
+    right: var(--right);
+    pointer-events: none;
+}
+.parts,
+.drive {
+    pointer-events: auto;
+}
+.parts {
+    position: relative;
 }
 .parts button {
     position: relative;
     flex-direction: column;
-    width: 92px;
+    width: clamp(62px, calc((100vw - 660px) / 9), 92px);
     height: 76px;
+    padding: 0;
     gap: 3px;
     color: #c2dcdf;
     background: #21464f;
@@ -279,6 +293,17 @@ h1 small {
 .parts [aria-pressed='false'] svg {
     filter: saturate(0.52);
 }
+.parts button[data-tool] {
+    background: #273f5a;
+}
+.parts button[data-tool][aria-pressed='true'] {
+    background: #fff4cf;
+    border-color: var(--gold);
+}
+.parts button[data-tool][aria-pressed='true']::after {
+    background: #e79324;
+    box-shadow: 0 0 0 2px #ffe2a5;
+}
 .steer {
     left: var(--left);
     font-size: 12px;
@@ -291,7 +316,7 @@ h1 small {
     padding: 4px 6px;
 }
 .drive {
-    right: var(--right);
+    margin-left: auto;
     gap: 12px;
 }
 .drive button {
@@ -318,6 +343,19 @@ h1 small {
 }
 #jump {
     background: linear-gradient(to top, #a2b9c4 var(--cool, 0%), #f8fbff var(--cool, 0%));
+}
+#fire {
+    background: linear-gradient(to top, #95b1ba var(--cool, 0%), #caf3f5 var(--cool, 0%));
+}
+#fire.ready {
+    background: linear-gradient(to top, #95b1ba var(--cool, 0%), var(--mint) var(--cool, 0%));
+    box-shadow:
+        0 0 0 3px #113346,
+        0 0 0 5px var(--mint),
+        0 0 18px #49ffc680;
+}
+#fire:disabled {
+    opacity: 0.87;
 }
 .drive button.held,
 .drive button:not(:disabled):active {
@@ -385,7 +423,21 @@ h1 small {
         background: #d7fff3;
     }
 }
-@media (max-width: 900px), (max-height: 520px) {
+@media (max-width: 1239px) {
+    .parts {
+        left: 0;
+        transform: none;
+    }
+    .parts button {
+        width: clamp(60px, calc((100vw - 388px) / 9), 92px);
+        font-size: 12px;
+    }
+    .steer {
+        top: calc(var(--top) + 174px);
+        bottom: auto;
+    }
+}
+@media (max-width: 960px), (max-height: 520px) {
     #last {
         top: calc(var(--top) + 62px);
         font-size: 11px;
@@ -423,17 +475,18 @@ h1 small {
     #tip {
         top: calc(var(--top) + 55px);
         font-size: 12px;
+        width: calc(100% - 365px);
     }
     .parts {
-        left: var(--left);
+        left: 0;
         transform: none;
         gap: 3px;
         padding: 3px;
     }
     .parts button {
-        width: 62px;
+        width: clamp(44px, calc((100vw - var(--left) - var(--right) - 250px) / 9), 62px);
         height: 59px;
-        font-size: 12px;
+        font-size: 11px;
     }
     .parts button::after {
         width: 5px;
@@ -454,7 +507,7 @@ h1 small {
         font-size: 13px;
     }
 }
-@media (max-width: 650px) {
+@media (max-width: 680px) {
     .tools {
         gap: 3px;
     }
@@ -475,36 +528,67 @@ h1 small {
     }
     #tip {
         top: calc(var(--top) + 109px);
+        width: 92%;
     }
     #callout {
         top: 33%;
     }
-    .parts button {
-        width: clamp(44px, calc((100vw - 182px) / 4), 61px);
-        font-size: 11px;
-        padding: 0;
+    .dock {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(44px, 1fr));
+        grid-template-rows: repeat(2, clamp(48px, 7.4vh, 60px));
+        align-items: stretch;
+        gap: 3px;
+        padding: 3px;
+        background: var(--panel);
+        border: 1px solid #acd6cd75;
+        border-radius: 15px;
+        box-shadow: var(--shadow);
+    }
+    .parts,
+    .drive {
+        display: contents;
+    }
+    .dock button {
+        width: 100%;
+        height: 100%;
+        border-radius: 10px;
+        pointer-events: auto;
+    }
+    .parts button[data-tool] {
+        grid-row: 2;
     }
     .drive button {
-        width: clamp(48px, 17vw, 65px);
-        height: clamp(48px, 17vw, 65px);
+        font-size: 12px;
+        padding: 0;
+    }
+    #fire {
+        grid-area: 1 / 5;
+    }
+    #fire.ready {
+        box-shadow:
+            inset 0 0 0 2px #f7fffc,
+            0 0 8px #49ffc680;
+    }
+    #jump {
+        grid-area: 1 / 6;
+    }
+    #boost {
+        grid-area: 2 / 6;
+    }
+    .dock:has(#fire[hidden]) #jump {
+        grid-column: 5 / 7;
+        flex-direction: row;
+        gap: 6px;
     }
 }
 @media (max-width: 370px) {
+    .parts button,
     .drive button {
-        width: 46px;
-        height: 53px;
-    }
-    .drive {
-        gap: 3px;
-    }
-    .parts {
-        gap: 2px;
-    }
-    .parts button {
         font-size: 10px;
     }
 }
-@media (max-width: 650px) and (max-height: 520px) {
+@media (max-width: 680px) and (max-height: 520px) {
     #last {
         display: none;
     }
@@ -528,11 +612,21 @@ h1 small {
         text-align: left;
     }
 }
-@media (max-width: 365px), (max-width: 510px) and (max-height: 520px) {
+@media (max-width: 365px) {
     #slow {
         position: fixed;
-        top: calc(var(--top) + 182px);
+        top: calc(var(--top) + 140px);
         right: var(--right);
+    }
+}
+@media (max-width: 510px) and (max-height: 520px) {
+    #slow {
+        position: fixed;
+        top: calc(var(--top) + 55px);
+        right: var(--right);
+    }
+    #tip {
+        width: calc(100% - 232px);
     }
 }
 @media (prefers-reduced-motion: reduce) {
