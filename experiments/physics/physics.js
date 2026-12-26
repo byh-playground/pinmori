@@ -1,5 +1,7 @@
 // Standalone worker simulation. +local X follows the copper lane towards screen right.
 import { horizontal, vertical } from './mounts.js';
+import { SPECIALS, updateSpecial, clearSpecial, reflect } from './specials.js';
+import { createDuel, otherSeat, rivalInput, finishRound } from './duel.js';
 export const STEP = 1 / 120;
 const AXIS = Math.PI / 4;
 const BOOST_SPEED = 810;
@@ -53,7 +55,7 @@ function actor(id, kind, x, y, type) {
     };
 }
 
-export function createLab(scenario = 'chain') {
+export function createLab(scenario = 'chain', weapon = 'hammer') {
     const player = actor(0, 'player', 540, 390);
     Object.assign(player, { boosting: false, jumpCooldown: 0, tool: idleTool(null) });
     const bodies = [];
@@ -61,7 +63,22 @@ export function createLab(scenario = 'chain') {
         bodies.push(
             actor(bodies.length + 1, kind, 900 + (u - v) * Math.SQRT1_2, 750 + (u + v) * Math.SQRT1_2, type),
         );
-    if (scenario === 'heavy') {
+    let duel = null;
+    if (scenario === 'duel') {
+        const rival = actor(1, 'player', 1260, 1110);
+        player.hp = player.maxHp = 500;
+        Object.assign(rival, {
+            kind: 'rival',
+            hp: 500,
+            maxHp: 500,
+            heading: AXIS - Math.PI,
+            boosting: false,
+            jumpCooldown: 0,
+            tool: idleTool(Object.hasOwn(TOOLS, weapon) ? weapon : null),
+        });
+        bodies.push(rival);
+        duel = createDuel(rival, weapon);
+    } else if (scenario === 'heavy') {
         put('heavy', 90, 0);
         // Resolve the central bearing before the shoulders on a square hit.
         put('wall', 325, 0);
@@ -90,6 +107,7 @@ export function createLab(scenario = 'chain') {
     }
     return {
         scenario,
+        duel,
         player,
         bodies,
         time: 0,
@@ -102,8 +120,15 @@ export function createLab(scenario = 'chain') {
 
 export function setParts(state, parts = {}) {
     if (Object.hasOwn(parts, 'tool') && state.player.tool.kind !== parts.tool) {
-        releaseGrip(state, false);
+        const previous = state.player.tool;
+        if (state.duel && previous.kind) {
+            state.reloads ??= {};
+            state.reloads[previous.kind] = state.time + previous.cooldown;
+        }
+        if (Object.hasOwn(SPECIALS, state.player.tool.kind)) clearSpecial(state);
+        else releaseGrip(state, false);
         state.player.tool = idleTool(parts.tool);
+        state.player.tool.cooldown = Math.max(0, (state.reloads?.[parts.tool] ?? 0) - state.time);
     }
     for (const key of Object.keys(state.parts)) {
         if (typeof parts[key] === 'boolean') state.parts[key] = parts[key];
@@ -128,7 +153,11 @@ function event(state, kind, body, power, nx, ny, x = body.x, y = body.y) {
 
 function damage(state, body, amount, nx, ny) {
     body.hitMs = 95;
-    if (body === state.player || body.hp <= 0) return;
+    if ((body === state.player && !state.duel) || body.hp <= 0) return;
+    if (state.duel && body !== state.player && (nx || ny) && reflect(state, body, amount, nx, ny)) {
+        event(state, 'reflect', body, 0.8, nx, ny);
+        return;
+    }
     body.hp = Math.max(0, body.hp - amount);
     if (!body.hp) {
         state.stats.broken++;
@@ -263,7 +292,7 @@ function solve(state, a, b, hit, part) {
     if (closing <= 0) return;
     const restitution = saw ? 0.04 : ram ? 0.93 : a === state.player ? 0.38 : 0.76;
     const impact = closing * 0.09;
-    const hard = b.kind === 'wall' || b.kind === 'heavy';
+    const hard = b.kind === 'wall' || b.kind === 'heavy' || !!b.tool;
     // A panel that gives way before the ram stops cannot return a full
     // elastic impulse. Each broken segment still costs momentum.
     const shatters = ram && b.kind === 'wall' && impact * 2 >= b.hp;
@@ -286,11 +315,11 @@ function solve(state, a, b, hit, part) {
     if (!saw) {
         const received = b.kind === 'unit' ? Math.min(impact, b.maxHp * 0.85) : impact;
         damage(state, b, received * (ram && hard ? 2 : 1), nx, ny);
-        damage(state, a, impact, -nx, -ny);
+        damage(state, a, ram ? impact * 0.15 : impact, -nx, -ny);
     }
 }
 
-const height = (b) => (b.kind === 'heavy' ? 62 : b.kind === 'wall' ? 36 : b.kind === 'player' ? 40 : 26);
+const height = (b) => (b.kind === 'heavy' ? 62 : b.kind === 'wall' ? 36 : b.tool ? 40 : 26);
 
 function liftContact(state, a, b, target) {
     // Cross-section of the vertical wheel at the height occupied by the target.
@@ -330,7 +359,7 @@ function liftContact(state, a, b, target) {
     damage(state, b, 18, hit.nx, hit.ny);
 }
 
-function collide(state, a, b) {
+function collide(state, a, b, mountsOnly = false) {
     if (!a.hp || !b.hp || (!a.inv && !b.inv)) return;
     if (a.carried || b.carried) return;
     const player = a === state.player;
@@ -355,7 +384,7 @@ function collide(state, a, b) {
         const hit = contact(box(a, 132.5, 19.5, 65), b.w ? box(b) : b);
         if (hit) solve(state, a, b, hit, 'ram');
     }
-    if (!b.hp) return;
+    if (!b.hp || mountsOnly) return;
     const hull = contact(a.w ? box(a) : a, b.w ? box(b) : b);
     if (hull) solve(state, a, b, hull, 'hull');
 }
@@ -381,6 +410,7 @@ function land(state) {
 // One powered mount can be combined with the rear booster. Durations use
 // simulation seconds. The renderer consumes the same phase as contact tests.
 export const TOOLS = {
+    ...SPECIALS,
     flip: { duration: 0.64, hit: 0.25, interval: 0.85, x: 175, w: 70, h: 75 },
     hammer: { duration: 0.76, hit: 0.4, interval: 1, x: 245, r: 77 },
     claw: { duration: 0.28, hit: 0.32, interval: 0.38, x: 185, w: 73, h: 65 },
@@ -430,9 +460,12 @@ function carry(state, b) {
     }
 }
 
+const specialAPI = { box, contact, chain, damage, event, height, keepInside };
 function updateTool(state, input, dt) {
     const { player: p, bodies, time } = state;
     const t = p.tool;
+    if (p.carried || !p.hp) return;
+    if (Object.hasOwn(SPECIALS, t.kind)) return updateSpecial(state, input, dt, specialAPI);
     const spec = TOOLS[t.kind];
     if (!spec) return;
     const head = box(p, spec.x, spec.w, spec.h);
@@ -441,7 +474,7 @@ function updateTool(state, input, dt) {
     for (const b of bodies) {
         if (!b.hp || b.carried || p.z > height(b) || b.z > p.z + 40) continue;
         if (t.kind === 'flip' && !b.inv) continue;
-        if (t.kind === 'claw' && b.w) continue;
+        if (t.kind === 'claw' && b.w && !state.duel) continue;
         const hit = contact(area, b.w ? box(b) : b);
         if (hit) targets.push({ b, hit, distance: length(b.x - head.x, b.y - head.y) });
     }
@@ -512,7 +545,14 @@ function updateTool(state, input, dt) {
     for (const { b, hit } of targets) {
         const { nx, ny } = hit;
         if (t.kind === 'claw') {
-            carry(state, b);
+            if (b.tool) {
+                // A full deck cannot fit in the claw. Hook its rim and swing it sideways.
+                b.vx = -head.s * 430;
+                b.vy = head.c * 430;
+                b.spin = 3;
+                b.recoilMs = 380;
+                damage(state, b, 58, head.c, head.s);
+            } else carry(state, b);
             event(state, 'grip', b, 0.6, nx, ny);
         } else if (t.kind === 'hammer') {
             chain(state, p, b);
@@ -536,6 +576,7 @@ function updateTool(state, input, dt) {
 
 function drive(state, input, dt) {
     const p = state.player;
+    if (p.carried) return;
     let dx = input.x || 0,
         dy = input.y || 0;
     const boosting = state.parts.boost && !!input.boost;
@@ -562,6 +603,7 @@ function drive(state, input, dt) {
 
     p.jumpCooldown = Math.max(0, p.jumpCooldown - dt);
     if (input.jump && !p.jumpCooldown && !p.z) {
+        p.jumping = true;
         p.jumpCooldown = COOLDOWN_MS / 1000;
         p.vz = JUMP_SPEED;
         if (throttle) {
@@ -588,8 +630,18 @@ function keepInside(body) {
 }
 
 export function stepLab(state, input = {}, dt = STEP) {
-    const { player, bodies, stats } = state;
+    const { player, bodies, stats, duel } = state;
+    if (duel?.result) return state;
     state.time += dt;
+    let other, enemyInput;
+    if (duel) {
+        if (!duel.started && !(input.x || input.y || input.fire || input.boost || input.jump)) return state;
+        duel.started = true;
+        duel.clock += dt;
+        other = otherSeat(state);
+        enemyInput = rivalInput(state, TOOLS);
+        drive(other, enemyInput, dt);
+    }
     if (state.time * 1000 > state.chainUntilMs) stats.chain = 0;
     drive(state, input, dt);
     const all = [player, ...bodies];
@@ -608,8 +660,8 @@ export function stepLab(state, input = {}, dt = STEP) {
                 (Math.abs(Math.atan2(Math.sin(angle), Math.cos(angle))) * 180) / Math.PI,
             );
         }
-        b.spin *= Math.exp(-dt * (b === player ? 7 : 3));
-        if (b !== player) {
+        b.spin *= Math.exp(-dt * (b.tool ? 7 : 3));
+        if (!b.tool) {
             const drag = Math.exp(-dt * (b.z > 0 ? 0.15 : b.kind === 'heavy' ? 1.35 : 1.95));
             b.vx *= drag;
             b.vy *= drag;
@@ -623,20 +675,30 @@ export function stepLab(state, input = {}, dt = STEP) {
             const impact = -b.vz;
             b.z = b.vz = 0;
             b.flipStart = null;
-            if (b === player) land(state);
-            else {
+            if (b === player && b.jumping) {
+                b.jumping = false;
+                land(state);
+            } else {
                 event(state, 'drop', b, impact / 850, 0, 0);
                 damage(state, b, impact * FALL_DAMAGE_PER_SPEED, 0, 0);
             }
         }
     }
     updateTool(state, input, dt);
+    if (other) updateTool(other, enemyInput, dt);
     for (let pass = 0; pass < 2; pass++) {
+        if (other) collide(other, duel.rival, player, true);
         for (let i = 0; i < all.length; i++) {
             for (let j = i + 1; j < all.length; j++) collide(state, all[i], all[j]);
             if (!all[i].carried) keepInside(all[i]);
         }
     }
-    state.bodies = bodies.filter((b) => b.hp > 0);
+    if (duel) {
+        finishRound(state);
+        if (duel.result) {
+            if (Object.hasOwn(SPECIALS, player.tool.kind)) clearSpecial(state);
+            if (Object.hasOwn(SPECIALS, duel.rival.tool.kind)) clearSpecial(other);
+        }
+    } else state.bodies = bodies.filter((b) => b.hp > 0);
     return state;
 }

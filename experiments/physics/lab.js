@@ -1,5 +1,6 @@
 import { Arena } from './arena.js';
 import { COOLDOWN_MS, TOOLS } from './physics.js';
+import { ROUND_SECONDS } from './duel.js';
 import { AudioPlayer } from '@gamekit/audio';
 const $ = (id) => document.getElementById(id);
 const canvas = $('world');
@@ -7,6 +8,12 @@ const parts = { ram: true, boost: false, saw: false, vertical: false };
 let tool = null,
     fire = false;
 const verbs = {
+    wire: ['견인', '와이어로 적을 당기거나 벽에 걸어 이동하세요'],
+    drum: ['갈기', '넓은 드럼을 돌려 앞줄을 연속 타격하세요'],
+    lifter: ['들기', '표적을 떠서 옮기고 한 번 더 눌러 내려놓으세요'],
+    armor: ['반사', '공격이 닿기 직전에 정면 장갑을 펴세요'],
+    bar: ['휘두르기', '회전하는 막대 끝으로 표적을 쳐내세요'],
+    arm: ['강타', '먼 표적에 팔을 뻗어 꺾어 치세요'],
     flip: ['뒤집기', '넓은 판으로 앞줄을 머리 뒤로 넘기세요'],
     hammer: ['내려찍기', '원 안에 표적이 모이면 내려찍으세요'],
     claw: ['잡기', '병사나 상자를 잡고 방향을 바꿔 다시 던지세요'],
@@ -14,6 +21,7 @@ const verbs = {
     ring: ['회전', '무리 속에서 회전해 사방으로 튕겨내세요'],
 };
 const tips = {
+    duel: '상대 무기를 고르고 움직이면 대전 시작',
     chain: '오른쪽 병사들을 한 번에 밀어 보세요',
     heavy: '큰 마을을 비스듬히 들이받아 돌려 보세요',
     break: '벽을 뚫거나 뛰어넘어 황금 상자를 깨세요',
@@ -48,6 +56,7 @@ const sound = new AudioPlayer({
             throw: [145, 680, 230, 750],
             crush: [440, 46, 285, 3100],
             slam: [150, 28, 330, 1400],
+            reflect: [640, 1210, 185, 2600],
             boost: [112, 370, 295, 450],
             jump: [175, 680, 190, 950],
             land: [170, 35, 250, 550],
@@ -66,7 +75,7 @@ const sound = new AudioPlayer({
 let arena,
     worker,
     sample,
-    scene = 'chain',
+    scene = location.hash === '#duel' ? 'duel' : 'chain',
     epoch = 0,
     ready = false,
     busy = false,
@@ -89,7 +98,14 @@ function fail(error) {
     worker?.terminate();
 }
 function send(type, extra = {}) {
-    worker.postMessage({ type, epoch, parts: { ...parts, tool }, scene, ...extra });
+    worker.postMessage({
+        type,
+        epoch,
+        parts: { ...parts, tool },
+        scene,
+        weapon: $('rival-weapon').value,
+        ...extra,
+    });
 }
 function refresh() {
     for (const button of equipment)
@@ -113,14 +129,18 @@ function release() {
     $('boost').classList.remove('held');
 }
 function reset(name) {
-    if (sample && (sample.stats.peak > 0 || sample.stats.broken || sample.stats.best)) {
+    if (sample && !sample.duel && (sample.stats.peak > 0 || sample.stats.broken || sample.stats.best)) {
         const s = sample.stats;
         attempts.set(scene, '직전  ' + metrics[scene][1](s) + '  ·  파괴 ' + s.broken);
     }
     release();
     epoch++;
     scene = name;
-    $('metric').textContent = metrics[scene][0];
+    if (location.hash === '#duel' || name === 'duel')
+        history.replaceState(null, '', location.pathname + location.search + (name === 'duel' ? '#duel' : ''));
+    $('duel-panel').hidden = scene !== 'duel';
+    document.body.classList.toggle('dueling', scene === 'duel');
+    if (scene !== 'duel') $('metric').textContent = metrics[scene][0];
     $('last').hidden = !attempts.has(scene);
     $('last').textContent = attempts.get(scene) ?? '';
     chain = 0;
@@ -137,6 +157,7 @@ function reset(name) {
 function selectTool(kind) {
     if (!ready || paused) return;
     tool = tool === kind ? null : kind;
+    if (sample?.duel?.result) return reset(scene);
     fire = false;
     refresh();
     $('tip').textContent = tool ? verbs[tool][1] : tips[scene];
@@ -149,6 +170,7 @@ function toggle(part) {
         parts.ram = parts.saw = parts.vertical = false;
     }
     parts[part] = !parts[part];
+    if (sample?.duel?.result) return reset(scene);
     if (!parts.boost) pressing = false;
     refresh();
     $('tip').textContent = parts[part]
@@ -186,27 +208,45 @@ function receive({ data }) {
     }
     for (const event of events.slice(-28)) {
         if (audible) sound.play(event.kind, 0.52 + 0.42 * event.power);
+        if (event.kind === 'reflect') callout(event.id === player.id ? '반사 성공!' : '상대가 반사!');
         if (['jump', 'boost', 'arm'].includes(event.kind)) continue;
         if (!arena.reduced) arena.shake = Math.max(arena.shake, event.power * 6);
         arena.effects.push({ ...event, time });
     }
     if (arena.effects.length > 64) arena.effects.splice(0, arena.effects.length - 64);
-    if (stats.chain >= 2 && stats.chain > chain) callout(stats.chain + ' 연쇄!');
+    if (!sample.duel && stats.chain >= 2 && stats.chain > chain) callout(stats.chain + ' 연쇄!');
     chain = stats.chain;
     if (time > noticeUntil) $('callout').hidden = true;
     if (!sample.bodies.length) $('tip').textContent = '전부 파괴!  ↻ 로 같은 코스에 다시 도전하세요';
     $('speed').textContent = Math.round(Math.hypot(player.vx, player.vy));
-    $('best').textContent = scene === 'chain' ? stats.best : metrics[scene][1](stats);
+    if (sample.duel) {
+        const { rival, started, clock, result, aim } = sample.duel;
+        $('my-hp').value = player.hp;
+        $('enemy-hp').value = rival.hp;
+        const status = result
+            ? { win: '승리', lose: '패배', draw: '무승부' }[result]
+            : !started
+              ? '이동하면 시작'
+              : aim
+                ? '공격 예고'
+                : Math.ceil(ROUND_SECONDS - clock) + '초';
+        if ($('duel-status').textContent !== status) $('duel-status').textContent = status;
+        if (result) {
+            callout(status);
+            $('tip').textContent = '↻ 다시 대결  ·  상대 무기를 바꿔 도전하세요';
+            release();
+        }
+    } else $('best').textContent = scene === 'chain' ? stats.best : metrics[scene][1](stats);
     $('broken').textContent = stats.broken;
     $('jump').style.setProperty('--cool', ((player.jumpCooldown * 1000) / COOLDOWN_MS) * 100 + '%');
     $('boost').classList.toggle('held', player.boosting);
     if (tool && player.tool.kind === tool) {
         const arm = player.tool;
         const throwing = tool === 'claw' && arm.held !== null;
-        const verb = throwing ? '던지기' : verbs[tool][0];
+        const verb = throwing ? '던지기' : tool === 'lifter' && arm.held !== null ? '내리기' : verbs[tool][0];
         if ($('verb').textContent !== verb) $('verb').textContent = verb;
         $('fire').classList.toggle('ready', arm.ready);
-        $('fire').style.setProperty('--cool', (arm.cooldown / TOOLS[tool].interval) * 100 + '%');
+        $('fire').style.setProperty('--cool', Math.min(1, arm.cooldown / TOOLS[tool].interval) * 100 + '%');
     }
 }
 
@@ -235,7 +275,7 @@ function input() {
 }
 function animate(now) {
     if (ready && !paused && sample) {
-        if (!busy) {
+        if (!busy && !sample.duel?.result) {
             busy = true;
             const boost = pressing || keys.has('ShiftLeft') || keys.has('ShiftRight');
             send('frame', { now, slow, input: { ...input(), boost, jump, fire } });
@@ -262,6 +302,11 @@ function jumpOnce() {
 }
 function control(event) {
     if (!ready || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (
+        event.target?.tagName === 'SELECT' &&
+        ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Space', 'Enter'].includes(event.code)
+    )
+        return;
     const code = event.code;
     if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(code)) event.preventDefault();
     if (event.repeat) return;
@@ -274,7 +319,10 @@ function control(event) {
         fire = true;
         return;
     }
-    const mount = tools.find((b) => code === 'Digit' + b.getAttribute('aria-keyshortcuts'));
+    const mount = tools.find((b) => {
+        const key = b.getAttribute('aria-keyshortcuts');
+        return code === (/^[0-9]$/.test(key) ? 'Digit' : 'Key') + key;
+    });
     if (mount) return selectTool(mount.dataset.tool);
     const part = equipment.find((b, i) => code === 'Digit' + (i + 1));
     if (part) return toggle(part.dataset.part);
@@ -296,6 +344,10 @@ function bind() {
         if (ready && !paused && tool) fire = true;
     };
     for (const b of scenes) b.onclick = () => reset(b.dataset.scene);
+    $('rival-weapon').onchange = () => {
+        $('rival-weapon').blur();
+        reset('duel');
+    };
     $('reset').onclick = () => reset(scene);
     $('slow').onclick = () => {
         slow = !slow;

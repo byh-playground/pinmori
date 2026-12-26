@@ -96,6 +96,30 @@ try {
             () => document.querySelector('canvas').dataset.gear === 'ram boost saw vertical',
         );
         assert(await page.locator('#fire').isHidden());
+        await press('[data-scene=duel]');
+        for (const [kind, key] of Object.entries({
+            wire: 'z',
+            drum: 'x',
+            lifter: 'c',
+            armor: 'v',
+            bar: 'b',
+            arm: 'n',
+        })) {
+            if (mobile) await press('button[data-tool=' + kind + ']');
+            else await page.keyboard.press(key);
+            await page.waitForFunction((name) => document.querySelector('canvas').dataset.tool === name, kind, {
+                timeout: 4000,
+            });
+            await capture(kind);
+        }
+        assert.equal(await page.locator('#my-hp').evaluate((p) => p.value), 500);
+        await press('#fire');
+        await page.waitForFunction(() => document.querySelector('#my-hp').value < 500, null, { timeout: 15000 });
+        await capture('duel');
+        await page.selectOption('#rival-weapon', 'drum');
+        await page.waitForFunction(() => document.querySelector('#my-hp').value === 500);
+        await press('[data-scene=chain]');
+        assert(await page.locator('#duel-panel').isHidden());
         assert.deepEqual(errors, []);
         console.log(mobile ? 'touch' : 'desktop', 'PASS');
         await page.close();
