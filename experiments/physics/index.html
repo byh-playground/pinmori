@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ko">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#103e3f">
+    <title>핀모리 · 이동 요새 실험장</title>
+    <link rel="icon" href="../assets/pwa/icon.svg">
+    <link rel="stylesheet" href="./lab.css">
+    <script type="module" src="./lab.js"></script>
+</head>
+<body>
+    <canvas id="world" aria-label="핀모리 이동 요새 실험장"></canvas>
+    <header class="brand">
+        <img src="../assets/pwa/icon.svg" alt="" width="44" height="44">
+        <h1><small>PINMORI</small>이동 요새 실험장</h1>
+    </header>
+    <nav class="tracks" aria-label="실험 코스">
+        <button data-scene="chain" aria-pressed="true"><i>01</i>연쇄 충돌</button>
+        <button data-scene="heavy" aria-pressed="false"><i>02</i>중량 대결</button>
+        <button data-scene="break" aria-pressed="false"><i>03</i>장벽 파괴</button>
+    </nav>
+    <p id="tip"></p>
+    <div class="tools">
+        <button id="slow" aria-label="슬로 모션" aria-keyshortcuts="T" aria-pressed="false" title="슬로 모션 (T)">1×</button>
+        <button id="sound" aria-label="소리" aria-pressed="false" title="소리">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 9h4l5-4v14l-5-4H3Z"/>
+                <path class="on" d="M16 9q3 3 0 6m3-9q5 6 0 12"/>
+                <path class="off" d="m16 10 5 5m0-5-5 5"/>
+            </svg>
+        </button>
+        <button id="pause" aria-label="일시정지" aria-keyshortcuts="P" title="일시정지 (P)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path class="off" d="M8 5v14M16 5v14" stroke-width="4"/>
+                <path class="on" d="M6 4v16l13-8Z" fill="currentColor"/>
+            </svg>
+        </button>
+        <button id="reset" aria-label="코스 재시작" aria-keyshortcuts="R" title="코스 재시작 (R)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v6h6M4 11a8 8 0 1 1 2 7"/></svg>
+        </button>
+    </div>
+    <div class="readings">
+        <div>속도<b id="speed">0</b></div>
+        <div><span id="metric">최고 연쇄</span><b id="best">0</b></div>
+        <div>파괴<b id="broken">0</b></div>
+    </div>
+    <div id="last" hidden></div>
+    <div class="parts" role="group" aria-label="파츠 장착과 해제">
+        <button data-part="ram" aria-pressed="false" aria-keyshortcuts="1" title="충각 장착과 해제 (1)">
+            <svg viewBox="0 0 48 42" aria-hidden="true">
+                <path d="m4 10 17 4v21L4 31Z" fill="#506b89"/>
+                <path d="m7 15 10 2v4L7 19Zm0 9 10 2v4L7 28Z" fill="#c0e6f1"/>
+                <path d="M10 4 31 7l14 15-14 15-21 2 9-17Z" fill="#e99534"/>
+                <path d="m10 4 21 3 14 15H19Z" fill="#ffd565"/>
+                <path d="M19 9 30 11l10 11-10 11-11 2 7-13Z" fill="#3b5279"/>
+                <path d="M26 14l8 8-8 8" stroke="#fffbd2" fill="none" stroke-width="3"/>
+                <path d="m32 7 13 15-13 15" stroke="#fff6cf" fill="none" stroke-width="2.5"/>
+            </svg>
+            <span>충각</span><kbd>1</kbd>
+        </button>
+        <button data-part="boost" aria-pressed="false" aria-keyshortcuts="2" title="추진기 장착과 해제 (2)">
+            <svg viewBox="0 0 48 42" aria-hidden="true">
+                <path d="m13 16 9 8-20 15Z" fill="#3fe0f2" stroke="#296282"/>
+                <path d="m16 18 4 4-11 9Z" fill="#fff" stroke="none"/>
+                <path d="m18 10 19 17-7 6-18-17Z" fill="#8ea6c5"/>
+                <path d="m15 11 10-9 20 18-10 10Z" fill="#608edb"/>
+                <path d="m15 11 10-9 7 6-10 10Z" fill="#b0d6ff"/>
+                <path d="m16 7 23 21-4 4L12 11Z" fill="#ffcd65"/>
+                <path d="m31 14 6 5m-9-2 6 5" stroke="#a2fcff" stroke-width="2.5"/>
+            </svg>
+            <span>추진기</span><kbd>2</kbd>
+        </button>
+        <button data-part="saw" aria-pressed="false" aria-keyshortcuts="3" title="톱날 장착과 해제 (3)">
+            <svg viewBox="0 0 48 42" aria-hidden="true">
+                <path d="m24 1 4 6 8-3-1 7 8 1-5 6 7 5-7 2 2 8-8-1-2 8-6-5-7 5-2-8-8 1 2-8-7-3 7-5-4-7 8 1 1-8 7 4Z" fill="#e3f5fa"/>
+                <circle cx="24" cy="21" r="13" fill="#829eb9"/>
+                <circle cx="24" cy="21" r="9" fill="#ffca5e"/>
+                <circle cx="24" cy="21" r="4" fill="#405f84"/>
+                <path d="m18 12 8-1m8 9-2 7m-12 4-6-6" fill="none" stroke="#fff" stroke-width="2"/>
+            </svg>
+            <span>톱날</span><kbd>3</kbd>
+        </button>
+    </div>
+    <div class="drive">
+        <button id="jump" aria-keyshortcuts="Space">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M5 15l7-7 7 7M8 6l4-4 4 4"/></svg>
+            점프<kbd>Space</kbd>
+        </button>
+        <button id="boost" aria-keyshortcuts="Shift" title="추진하려면 길게 누르세요">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m9-14 7 7-7 7"/></svg>
+            추진<kbd>Shift</kbd>
+        </button>
+    </div>
+    <div class="steer"><kbd>WASD</kbd> 또는 바닥 클릭·드래그</div>
+    <div id="callout" hidden role="status"></div>
+    <div id="stick" hidden aria-hidden="true"><span></span></div>
+    <div id="cover">
+        <img src="../assets/pwa/icon.svg" width="76" height="76" alt="">
+        <strong id="message" role="status">실험장을 준비하고 있어요</strong>
+        <button id="resume" hidden>계속하기</button>
+    </div>
+</body>
+</html>

@@ -2,7 +2,8 @@
     "name": "pinmori-pwa-tools",
     "private": true,
     "scripts": {
-        "build:pages": "node scripts/check-coplanar.mjs && node scripts/check-community-actions.mjs && node scripts/stage-pages.mjs",
+        "build:pages": "node scripts/check-coplanar.mjs && node scripts/check-community-actions.mjs && node scripts/stage-pages.mjs && node experiments/physics/build.mjs",
+        "lab": "node experiments/physics/build.mjs --serve",
         "pwa:build": "node scripts/pwa.mjs",
         "pwa:check": "node scripts/pwa.mjs --check",
         "prepare:relay": "node scripts/prepare-relay.mjs",

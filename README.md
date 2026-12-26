@@ -4,6 +4,8 @@
 
 **[바로 플레이](https://byh-playground.github.io/pinmori/)** · [BLOOM PLAYGROUND](https://byh-playground.github.io/bloom-world/playground/)
 
+[이동 요새 실험장](https://byh-playground.github.io/pinmori/physics/)에서 충각·추진기·톱날을 바꿔 가며 연쇄 충돌, 중량 대결과 장벽 파괴를 시험할 수 있습니다. 원정 저장과 분리된 [독립 실험](experiments/physics/README.md)입니다.
+
 ## 플레이 화면
 
 ![핀모리 실제 플레이](docs/media/gameplay.gif)
