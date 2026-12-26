@@ -217,11 +217,42 @@ function scoutWon(state, guide) {
     return false;
 }
 
+// A defensive kill alone never demonstrates advance. When the fight ended
+// before the tap, let the squad secure the drop instead of forcing a second hunt.
+export function noteHuntOrder(guide, state, command) {
+    if (GUIDE_STEPS[guide.step]?.id !== 'hunt') return;
+    if (command.type === 'attack') {
+        guide.huntOrder = { x: command.x, y: command.y, targetId: command.targetId,
+            kills: state.stats.kills, tick: state.tick };
+    } else if (['recall', 'move', 'portal'].includes(command.type)) guide.huntOrder = null;
+}
+
+export function huntAdvancing(state, guide) {
+    const intent = guide.huntOrder;
+    const order = state.order;
+    return Boolean(intent && order.type === 'attack' &&
+        ((intent.targetId != null && order.targetId === intent.targetId) ||
+            (order.x === intent.x && order.y === intent.y)));
+}
+
+function huntDone(state, guide) {
+    if (!huntAdvancing(state, guide) || state.stats.kills === 0) return false;
+    const intent = guide.huntOrder;
+    if (state.stats.kills > intent.kills) return true;
+    if (state.tick <= intent.tick || intent.targetId != null) return false;
+    return squadInAction(state);
+}
+
+export function squadInAction(state) {
+    return state.units.some(unit => unit.villageId === (state.id ?? 0) && unit.type !== 'worker' &&
+        unit.hp > 0 && (unit.action === 'attack' || unit.action === 'walk'));
+}
+
 export const GUIDE_STEPS = [
     { id: 'connect', done: state => state.buildings.some(b => Object.hasOwn(BARRACKS_SHAPES, b.type) && b.cells?.length > 1) || hasSeparateOrCompleteSquad(state) },
     { id: 'separate', done: hasSeparateOrCompleteSquad },
     { id: 'jump', done: (_, guide) => guide.jumped },
-    { id: 'hunt', done: state => state.stats.kills > 0 },
+    { id: 'hunt', done: huntDone },
     // Recovering missing parts is a prompt within the radar step.
     { id: 'radar', done: (state, guide) => radarPlan(state, guide)?.radar?.progress >= 1 },
     { id: 'scout-fight', done: scoutWon },
@@ -233,6 +264,7 @@ export const createGuide = (completed = false) => ({
     jumpLessonShown: false,
     jumpPoint: null,
     huntUnitId: null,
+    huntOrder: null,
     huntFramed: false,
     salvage: null,
     view: null,

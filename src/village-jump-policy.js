@@ -11,7 +11,7 @@ const poseAt = (base, heading, stride) => ({
     ...base, x: base.x + Math.cos(heading) * stride, y: base.y + Math.sin(heading) * stride, heading,
 });
 
-function clearance(pose, view) {
+export function clearance(pose, view) {
     let nearest = Infinity;
     for (const enemy of view.enemies) {
         const def = CONFIG.units[enemy.type];

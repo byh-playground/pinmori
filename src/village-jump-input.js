@@ -33,10 +33,20 @@ export class VillageJumpInput {
         return this.#hold.aiming;
     }
 
+    // Release is measured on the pointer clock, independent of simulation speed.
+    heldMs(timeStamp) {
+        if (!this.#hold) return 0;
+        return Math.min(VILLAGE_JUMP.maxChargeMs, Math.max(0, Math.round(timeStamp - this.#hold.timeStamp)));
+    }
+
+    previewMs(timeStamp) {
+        return this.#hold?.aiming ? this.heldMs(timeStamp) : 0;
+    }
+
     finish(id, event, canceled) {
         const hold = this.#hold;
         if (!hold || hold.id !== id) return false;
-        const heldMs = Math.min(VILLAGE_JUMP.maxChargeMs, Math.round(event.timeStamp - hold.timeStamp));
+        const heldMs = this.heldMs(event.timeStamp);
         if (!canceled && heldMs >= VILLAGE_JUMP.minChargeMs) {
             this.#beginAim(hold);
             this.reset(false);

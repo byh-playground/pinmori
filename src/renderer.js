@@ -1,5 +1,7 @@
 import { COMBAT_GLYPH_ADVANCE, COMBAT_LABELS, CombatLabelTracks, combatLabelLife, combatLabelPose } from './combat-labels.js';
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
+import { clearance as jumpClearance } from './village-jump-policy.js';
+import { createVillageTerrain, hullSeparation } from '@game/village-footprint';
 import { makeTerrainPresentation, terrainTile } from './campaign-terrain-render.js';
 import { distanceToTerrainRect } from './campaign-terrain.js';
 import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
@@ -1891,6 +1893,69 @@ export class GameRenderer {
         }
     }
 
+    drawJumpAim(state, heldMs) {
+        const { base } = this.displaySource;
+        const { halfWidth: w, halfHeight: h } = villageShape(base);
+        const map = this.map;
+        const cached = this.jumpTerrain;
+        if (cached?.map !== map || cached.w !== w || cached.h !== h) {
+            this.jumpTerrain = { map, w, h, terrain: createVillageTerrain({
+                width: map.width, height: map.height, landmarks: map.landmarks,
+                blockedRects: map.terrainWalls ?? [], fixedPoint: FP, base,
+            }) };
+        }
+        // Predict free flight up to static contact. Moving villages can still deflect a jump.
+        const distance = VillageJump.distance(base, heldMs);
+        const heading = villageHeading(base);
+        const target = { ...localToWorld(base, distance, 0), heading };
+        const end = this.jumpTerrain.terrain.advancePose(base, target, {});
+        const landing = { ...base, ...end };
+        const travel = Math.hypot(end.x - base.x, end.y - base.y);
+        const nearby = state.villages.filter(v => v.id !== state.localVillageId && v.base.hp > 0);
+        const blocked = travel < distance - 1 || nearby.some(v => hullSeparation(landing, v.base));
+        const threatened = blocked || jumpClearance(landing, {
+            enemies: state.units.filter(unit => unit.side === 1), fortifications: nearby,
+        }) <= 0;
+        const color = threatened ? danger : this.campaignVisibility.sees(end) ? cyan : sunlight;
+        const shade = threatened ? '#681732' : '#143949';
+        const stroke = 1 / this.camera.zoom;
+        const pose = villageTransform(landing);
+        const pt = (x, y) => this.deckProject(pose, end.x + x, end.y + y);
+        const rim = [pt(-w,-h), pt(w,-h), pt(w,h), pt(-w,h)];
+        this.fill(rim, threatened ? 'rgba(255,87,92,.21)' : 'rgba(104,245,238,.16)');
+        const outline = [...rim, rim[0]];
+        this.drawProjectedLine(outline, shade, 5 * stroke);
+        this.drawProjectedLine(outline, color, 2.5 * stroke);
+        this.fill([pt(w-4,0), pt(w-24,-16), pt(w-24,16)], color);
+        // Keep the aim direction and warning visible on narrow screens.
+        // Panning the camera while the pointer is down would change the aim itself.
+        const center = pt(0, 0);
+        const { camera, width, height } = this.viewport;
+        const dx = center.x - camera.x, dy = center.y - camera.y;
+        const scale = Math.max(Math.abs(dx) / (Math.max(1, width / 2 - 24) * stroke),
+            Math.abs(dy) / (Math.max(1, height / 2 - 120) * stroke));
+        if (scale > 1) {
+            const x = camera.x + dx / scale, y = camera.y + dy / scale;
+            const size = stroke / Math.hypot(dx, dy);
+            const arrow = (u, v) => ({ x: x + size * (u * dx - v * dy), y: y + size * (u * dy + v * dx) });
+            this.fill([arrow(15,0), arrow(-9,-13), arrow(-9,13)], shade);
+            this.fill([arrow(10,0), arrow(-6,-8), arrow(-6,8)], color);
+        }
+        const jump = { distance, startedMs: 0 };
+        const duration = VillageJump.duration(jump);
+        const step = CONFIG.timing.simulationStepMs;
+        const total = VillageJump.horizontalSeconds(jump, 0, duration, step);
+        for (let i = 1; i <= 18; i++) {
+            const t = duration * i / 18;
+            const stride = distance * VillageJump.horizontalSeconds(jump, 0, t, step) / total;
+            const p = localToWorld(base, Math.min(stride, travel), 0);
+            const dot = project(p.x, p.y, VillageJump.offset(jump, t));
+            const r = (i === 18 ? 6 : 2.5) * stroke;
+            this.painter.ellipse(dot.x, dot.y, r + stroke, r + stroke, shade, 12);
+            this.painter.ellipse(dot.x, dot.y, r, r, color, 12);
+        }
+    }
+
     drawOrder(state, selectedCommand, hoverWorld, now) {
         const order = state.order;
         if (this.openCampaign && state.base.target && !this.planning)
@@ -2332,6 +2397,22 @@ export class GameRenderer {
                 this.fxFlash('mintGlow', p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t, 12, '#ffffda');
             }
         }
+        // Paint after roofs: the core can cover a playable cell on the far edge.
+        const outline = options.recipePath ?? options.radarSquare;
+        if (outline && !options.buildStroke) {
+            for (const cell of outline) {
+                const x0 = gridLeft + cell.col * size;
+                const y0 = gridTop + cell.row * size;
+                const z = deck + .6;
+                const next = cell === options.recipePath?.[0];
+                if (!state.buildings.some(b => occupiesCell(b, cell.col, cell.row)))
+                    rect(x0, y0, x0 + size, y0 + size, z, next ? 'rgba(255,195,45,.84)' : 'rgba(44,159,251,.44)');
+                const border = [[x0, y0, z], [x0 + size, y0, z], [x0 + size, y0 + size, z],
+                    [x0, y0 + size, z], [x0, y0, z]];
+                line(border, '#153859', 4 * scale);
+                line(border, next ? '#ffe064' : '#caf4ff', 2.5 * scale);
+            }
+        }
         for (const { left, top, right, bottom, ok, type, linked } of placements) {
             line(
                 [
@@ -2426,7 +2507,7 @@ export class GameRenderer {
 
     // Discover shared neighbors once. The game rule selects which group will grow,
     // regardless of the order in which the renderer encounters the candidate tile.
-    queueChainHints(state, family) {
+    queueChainHints(state, family, path) {
         const { cols, rows } = state.base;
         const visited = this.chainHintCells;
         visited.clear();
@@ -2436,6 +2517,7 @@ export class GameRenderer {
                 for (const [dx, dy] of CARDINAL_EDGES) {
                     const col = group.col + cell.col + dx;
                     const row = group.row + cell.row + dy;
+                    if (path && (col !== path[0].col || row !== path[0].row)) continue;
                     if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
                     const key = row * cols + col;
                     if (visited.has(key)) continue;
@@ -3976,11 +4058,24 @@ export class GameRenderer {
         this.quietLoot = now < this.combatUntilMs && this.resourceFocus !== 'parts' && !this.planning;
         this.chainHints.length = 0;
         const family = chainFamilies.get(options.buildType);
-        if (family && options.movingBuildingId == null) this.queueChainHints(state, family);
+        if (family && options.movingBuildingId == null) this.queueChainHints(state, family, options.recipePath);
         this.art.unitLighting.draw(now, this.reducedMotion);
         if (this.openBoard) this.drawBoardFloor(state);
         else this.drawShowcaseFloor(state);
         if (this.openCampaign) this.drawCircuitLane(state, now);
+        if (options.firstScan) {
+            const { x, y, startedMs } = options.firstScan;
+            const phase = (now - startedMs) / (CONFIG.buildings.radar.scanIntervalMs / 2);
+            if (phase > 0 && phase < 1) {
+                const radius = phase * CONFIG.buildings.radar.scanRadius;
+                const stroke = 1 / this.viewport.camera.zoom;
+                this.ctx.globalAlpha = .2 * (1 - phase);
+                this.ring(x, y, radius, '#70efd4', 16 * stroke);
+                this.ctx.globalAlpha = .95 * (1 - phase);
+                this.ring(x, y, radius, '#baffef', 2.5 * stroke);
+                this.ctx.globalAlpha = 1;
+            }
+        }
         if (this.duelMode) this.drawDuelZone(now);
         else if (this.campaignBoard === null) CONFIG.bridges.forEach((bridge, i) => this.drawBridge(bridge, state.unlockedBoard > i));
         else for (const portal of getWorldPortals(state)) {
@@ -4006,7 +4101,9 @@ export class GameRenderer {
         if (options.defeatCollapse) this.drawCollapseDeck(options.defeatCollapse);
         this.drawFuseWaves();
         this.drawTurretRange(state, options.inspectedBuildingId);
-        this.drawOrder(
+        const aiming = options.jumpHeldMs > 0 && !this.planning && this.openCampaign &&
+            Number.isFinite(this.displaySource.base.jumpAim?.startedMs);
+        if (!aiming) this.drawOrder(
             state,
             options.selectedCommand,
             options.buildType ? null : options.hoverWorld,
@@ -4077,6 +4174,7 @@ export class GameRenderer {
             if (kind === 'unit') this.drawUnit(item, p, pose);
         }
         this.drawRolePins();
+        if (aiming) this.drawJumpAim(state, options.jumpHeldMs);
         if (this.chainHints.length) this.drawChainHints(state);
         // Gameplay warnings always use one overlay pass.
         this.drawThreats(state);
