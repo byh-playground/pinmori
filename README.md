@@ -4,7 +4,7 @@
 
 **[바로 플레이](https://byh-playground.github.io/pinmori/)** · [BLOOM PLAYGROUND](https://byh-playground.github.io/bloom-world/playground/)
 
-[이동 요새 실험장](https://byh-playground.github.io/pinmori/physics/)에서 15종의 파츠를 시험하거나 [무장 대전](https://byh-playground.github.io/pinmori/physics/#duel)에서 직접 무기를 골라 AI 마을과 겨룰 수 있습니다. 원정 저장과 분리된 [독립 실험](experiments/physics/README.md)입니다.
+[이동 요새 실험장](https://byh-playground.github.io/pinmori/physics/)에서 13종의 파츠를 시험하거나 [무장 대전](https://byh-playground.github.io/pinmori/physics/#duel)에서 직접 무기를 골라 AI 마을과 겨룰 수 있습니다. 원정 저장과 분리된 [독립 실험](experiments/physics/README.md)입니다.
 
 ## 플레이 화면
 

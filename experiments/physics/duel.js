@@ -37,7 +37,7 @@ export function rivalInput(state, tools) {
     const spec = tools[enemy.tool.kind];
     const aimed = Math.cos(enemy.heading) * nx + Math.sin(enemy.heading) * ny > 0.89;
     const reach = spec ? spec.x + (spec.r ?? spec.w) + 85 : 475;
-    const sprint = !spec || d.weapon === 'armor';
+    const sprint = !spec;
     const trigger = sprint ? 490 : Math.max(250, reach);
     const throttle = (x, y, scale = 1) => ({ x: x * scale, y: y * scale });
     if (enemy.carried || enemy.recoilMs > 0 || enemy.z > 0) {

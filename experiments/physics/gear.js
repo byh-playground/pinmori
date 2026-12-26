@@ -348,7 +348,9 @@ export function drawGear(renderer, player, parts, time, pass) {
     if (parts.vertical) attachments.push({ depth: vertical.x * uy, draw: upright });
     attachments.sort((a, b) => a.depth - b.depth);
     for (const { depth, draw } of attachments) if (depth >= 0 === front) draw();
-    if (player.tool?.kind) {
+    // An overhead punch can cross the other deck. Submit it after both hulls.
+    const overhead = player.tool?.kind === 'arm' && player.tool.phase > 0;
+    if (player.tool?.kind && overhead === (pass === 'over')) {
         const helpers = {
             point,
             stroke,
@@ -363,7 +365,7 @@ export function drawGear(renderer, player, parts, time, pass) {
             cream,
             chrome,
         };
-        if (!drawSpecial(renderer, player, time, front, helpers))
+        if (!drawSpecial(renderer, player, time, overhead || front, helpers))
             drawTool(renderer, player.tool, time, front, helpers);
     }
 }

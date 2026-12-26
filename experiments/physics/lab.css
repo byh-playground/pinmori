@@ -634,13 +634,13 @@ progress::-moz-progress-bar {
 @media (max-width: 1085px) {
     .parts {
         display: grid;
-        grid-template-columns: repeat(9, minmax(44px, 1fr));
+        grid-template-columns: repeat(7, minmax(44px, 1fr));
     }
     .parts button {
         height: 52px;
     }
     .parts button[aria-keyshortcuts='Z'] {
-        grid-column: 3;
+        grid-column: auto;
     }
     .parts button {
         font-size: 12px;
@@ -731,7 +731,7 @@ progress::-moz-progress-bar {
     }
     .dock {
         display: grid;
-        grid-template-columns: repeat(9, minmax(44px, 1fr));
+        grid-template-columns: repeat(8, minmax(44px, 1fr));
         grid-template-rows: repeat(2, clamp(46px, 7.4vh, 60px));
         align-items: stretch;
         gap: 3px;
@@ -759,7 +759,7 @@ progress::-moz-progress-bar {
         padding: 0;
     }
     #fire {
-        grid-area: 2 / 7;
+        grid-area: 2 / 6;
     }
     #fire.ready {
         box-shadow:
@@ -767,13 +767,13 @@ progress::-moz-progress-bar {
             0 0 8px #49ffc680;
     }
     #jump {
-        grid-area: 2 / 8;
+        grid-area: 2 / 7;
     }
     #boost {
-        grid-area: 2 / 9;
+        grid-area: 2 / 8;
     }
     .dock:has(#fire[hidden]) #jump {
-        grid-column: 7 / 9;
+        grid-column: 6 / 8;
         flex-direction: row;
         gap: 6px;
     }
@@ -848,6 +848,10 @@ progress::-moz-progress-bar {
     }
     .parts button[aria-keyshortcuts='Z'] {
         grid-column: 1;
+    }
+    .parts button[aria-keyshortcuts='N'] {
+        grid-column: 4 / 7;
+        flex-direction: row;
     }
     .parts button {
         font-size: 11px;

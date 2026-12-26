@@ -1,6 +1,6 @@
 // Standalone worker simulation. +local X follows the copper lane towards screen right.
 import { horizontal, vertical } from './mounts.js';
-import { SPECIALS, updateSpecial, clearSpecial, reflect } from './specials.js';
+import { SPECIALS, updateSpecial, clearSpecial } from './specials.js';
 import { createDuel, otherSeat, rivalInput, finishRound } from './duel.js';
 export const STEP = 1 / 120;
 const AXIS = Math.PI / 4;
@@ -126,7 +126,7 @@ export function setParts(state, parts = {}) {
             state.reloads[previous.kind] = state.time + previous.cooldown;
         }
         if (Object.hasOwn(SPECIALS, state.player.tool.kind)) clearSpecial(state);
-        else releaseGrip(state, false);
+        else if (previous.kind === 'crusher') releaseGrip(state);
         state.player.tool = idleTool(parts.tool);
         state.player.tool.cooldown = Math.max(0, (state.reloads?.[parts.tool] ?? 0) - state.time);
     }
@@ -154,10 +154,6 @@ function event(state, kind, body, power, nx, ny, x = body.x, y = body.y) {
 function damage(state, body, amount, nx, ny) {
     body.hitMs = 95;
     if ((body === state.player && !state.duel) || body.hp <= 0) return;
-    if (state.duel && body !== state.player && (nx || ny) && reflect(state, body, amount, nx, ny)) {
-        event(state, 'reflect', body, 0.8, nx, ny);
-        return;
-    }
     body.hp = Math.max(0, body.hp - amount);
     if (!body.hp) {
         state.stats.broken++;
@@ -413,7 +409,7 @@ export const TOOLS = {
     ...SPECIALS,
     flip: { duration: 0.64, hit: 0.25, interval: 0.85, x: 175, w: 70, h: 75 },
     hammer: { duration: 0.76, hit: 0.4, interval: 1, x: 245, r: 77 },
-    claw: { duration: 0.28, hit: 0.32, interval: 0.38, x: 185, w: 73, h: 65 },
+    claw: { duration: 0.72, hit: 0.54, interval: 1.05, x: 183, w: 62, h: 107, closed: 18 },
     crusher: { duration: 0.86, hit: 0.55, interval: 1.05, x: 170, w: 62, h: 55 },
     ring: { duration: 1.55, interval: 2.35, x: 0, r: 175 },
 };
@@ -422,7 +418,7 @@ function idleTool(kind) {
     return { kind, phase: 0, held: null, ready: false, cooldown: 0, targets: [] };
 }
 
-function releaseGrip(state, launch) {
+function releaseGrip(state) {
     const { player: p, bodies } = state;
     const t = p.tool;
     const b = bodies.find((item) => item.id === t.held);
@@ -431,17 +427,6 @@ function releaseGrip(state, launch) {
     b.carried = false;
     b.vx = p.vx;
     b.vy = p.vy;
-    if (!launch) return;
-    const c = Math.cos(p.heading),
-        s = Math.sin(p.heading);
-    const force = 970 / Math.sqrt(b.mass);
-    b.vx += c * force;
-    b.vy += s * force;
-    b.vz = 108;
-    p.vx -= c * force * p.inv;
-    p.vy -= s * force * p.inv;
-    chain(state, p, b);
-    event(state, 'throw', b, 1, c, s);
 }
 
 function carry(state, b) {
@@ -449,14 +434,50 @@ function carry(state, b) {
     const hand = box(p, TOOLS[p.tool.kind].x);
     b.x = hand.x;
     b.y = hand.y;
-    b.z = p.z + (p.tool.kind === 'crusher' ? 18 : 55);
+    b.z = p.z + 18;
     b.vx = b.vy = b.vz = 0;
     b.carried = true;
     p.tool.held = b.id;
     // A wall at the edge of the board must not let a carried object escape.
     if (b.x < b.r || b.y < b.r || b.x > 1750 - b.r || b.y > 1500 - b.r) {
-        releaseGrip(state, false);
+        releaseGrip(state);
         keepInside(b);
+    }
+}
+
+// The plates sweep loose targets toward the midline. Villages and fixed
+// obstacles must still overlap the closing jaws at impact, and are never held.
+function pinch(state, head, targets) {
+    const { player: p } = state;
+    const t = p.tool,
+        spec = TOOLS.claw;
+    const phase = t.phase;
+    const travel = phase <= spec.hit ? (phase - 0.09) / (spec.hit - 0.09) : (1 - phase) / 0.32;
+    const u = clamp(travel, 0, 1);
+    const closure = u * u * (3 - 2 * u);
+    t.jawGap = spec.h - (spec.h - spec.closed) * closure;
+    if (t.struck || u === 0) return;
+    const impact = phase >= spec.hit;
+    if (impact) t.struck = true;
+    const jaws = { ...head, h: t.jawGap };
+    for (const { b } of targets) {
+        if (impact) {
+            const hit = contact(jaws, b.w ? box(b) : b);
+            if (!hit) continue;
+            chain(state, p, b);
+            event(state, 'crush', b, 0.78, hit.nx, hit.ny, hit.x, hit.y);
+            damage(state, b, 95, hit.nx, hit.ny);
+            continue;
+        }
+        if (b.w || !b.inv) continue;
+        const lateral = (b.y - head.y) * head.c - (b.x - head.x) * head.s;
+        if (Math.abs(lateral) + b.r < t.jawGap) continue;
+        const side = Math.sign(lateral);
+        const inward = (b.vx * head.s - b.vy * head.c) * side;
+        const remaining = Math.max(STEP, (spec.hit - phase) * spec.duration);
+        const impulse = clamp(Math.abs(lateral) / remaining - inward, 0, 540) * side;
+        b.vx += head.s * impulse;
+        b.vy -= head.c * impulse;
     }
 }
 
@@ -474,13 +495,14 @@ function updateTool(state, input, dt) {
     for (const b of bodies) {
         if (!b.hp || b.carried || p.z > height(b) || b.z > p.z + 40) continue;
         if (t.kind === 'flip' && !b.inv) continue;
-        if (t.kind === 'claw' && b.w && !state.duel) continue;
-        const hit = contact(area, b.w ? box(b) : b);
+        // Rigid decks cannot be swept into the middle from an outer tooth.
+        // Show them as ready only if the closed jaws would reach them.
+        const reach = t.kind === 'claw' && b.w ? { ...head, h: spec.closed } : area;
+        const hit = contact(reach, b.w ? box(b) : b);
         if (hit) targets.push({ b, hit, distance: length(b.x - head.x, b.y - head.y) });
     }
     targets.sort((a, b) => a.distance - b.distance);
-    const single = t.kind === 'claw' || t.kind === 'crusher';
-    if (single) targets.length = Math.min(targets.length, 1);
+    if (t.kind === 'crusher') targets.length = Math.min(targets.length, 1);
     t.targets = targets.map((item) => item.b.id);
     t.cooldown = Math.max(0, t.cooldown - dt);
     if (t.held !== null) {
@@ -494,8 +516,6 @@ function updateTool(state, input, dt) {
         t.struck = false;
         t.cooldown = spec.interval;
         t.ready = false;
-        t.releasing = t.kind === 'claw' && t.held !== null;
-        if (t.releasing) releaseGrip(state, true);
         if (t.kind === 'ring') t.swept = [];
         if (t.kind === 'crusher' && targets[0]) {
             const b = targets[0].b;
@@ -509,8 +529,10 @@ function updateTool(state, input, dt) {
     if (t.phase >= 1) {
         t.phase = 0;
         t.started = null;
+        if (t.kind === 'claw') t.jawGap = spec.h;
         return;
     }
+    if (t.kind === 'claw') return pinch(state, head, targets);
     if (t.kind === 'ring') {
         for (const { b, hit } of targets) {
             if (t.swept.includes(b.id)) continue;
@@ -526,7 +548,7 @@ function updateTool(state, input, dt) {
         }
         return;
     }
-    if (t.phase < spec.hit || t.struck || t.releasing) return;
+    if (t.phase < spec.hit || t.struck) return;
     t.struck = true;
     if (t.kind === 'hammer') event(state, 'slam', p, 1, head.c, head.s, head.x, head.y);
     if (t.kind === 'crusher') {
@@ -534,7 +556,7 @@ function updateTool(state, input, dt) {
         const prey = bodies.find(
             (item) => item.id === t.held && item.hp && (item.carried || t.targets.includes(item.id)),
         );
-        releaseGrip(state, false);
+        releaseGrip(state);
         if (prey) {
             chain(state, p, prey);
             event(state, 'crush', prey, 1, head.c, head.s);
@@ -544,17 +566,7 @@ function updateTool(state, input, dt) {
     }
     for (const { b, hit } of targets) {
         const { nx, ny } = hit;
-        if (t.kind === 'claw') {
-            if (b.tool) {
-                // A full deck cannot fit in the claw. Hook its rim and swing it sideways.
-                b.vx = -head.s * 430;
-                b.vy = head.c * 430;
-                b.spin = 3;
-                b.recoilMs = 380;
-                damage(state, b, 58, head.c, head.s);
-            } else carry(state, b);
-            event(state, 'grip', b, 0.6, nx, ny);
-        } else if (t.kind === 'hammer') {
+        if (t.kind === 'hammer') {
             chain(state, p, b);
             const force = 440 * Math.sqrt(b.inv);
             b.vx += nx * force;

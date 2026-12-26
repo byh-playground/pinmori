@@ -8,15 +8,13 @@ const parts = { ram: true, boost: false, saw: false, vertical: false };
 let tool = null,
     fire = false;
 const verbs = {
-    wire: ['견인', '와이어로 적을 당기거나 벽에 걸어 이동하세요'],
+    wire: ['견인', '병사를 당겨 사수 둘의 사거리 안에 넣으세요'],
     drum: ['갈기', '넓은 드럼을 돌려 앞줄을 연속 타격하세요'],
-    lifter: ['들기', '표적을 떠서 옮기고 한 번 더 눌러 내려놓으세요'],
-    armor: ['반사', '공격이 닿기 직전에 정면 장갑을 펴세요'],
     bar: ['휘두르기', '회전하는 막대 끝으로 표적을 쳐내세요'],
-    arm: ['강타', '먼 표적에 팔을 뻗어 꺾어 치세요'],
+    arm: ['내리꽂기', '주먹으로 표시한 자리를 내려찍으세요'],
     flip: ['뒤집기', '넓은 판으로 앞줄을 머리 뒤로 넘기세요'],
     hammer: ['내려찍기', '원 안에 표적이 모이면 내려찍으세요'],
-    claw: ['잡기', '병사나 상자를 잡고 방향을 바꿔 다시 던지세요'],
+    claw: ['조이기', '집게 사이에 여러 적을 넣고 한 번에 조이세요'],
     crusher: ['물기', '턱 사이에 표적을 넣고 깨물어 보세요'],
     ring: ['회전', '무리 속에서 회전해 사방으로 튕겨내세요'],
 };
@@ -53,10 +51,10 @@ const sound = new AudioPlayer({
             drop: [180, 48, 130, 810],
             arm: [245, 530, 110, 800],
             grip: [510, 230, 95, 1600],
-            throw: [145, 680, 230, 750],
+            volley: [860, 185, 80, 2200],
+            punch: [180, 38, 195, 1200],
             crush: [440, 46, 285, 3100],
             slam: [150, 28, 330, 1400],
-            reflect: [640, 1210, 185, 2600],
             boost: [112, 370, 295, 450],
             jump: [175, 680, 190, 950],
             land: [170, 35, 250, 550],
@@ -144,7 +142,7 @@ function reset(name) {
     $('last').hidden = !attempts.has(scene);
     $('last').textContent = attempts.get(scene) ?? '';
     chain = 0;
-    $('tip').textContent = tool ? verbs[tool][1] : tips[name];
+    $('tip').textContent = toolTip();
     $('callout').hidden = true;
     arena.traces.length = arena.effects.length = 0;
     arena.shake = 0;
@@ -154,13 +152,17 @@ function reset(name) {
     refresh();
     send('reset');
 }
+function toolTip() {
+    if (tool === 'wire' && scene === 'duel') return '상대에 걸면 내가 접근해요 · 점프로 연결 해제';
+    return tool ? verbs[tool][1] : tips[scene];
+}
 function selectTool(kind) {
     if (!ready || paused) return;
     tool = tool === kind ? null : kind;
     if (sample?.duel?.result) return reset(scene);
     fire = false;
     refresh();
-    $('tip').textContent = tool ? verbs[tool][1] : tips[scene];
+    $('tip').textContent = toolTip();
 }
 function toggle(part) {
     if (!ready || paused) return;
@@ -208,7 +210,6 @@ function receive({ data }) {
     }
     for (const event of events.slice(-28)) {
         if (audible) sound.play(event.kind, 0.52 + 0.42 * event.power);
-        if (event.kind === 'reflect') callout(event.id === player.id ? '반사 성공!' : '상대가 반사!');
         if (['jump', 'boost', 'arm'].includes(event.kind)) continue;
         if (!arena.reduced) arena.shake = Math.max(arena.shake, event.power * 6);
         arena.effects.push({ ...event, time });
@@ -242,9 +243,6 @@ function receive({ data }) {
     $('boost').classList.toggle('held', player.boosting);
     if (tool && player.tool.kind === tool) {
         const arm = player.tool;
-        const throwing = tool === 'claw' && arm.held !== null;
-        const verb = throwing ? '던지기' : tool === 'lifter' && arm.held !== null ? '내리기' : verbs[tool][0];
-        if ($('verb').textContent !== verb) $('verb').textContent = verb;
         $('fire').classList.toggle('ready', arm.ready);
         $('fire').style.setProperty('--cool', Math.min(1, arm.cooldown / TOOLS[tool].interval) * 100 + '%');
     }

@@ -96,12 +96,22 @@ try {
             () => document.querySelector('canvas').dataset.gear === 'ram boost saw vertical',
         );
         assert(await page.locator('#fire').isHidden());
+        assert.equal(await page.locator('button[data-part], button[data-tool]').count(), 13);
+        assert.equal(await page.locator('#rival-weapon option').count(), 12);
+        for (const kind of ['arm', 'wire']) {
+            await press('#reset');
+            await press('button[data-tool=' + kind + ']');
+            await page.waitForSelector('#fire.ready');
+            await press('#fire');
+            await page.waitForFunction(() => Number(document.querySelector('#broken').textContent) > 0, null, {
+                timeout: 6500,
+            });
+            await press('button[data-tool=' + kind + ']');
+        }
         await press('[data-scene=duel]');
         for (const [kind, key] of Object.entries({
             wire: 'z',
             drum: 'x',
-            lifter: 'c',
-            armor: 'v',
             bar: 'b',
             arm: 'n',
         })) {
