@@ -115,10 +115,7 @@ try {
         assert.equal(await page.evaluate(type => window.__pinVillage.diagnostics().facilities.includes(type),expected),false);
         if (touch) await option(expected).tap();
         else await option(expected).click();
-        console.log('After',expected,await page.evaluate(()=> {
-            const d=window.__pinVillage.diagnostics();
-            return [d.facilities,d.multiplayerNetwork?.recentInputs,d.tick,document.querySelector('#rect-picker').hidden,document.querySelector('#fatal')?.textContent,document.querySelector('#toast')?.textContent];
-        }),errors);
+        await page.locator('#rect-picker').waitFor({state:'hidden'});
         await wait(page,type=>window.__pinVillage.diagnostics().facilities.includes(type),expected);
         assert.equal(await other.evaluate(type=>window.__pinVillage.diagnostics().facilities.includes(type),expected),false);
     }
