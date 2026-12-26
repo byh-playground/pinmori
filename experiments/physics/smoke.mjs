@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+const browser = await chromium.launch({ channel: 'chrome' });
+try {
+    for (const mobile of [false, true]) {
+        const page = await browser.newPage({
+            viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+            hasTouch: mobile,
+            isMobile: mobile,
+        });
+        const errors = [];
+        page.on('pageerror', (e) => {
+            console.error(e);
+            errors.push(e.message);
+        });
+        page.on('response', (r) => {
+            if (r.status() >= 400) console.error(r.status(), r.url());
+        });
+        await page.goto(process.argv[2] || 'http://127.0.0.1:48219/physics/');
+        await page.waitForFunction(
+            () =>
+                document.querySelector('#cover').hidden ||
+                document.querySelector('#message').innerText.includes('오류'),
+            null,
+            { timeout: 25000 },
+        );
+        assert(await page.locator('#cover').isHidden(), await page.locator('#message').innerText());
+        const press = async (selector) => (mobile ? page.tap(selector) : page.click(selector));
+        const capture = async (name) => {
+            if (process.env.LAB_EVIDENCE)
+                await page.screenshot({
+                    path: process.env.LAB_EVIDENCE + '/' + name + '-' + (mobile ? 'touch' : 'desktop') + '.png',
+                });
+        };
+        await page.waitForFunction(() => document.getElementById('world').dataset.gear === 'ram');
+        await capture('chain');
+        await press('#slow');
+        assert.equal(await page.locator('#slow').getAttribute('aria-pressed'), 'true');
+        await press('#slow');
+        if (!mobile) {
+            await page.keyboard.down('d');
+            await page.waitForFunction(() => Number(document.querySelector('#best').textContent) >= 2);
+            await page.keyboard.up('d');
+            await press('#reset');
+            assert.match(await page.locator('#last').innerText(), /연쇄/);
+        }
+        await press('[data-part=boost]');
+        await press('[data-part=saw]');
+        await page.waitForFunction(() => document.getElementById('world').dataset.gear === 'ram boost saw');
+        await capture('gear');
+        if (!mobile) await page.keyboard.down('Shift');
+        else await page.touchscreen.tap(367, 420);
+        await page.waitForFunction(() => Number(document.querySelector('#broken').textContent) > 0, null, {
+            timeout: 6500,
+        });
+        if (!mobile) await page.keyboard.up('Shift');
+        await capture('impact');
+        await press('#reset');
+        await page.waitForFunction(() => document.querySelector('#broken').textContent === '0');
+        assert(await page.locator('#last').isVisible());
+        assert.equal(await page.locator('[data-part][aria-pressed=true]').count(), 3);
+        await press('[data-scene=heavy]');
+        await press('#jump');
+        await page.waitForFunction(
+            () => parseFloat(document.querySelector('#jump').style.getPropertyValue('--cool')) > 0,
+        );
+        await capture('heavy');
+        await press('[data-scene=break]');
+        await page.waitForFunction(() => document.querySelector('#best').textContent === '0/9');
+        await press('#pause');
+        await press('#resume');
+        await capture('break');
+        assert.deepEqual(errors, []);
+        console.log(mobile ? 'touch' : 'desktop', 'PASS');
+        await page.close();
+    }
+} finally {
+    await browser.close();
+}
