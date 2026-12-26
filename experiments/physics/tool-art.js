@@ -1,5 +1,6 @@
 // Coordinates are in the moving deck's local X (forward), Y (axle), Z (height).
 // The worker owns timing and grip. No animation continues after a paused frame.
+import { TOOLS } from './physics.js';
 const tau = Math.PI * 2;
 const smooth = (t) => {
     t = Math.min(1, Math.max(0, t));
@@ -145,52 +146,48 @@ export function drawTool(renderer, tool, time, front, g) {
         for (const x of [133, 144, 155]) stroke(p(x - 3, v, 7), p(x + 3, v, 19), cream, 4);
         bearing(p(146, v, -7), 8);
     }
+    const gap = tool.jawGap ?? TOOLS.claw.h;
     function claw(sign) {
-        const grip =
-            held != null
-                ? 1
-                : tool.releasing && tool.started != null
-                  ? 1 - smooth(t / 0.32)
-                  : smooth(t / 0.32) - smooth((t - 0.41) / 0.59);
-        const y = sign * (68 - grip * 38),
-            z = 26 + 29 * grip;
+        const grip = (TOOLS.claw.h - gap) / (TOOLS.claw.h - TOOLS.claw.closed);
+        const y = sign * (gap + 10),
+            z = 24;
         const pivot = point(104, sign * 62, 28);
-        const knuckle = point(155, y, z);
+        const knuckle = point(139, y, z);
         rail(point(102, sign * 35, 23), knuckle, 9, brass, cream);
         rail(pivot, knuckle, 17, dark, light);
-        const tip = 220 - grip * 9;
-        const bend = sign * (20 - 8 * grip);
+        const tip = TOOLS.claw.x + TOOLS.claw.w - 11;
+        const bend = sign * (16 - 3 * grip);
         const width = sign * 10;
         const path = [
-            [143, y - width],
-            [202, y - width],
+            [121, y - width],
+            [tip - 16, y - width],
             [tip + 10, y + width],
-            [171, y + width * 1.5],
-            [143, y + width],
+            [171, y + width * 1.7],
+            [121, y + width],
         ];
         plate(sign < 0 ? path.reverse() : path, z - 12, z + 8, '#24b4b4');
         const talon = [
-            [199, y - width],
+            [tip - 16, y - width],
             [tip, y + width],
             [tip + 11, y - bend],
             [tip - 2, y - bend * 1.6],
             [tip - 7, y - bend * 0.6],
         ];
         plate(sign > 0 ? talon.reverse() : talon, z - 12, z + 9, chrome);
-        for (const n of [166, 176, 186]) {
+        for (const n of [149, 163, 177, 191, 205]) {
             face(
                 [
                     [n, y - width],
                     [n + 7, y - width],
                     [n + 4, y - width - sign * 6],
                 ],
-                z + 4,
-                cream,
+                z + 9,
+                grip > 0.9 ? '#ffbf47' : cream,
             );
         }
         bearing(pivot, 10);
-        bearing(point(155, y, z + 9), 8);
-        stroke(point(170, y, z + 10), point(197, y, z + 10), lamp, 3);
+        bearing(point(139, y, z + 9), 8);
+        stroke(point(156, y, z + 10), point(214, y, z + 10), lamp, 3);
     }
     function crusher() {
         const bite = smooth((t - 0.15) / 0.4) - smooth((t - 0.67) / 0.33);
@@ -299,7 +296,8 @@ export function drawTool(renderer, tool, time, front, g) {
     }
     if (kind === 'ring') return ring();
     if (kind === 'claw') {
-        for (const sign of [-close, close]) if (165 * uy + sign * 56 * vy >= 0 === front) claw(sign);
+        for (const sign of [-close, close])
+            if (TOOLS.claw.x * uy + sign * (gap + 10) * vy >= 0 === front) claw(sign);
         return;
     }
     if (uy >= 0 !== front) return;

@@ -3,6 +3,9 @@ import { createGame } from '@game/sim';
 import { project } from '@game/art';
 import { drawGear } from './gear.js';
 import { TOOLS } from './physics.js';
+import { GUNNERS } from './specials.js';
+import { FIST_SIZE } from './fist.js';
+import { localToWorld } from '@game/village-footprint';
 
 const C = Math.SQRT1_2;
 const speed = (b) => Math.hypot(b.vx, b.vy);
@@ -63,6 +66,26 @@ export class Arena extends GameRenderer {
         this.duel = sample.duel;
         this.target = target;
         const now = time * 1000;
+        this.crew = [];
+        for (const owner of [player, this.duel?.rival]) {
+            if (owner?.tool.kind !== 'wire' || !owner.hp) continue;
+            const wire = owner.tool;
+            for (const side of GUNNERS) {
+                const at = localToWorld(owner, 45, side * 47);
+                const age = wire.shooter === side ? time - wire.shotAt : Infinity;
+                const dir = wire.anchor ? Math.atan2(wire.anchor.y - at.y, wire.anchor.x - at.x) : owner.heading;
+                const unit = {
+                    id: 'crew:' + owner.id + ':' + side,
+                    type: 'ranged',
+                    dir,
+                    level: 1,
+                    side: owner === player ? 0 : 1,
+                    attackMs: Math.max(0, 145 - age * 1000),
+                };
+                const pose = this.prepareUnit(unit, project(at.x, at.y, owner.z + 37), now);
+                this.crew.push({ owner: owner.id, pose, age });
+            }
+        }
         const village = (actor, red) => ({
             base: {
                 ...actor,
@@ -161,6 +184,12 @@ export class Arena extends GameRenderer {
         const p = s.base;
         const t = p.tool;
         const spec = TOOLS[t.kind];
+        for (const actor of [p, this.duel?.rival]) {
+            const arm = actor?.tool;
+            if (arm?.kind === 'arm' && arm.aim && arm.started != null && !arm.struck) {
+                this.ring(arm.aim.x, arm.aim.y, FIST_SIZE, actor === p ? '#9affdf' : '#ff866a', 3, true);
+            }
+        }
         if (spec && !t.cooldown && !p.z) {
             const c = Math.cos(p.heading),
                 sin = Math.sin(p.heading);
@@ -168,12 +197,6 @@ export class Arena extends GameRenderer {
             const tint = t.ready ? '#82ffdd' : '#cfebd780';
             if (spec.r) {
                 this.ring(p.x + spec.x * c, p.y + spec.x * sin, spec.r, tint, 2, true);
-            } else if (t.kind === 'claw' && t.held != null) {
-                for (let x = 226; x <= 590; x += 34) {
-                    const tail = guide(x, 0),
-                        head = guide(x + 18, 0);
-                    this.line(tail.x, tail.y, head.x, head.y, tint, 3);
-                }
             } else {
                 for (const side of [-1, 1]) {
                     const x = spec.x + spec.w,
@@ -222,6 +245,19 @@ export class Arena extends GameRenderer {
         const gear = local ? this.parts : this.duel?.parts;
         if (gear) drawGear(this, s.base, gear, now / 1000, 'back');
         super.drawBase(s, options, now);
+        for (const { owner, pose, age } of this.crew) {
+            if (owner !== s.base.id) continue;
+            const { sx, sy, sprite, magnitude, squash } = pose;
+            this.sprite(sprite, sx, sy, magnitude * squash, magnitude / squash);
+            const anchor = s.base.tool.anchor;
+            if (age < 0.11 && anchor) {
+                const target = project(anchor.x, anchor.y, anchor.z);
+                const from = sy - 22;
+                this.line(sx, from, target.x, target.y, local ? '#81fffb' : '#ff9776', 4);
+                this.line(sx, from, target.x, target.y, '#fffada', 1.5);
+                this.fxFlash('glow', sx, from, 13, '#fff2ae');
+            }
+        }
         if (gear) drawGear(this, s.base, gear, now / 1000, 'front');
         if (this.duel && !local) {
             const top = project(s.base.x, s.base.y, s.base.z + 142);
@@ -263,6 +299,11 @@ export class Arena extends GameRenderer {
         if (b.hp < b.maxHp) this.bar(x, y - 54, 56, b.hp / b.maxHp, '#ffd277', 4);
     }
     drawCombatLabels() {
+        const { base, elapsedMs } = this.displayState;
+        for (const actor of [base, this.duel?.rival]) {
+            if (actor?.tool?.kind === 'arm' && actor.tool.phase > 0)
+                drawGear(this, actor, {}, elapsedMs / 1000, 'over');
+        }
         for (const e of this.effects) {
             const age = this.displayState.elapsedMs / 1000 - e.time;
             if (age < 0) continue;
@@ -274,9 +315,10 @@ export class Arena extends GameRenderer {
             const shade = land || lift ? '#75fffc' : cut ? '#fff2ae' : '#ffbc4d';
             const p = project(e.x, e.y);
             this.ctx.globalAlpha = 1 - t;
-            if (e.kind === 'slam') {
-                this.ring(e.x, e.y, 77 * (1 - (1 - t) ** 4), '#ffe9a4', 6 * (1 - t));
-                this.ring(e.x, e.y, 98 * t, '#fff8db', 2 * (1 - t));
+            if (e.kind === 'slam' || e.kind === 'punch') {
+                const radius = e.kind === 'punch' ? FIST_SIZE : TOOLS.hammer.r;
+                this.ring(e.x, e.y, radius * (1 - (1 - t) ** 4), '#ffe9a4', 6 * (1 - t));
+                this.ring(e.x, e.y, radius * 1.3 * t, '#fff8db', 2 * (1 - t));
             }
             if (e.kind === 'drop') this.ring(e.x, e.y, 18 + 62 * t, shade, 3 * (1 - t));
             if (lift && !this.reduced) {
