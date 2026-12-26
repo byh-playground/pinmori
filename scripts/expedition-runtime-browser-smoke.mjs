@@ -126,8 +126,10 @@ try {
             const scene = window.events.findLast((e) => e.type === 'playable');
             window.host.send({
                 type: 'observe',
-                kind: 'build',
-                buildingType: 'barracks',
+                kind: 'buildRect',
+                buildingType: 'range',
+                w: 1,
+                h: 2,
                 col: 4,
                 row: 1,
                 requestId: 1,
@@ -144,7 +146,7 @@ try {
             throw Error('Authoritative building preview not received');
         });
         assert.equal(preview.value.ok, true);
-        assert.equal(preview.value.chain.type, 'range');
+        assert.equal(preview.value.cost.parts, 125);
         assert.ok(Number.isSafeInteger(preview.tick));
     }
     assert.equal(
@@ -152,8 +154,10 @@ try {
             window.host.send({
                 type: 'input',
                 command: {
-                    type: 'build',
-                    buildingType: 'barracks',
+                    type: 'buildRect',
+                    buildingType: 'range',
+                    w: 1,
+                    h: 2,
                     col: 4,
                     row: 1,
                 },
@@ -172,7 +176,7 @@ try {
                     e.type === 'effects' &&
                     e.events.some(
                         (x) =>
-                            x.type === 'evolve' &&
+                            x.type === 'build' &&
                             x.buildingType === 'range' &&
                             x.complete === false,
                     ),
@@ -188,7 +192,7 @@ try {
                     .flatMap((e) => e.events)
                     .filter(
                         (e) =>
-                            e.type === 'evolve' &&
+                            e.type === 'build' &&
                             e.buildingType === 'range' &&
                             e.complete === false,
                     ).length;

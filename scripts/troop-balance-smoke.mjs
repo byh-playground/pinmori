@@ -25,7 +25,6 @@ const {
     isOutdatedCampaignSave, restoreGame, snapshotGame, stepGame,
 } = await import('@game/sim');
 const { hullDistance } = await import('@game/village-footprint');
-const { BuildStroke } = await import('@game/build-stroke');
 const { BARRACKS_SHAPES, barracksType } = await import('@game/barracks');
 
 const roles = [
@@ -132,13 +131,7 @@ const last = { col: shieldSlot.col, row: shieldSlot.row - 1 };
 const quote = getBuildPreview(world, 'barracks', last.col, last.row);
 assert.deepEqual([quote.previousCapacity, quote.nextCapacity, quote.replacesSquad, quote.cost.parts],
     [5, 25, true, 400]);
-const stroke = new BuildStroke(1, 'barracks', 0);
-stroke.samplePointer({ x: last.col * 10, y: last.row * 10 }, (x, y) => ({
-    inBounds: true, col: Math.round(x / 10), row: Math.round(y / 10),
-}));
-stroke.update(world, getBuildPreview);
-assert.deepEqual(stroke.accepted, [last]);
-assert.equal(stroke.cost, 400);
+
 assert.equal(place(world, last.col, last.row).invested.parts, 600);
 assert.equal(capacity(world, true), 319);
 let blocked = 0;
@@ -154,7 +147,7 @@ assert.ok(blocked > 0 && socket);
 place(world, socket.col, socket.row, 'socket');
 const saved = restoreGame(snapshotGame(world));
 assert.equal(capacity(saved, true), 319);
-console.log('Pinmori unit balance: fresh roster %d→%d, reserved %d→%d, draft/charged 400, %d troop cells blocked and socket allowed',
+console.log('Pinmori unit balance: fresh roster %d→%d, reserved %d→%d, quoted/charged 400, %d troop cells blocked and socket allowed',
     previous.length, recruited.length, 299, capacity(saved, true), blocked);
 
 // Confirm the published special range is actually acquired and used by the

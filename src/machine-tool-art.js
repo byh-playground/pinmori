@@ -1,6 +1,6 @@
 // Coordinates are in the moving deck's local X (forward), Y (axle), Z (height).
 // The worker owns timing and grip. No animation continues after a paused frame.
-import { TOOLS } from './physics.js';
+import { clawMount } from './machine-mounts.js';
 const tau = Math.PI * 2;
 const smooth = (t) => {
     t = Math.min(1, Math.max(0, t));
@@ -146,16 +146,16 @@ export function drawTool(renderer, tool, time, front, g) {
         for (const x of [133, 144, 155]) stroke(p(x - 3, v, 7), p(x + 3, v, 19), cream, 4);
         bearing(p(146, v, -7), 8);
     }
-    const gap = tool.jawGap ?? TOOLS.claw.h;
+    const gap = tool.jawGap ?? clawMount.h;
     function claw(sign) {
-        const grip = (TOOLS.claw.h - gap) / (TOOLS.claw.h - TOOLS.claw.closed);
+        const grip = (clawMount.h - gap) / (clawMount.h - clawMount.closed);
         const y = sign * (gap + 10),
             z = 24;
         const pivot = point(104, sign * 62, 28);
         const knuckle = point(139, y, z);
         rail(point(102, sign * 35, 23), knuckle, 9, brass, cream);
         rail(pivot, knuckle, 17, dark, light);
-        const tip = TOOLS.claw.x + TOOLS.claw.w - 11;
+        const tip = clawMount.x + clawMount.w - 11;
         const bend = sign * (16 - 3 * grip);
         const width = sign * 10;
         const path = [
@@ -297,7 +297,7 @@ export function drawTool(renderer, tool, time, front, g) {
     if (kind === 'ring') return ring();
     if (kind === 'claw') {
         for (const sign of [-close, close])
-            if (TOOLS.claw.x * uy + sign * (gap + 10) * vy >= 0 === front) claw(sign);
+            if (clawMount.x * uy + sign * (gap + 10) * vy >= 0 === front) claw(sign);
         return;
     }
     if (uy >= 0 !== front) return;

@@ -9,6 +9,10 @@ const seed = 271828;
 // Run inside the local game module via Playwright only. The normal loop and
 // FrameMetrics own all measured frames. Accelerate construction before sampling.
 function prepareScene({ scene, seed }) {
+    // The title launch starts a worker. Its next snapshot would otherwise
+    // replace the local benchmark scene before the first measured frame.
+    campaignClient?.close();
+    campaignClient = null;
     settings.guideOff = true;
     beginCampaign(createGame({ mode: 'campaign', seed }));
     const base = state.base;
@@ -38,7 +42,7 @@ function prepareScene({ scene, seed }) {
             const width = row % 4 === 0 ? 2 : 4;
             for (let col = 0; col + width <= base.cols && groups < targetBuildings; col += width === 2 ? 3 : 4) {
                 const tiles = Array.from({length: width}, (_, i) => col + i);
-                if (!tiles.every(x => getBuildPreview(state, 'socket', x, row).ok)) continue;
+                if (!tiles.every(x => benchmarkBuildPreview(state, 'socket', x, row).ok)) continue;
                 for (const x of tiles) commands.push({type: 'build', buildingType: 'socket', col: x, row});
                 groups++;
             }
@@ -98,6 +102,7 @@ async function measure(browser, url, mobile) {
         await page.route((request) => request.origin === url.origin && request.pathname === '/src/main.js', async (route) => {
             const response = await route.fetch();
             const bridge = `
+                import { getBuildPreview as benchmarkBuildPreview } from '@game/sim';
                 window.benchmark = {
                     prepare: ${prepareScene.toString()},
                     reset() { frameMetrics.clear(); return [state.base.x, state.base.y]; },

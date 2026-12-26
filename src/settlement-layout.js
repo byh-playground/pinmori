@@ -4,7 +4,8 @@ import { SOCKET_SHAPES, nextSocket } from './sockets.js';
 import { combatPower } from './combat-power.js';
 import { rulesOf } from './mode-rules.js';
 import { SETTLEMENT_STYLES, aiTraits } from './settlement-profile.js';
-import { CORE_REPAIR_COST, getBuildingAtCell, getBuildPreview, getVillageExpansion } from './sim.js';
+import { CORE_REPAIR_COST, getBuildingAtCell, getBuildPreview, getRectPreview, getVillageExpansion } from './sim.js';
+import { machinePlans } from './rect-build.js';
 
 // Transformed outlines are hints only. No shape is placed as a whole.
 function variants(shape) {
@@ -31,7 +32,7 @@ const attributeCache = new WeakMap();
 
 function attributes(config) {
     if (attributeCache.has(config)) return attributeCache.get(config);
-    const values = Object.fromEntries(Object.keys(shapes).map(type => {
+    const values = Object.fromEntries([...Object.keys(shapes), ...machinePlans.flatMap(plan => plan[2])].map(type => {
         const def = config.buildings[type];
         const power = combatPower({ buildings: [{ type, progress: 1 }] }, []).full;
         const draw = def.weapon ? 1000 * def.weapon.energy / def.weapon.intervalMs :
@@ -193,6 +194,38 @@ function preferences(rng) {
     return { 0: 1 - sockets, 1: sockets, connect: (2 + rng.nextInt(15)) / 4 };
 }
 
+// One machine per developed opponent. The seed chooses among affordable
+// footprints, never among unseen opponents or future income.
+function machineOrder(state, config, stats, seed, headroom, budget) {
+    const { cols, rows } = state.base;
+    if (cols < 8 || budget < config.buildings.ram.cost.parts ||
+        state.buildings.some(b => config.buildings[b.type].machine)) return null;
+    const choices = [];
+    for (const [a, b, types] of machinePlans) {
+        for (const type of types) {
+            if (config.buildings[type].cost.parts > budget || stats[type].power > headroom) continue;
+            choices.push({ type, w: a * 2, h: b * 2 });
+        }
+    }
+    const tried = new Set();
+    for (let i = 0; i < choices.length; i++) {
+        const { type, w, h } = choices[(seed + i) % choices.length];
+        const footprint = w + 'x' + h;
+        if (tried.has(footprint)) continue;
+        tried.add(footprint);
+        for (const [width, height] of w === h ? [[w,h]] : [[w,h],[h,w]]) {
+            for (let row = 0; row <= rows - height; row++) {
+                for (let col = 0; col <= cols - width; col++) {
+                    const preview = getRectPreview(state, type, col, row, width, height);
+                    if (!preview.ok && preview.code !== 'parts') continue;
+                    return { command: { type: 'buildRect', buildingType: type, col, row, w: width, h: height }, preview };
+                }
+            }
+        }
+    }
+    return null;
+}
+
 function assemble(profile, config, rng, stats) {
     const { cols, rows, partsBudget } = profile;
     const biases = preferences(rng);
@@ -201,6 +234,18 @@ function assemble(profile, config, rng, stats) {
         w: 2, h: 2, progress: 1, replenishMs: 0, invested: { parts: 0, energy: 0 },
     }];
     const state = { config, base: profile, buildings, resources: { parts: partsBudget, energy: 0 } };
+    // Keep most of the initial budget for a garrison. Fixed gate settlements
+    // retain their authored defenses. Live purchases use the same preview.
+    if (profile.rank < 3) {
+        const order = machineOrder({ ...state, status: 'playing', base: { ...profile, hp: 1 } },
+            config, stats, profile.layoutSeed, profile.targetPower - stats.barracks.power, partsBudget / 3);
+        if (order) {
+            const { command, preview } = order;
+            state.resources.parts -= preview.cost.parts;
+            buildings.push({ id: buildings.length, type: command.buildingType, col: command.col, row: command.row,
+                w: 1, h: 1, progress: 1, cells: preview.cells, invested: preview.cost });
+        }
+    }
     let last, bestPower = 0, best;
     for (let turn = 0; turn < cols * rows; turn++) {
         const move = decision(state, profile, rng, stats, biases, last);
@@ -285,6 +330,21 @@ export function economyCommand(village, config, brain, { threat, retreat }) {
     if (power >= brain.limit) {
         clearSavings(brain);
         return null;
+    }
+    if (!village.stronghold && base.cols >= 8 &&
+        buildings.some(b => config.buildings[b.type].squad && b.progress === 1)) {
+        const budget = Math.max(resources.parts, config.buildings.ram.cost.parts);
+        const order = machineOrder(village, config, stats, brain.seed, brain.limit - power, budget);
+        if (order?.preview.ok) {
+            clearSavings(brain);
+            return order.command;
+        }
+        // A growing village needs several hauls to afford its first machine.
+        // Release the reserve as soon as income dries up or an enemy approaches.
+        if (order && !threat && !brain.plan && !brain.savingLevel) {
+            trackSavings(brain, resources.parts, elapsedMs);
+            if (elapsedMs - brain.savingSinceMs < economy.incomeTimeoutMs) return null;
+        }
     }
 
     // Keep a worthwhile project through normal deliveries. A depleted source

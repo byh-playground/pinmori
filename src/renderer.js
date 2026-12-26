@@ -1,3 +1,4 @@
+import { machineDisplay } from './machine-display.js';
 import { COMBAT_GLYPH_ADVANCE, COMBAT_LABELS, CombatLabelTracks, combatLabelLife, combatLabelPose } from './combat-labels.js';
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
 import { clearance as jumpClearance } from './village-jump-policy.js';
@@ -9,7 +10,7 @@ import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering
 import { PresentationRuntime } from '@gamekit/multiplayer';
 import { collectWorldPoses, effectDuration, presentUnit } from './world-pose-source.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
-import { CONFIG, FP, getBuildPreview, getMovePreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, getRegionalStronghold, duelVisible, campaignVisible, campaignDiscovered } from '@game/sim';
+import { CONFIG, FP, getMovePreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, getRegionalStronghold, duelVisible, campaignVisible, campaignDiscovered } from '@game/sim';
 import { OPEN_WORLD } from '@game/world-ecology';
 import { rulesOf } from './mode-rules.js';
 import { insignia } from './village-identity.js';
@@ -21,8 +22,7 @@ import { SurfaceDetails, surfaceDetailClearings } from '@game/world-scenery';
 import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
-import { canExtendBarracks, nextBarracks } from './barracks.js';
-import { SOCKET_SHAPES, canExtendSocket, nextSocket } from './sockets.js';
+import { SOCKET_SHAPES } from './sockets.js';
 import { occupiesCell } from './grid-patterns.js';
 import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGeometry } from './orbit.js';
 import { DEPOSITS, IC_COLLAPSE, MULTIPLAYER_PLAYER_FACTIONS, PORTAL } from '@game/content';
@@ -50,11 +50,6 @@ import {
 const TAU = Math.PI * 2;
 const facilityScale = (base) => villageCellSize(base) / CELL.width;
 const CARDINAL_EDGES = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-const chainFamilies = new Map([
-    ['barracks', { block: 'barracks', canExtend: canExtendBarracks, next: nextBarracks }],
-    ['socket', { block: 'socket', canExtend: canExtendSocket, next: nextSocket }],
-]);
-
 function buildCell(base, point) {
     const size = villageCellSize(base);
     const local = worldToLocal(base, point.x, point.y);
@@ -265,8 +260,6 @@ export class GameRenderer {
         this.renderList = [];
         this.beamTips = new Map();
         this.rolePins = [];
-        this.chainHints = [];
-        this.chainHintCells = new Set();
         this.orbitTips = [];
         this.orbitTails = [];
         this.orbitPool = [];
@@ -604,12 +597,39 @@ export class GameRenderer {
         return this.displayState;
     }
 
-    screenToBuildCell(clientX, clientY, state) {
+    buildView(state) {
         const frame = this.deckPickFrame;
         const drawn = frame.source === state;
         const view = drawn ? this.deckPickView : this.viewport;
         const base = drawn ? frame : state.base;
         const z = drawn ? frame.deckZ : this.getDeckHeight(state) + 0.2;
+        return { view, base, z };
+    }
+
+    // Match picking to the displayed deck, even while the simulation turns.
+    buildRectBounds(state, rect) {
+        const { view, base, z } = this.buildView(state);
+        const size = villageCellSize(base);
+        const x = (rect.col - base.cols / 2) * size;
+        const y = (rect.row - base.rows / 2) * size;
+        const point = {};
+        let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+        for (const dx of [0, rect.w * size]) {
+            for (const dy of [0, rect.h * size]) {
+                const world = localToWorld(base, x + dx, y + dy);
+                view.worldToScreenInto(world.x, world.y, z, point);
+                view.screenToClientInto(point.x, point.y, point);
+                left = Math.min(left, point.x);
+                top = Math.min(top, point.y);
+                right = Math.max(right, point.x);
+                bottom = Math.max(bottom, point.y);
+            }
+        }
+        return { left, top, right, bottom };
+    }
+
+    screenToBuildCell(clientX, clientY, state) {
+        const { view, base, z } = this.buildView(state);
         const screen = view.clientToScreenInto(clientX, clientY, {});
         const point = {};
         view.screenToGroundInto(screen.x, screen.y, point, { z });
@@ -2210,6 +2230,11 @@ export class GameRenderer {
                 this.fxStreak(nozzle.x, nozzle.y, facing, thrust, 4 + 5 * base.overclock, '#509aff', '#cbffff', 'mintGlow');
             }
         }
+        const planning = Boolean(options.planning || options.buildType || options.rectBuild);
+        const machines = state.buildings.some(b => CONFIG.buildings[b.type].machine)
+            ? state.buildings.filter(b => CONFIG.buildings[b.type].machine) : null;
+        const gear = machines && !planning && machineDisplay({ ...state, buildings: machines }, shape, lift, this.reducedMotion);
+        if (gear) gear(this, 'back');
         this.drawPinRing(shape, farSide, deck, now, base.moving && !lift, pose, axes, stationary);
         for (let edge = 0; edge < top.length; edge += 1) {
             const a = top[edge];
@@ -2240,34 +2265,22 @@ export class GameRenderer {
         const scale = facilityScale(base);
         const gridLeft = x - (base.cols * size) / 2;
         const gridTop = y - (base.rows * size) / 2;
-        const planning = Boolean(options.planning || options.buildType);
         this.drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, axes);
         const placements = [];
-        const family = options.movingBuildingId == null && chainFamilies.get(options.buildType);
-        let focusId = options.inspectedBuildingId ?? options.movingBuildingId;
-        if (options.buildStroke) {
-            for (const { col, row } of options.buildStroke)
-                rect(gridLeft + col * size, gridTop + row * size,
-                    gridLeft + (col + 1) * size, gridTop + (row + 1) * size,
-                    deck + 0.5, 'rgba(124,255,211,.56)');
-        } else if (options.buildType && options.hoverWorld) {
+        const focusId = options.inspectedBuildingId ?? options.movingBuildingId;
+        if (options.movingBuildingId != null && options.buildType && options.hoverWorld) {
             const h = options.hoverWorld;
             const { col, row } = h.col == null || h.row == null ? buildCell(base, h) : h;
             if (col >= 0 && row >= 0 && col < base.cols && row < base.rows) {
-                const moving = options.movingBuildingId != null;
-                const preview = moving
-                    ? getMovePreview(this.displaySource, options.movingBuildingId, col, row)
-                    : getBuildPreview(this.displaySource, options.buildType, col, row);
-                if (preview.chain) focusId = preview.chain.buildingId;
-                const offsets = moving && preview.cells ? preview.cells : [{ col: 0, row: 0 }];
-                const color = preview.linked ? 'rgba(255,210,72,.82)' :
-                    preview.ok ? 'rgba(124,255,211,.56)' : 'rgba(255,111,128,.58)';
+                const preview = getMovePreview(this.displaySource, options.movingBuildingId, col, row);
+                const offsets = preview.cells ?? [{ col: 0, row: 0 }];
+                const color = preview.ok ? 'rgba(124,255,211,.56)' : 'rgba(255,111,128,.58)';
                 for (const offset of offsets) {
                     const left = gridLeft + (col + offset.col) * size;
                     const top = gridTop + (row + offset.row) * size;
                     const right = left + preview.w * size, bottom = top + preview.h * size;
-                    const type = preview.chain?.type ?? options.buildType;
-                    const linked = preview.chain?.buildingId != null || offset.col !== 0 || offset.row !== 0;
+                    const type = options.buildType;
+                    const linked = offset.col !== 0 || offset.row !== 0;
                     placements.push({ left, top, right, bottom, ok: preview.ok, type, linked });
                     rect(left, top, right, bottom, deck + 0.5, color);
                 }
@@ -2328,8 +2341,7 @@ export class GameRenderer {
         facilities.sort((a, b) => a.depth - b.depth);
         for (const { building, wx, wy, offset, slot = 0 } of facilities) {
             const inspected = planning && building.id === focusId;
-            const extending = family && family.canExtend(building) && (focusId == null || inspected);
-            const opacity = planning && !inspected && !extending ? 0.48 : 1;
+            const opacity = planning && !inspected ? 0.48 : 1;
             this.drawBuilding(building, wx, wy, deck + lift + 1, now, opacity, heading, scale, slot);
             if (!offset && !planning && building.progress >= 1) {
                 if (building.scan && !this.reducedMotion) {
@@ -2341,13 +2353,13 @@ export class GameRenderer {
                         (12 + 18 * base.overclock) * scale);
                 }
             }
-            if (building.cells?.length > 1) {
+            if (building.cells?.length > 1 && !CONFIG.buildings[building.type].machine) {
                 const col = building.col + (offset?.col ?? 0);
                 const row = building.row + (offset?.row ?? 0);
                 this.drawChainRoof(building, offset, pose, gridLeft + (col + .5) * size,
-                    gridTop + (row + .5) * size, size, deck, scale, opacity, extending);
+                    gridTop + (row + .5) * size, size, deck, scale, opacity);
             }
-            if (inspected || extending) {
+            if (inspected) {
                 const left = gridLeft + (building.col + (offset?.col ?? 0)) * size;
                 const top = gridTop + (building.row + (offset?.row ?? 0)) * size;
                 const right = left + building.w * size;
@@ -2360,7 +2372,7 @@ export class GameRenderer {
                         [left, bottom, deck + 1],
                         [left, top, deck + 1],
                     ],
-                    extending ? '#ffe16c' : TURRET_ART[building.type]?.hot ?? '#9bc7ff',
+                    TURRET_ART[building.type]?.hot ?? '#9bc7ff',
                     2.4,
                 );
             }
@@ -2384,6 +2396,29 @@ export class GameRenderer {
                 }
             }
         }
+        if (machines) for (const building of machines) {
+            const last = building.cells.at(-1);
+            const w = last.col + 1, h = last.row + 1;
+            const left = gridLeft + building.col * size, top = gridTop + building.row * size;
+            const z = deck + 1 + 10 * scale;
+            const right = left + w * size, bottom = top + h * size;
+            const center = deckProject((left + right) / 2, (top + bottom) / 2, z + 2);
+            this.ctx.globalAlpha = (planning && building.id !== focusId ? .78 : 1) * (.4 + .6 * building.progress);
+            for (let i = 2; i < w; i += 2) {
+                const u = left + i * size;
+                line([[u, top, z], [u, bottom, z]], '#d49347', 2 * scale);
+            }
+            for (let i = 2; i < h; i += 2) {
+                const v = top + i * size;
+                line([[left, v, z], [right, v, z]], '#d49347', 2 * scale);
+            }
+            line([[left, top, z], [right, top, z], [right, bottom, z], [left, bottom, z], [left, top, z]],
+                '#ffe69d', 2.5 * scale);
+            this.painter.circle(center.x, center.y, 24 * scale, '#172d47');
+            this.painter.circle(center.x, center.y, 22 * scale, '#fff0bb');
+            this.sprite('machine:' + building.type, center.x, center.y, .84 * scale);
+            this.ctx.globalAlpha = 1;
+        }
         // Show the exact generator discount links while inspecting a facility.
         if (planning && focusId != null) {
             const focus = state.buildings.find(b => b.id === focusId);
@@ -2399,22 +2434,6 @@ export class GameRenderer {
                 this.line(p.x, p.y, q.x, q.y, '#76fce2', 2);
                 const t = this.reducedMotion ? 0.5 : (now % 900) / 900;
                 this.fxFlash('mintGlow', p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t, 12, '#ffffda');
-            }
-        }
-        // Paint after roofs: the core can cover a playable cell on the far edge.
-        const outline = options.recipePath ?? options.radarSquare;
-        if (outline && !options.buildStroke) {
-            for (const cell of outline) {
-                const x0 = gridLeft + cell.col * size;
-                const y0 = gridTop + cell.row * size;
-                const z = deck + .6;
-                const next = cell === options.recipePath?.[0];
-                if (!state.buildings.some(b => occupiesCell(b, cell.col, cell.row)))
-                    rect(x0, y0, x0 + size, y0 + size, z, next ? 'rgba(255,195,45,.84)' : 'rgba(44,159,251,.44)');
-                const border = [[x0, y0, z], [x0 + size, y0, z], [x0 + size, y0 + size, z],
-                    [x0, y0 + size, z], [x0, y0, z]];
-                line(border, '#153859', 4 * scale);
-                line(border, next ? '#ffe064' : '#caf4ff', 2.5 * scale);
             }
         }
         for (const { left, top, right, bottom, ok, type, linked } of placements) {
@@ -2446,6 +2465,28 @@ export class GameRenderer {
             }
         }
         drawDeckRail(nearSide);
+        if (gear) gear(this, 'front');
+        // Paint over roofs and rails so the whole selection stays visible.
+        if (options.rectBuild) {
+            const { col, row, w, h, valid, machine } = options.rectBuild;
+            const x0 = gridLeft + col * size, y0 = gridTop + row * size;
+            const x1 = x0 + w * size, y1 = y0 + h * size;
+            const z = deck + .2;
+            const pixel = 1 / this.camera.zoom;
+            rect(x0, y0, x1, y1, z, valid ? 'rgba(56,255,194,.50)' : 'rgba(255,68,83,.55)');
+            const seam = valid ? 'rgba(223,255,241,.75)' : 'rgba(255,214,211,.75)';
+            for (let i = 1; i < w; i++) {
+                const u = x0 + i * size;
+                line([[u, y0, z], [u, y1, z]], machine && valid && i % 2 === 0 ? '#ffe377' : seam, pixel * (machine && i % 2 === 0 ? 3 : 1));
+            }
+            for (let i = 1; i < h; i++) {
+                const v = y0 + i * size;
+                line([[x0, v, z], [x1, v, z]], machine && valid && i % 2 === 0 ? '#ffe377' : seam, pixel * (machine && i % 2 === 0 ? 3 : 1));
+            }
+            const border = [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], [x0, y0, z]];
+            line(border, valid ? '#134952' : '#671c32', 4 * pixel);
+            line(border, valid ? '#ffe377' : '#ff6767', 2.5 * pixel);
+        }
         if (hostile) {
             const flag = deckProject(right - 18, back + 18, deck + 70);
             this.line(flag.x, flag.y, flag.x, flag.y + 36, '#eaded0', 2.4);
@@ -2488,12 +2529,12 @@ export class GameRenderer {
 
     // Draw each half-link in its tile's depth pass. A taller building in front
     // can then occlude the circuit, including when the deck is turning.
-    drawChainRoof(building, offset, pose, cx, cy, size, deck, scale, opacity, extending) {
+    drawChainRoof(building, offset, pose, cx, cy, size, deck, scale, opacity) {
         const { cells, type } = building;
         const pad = Object.hasOwn(SOCKET_SHAPES, type);
         const z = deck + 1 + ((pad ? FACILITY_HEIGHTS.socket : FACILITY_HEIGHTS[type]) + 2) * scale;
         const trim = CONFIG.buildings[type].color;
-        const accent = extending ? '#ffda60' : '#d3fffc';
+        const accent = '#d3fffc';
         const col = offset?.col ?? 0;
         const row = offset?.row ?? 0;
         const start = size * (offset && type !== 'missileTurret' ? .1 : .38);
@@ -2507,63 +2548,6 @@ export class GameRenderer {
             this.lineWorld(trace, accent, (pad ? 1.7 : 2.5) * scale, pose);
         }
         this.ctx.globalAlpha = 1;
-    }
-
-    // Discover shared neighbors once. The game rule selects which group will grow,
-    // regardless of the order in which the renderer encounters the candidate tile.
-    queueChainHints(state, family, path) {
-        const { cols, rows } = state.base;
-        const visited = this.chainHintCells;
-        visited.clear();
-        for (const group of state.buildings) {
-            if (!family.canExtend(group)) continue;
-            for (const cell of group.cells) {
-                for (const [dx, dy] of CARDINAL_EDGES) {
-                    const col = group.col + cell.col + dx;
-                    const row = group.row + cell.row + dy;
-                    if (path && (col !== path[0].col || row !== path[0].row)) continue;
-                    if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
-                    const key = row * cols + col;
-                    if (visited.has(key)) continue;
-                    visited.add(key);
-                    if (state.buildings.some(b => occupiesCell(b, col, row))) continue;
-                    const next = family.next(state.buildings, col, row);
-                    if (next.buildingId == null) continue;
-                    const def = CONFIG.buildings[next.type];
-                    const sprite = def.squad
-                        ? this.art.unitLighting.queue(UNIT_FRAME_KEYS[def.squad.type][0].idle[0], false)
-                        : this.art.sprites['hint:' + next.type];
-                    const { code } = getBuildPreview(this.displaySource, family.block, col, row);
-                    this.chainHints.push({ col, row, sprite, color: def.color, code });
-                }
-            }
-        }
-    }
-
-    drawChainHints(state) {
-        const { base } = state;
-        const size = villageCellSize(base);
-        const pose = villageTransform(base);
-        const deck = this.getDeckHeight(state);
-        const r = size * .35;
-        for (const { col, row, sprite, color, code } of this.chainHints) {
-            const blocked = code === 'unique';
-            const point = this.deckProject(pose, base.x + (col + .5 - base.cols / 2) * size,
-                base.y + (row + .5 - base.rows / 2) * size, deck + .4);
-            this.painter.circle(point.x, point.y, r + 1, blocked || code === 'parts' ? '#ff626e' : '#ffe391');
-            this.painter.circle(point.x, point.y, r, color);
-            this.painter.circle(point.x, point.y, r * .86, '#172d44');
-            const scale = r * 1.65 / Math.max(sprite.w, sprite.h);
-            if (blocked) this.ctx.globalAlpha = .48;
-            this.sprite(sprite, point.x - (sprite.left + sprite.w / 2) * scale,
-                point.y - (sprite.top + sprite.h / 2) * scale, scale);
-            if (blocked) {
-                this.ctx.globalAlpha = 1;
-                const d = r * .72;
-                this.line(point.x - d, point.y + d, point.x + d, point.y - d, '#331b30', r * .35);
-                this.line(point.x - d, point.y + d, point.x + d, point.y - d, '#ff777e', r * .21);
-            }
-        }
     }
 
     drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, axes) {
@@ -3498,6 +3482,13 @@ export class GameRenderer {
     drawEffect(effect) {
         const t = clamp(effect.ageMs / effectDuration(effect), 0, 1);
         if (t >= 1) return;
+        if (effect.type === 'machine') {
+            if (Number.isFinite(effect.tx) && Number.isFinite(effect.ty)) {
+                const tip = project(effect.tx, effect.ty, 10);
+                this.fxFlash('glow', tip.x, tip.y, 28 * (1 - t), '#ffe39c');
+            }
+            return;
+        }
         if (effect.type === 'ic-collapse') return this.drawCollapseBurst(effect, t);
         if (effect.type === 'orbit-hit') {
             const z = effect.z ?? ORBIT_CLEARANCE_Z;
@@ -4066,7 +4057,7 @@ export class GameRenderer {
 
     draw(state, options = {}) {
         if (!this.art || !state) return;
-        this.planning = Boolean(options.planning || options.buildType);
+        this.planning = Boolean(options.planning || options.buildType || options.rectBuild);
         this.resourceFocus = options.resourceFocus || null;
         this.reducedMotion = Boolean(options.reducedMotion);
         state = this.displayFrame(state, options);
@@ -4110,9 +4101,6 @@ export class GameRenderer {
         if (state.base.hitMs > 0) this.combatUntilMs = now + QUIET_LOOT_MS;
         // Quiet the carrying and delivery overlays without changing ground loot.
         this.quietLoot = now < this.combatUntilMs && this.resourceFocus !== 'parts' && !this.planning;
-        this.chainHints.length = 0;
-        const family = chainFamilies.get(options.buildType);
-        if (family && options.movingBuildingId == null) this.queueChainHints(state, family, options.recipePath);
         this.art.unitLighting.draw(now, this.reducedMotion);
         if (this.openBoard) this.drawBoardFloor(state);
         else this.drawShowcaseFloor(state);
@@ -4160,7 +4148,7 @@ export class GameRenderer {
         if (!aiming) this.drawOrder(
             state,
             options.selectedCommand,
-            options.buildType ? null : options.hoverWorld,
+            this.planning ? null : options.hoverWorld,
             now,
         );
         const bossWarnings = this.bossWarnings;
@@ -4229,7 +4217,6 @@ export class GameRenderer {
         }
         this.drawRolePins();
         if (aiming) this.drawJumpAim(state, options.jumpHeldMs);
-        if (this.chainHints.length) this.drawChainHints(state);
         // Gameplay warnings always use one overlay pass.
         this.drawThreats(state);
         for (const projectile of state.projectiles) this.drawProjectile(projectile);

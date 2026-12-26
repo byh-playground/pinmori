@@ -1,100 +1,51 @@
-import { BARRACKS_SHAPES, canExtendBarracks } from './barracks.js';
-import { SOCKET_SHAPES, canExtendSocket, nextSocket } from './sockets.js';
 import { occupiesCell } from './grid-patterns.js';
 import { CONFIG, campaignVisible, getDemolitionPreview } from '@game/sim';
 import { boardRecord } from './board-runtime.js';
 import { fieldGroupPower, riskBand } from './combat-power.js';
 import { chunkAt } from './world-ecology.js';
 
-// A second squad or a complete shape demonstrates the alternative to extending.
-function hasSeparateOrCompleteSquad(state) {
-    let hasGroup = false;
+function hasNewSquad(state) {
+    let count = 0;
     for (const building of state.buildings) {
-        if (!Object.hasOwn(BARRACKS_SHAPES, building.type)) continue;
-        if (hasGroup || !canExtendBarracks(building)) return true;
-        hasGroup = true;
+        if (!CONFIG.buildings[building.type]?.squad) continue;
+        if (++count === 2 || building.cells?.length > 1) return true;
     }
     return false;
 }
-// Prove a complete square is possible before pointing at its first cell. Another
-// adjacent socket may win a connection even if all four cells look available.
-function squareStep(buildings, group, empty, chosen = null) {
-    for (const cell of empty) {
-        if (chosen && (cell.col !== chosen.col || cell.row !== chosen.row)) continue;
-        const chain = nextSocket(buildings, cell.col, cell.row);
-        if (chain.buildingId !== (group?.id ?? null)) continue;
-        if (empty.length === 1) {
-            if (chain.type === 'radar') return cell;
-            continue;
-        }
-        const extended = {
-            ...(group ?? cell),
-            id: group?.id ?? Infinity,
-            type: chain.type,
-            cells: chain.cells,
-        };
-        const next = buildings.filter((b) => b !== group).concat(extended);
-        if (squareStep(next, extended, empty.filter((item) => item !== cell))) return cell;
-    }
-    return null;
-}
 
-function planAt(buildings, square, group = null) {
-    const empty = square.filter((c) => !group || !occupiesCell(group, c.col, c.row));
-    const count = group?.cells.length ?? 0;
-    if (empty.length + count !== square.length) return null;
-    if (empty.some((c) => buildings.some((b) => occupiesCell(b, c.col, c.row)))) return null;
-    const cell = squareStep(buildings, group, empty);
-    return cell ? {
-        cell, square, count, buildingId: group?.id ?? null,
-        cost: CONFIG.buildings.radar.cost.parts - (group?.invested.parts ?? 0),
-    } : null;
-}
-
-function guidedSocket(buildings, previous) {
-    if (!previous) return null;
-    // Only a group started at the original guided cell belongs to this lesson.
-    // Never volunteer somebody else's pre-existing rotor, generator, etc.
-    const { first, buildingId } = previous;
-    return buildings.find((b) => b.col === first.col && b.row === first.row &&
-        canExtendSocket(b) && (buildingId == null || b.id === buildingId)) ?? null;
-}
-
-function findRadarPlan({ buildings, base }, previous = null) {
-    const group = guidedSocket(buildings, previous);
-    if (previous?.square.every(({ col, row }) => col < base.cols && row < base.rows)) {
-        const continued = planAt(buildings, previous.square, group);
-        if (continued) return { ...continued, first: group ? previous.first : continued.cell };
-    }
-    // Preserve a guided partial build even if another facility blocks its first
-    // square; first try all squares that contain this same socket group.
-    const firstRow = group ? Math.max(0, group.row - 1) : 0;
-    const firstCol = group ? Math.max(0, group.col - 1) : 0;
-    const lastRow = Math.min(base.rows - 2, group?.row ?? base.rows);
-    const lastCol = Math.min(base.cols - 2, group?.col ?? base.cols);
-    for (let row = lastRow; row >= firstRow; row--) {
-        for (let col = lastCol; col >= firstCol; col--) {
-            const square = SOCKET_SHAPES.radar.map((offset) => ({
-                col: col + offset.col, row: row + offset.row,
-            }));
-            const plan = planAt(buildings, square, group);
-            if (plan) return { ...plan, first: group ? previous.first : plan.cell };
+// Prefer the corner by the starter barracks, leaving the opposite side free for a larger build.
+function emptyRect({ buildings, base }, type, w, h) {
+    const cost = CONFIG.buildings[type].cost.parts;
+    for (let row = base.rows - h; row >= 0; row--) {
+        for (let col = base.cols - w; col >= 0; col--) {
+            let clear = true;
+            for (let i = 0; clear && i < w * h; i++) {
+                const x = col + i % w, y = row + Math.floor(i / w);
+                clear = !buildings.some(b => occupiesCell(b, x, y));
+            }
+            if (clear) return { type, col, row, w, h, cost };
         }
     }
     return null;
 }
 
-function clearableRadar(state, previous) {
-    const group = guidedSocket(state.buildings, previous);
-    const candidates = state.buildings.filter((item) =>
-        item !== group && getDemolitionPreview(state, item.id).ok);
-    candidates.sort((a, b) => Number(Object.hasOwn(BARRACKS_SHAPES, a.type)) -
-        Number(Object.hasOwn(BARRACKS_SHAPES, b.type)) ||
+export function squadPlan(state) {
+    if (state.resources.parts >= CONFIG.buildings.range.cost.parts) {
+        const pair = emptyRect(state, 'range', 2, 1) ?? emptyRect(state, 'range', 1, 2);
+        if (pair) return pair;
+    }
+    return emptyRect(state, 'barracks', 1, 1);
+}
+
+function clearableRadar(state) {
+    const candidates = state.buildings.filter(item => getDemolitionPreview(state, item.id).ok);
+    const squad = item => Boolean(CONFIG.buildings[item.type].squad);
+    candidates.sort((a, b) => Number(squad(a)) - Number(squad(b)) ||
         a.invested.parts - b.invested.parts || a.id - b.id);
     for (const facility of candidates) {
-        const buildings = state.buildings.filter((item) => item !== facility);
-        const plan = findRadarPlan({ base: state.base, buildings }, previous);
-        if (plan) return { facility, cost: plan.cost, count: plan.count };
+        const buildings = state.buildings.filter(item => item !== facility);
+        const plan = emptyRect({ base: state.base, buildings }, 'radar', 2, 2);
+        if (plan) return { facility, cost: plan.cost };
     }
     return null;
 }
@@ -116,22 +67,9 @@ export function radarPlan(state, guide) {
                 ref: b, col: b.col, row: b.row, type: b.type, parts: b.invested?.parts,
             })),
         };
-        const plan = findRadarPlan(state, guide.radarSquare);
-        if (plan) guide.radarSquare = plan;
-        guide.plan = plan ?? clearableRadar(state, guide.radarSquare);
+        guide.plan = emptyRect(state, 'radar', 2, 2) ?? clearableRadar(state);
     }
     return guide.plan;
-}
-
-// Preview and tap use the same constrained path; a legal alternative order
-// must still finish this square without adopting an unrelated socket.
-export function allowsRadarPlacement({ buildings }, plan, col, row) {
-    const group = guidedSocket(buildings, plan);
-    if (!group && (col !== plan.first.col || row !== plan.first.row)) return false;
-    const empty = plan.square.filter((cell) =>
-        !buildings.some((building) => occupiesCell(building, cell.col, cell.row)));
-    const expected = plan.square.length - (group?.cells.length ?? 0);
-    return empty.length === expected && Boolean(squareStep(buildings, group, empty, { col, row }));
 }
 
 function fitsFieldSquad(view, power) {
@@ -249,8 +187,7 @@ export function squadInAction(state) {
 }
 
 export const GUIDE_STEPS = [
-    { id: 'connect', done: state => state.buildings.some(b => Object.hasOwn(BARRACKS_SHAPES, b.type) && b.cells?.length > 1) || hasSeparateOrCompleteSquad(state) },
-    { id: 'separate', done: hasSeparateOrCompleteSquad },
+    { id: 'squad', done: hasNewSquad },
     { id: 'jump', done: (_, guide) => guide.jumped },
     { id: 'hunt', done: huntDone },
     // Recovering missing parts is a prompt within the radar step.

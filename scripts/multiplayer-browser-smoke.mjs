@@ -92,27 +92,39 @@ try {
         if ((await page.locator('#growth-panel').getAttribute('data-facility-mode')) !== 'place')
             await page.locator('#facility-place').click();
     }
-    async function placeNext(page, other, expected) {
-        // Capture the accepted point in the same frame that reported it. The
-        // next frame may already reframe the village after a block change.
-        const point=await page.waitForFunction(()=>window.__pinVillage.diagnostics().freeBuildCell,null,{timeout:45000});
-        const {x,y}=await point.jsonValue();
-        await point.dispose();
-        if(page===b)await page.touchscreen.tap(x,y);
-        else await page.mouse.click(x,y);
+    async function placePair(page, other, expected) {
+        await openPlacement(page);
+        const touch = page === b ? await page.context().newCDPSession(page) : null;
+        const points = await page.waitForFunction(() => window.__pinVillage.diagnostics().freeBuildPair, null, {timeout:45000});
+        const [start, end] = await points.jsonValue();
+        await points.dispose();
+        if (touch) {
+            const send = (type, touchPoints) => touch.send('Input.dispatchTouchEvent', {type, touchPoints});
+            await send('touchStart', [start]);
+            await send('touchMove', [end]);
+            await send('touchEnd', []);
+            await touch.detach();
+        } else {
+            await page.mouse.move(start.x, start.y);
+            await page.mouse.down();
+            await page.mouse.move(end.x, end.y, {steps:3});
+            await page.mouse.up();
+        }
+        const option = type => page.locator('#rect-picker [data-place-type="' + type + '"]');
+        for (const type of ['range', 'orbit']) await option(type).waitFor({state:'visible'});
+        assert.equal(await page.evaluate(type => window.__pinVillage.diagnostics().facilities.includes(type),expected),false);
+        if (touch) await option(expected).tap();
+        else await option(expected).click();
+        console.log('After',expected,await page.evaluate(()=> {
+            const d=window.__pinVillage.diagnostics();
+            return [d.facilities,d.multiplayerNetwork?.recentInputs,d.tick,document.querySelector('#rect-picker').hidden,document.querySelector('#fatal')?.textContent,document.querySelector('#toast')?.textContent];
+        }),errors);
         await wait(page,type=>window.__pinVillage.diagnostics().facilities.includes(type),expected);
         assert.equal(await other.evaluate(type=>window.__pinVillage.diagnostics().facilities.includes(type),expected),false);
     }
-    await openPlacement(b);
-    await placeNext(b,a,'range');
-    // Test both evolutions without spending 175 parts from one starting 150.
-    // Their villages own different facilities and construction wallets.
-    await openPlacement(a);
-    await a.locator('#facility-mode-utility').click();
-    await wait(a,()=>document.querySelector('#pattern-list').dataset.block==='socket' &&
-        document.querySelector('#growth-panel').dataset.facilityMode==='place');
-    await placeNext(a,b,'socket');
-    await placeNext(a,b,'orbit');
+    // Identical gestures, independent choices and wallets without a panel switch.
+    await placePair(b,a,'range');
+    await placePair(a,b,'orbit');
     assert.equal(await b.evaluate(()=>window.__pinVillage.diagnostics().facilities.includes('range')),true);
     const before=await a.evaluate(()=>window.__pinVillage.diagnostics().tick);
     if(await b.locator('#result-overlay').isVisible())await b.locator('#result-menu').click();
@@ -123,7 +135,7 @@ try {
     await wait(b,()=>{const d=window.__pinVillage.diagnostics();return d.mode==='campaign'&&d.tick>=15;});
     assert.equal(await b.locator('.world-label.player-tag:visible').count(),0);
     assert.deepEqual(errors,[]);
-    console.log('Browser transferable-worker multiplayer, input apply, independent barracks and socket evolution, leave and campaign: PASS',relay.metrics);
+    console.log('Browser transferable-worker multiplayer, input apply, independent rectangle purchases, leave and campaign: PASS',relay.metrics);
 }finally{
     for(const context of contexts)await context.close();
     await browser.close();

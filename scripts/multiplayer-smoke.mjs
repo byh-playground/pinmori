@@ -10,7 +10,8 @@ registerHooks({resolve(spec,context,next) {
     return next(spec,context);
 }});
 const {CONFIG,createGame,createMultiplayerWorld,joinMultiplayer,leaveMultiplayer,multiplayerPlayer,stepGame,
-    snapshotMultiplayer,restoreMultiplayer,snapshotGame,getView,getMovePreview,getBuildPreview,applyCommand,multiplayerRegionReport}=await import('../src/sim.js');
+    snapshotMultiplayer,restoreMultiplayer,snapshotGame,getView,getMovePreview,getRectPreview,applyCommand,multiplayerRegionReport}=await import('../src/sim.js');
+const { acceptsBattleCommand, acceptsExpeditionCommand, EXPEDITION_MANAGEMENT_COMMANDS } = await import('../src/multiplayer-protocol.js');
 const { zonesAround } = await import('../src/multiplayer-grid.js');
 const squads = player => player.buildings.filter(hall => hall.cells && CONFIG.buildings[hall.type].squad);
 const world=createMultiplayerWorld({seed:271828,playerId:'a'});
@@ -27,45 +28,56 @@ for(const v of [a,b,c]) {
     assert.equal(getView(v).cap,15);
 }
 assert.equal(new Set([a.factionId,b.factionId,c.factionId]).size,3);
-const build = (col, row) => ({playerId:'b', type:'build', buildingType:'barracks', col, row});
+const rect = (buildingType, col, row, w = 1, h = 1) => ({ type:'buildRect', buildingType, col, row, w, h });
+assert.ok(EXPEDITION_MANAGEMENT_COMMANDS.has('buildRect'));
+assert.ok(!EXPEDITION_MANAGEMENT_COMMANDS.has('build'));
+for (const accepts of [acceptsBattleCommand, acceptsExpeditionCommand]) {
+    assert.ok(accepts(rect('range',4,1,1,2)));
+    assert.ok(accepts(rect('ram',1,1,2,2)));
+    assert.ok(accepts(rect('arm',0,0,6,4)));
+    assert.ok(!accepts(rect('ram',1,1)));
+    assert.ok(!accepts(rect('saw',0,0,2,2)));
+    assert.ok(!accepts(rect('range',0,1,2.5,1)));
+    assert.ok(!accepts(rect('orbit',-1,0,2,1)));
+    assert.ok(!accepts(rect('core',0,0,2,2)));
+    assert.ok(!accepts({...rect('barracks',0,0),type:'build'}));
+}
 const [original] = squads(b);
 const roster = () => b.units.filter(unit => unit.buildingId === original.id);
 const soldiers = roster().map(unit => unit.id);
-stepGame(world,[build(4,1)]);
-assert.equal(original.type,'range');
-assert.equal(original.cells.length,2);
-assert.equal(getView(b).cap,15);
+b.resources.parts=CONFIG.buildings.shieldHall.cost.parts;
+stepGame(world,[{playerId:'b', ...rect('shieldHall',4,0,1,3)}]);
+const shieldGroup = b.buildings.find(x=>x.type==='shieldHall');
+assert.ok(shieldGroup && shieldGroup.id!==original.id);
+assert.equal(shieldGroup.cells.length,3);
+assert.equal(original.type,'barracks');
+assert.equal(original.cells.length,1);
 assert.deepEqual(roster().map(unit => unit.id),soldiers);
-assert.ok(roster().every(unit => unit.type === 'ranged'));
-assert.equal(squads(a)[0].type,'barracks');
+assert.ok(roster().every(unit => unit.type === 'melee'));
+assert.equal(squads(a).length,1);
 let copy=restoreMultiplayer(snapshotMultiplayer(world));
-for(let i=0;i<12;i++) {
+const ticks = Math.ceil(CONFIG.buildings.shieldHall.buildMs * CONFIG.tickRate / 1000);
+for(let i=0;i<ticks;i++) {
     stepGame(world);stepGame(copy);
     assert.deepEqual(snapshotMultiplayer(world),snapshotMultiplayer(copy),'replica diverged at '+world.tick);
 }
-console.log('3 players, shared deterministic inputs and checkpoint restore: PASS tick',world.tick);
-const turn = build(4,2);
-stepGame(world,[turn]);stepGame(copy,[turn]);
-assert.deepEqual(snapshotMultiplayer(world),snapshotMultiplayer(copy),'Connected barracks checkpoint parity');
-assert.equal(getView(b).cap,15);
-const shieldGroup = b.buildings.find(x=>x.type==='shieldHall');
-assert.equal(shieldGroup.id,original.id);
-assert.equal(shieldGroup.cells.length,3);
-assert.ok(roster().every(unit => unit.type === 'shield'));
-assert.equal(squads(a)[0].type,'barracks');
-console.log('Per-player chain ownership, evolution and checkpoint parity: PASS');
-// The same four cells and the same spending can produce different squads.
-// Network batching must preserve each player's input order within a tick.
-const line = (playerId, rows) => rows.map(row => ({...build(5,row),playerId}));
-const orders = [...line('a',[0,2,3]),...line('c',[3,0,2])];
+assert.equal(getView(b).cap,20);
+assert.ok(b.units.some(unit=>unit.buildingId===shieldGroup.id&&unit.type==='shield'));
+console.log('3 players, independent adjacent squads and checkpoint restore: PASS tick',world.tick);
+// Two independent choices may touch. A conflicting order in the same tick
+// cannot partially reserve a footprint or spend the second building price.
+const orders = [
+    {playerId:'a', ...rect('range',4,1,1,2)},
+    {playerId:'a', ...rect('orbit',4,2,2,1)},
+    {playerId:'c', ...rect('barracks',4,1)},
+    {playerId:'c', ...rect('barracks',4,2)},
+];
 stepGame(world,orders);stepGame(copy,orders);
 assert.deepEqual(snapshotMultiplayer(world),snapshotMultiplayer(copy),'Ordered placement checkpoint parity');
-assert.deepEqual(squads(a).map(hall=>hall.type), ['chargerHall']);
-// C starts at row 1, builds a separate group at 3, then returns to 0 beside the
-// first group. Row 2 touches both groups, so it must join the smaller one.
-assert.deepEqual(squads(c).map(hall=>[hall.type,hall.row,hall.cells[1].row]),
-    [['range',1,-1],['range',3,-1]]);
-console.log('Detached group, return to older barracks and prefer the smaller neighbor: PASS');
+assert.deepEqual(squads(a).map(hall=>hall.type), ['barracks','range']);
+assert.equal(a.buildings.some(hall=>hall.type==='orbit'),false);
+assert.deepEqual(squads(c).map(hall=>hall.type), ['barracks','barracks','barracks']);
+console.log('Per-player rectangle choice and checkpoint parity: PASS');
 const respawns=[];
 for(let attempt=0;attempt<3;attempt++){
     const oldTick=world.tick, before={x:b.base.x,y:b.base.y}, boardId=b.boardId;
@@ -77,10 +89,10 @@ for(let attempt=0;attempt<3;attempt++){
     assert.equal(b.status,'playing');assert.ok(b.base.hp>0);assert.equal(world.tick,oldTick+2);
     assert.ok(Math.hypot(b.base.x-before.x,b.base.y-before.y)>=650);
     assert.equal(b.boardId,boardId);
-    assert.equal(squads(b)[0].id,shieldGroup.id);
+    assert.ok(squads(b).some(hall=>hall.id===shieldGroup.id));
     const crew=b.units.filter(u=>u.villageId===b.id);
     assert.equal(crew.filter(u=>u.type==='worker' && u.buildingId===b.buildings.find(hall=>hall.type==='core').id).length,3);
-    assert.equal(crew.filter(u=>u.type==='shield' && u.buildingId===shieldGroup.id).length,5);
+    assert.equal(crew.filter(u=>u.type==='shield' && u.buildingId===shieldGroup.id).length,3);
     assert.deepEqual(multiplayerPlayer(recovering,'b').lastMultiplayerRebuild,b.lastMultiplayerRebuild);
     assert.deepEqual(snapshotMultiplayer(recovering),snapshotMultiplayer(world));
     respawns.push([b.base.x,b.base.y]);
@@ -99,10 +111,10 @@ console.log('Independent defeat/rebuild, leave and campaign save isolation: PASS
 // A diode separates two squads. Removing it does not change existing squads.
 const separated = createGame({ mode: 'campaign', seed: 271828 });
 const [starter] = squads(separated);
-applyCommand(separated, { type: 'build', buildingType: 'socket', col: 5, row: 2 });
+applyCommand(separated, rect('socket',5,2));
 const spacer = separated.buildings.find(b => b.type === 'socket');
 assert.equal(spacer.cells.length, 1);
-applyCommand(separated, { type: 'build', buildingType: 'barracks', col: 5, row: 3 });
+applyCommand(separated, rect('barracks',5,3));
 assert.equal(squads(separated).length, 2);
 for (let i = 0; i < 15 * CONFIG.tickRate; i++) stepGame(separated);
 assert.equal(getView(separated).counts.melee, 20);
@@ -110,16 +122,15 @@ assert.equal(getView(separated).cap, 25);
 console.log('Barracks, socket, barracks: two independent melee squads PASS');
 
 const move = {type:'moveFacility', buildingId:starter.id, col:4, row:3};
-assert.equal(getMovePreview(separated, starter.id, move.col, move.row).code, 'connect');
+assert.ok(getMovePreview(separated, starter.id, move.col, move.row).ok);
 applyCommand(separated, move);
-assert.deepEqual([starter.col, starter.row], [5,1], 'Repositioning cannot bypass adjacency');
+assert.deepEqual([starter.col, starter.row], [4,3]);
 applyCommand(separated, {type:'demolish',buildingId:spacer.id});
 assert.equal(squads(separated).length, 2);
-applyCommand(separated, {type:'build', buildingType:'barracks', col:5, row:2});
-assert.deepEqual(squads(separated).map(hall=>hall.type), ['range','barracks']);
-assert.equal(starter.type, 'range', 'Tied neighbors choose the older squad');
+applyCommand(separated, rect('barracks',5,2));
+assert.deepEqual(squads(separated).map(hall=>hall.type), ['barracks','barracks','barracks']);
 assert.equal(getView(separated).cap, 25);
-console.log('Blocked adjacent singles and deterministic tie after socket removal: PASS');
+console.log('Adjacent single facilities stay independent after moves and demolition: PASS');
 
 // Both players can own a radar. Repeating the same pattern in one input
 // batch cannot charge for or construct a second one in the same village.
@@ -127,16 +138,14 @@ const survey = createMultiplayerWorld({ seed: 271828, playerId: 'home' });
 joinMultiplayer(survey, 'guest');
 const home = multiplayerPlayer(survey, 'home');
 const guest = multiplayerPlayer(survey, 'guest');
-const square = (playerId, x, y) => [[0,0],[1,0],[0,1],[1,1]].map(([dx,dy]) => ({
-    playerId, type: 'build', buildingType: 'socket', col: x + dx, row: y + dy,
-}));
+const square = (playerId, x, y) => ({playerId,...rect('radar',x,y,2,2)});
 const radarPrice = CONFIG.buildings.radar.cost.parts;
 const funded = 2 * radarPrice;
 home.resources.parts = guest.resources.parts = funded;
 const surveyCommands = [
-    ...square('home', 0, 0),
-    ...square('home', 4, 2),
-    ...square('guest', 0, 0),
+    square('home', 0, 0),
+    square('home', 4, 2),
+    square('guest', 0, 0),
 ];
 stepGame(survey, surveyCommands);
 for (const village of [home, guest]) {
@@ -145,8 +154,8 @@ for (const village of [home, guest]) {
     assert.equal(radars[0].invested.parts, radarPrice);
     assert.ok(radars[0].progress < 1);
 }
-assert.equal(getBuildPreview(home, 'socket', 5, 3).code, 'unique');
-assert.equal(home.resources.parts, funded - radarPrice - CONFIG.buildings.generator.cost.parts);
+assert.equal(getRectPreview(home, 'radar', 4, 2, 2, 2).code, 'unique');
+assert.equal(home.resources.parts, funded - radarPrice);
 assert.equal(guest.resources.parts, funded - radarPrice);
 const resumed = restoreMultiplayer(snapshotMultiplayer(survey));
 const advance = Math.ceil((CONFIG.buildings.socket.buildMs + CONFIG.buildings.radar.scanIntervalMs) * CONFIG.tickRate / 1000);
@@ -164,4 +173,28 @@ for (const village of [home, guest]) {
 }
 multiplayerRegionReport(resumed);
 assert.deepEqual(snapshotMultiplayer(resumed), snapshotMultiplayer(survey), 'Radar checkpoint parity');
-console.log('Per-village radar limit, construction reservation, cost delta and scan parity: PASS');
+console.log('Per-village radar limit, construction reservation, atomic cost and scan parity: PASS');
+
+// A machine needs whole 2×2 units, not an even starting coordinate.
+const workshop = createMultiplayerWorld({ seed: 271828, playerId: 'builder' });
+joinMultiplayer(workshop, 'rival');
+const equipment = CONFIG.buildings.ram;
+const builder = multiplayerPlayer(workshop, 'builder');
+const rival = multiplayerPlayer(workshop, 'rival');
+builder.resources.parts = rival.resources.parts = equipment.cost.parts * 2;
+const ram = {playerId:'builder', ...rect('ram',0,1,2,2)};
+stepGame(workshop, [ram, {...ram,col:4,row:2}, {...ram,playerId:'rival'}]);
+for (const player of [builder, rival]) {
+    const machines = player.buildings.filter(b=>b.type==='ram');
+    assert.equal(machines.length, 1);
+    assert.equal(machines[0].cells.length, 4);
+    assert.equal(player.resources.parts, equipment.cost.parts);
+}
+const replica = restoreMultiplayer(snapshotMultiplayer(workshop));
+for (let tick = 0; tick < equipment.buildMs * CONFIG.tickRate / 1000; tick++) {
+    stepGame(workshop);
+    stepGame(replica);
+}
+assert.equal(builder.buildings.find(b=>b.type==='ram').progress, 1);
+assert.deepEqual(snapshotMultiplayer(replica), snapshotMultiplayer(workshop));
+console.log('Independent machine ownership and checkpoint parity after activation: PASS');

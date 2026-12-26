@@ -22,7 +22,7 @@ async function generate() {
             : chromium,
         name: '핀모리 · Pinmori',
         shortName: '핀모리',
-        description: '걷는 반도체 마을에서 병영과 소켓을 이어 보세요. 아홉 가지 시설을 조합해 기판을 탐험하세요.',
+        description: '걷는 반도체 마을에 부대와 기계를 배치하고 기판을 탐험하세요.',
         lang: 'ko',
         icon: 'assets/pwa/icon.svg',
         maskableIcon: 'assets/pwa/maskable.svg',

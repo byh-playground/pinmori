@@ -1,6 +1,8 @@
+import { rectangleTypes } from './rect-build.js';
+
 // Game control and state-transfer envelope; command sequencing is GameKit's responsibility.
 export const PINMORI_NETWORK_SETTINGS = Object.freeze({
-    protocol:'pinmori-expedition-27',
+    protocol:'pinmori-expedition-28',
     tickRate:10,
     topology:'star-command',
     profile:'interpolated',
@@ -37,8 +39,11 @@ const battleCommands = new Set([
 ]);
 
 export function acceptsBattleCommand(command) {
-    if (command?.type === 'build')
-        return command.buildingType === 'barracks' || command.buildingType === 'socket';
+    if (command?.type === 'buildRect') {
+        const { col, row, w, h, buildingType } = command;
+        return Number.isSafeInteger(col) && col >= 0 && Number.isSafeInteger(row) && row >= 0 &&
+            rectangleTypes(w, h).includes(buildingType);
+    }
     return battleCommands.has(command?.type);
 }
 
@@ -48,6 +53,6 @@ export function acceptsExpeditionCommand(command) {
 
 // Local and relay intents are checked here, not separately in menu/worker code.
 export const EXPEDITION_MANAGEMENT_COMMANDS = new Set([
-    'build', 'demolish', 'expand-village', 'moveFacility', 'repair',
+    'buildRect', 'demolish', 'expand-village', 'moveFacility', 'repair',
 ]);
 const JUMP_INTENTS = new Set(['village-jump-aim', 'village-jump', 'village-jump-cancel']);

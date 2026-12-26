@@ -1,5 +1,5 @@
 // Standalone worker simulation. +local X follows the copper lane towards screen right.
-import { horizontal, vertical } from './mounts.js';
+import { clawMount, horizontal, vertical } from '../../src/machine-mounts.js';
 import { SPECIALS, updateSpecial, clearSpecial } from './specials.js';
 import { createDuel, otherSeat, rivalInput, finishRound } from './duel.js';
 export const STEP = 1 / 120;
@@ -409,7 +409,7 @@ export const TOOLS = {
     ...SPECIALS,
     flip: { duration: 0.64, hit: 0.25, interval: 0.85, x: 175, w: 70, h: 75 },
     hammer: { duration: 0.76, hit: 0.4, interval: 1, x: 245, r: 77 },
-    claw: { duration: 0.72, hit: 0.54, interval: 1.05, x: 183, w: 62, h: 107, closed: 18 },
+    claw: { duration: 0.72, hit: 0.54, interval: 1.05, ...clawMount },
     crusher: { duration: 0.86, hit: 0.55, interval: 1.05, x: 170, w: 62, h: 55 },
     ring: { duration: 1.55, interval: 2.35, x: 0, r: 175 },
 };
