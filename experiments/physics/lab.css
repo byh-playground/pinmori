@@ -480,11 +480,28 @@ h1 small {
         top: 33%;
     }
     .parts button {
-        width: clamp(44px, 14vw, 61px);
+        width: clamp(44px, calc((100vw - 182px) / 4), 61px);
+        font-size: 11px;
+        padding: 0;
     }
     .drive button {
         width: clamp(48px, 17vw, 65px);
         height: clamp(48px, 17vw, 65px);
+    }
+}
+@media (max-width: 370px) {
+    .drive button {
+        width: 46px;
+        height: 53px;
+    }
+    .drive {
+        gap: 3px;
+    }
+    .parts {
+        gap: 2px;
+    }
+    .parts button {
+        font-size: 10px;
     }
 }
 @media (max-width: 650px) and (max-height: 520px) {

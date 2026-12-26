@@ -1,5 +1,6 @@
 import { project, PITCH_SIN, PITCH_COS } from '@game/art';
 import { localToWorld } from '@game/village-footprint';
+import { horizontal, vertical } from './mounts.js';
 
 // World-space solids submitted to the same painter and atlas as Pinmori's IC.
 // The upper deck sits at z=37. The plugs meet the sidewall just below it.
@@ -125,30 +126,34 @@ export function drawGear(renderer, player, parts, time, pass) {
         );
         stroke(point(126, 0, 43), point(136, 0, 43), cream, 3);
     }
+    const pair = horizontal(parts);
     function saw(sign) {
-        const x = 25,
-            y = sign * 94,
-            z = 31;
+        const { x, z, r } = pair;
+        const y = sign * pair.offset;
         const hub = point(x, y, z);
         plate(
             [
-                [8, y - 18],
-                [42, y - 18],
-                [42, y + 18],
-                [8, y + 18],
+                [103, y - 13],
+                [x, y - 16],
+                [x + 12, y],
+                [x, y + 16],
+                [103, y + 13],
             ],
             17,
             25,
             '#677790',
         );
+        stroke(point(105, y, 26), hub, ink, 12);
+        stroke(point(105, y, 27), hub, brass, 6);
+        rivet(111, y, 28);
         const phase = sign * time * (renderer.reducedMotion ? 1 : 7);
-        const blade = (a, r) => point(x + r * Math.cos(a), y + r * Math.sin(a), z);
+        const blade = (a, radius) => point(x + radius * Math.cos(a), y + radius * Math.sin(a), z);
         disc(point(x, y, z - 5), 32, ink);
         disc(hub, 31, '#a2bad0');
         for (let i = 0; i < 12; i++) {
             const a = phase + (i * tau) / 12;
             const root = blade(a, 27),
-                tip = blade(a + sign * 0.37, 39),
+                tip = blade(a + sign * 0.37, r),
                 end = blade(a + sign * 0.43, 27);
             const edge = blade(a + sign * 0.16, 35);
             const bright = tip.y < hub.y || tip.x < hub.x;
@@ -167,6 +172,101 @@ export function drawGear(renderer, player, parts, time, pass) {
             const p = blade(phase + (i * tau) / 3, 16);
             renderer.painter.circle(p.x, p.y, 1.8, cream);
         }
+    }
+    function upright() {
+        const { x, z, r, halfWidth } = vertical;
+        const near = vy >= 0 ? 1 : -1;
+        // A disk in the local XZ plane. At the nose (angle zero) the teeth
+        // travel upward. The rim remains visible when viewed along the lane.
+        const wheel = (angle, radius, side) =>
+            point(x + Math.cos(angle) * radius, side, z + Math.sin(angle) * radius);
+        const axle = (side) => point(x, side, z);
+        const phase = time * (renderer.reducedMotion ? 0.8 : 6.2);
+        const pitch = tau / 10;
+        function fork(sign) {
+            const side = sign * (halfWidth + 2);
+            const root = point(103, sign * 24, 29);
+            const bend = point(127, side, z);
+            const center = axle(side);
+            for (const [width, color] of [
+                [15, ink],
+                [11, '#49699a'],
+                [5, '#a7bfce'],
+            ]) {
+                stroke(root, bend, color, width);
+                stroke(bend, center, color, width);
+            }
+            stroke(point(108, sign * 24, 34), point(118, side, z - 6), brass, 4);
+            renderer.painter.circle(bend.x, bend.y, 4, ink);
+            renderer.painter.circle(bend.x, bend.y, 2.5, cream);
+        }
+        fork(-near);
+        const faceY = near * halfWidth;
+        const edge = [];
+        for (let i = 0; i < 10; ++i) {
+            const a = phase + pitch * i;
+            edge.push([a, r - 10], [a + 0.3, r], [a + 0.39, r], [a + 0.46, r - 10]);
+        }
+        const rim = edge.map(([a, radius]) => wheel(a, radius, faceY));
+        const far = edge.map(([a, radius]) => wheel(a, radius, -faceY));
+        // Render extruded edges back to front. An extruded outline still
+        // shows the distinct tooth motion in the narrow, edge-on view.
+        const faces = [];
+        for (let i = 0; i < edge.length; i++) {
+            const j = (i + 1) % edge.length;
+            const [a, ra] = edge[i],
+                [b, rb] = edge[j];
+            const dx = rb * Math.cos(b) - ra * Math.cos(a);
+            const dz = rb * Math.sin(b) - ra * Math.sin(a);
+            if (dz * uy - dx * PITCH_COS <= 0) continue;
+            const height = Math.sin(a) * ra;
+            faces.push({ i, j, depth: Math.cos(a) * ra * uy + height * PITCH_COS });
+        }
+        faces.sort((a, b) => a.depth - b.depth);
+        for (const { i, j } of faces) {
+            const tip = i % 4 === 1;
+            const color = tip ? '#fff4b2' : i % 4 === 3 ? '#344665' : '#839db7';
+            renderer.fill([far[i], far[j], rim[j], rim[i]], color);
+            stroke(far[i], far[j], ink, 1.8);
+            stroke(far[i], rim[i], tip ? chrome : ink, 1.5);
+            if (tip) stroke(far[j], rim[j], brass, 2);
+        }
+        if (Math.abs(vy) > 0.025) {
+            const center = axle(faceY);
+            for (let i = 0; i < rim.length; i++) {
+                const j = (i + 1) % rim.length;
+                renderer.fill([center, rim[i], rim[j]], rim[i].y < center.y ? '#f4f7fd' : '#a2bbd0');
+                stroke(rim[i], rim[j], i % 4 === 1 ? cream : ink, 1.6);
+            }
+            const circle = (radius, color) => {
+                const ring = [];
+                for (let i = 0; i < 24; i++) ring.push(wheel((i * tau) / 24, radius, faceY));
+                renderer.fill(ring, color);
+            };
+            circle(r - 13, ink);
+            circle(r - 16, '#e56b37');
+            circle(r - 21, '#713c42');
+            for (let i = 0; i < 5; i++) {
+                const a = phase + (tau * i) / 5;
+                renderer.fill(
+                    [
+                        wheel(a, 11, faceY),
+                        wheel(a + 0.39, 25, faceY),
+                        wheel(a + 0.82, 25, faceY),
+                        wheel(a + 0.85, 11, faceY),
+                    ],
+                    '#ffbd63',
+                );
+                stroke(wheel(a + 0.42, 20, faceY), wheel(a + 0.54, 30, faceY), cream, 2);
+            }
+            circle(15, ink);
+            circle(12, '#8292b3');
+        }
+        fork(near);
+        const cap = axle(near * (halfWidth + 4));
+        renderer.painter.circle(cap.x, cap.y, 8, ink);
+        renderer.painter.circle(cap.x, cap.y, 5, brass);
+        renderer.painter.circle(cap.x - 1, cap.y - 1, 2.7, cream);
     }
     function booster(sign, near) {
         const y = sign * 39;
@@ -237,10 +337,13 @@ export function drawGear(renderer, player, parts, time, pass) {
             if (near === front) booster(side, near);
         }
     }
-    if (parts.ram && uy >= 0 === front) ram();
-    if (parts.saw) {
+    const attachments = [];
+    if (parts.ram) attachments.push({ depth: 130 * uy, draw: ram });
+    if (parts.saw)
         for (const side of [-1, 1]) {
-            if (25 * uy + side * 94 * vy >= 0 === front) saw(side);
+            attachments.push({ depth: pair.x * uy + side * pair.offset * vy, draw: () => saw(side) });
         }
-    }
+    if (parts.vertical) attachments.push({ depth: vertical.x * uy, draw: upright });
+    attachments.sort((a, b) => a.depth - b.depth);
+    for (const { depth, draw } of attachments) if (depth >= 0 === front) draw();
 }
