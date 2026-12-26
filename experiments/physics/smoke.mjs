@@ -76,6 +76,26 @@ try {
         await press('#pause');
         await press('#resume');
         await capture('break');
+        await press('[data-scene=chain]');
+        for (const [i, kind] of ['flip', 'hammer', 'claw', 'crusher', 'ring'].entries()) {
+            if (mobile) await press('button[data-tool=' + kind + ']');
+            else await page.keyboard.press(String(i + 5));
+            await page.waitForFunction((name) => document.querySelector('canvas').dataset.tool === name, kind);
+            assert.equal(await page.locator('[data-part][aria-pressed=true]').count(), 1);
+            assert(await page.locator('#fire').isVisible());
+            await capture(kind);
+            if (kind === 'hammer') {
+                if (mobile) await press('#fire');
+                else await page.keyboard.press('e');
+                await page.waitForFunction(() => Number(document.querySelector('#broken').textContent) > 0);
+                await press('#reset');
+            }
+        }
+        await press('button[data-tool=ring]');
+        await page.waitForFunction(
+            () => document.querySelector('canvas').dataset.gear === 'ram boost saw vertical',
+        );
+        assert(await page.locator('#fire').isHidden());
         assert.deepEqual(errors, []);
         console.log(mobile ? 'touch' : 'desktop', 'PASS');
         await page.close();

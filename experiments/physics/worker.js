@@ -17,14 +17,25 @@ self.onmessage = ({ data }) => {
         last = data.now;
         remainder += dt * (data.slow ? 0.25 : 1);
         if (data.input.jump) state.jumpQueued = true;
+        if (data.input.fire) state.fireQueued = data.parts.tool;
         while (remainder >= STEP) {
-            stepLab(state, { ...data.input, jump: state.jumpQueued }, STEP);
+            stepLab(
+                state,
+                {
+                    ...data.input,
+                    jump: state.jumpQueued,
+                    fire: !!state.fireQueued && state.fireQueued === data.parts.tool,
+                },
+                STEP,
+            );
             state.jumpQueued = false;
+            state.fireQueued = null;
             remainder -= STEP;
         }
     } else if (data.type === 'pause') {
         last = 0;
         state.jumpQueued = false;
+        state.fireQueued = null;
     }
     self.postMessage({ state, epoch });
     state.events.length = 0;
