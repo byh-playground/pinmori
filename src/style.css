@@ -1346,12 +1346,16 @@ input[type='range']::-moz-range-thumb {
 #build-selection {
     display: flex;
     justify-content: space-between;
-    align-items: baseline;
+    align-items: center;
+    /* Swapping the price for a squad must not reframe the board under a tap. */
+    min-height: 20px;
     gap: 6px;
     font-size: 14px;
 }
 #build-selection > span {
     flex: none;
+    display: flex;
+    align-items: center;
     color: var(--muted);
     font-size: 12px;
     font-weight: 600;

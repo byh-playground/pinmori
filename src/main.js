@@ -2490,7 +2490,9 @@ function screenPoint(x, y, z = 20) {
 }
 function freeCellPoint(type) {
     const shown = displayedWorld();
-    if (!shown?.base || frameLayout) return null;
+    // A pending HUD resize is not a missing cell. Round-trip the projection
+    // against this frame's picking coordinates, including while the bar resizes.
+    if (!shown?.base) return null;
     const def = CONFIG.buildings[type];
     const block = BLOCKS[type];
     const extend = facilityMode !== 'move' && block &&
@@ -2662,7 +2664,7 @@ function radarGuide() {
         : '#facility-mode-utility';
     const { col, row } = plan.cell;
     let point = null;
-    const shown = placing && !frameLayout && displayedWorld();
+    const shown = placing && displayedWorld();
     const check = placing && getBuildPreview(state, 'socket', col, row);
     if (shown?.base && check?.ok && check.chain?.buildingId === plan.buildingId) {
         const spot = getBuildingPosition(shown.base, { col, row, w: 1, h: 1 });
