@@ -79,6 +79,8 @@ export function createSimulationRuntime(
             jumpTarget,
             guardedSites,
             station,
+            villages,
+            habitats,
         } = boardDefinition(player);
         viewTick = player.tick;
         io.emitFrameBoundary({
@@ -101,6 +103,13 @@ export function createSimulationRuntime(
                 jumpTarget,
                 guardedSites,
                 station,
+                // Static sites: the guide reads the opening village site and
+                // habitat homes from the display model, so the design must
+                // carry them like deposits and portals.
+                villages: villages.map(({ id, zoneId, home, rank, tier, opening }) =>
+                    ({ id, zoneId, home, rank, tier, ...(opening && { opening: true }) })),
+                habitats: habitats.map(({ id, zoneId, giant, level, home }) =>
+                    ({ id, zoneId, giant, level, home })),
             },
             view: readView(player),
         });

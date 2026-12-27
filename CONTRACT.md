@@ -1,5 +1,11 @@
 # 핀모리 (Pinmori) 실행 계약
 
+## 0.74.2 — 가이드 표시 모델 수정
+
+- 실제 플레이는 워커 시뮬레이션과 표시 모델(`ExpeditionReadModel`)로 도는데, 0.74.0에서 새로 만든 첫 원정 가이드의 약한 마을 판정(`huntDone`/`openingVillage`)이 라이브 시뮬레이션 형태(`design.villages`, `ecology.villageSlots`, 마을 `opening` 플래그)를 읽어 부대 건설 후 점프하는 순간 `TypeError`로 게임이 멈췄다. 런타임 design에 정적 마을·서식지 사이트를 싣고, 생태 observation에 `villageSlots`와 휴면 마을 `opening` 플래그를 실어 데이터 경로를 바로잡았다. 가이드 회귀 테스트 `scripts/guide-display-smoke.mjs`를 추가했다.
+- 코어 시설 설명이 정의되지 않은 `CORE_WORKER_CAPACITY`를 참조해 코어 선택 시 `ReferenceError`가 나던 것도 함께 고쳤다. 일꾼 정원은 `CONFIG.buildings.core.workers.capacity`가 소유한다.
+- 저장 스키마 30과 공유 원정 38은 0.74.0과 같다. 이전 원정 삭제 확인 흐름도 그대로다.
+
 ## 0.74.1 — 진단 상태 소유와 성장 판정
 
 기존 게임 동작과 저장 스키마 30, 공유 원정 38은 그대로다. 멀티 진단은 각 세션의 `MultiplayerDiagnostics`가 소유하고 스트림별 `TickTimingWindow`를 합성한다. 유닛 레벨 계산의 단일 소유자는 `UnitGrowth`다. 배포 재생 코드는 제품 버전별 불변이므로 변경된 시뮬레이션 번들은 0.74.1에만 추가하고 0.74.0은 보존한다.
@@ -1201,4 +1207,4 @@ SDK를 수정한 vendor 복사본이나 QA용 대체 렌더러를 제품에 넣�
 - 첫 진입은 캠페인 안전 지점 근방에서 타 플레이어의 병력과 겹치지 않는 후보를 찾는다. 전투 규칙, 튜토리얼, 성장 수치 자체는 변경하지 않는다.
 - 운영 Worker/DO는 GameKit 공통 CI/CD로 관리한다. 공개 서버 배포 또는 재사용과 입장·퇴장 검증이 성공해야 Pages를 게시한다. [배포 절차](docs/multiplayer-deployment.md).
 
-VillageIdentity, SettlementProfile, and VillageJumpPolicy own the stateless decisions for IC identity, settlement generation and jump safety. The schema-30 save and shared-38/math-1 authority contracts do not change; v0.74.2 publishes a new immutable replay player rather than replacing the previous build.
+VillageIdentity, SettlementProfile, and VillageJumpPolicy own the stateless decisions for IC identity, settlement generation and jump safety. The schema-30 save and shared-38/math-1 authority contracts do not change; v0.74.3 publishes a new immutable replay player rather than replacing the previous build.

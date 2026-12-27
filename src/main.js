@@ -2383,8 +2383,8 @@ function updateResourceUI(view) {
         setText($('detail-mining'), linked
             ? tr('회수 범위 안에서는 일꾼이 계속 채굴해요. 전류가 부족하거나 범위를 벗어나면 직접 운반해요.',
                 'Workers keep mining while the magnet collects. Out of power or out of range, workers haul the parts home.')
-            : tr('코어에서 일꾼을 ' + CORE_WORKER_CAPACITY + '명까지 충원해요. 일꾼은 광맥에서 부품을 캐고 마을에 가져와요.',
-                'The core provides up to ' + CORE_WORKER_CAPACITY + ' workers. They mine the deposits and haul parts home.'));
+            : tr('코어에서 일꾼을 ' + CONFIG.buildings.core.workers.capacity + '명까지 충원해요. 일꾼은 광맥에서 부품을 캐고 마을에 가져와요.',
+                'The core provides up to ' + CONFIG.buildings.core.workers.capacity + ' workers. They mine the deposits and haul parts home.'));
 
         setText($('detail-working-workers'), `${economy.workingWorkers} / ${economy.workersTotal}`);
     } else {
@@ -4822,7 +4822,7 @@ function updateFacilityPlanning() {
             setText(
                 $('build-reason'),
                 inspected.type === 'core'
-                    ? tr('코어에서 일꾼을 ' + CORE_WORKER_CAPACITY + '명까지 충원해요.', 'The core replenishes up to ' + CORE_WORKER_CAPACITY + ' workers.')
+                    ? tr('코어에서 일꾼을 ' + CONFIG.buildings.core.workers.capacity + '명까지 충원해요.', 'The core replenishes up to ' + CONFIG.buildings.core.workers.capacity + ' workers.')
                     : descFor(type, def),
             );
         }

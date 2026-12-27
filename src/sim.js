@@ -199,7 +199,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.74.2',
+    version: '0.74.3',
     villageSpeed: 60,
     units: {
         worker: {

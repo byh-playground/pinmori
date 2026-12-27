@@ -110,6 +110,10 @@ export function readExpeditionView(player) {
                     ? { generation, giant, entityId }
                     : null,
             ),
+            // Slot sequence/entityId let the guide tell whether the opening
+            // village has been defeated once, on the display model too.
+            villageSlots: record.ecology.villageSlots.map(({ sequence, entityId }) =>
+                ({ sequence, entityId })),
             dormantVillages: record.ecology.dormantVillages
                 .filter(
                     ({ village }) => village.discovered && village.base.hp > 0,
@@ -118,10 +122,12 @@ export function readExpeditionView(player) {
                     ({
                         village: {
                             id,
+                            opening,
                             base: { x, y, hp },
                         },
                     }) => ({
-                        village: { id, base: { x, y, hp }, discovered: true },
+                        village: { id, base: { x, y, hp }, discovered: true,
+                            ...(opening && { opening: true }) },
                     }),
                 ),
         },

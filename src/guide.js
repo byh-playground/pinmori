@@ -143,22 +143,35 @@ export function huntAdvancing(state, guide) {
             (order.x === intent.x && order.y === intent.y)));
 }
 
-export function openingVillage(state) {
+// The guide runs on the expedition display model as well as the live
+// simulation. Both carry the static village sites (board definition) and
+// the slot sequence/entityId (ecology), so resolve the opening village
+// through those instead of simulation-only village fields.
+function openingSite(state) {
     if (!state.openWorld) return null;
     const record = boardRecord(state, 0);
     if (!record) return null;
-    const live = record.villages.find(v => v.opening && v.base.hp > 0);
+    const site = boardDefinition(state, 0).villages?.find(v => v.opening);
+    return site ? { record, site } : null;
+}
+export function openingVillage(state) {
+    const found = openingSite(state);
+    if (!found) return null;
+    const { record, site } = found;
+    const entityId = record.ecology.villageSlots?.[site.id]?.entityId;
+    const live = record.villages.find(v => v.base.hp > 0 &&
+        (v.opening || (entityId != null && v.id === entityId)));
     if (live) return { id: live.id, x: live.base.x, y: live.base.y, village: live };
-    const dormant = record.ecology.dormantVillages.find(entry => entry.village.opening);
+    const dormant = record.ecology.dormantVillages.find(entry =>
+        entry.village.opening || (entityId != null && entry.village.id === entityId));
     if (dormant) return { id: dormant.village.id, x: dormant.village.base.x, y: dormant.village.base.y, village: dormant.village };
     return null;
 }
 function huntDone(state) {
-    if (!state.openWorld) return false;
-    const record = boardRecord(state, 0);
-    const site = boardDefinition(state, 0).villages.find(v => v.opening);
-    if (!record || !site) return false;
-    const slot = record.ecology.villageSlots[site.id];
+    const found = openingSite(state);
+    if (!found) return false;
+    const slot = found.record.ecology.villageSlots?.[found.site.id];
+    if (!slot) return false;
     return slot.sequence >= 2 || (slot.sequence >= 1 && slot.entityId === null);
 }
 
