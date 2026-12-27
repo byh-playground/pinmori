@@ -55,3 +55,29 @@ assert.equal(await choice, true);
 console.log(
     'Independent join ownership, stale response discard, frame reset/save accounting and confirmation ordering pass.',
 );
+import { FieldPointers } from '../src/field-pointers.js';
+const pointers = new FieldPointers(Math.hypot, 10),
+    projection = [];
+const camera = {
+    zoomBy: (...args) => projection.push(['zoom', ...args]),
+    pan: (...args) => projection.push(['pan', ...args]),
+};
+pointers.begin(1, 0, 0, 0);
+assert(!pointers.move(1, 10, 0).dragged);
+assert(pointers.move(1, 11, 0).dragged);
+pointers.begin(2, 31, 0, 0);
+pointers.markPinch();
+assert(pointers.get(1).pinched);
+pointers.projectPinch(camera);
+pointers.move(2, 51, 0);
+pointers.projectPinch(camera);
+assert.deepEqual(projection, [
+    ['zoom', 2, 31, 0],
+    ['pan', 10, 0],
+]);
+pointers.suppress(2);
+pointers.end(2);
+pointers.release();
+assert(pointers.consumeSuppressed(2));
+assert(!pointers.consumeSuppressed(2));
+assert.equal(pointers.size, 0);

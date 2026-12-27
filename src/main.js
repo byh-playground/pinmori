@@ -1,3 +1,4 @@
+import { FieldPointers } from './field-pointers.js';
 import { ExpeditionLobbyEntry, GameFrameWindow, ConfirmationChoice } from './client-lifecycle.js';
 import { GameLocaleView } from './game-locale-view.js';
 import { DomValue, GameIcons } from './game-dom.js';
@@ -1541,12 +1542,9 @@ const fieldJump = new VillageJumpInput(
     },
 );
 const actions = new ActionState();
-const points = new Map();
-let suppressTap = null;
-let pinchDistance = 0,
-    pinchCenter = null;
 const keySample = {};
 const POINTER_DRAG_SLOP = 10;
+const fieldPointers = new FieldPointers((x,y)=>DMath.hypot(x,y), POINTER_DRAG_SLOP);
 const device = createDOMInput({
     target: $('world'),
     state: actions,
@@ -1573,7 +1571,7 @@ const device = createDOMInput({
     },
     gestures: { tap: 'point', tapMs: 500, dragSlop: POINTER_DRAG_SLOP },
     onGesture: (event) => {
-        if (suppressTap === event.pointerId) { suppressTap = null; return; }
+        if (fieldPointers.consumeSuppressed(event.pointerId)) return;
         if (facilityMode === 'place') return;
         if (facilityMode === 'move') placeOnVillage(event.x, event.y);
         else if (facilityMode === 'manage') manageOnVillage(event.x, event.y);
@@ -1582,21 +1580,11 @@ const device = createDOMInput({
     onPointer: (event) => {
         const { type, pointerId, x, y } = event;
         if (type === 'down') {
-            suppressTap = null;
-            points.set(pointerId, {
-                x,
-                y,
-                startX: x,
-                startY: y,
-                button: event.originalEvent.button,
-                dragged: false,
-            });
-            pinchDistance = 0;
-            pinchCenter = null;
+            fieldPointers.begin(pointerId, x, y, event.originalEvent.button);
             audio.unlock();
-            if (points.size > 1) {
+            if (fieldPointers.size > 1) {
                 fieldJump.reset();
-                for (const point of points.values()) point.pinched = true;
+                fieldPointers.markPinch();
                 clearRectangle();
             } else if (facilityMode === 'place' && event.originalEvent.button === 0 &&
                 !modalOpen && document.elementFromPoint(x,y) === $('world')) {
@@ -1617,32 +1605,21 @@ const device = createDOMInput({
             } else if (type === 'move' && facilityMode !== 'manage') hoverWorld = renderer?.screenToWorld(x, y);
         }
         if (type === 'move') {
-            const old = points.get(pointerId);
+            const old = fieldPointers.move(pointerId, x, y);
             if (!old) return;
-            const dx = x - old.x,
-                dy = y - old.y;
-            old.x = x;
-            old.y = y;
-            if (DMath.hypot(x - old.startX, y - old.startY) > POINTER_DRAG_SLOP) old.dragged = true;
+            const {dx,dy} = old;
             if (!fieldRoutes.includes(activeScreen) || modalOpen || defeatCinematic.active) return;
             if (dragRect?.pointerId === pointerId) {
                 sampleRectangle(x,y);
                 return;
             }
-            if (points.size === 1 && fieldJump.move(pointerId, x, y, old.dragged)) return;
+            if (fieldPointers.size === 1 && fieldJump.move(pointerId, x, y, old.dragged)) return;
             // Construction keeps the village framing fixed; the build panel
             // has no village-view button to recover a panned camera.
             if (activeScreen === 'build') return;
-            if (points.size === 2) {
+            if (fieldPointers.size === 2) {
                 inspectedSite = null;
-                const [a, b] = [...points.values()];
-                const distance = DMath.hypot(a.x - b.x, a.y - b.y);
-                const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-                if (pinchDistance > 0)
-                    renderer.zoomBy(distance / pinchDistance, center.x, center.y);
-                if (pinchCenter) renderer.pan(center.x - pinchCenter.x, center.y - pinchCenter.y);
-                pinchDistance = distance;
-                pinchCenter = center;
+                fieldPointers.projectPinch(renderer);
                 follow = false;
             } else if (old.dragged) {
                 inspectedSite = null;
@@ -1651,9 +1628,9 @@ const device = createDOMInput({
             }
         }
         if (type === 'up' || type === 'cancel') {
-            const old = points.get(pointerId);
+            const old = fieldPointers.get(pointerId);
             if (dragRect?.pointerId === pointerId) {
-                suppressTap = pointerId;
+                fieldPointers.suppress(pointerId);
                 if (type === 'up' && !modalOpen && !document.hidden && facilityMode === 'place') {
                     sampleRectangle(x,y);
                     dragRect = null;
@@ -1665,22 +1642,18 @@ const device = createDOMInput({
                     }
                 } else clearRectangle();
             }
-            if (old?.pinched) suppressTap = pointerId;
+            if (old?.pinched) fieldPointers.suppress(pointerId);
             if (fieldJump.finish(pointerId, event.originalEvent, type !== 'up' || !fieldJumpAllowed(x, y)))
-                suppressTap = pointerId;
+                fieldPointers.suppress(pointerId);
             if (type === 'up' && old?.button === 2 && !old.dragged && activeScreen !== 'build')
                 pointCommand(x, y);
-            points.delete(pointerId);
-            pinchDistance = 0;
-            pinchCenter = null;
+            fieldPointers.end(pointerId);
         }
     },
     onRelease: () => {
         if (dragRect) clearRectangle();
         fieldJump.reset();
-        points.clear();
-        pinchDistance = 0;
-        pinchCenter = null;
+        fieldPointers.release();
     },
 });
 for (const type of ['keydown', 'keyup'])
