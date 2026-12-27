@@ -14,7 +14,7 @@ assert(Number.isSafeInteger(seed) && seed > 0 && seed <= 0xffffffff, 'Expected a
 assert(Number.isSafeInteger(seconds) && seconds > 0, 'Expected positive whole seconds');
 const { createGame, stepGame, snapshotGame, CONFIG, getRectPreview } = await import('@game/sim');
 const { ForecastBranch } = await import('@game/forecast');
-const { isUnlocked } = await import('@game/challenges');
+const { ChallengeLedger } = await import('@game/challenges');
 
 const start = performance.now();
 const source = createGame({ seed });
@@ -26,7 +26,7 @@ const reached = {};
 const price = CONFIG.buildings.ram.cost.parts;
 function commands(s) {
     let input = openingJump(s);
-    if (isUnlocked(s, 'ram')) {
+    if (ChallengeLedger.unlocked(s, 'ram')) {
         reached.unlock ??= s.tick;
         if (!machine(s) && s.resources.parts >= price) {
             const quote = getRectPreview(s, 'ram', build.col, build.row, build.w, build.h);
@@ -57,7 +57,7 @@ if (values.verify) {
         const input = inputs.get(tick);
         stepGame(source, input ? [input] : []);
         assert.equal(source.tick, tick + 1);
-        assert.equal(isUnlocked(source, 'ram'), source.tick >= reached.unlock);
+        assert.equal(ChallengeLedger.unlocked(source, 'ram'), source.tick >= reached.unlock);
         assert.equal(complete(source), source.tick === ticks);
     }
     assert.deepEqual(snapshotGame(source), snapshotGame(s), 'Gameplay diverged');
