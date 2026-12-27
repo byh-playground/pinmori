@@ -1,3 +1,24 @@
+import { GuideActions } from './guide-actions.js';
+import { GuideLessonContent } from './guide-lesson-content.js';
+import { FieldSightPanel } from './field-sight-panel.js';
+import { GuidePanelView } from './guide-panel-view.js';
+import { DeckPlacementInput } from './deck-placement-input.js';
+import { FacilityPlanningPanel } from './facility-planning-panel.js';
+import { CampaignSavePanel } from './campaign-save-panel.js';
+import { GuideTargeting } from './guide-targeting.js';
+import { VillageHud } from './village-hud.js';
+import { ExpeditionObjectiveView } from './expedition-objective-view.js';
+import { FieldInputController } from './field-input-controller.js';
+import { MinimapPanel } from './minimap-panel.js';
+import { DiagnosticStateView } from './diagnostic-state-view.js';
+import { CampaignRecordTransfer } from './campaign-record-transfer.js';
+import { FieldEventPresentation } from './field-event-presentation.js';
+import { ToastTray, BootFailureView } from './player-notices.js';
+import { GamePerformanceReport } from './game-performance-report.js';
+import { playerEvents } from './player-events.js';
+import { LocalizedGameCopy } from './localized-game-copy.js';
+import { ApplicationScenes, WindowActivation } from './application-scenes.js';
+import { MusicBedSession } from './music-bed-session.js';
 import { FacilityCatalogView } from './facility-catalog-view.js';
 import { FieldObjectives } from './field-objectives.js';
 import { PlayerSettings } from './player-settings.js';
@@ -6,18 +27,19 @@ import { MinimapView } from './minimap-view.js';
 import { PreviewCommands, PreviewSession } from './preview-session.js';
 import { FacilityPlanningSession } from './facility-interaction.js';
 import { FieldPointers } from './field-pointers.js';
-import { GameFrameWindow, ConfirmationChoice } from './client-lifecycle.js';
+import { GameFrameWindow, ConfirmationChoice, PresentationFrames, FieldCameraSession } from './client-lifecycle.js';
+import { BattleView } from './battle-view.js';
+import { ResourcePanel } from './resource-panel.js';
+import { SoloClientSession } from './solo-client-session.js';
 import { MultiplayerJoinSession } from './multiplayer-join-session.js';
 import { ScreenSession } from './screen-session.js';
 import { GameLocaleView } from './game-locale-view.js';
 import { DomValue, GameIcons } from './game-dom.js';
 import { ChallengePanel } from './challenge-ui.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
-import { MachineMount } from './machine-slots.js';
 import { GIANTS } from './giants.js';
 import { DebugPanel } from './debug-panel.js';
 import { ChallengeProfile } from './challenge-profile.js';
-import { rectangleSizes, FacilityRecipe } from './rect-build.js';
 import { RectPicker } from './rect-picker.js';
 import { VillageJumpInput } from './village-jump-input.js';
 import { VillageJump } from './village-jump.js';
@@ -32,7 +54,6 @@ import {
     applyCommand,
     getView,
     hasFacility,
-    engineActive,
     getRectPreview,
     getSquadStatus,
     getMovePreview,
@@ -75,14 +96,13 @@ import { MinimapSpace } from '@game/minimap-projection';
 import { menuPictures } from '@game/art';
 import { rulesOf } from './mode-rules.js';
 import { ExplorationContacts } from './exploration.js';
-import { FieldSights } from './field-sights.js';
 import { ExpeditionGoal } from './expedition-goal.js';
 import { RadarForecastController } from './radar-forecast.js';
 import { BATTLE_HORIZON_MS } from './battle-forecast.js';
 import { SETTLEMENT_STYLES } from './settlement-profile.js';
 import { VillageIdentity } from './village-identity.js';
 import { VillageNewsText, VillageIntelligence } from './village-news.js';
-import { GUIDE_STEPS, ExpeditionGuide } from '@game/guide';
+import { GUIDE_STEPS } from '@game/guide';
 import { FieldCommandSelection, FieldGuideSession } from './field-guide-session.js';
 
 import { createLoop } from '@gamekit/simloop';
@@ -95,6 +115,208 @@ import { createNavigation } from '@gamekit/navigation';
 import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
 import { PINMORI_GAMEKIT } from './gamekit-release.js';
+
+const facilityPlanningPanel = new FacilityPlanningPanel({
+    get element() { return $; },
+    get appScenes() { return appScenes; },
+    get buildConstructionUI() { return buildConstructionUI; },
+    get challengeUI() { return challengeUI; },
+    get clearRectangle() { return clearRectangle; },
+    get descFor() { return descFor; },
+    get facilityCatalog() { return facilityCatalog; },
+    get facilityEffect() { return facilityEffect; },
+    get fieldGuide() { return fieldGuide; },
+    get fieldPointers() { return fieldPointers; },
+    get fillPictures() { return fillPictures; },
+    get getVillageExpansion() { return getVillageExpansion; },
+    get guideTargets() { return guideTargets; },
+    get highlightPatterns() { return highlightPatterns; },
+    get isBarracks() { return isBarracks; },
+    get localized() { return localized; },
+    get nameFor() { return nameFor; },
+    get planning() { return planning; },
+    get previewCell() { return previewCell; },
+    get previewCommands() { return previewCommands; },
+    get rectPicker() { return rectPicker; },
+    get renderer() { return renderer; },
+    get screenSession() { return screenSession; },
+    get settings() { return settings; },
+    get socketLabel() { return socketLabel; },
+    get squadBenefit() { return squadBenefit; },
+    get tabTypes() { return tabTypes; },
+    get tr() { return tr; },
+    get turretStatsText() { return turretStatsText; },
+    get unitName() { return unitName; },
+    get updatePatternList() { return updatePatternList; },
+    get utilityStatus() { return utilityStatus; },
+});
+const updateVillageExpansion = facilityPlanningPanel.updateVillageExpansion.bind(facilityPlanningPanel);
+const updateFacilityBrowser = facilityPlanningPanel.updateFacilityBrowser.bind(facilityPlanningPanel);
+const updateFacilityMode = facilityPlanningPanel.updateFacilityMode.bind(facilityPlanningPanel);
+const updateFacilityPlanning = facilityPlanningPanel.updateFacilityPlanning.bind(facilityPlanningPanel);
+const buildCheckReason = facilityPlanningPanel.buildCheckReason.bind(facilityPlanningPanel);
+const rectangleMessage = facilityPlanningPanel.rectangleMessage.bind(facilityPlanningPanel);
+const showRectangle = facilityPlanningPanel.showRectangle.bind(facilityPlanningPanel);
+
+const deckPlacement = new DeckPlacementInput({
+    get element() { return $; },
+    get acceptFieldTap() { return acceptFieldTap; },
+    get appScenes() { return appScenes; },
+    get battleView() { return battleView; },
+    get blockOf() { return blockOf; },
+    get buildCheckReason() { return buildCheckReason; },
+    get challengeUI() { return challengeUI; },
+    get facilityCatalog() { return facilityCatalog; },
+    get fieldCamera() { return fieldCamera; },
+    get fieldGuide() { return fieldGuide; },
+    get fieldPointers() { return fieldPointers; },
+    get issue() { return issue; },
+    get navigation() { return navigation; },
+    get planning() { return planning; },
+    get presentationFrames() { return presentationFrames; },
+    get rectPicker() { return rectPicker; },
+    get renderer() { return renderer; },
+    get resourcePanel() { return resourcePanel; },
+    get screenSession() { return screenSession; },
+    get tabTypes() { return tabTypes; },
+    get toast() { return toast; },
+    get tr() { return tr; },
+});
+const openConstructionCell = deckPlacement.openConstructionCell.bind(deckPlacement);
+const enterPlacement = deckPlacement.enterPlacement.bind(deckPlacement);
+const inspectBuilding = deckPlacement.inspectBuilding.bind(deckPlacement);
+const previewCell = deckPlacement.previewCell.bind(deckPlacement);
+const scheduleVillageFrame = deckPlacement.scheduleVillageFrame.bind(deckPlacement);
+const focusVillage = deckPlacement.focusVillage.bind(deckPlacement);
+const manageOnVillage = deckPlacement.manageOnVillage.bind(deckPlacement);
+const placeOnVillage = deckPlacement.placeOnVillage.bind(deckPlacement);
+const clearRectangle = deckPlacement.clearRectangle.bind(deckPlacement);
+const sampleRectangle = deckPlacement.sampleRectangle.bind(deckPlacement);
+const confirmRectangle = deckPlacement.confirmRectangle.bind(deckPlacement);
+
+
+const campaignSavePanel = new CampaignSavePanel({
+    get element() { return $; },
+    get appScenes() { return appScenes; },
+    get campaignSaveRecord() { return campaignSaveRecord; },
+    get confirmAction() { return confirmAction; },
+    get frameMetrics() { return frameMetrics; },
+    get frameWindow() { return frameWindow; },
+    get settings() { return settings; },
+    get slot() { return slot; },
+    get syncContinueButton() { return syncContinueButton; },
+    get toast() { return toast; },
+    get tr() { return tr; },
+});
+const outdatedCampaignMessage = campaignSavePanel.outdatedCampaignMessage.bind(campaignSavePanel);
+const syncSaveNotice = campaignSavePanel.syncSaveNotice.bind(campaignSavePanel);
+const saveError = campaignSavePanel.saveError.bind(campaignSavePanel);
+const askToRemoveOutdatedCampaign = campaignSavePanel.askToRemoveOutdatedCampaign.bind(campaignSavePanel);
+const saveGame = campaignSavePanel.saveGame.bind(campaignSavePanel);
+
+
+const fieldInput = new FieldInputController({
+    get element() { return $; },
+    get appScenes() { return appScenes; },
+    get closeResourceDetails() { return closeResourceDetails; },
+    get defeatCinematic() { return defeatCinematic; },
+    get expeditionMode() { return expeditionMode; },
+    get fieldCamera() { return fieldCamera; },
+    get fieldCommands() { return fieldCommands; },
+    get fieldPointers() { return fieldPointers; },
+    get fieldRoutes() { return fieldRoutes; },
+    focusGuideHunt: (...args) => guideActions.focusGuideHunt(...args),
+    get hudPulses() { return hudPulses; },
+    get issue() { return issue; },
+    get minimapPanel() { return minimapPanel; },
+    get multiplayerMode() { return multiplayerMode; },
+    get multiplayerSession() { return multiplayerSession; },
+    get openConstructionCell() { return openConstructionCell; },
+    get renderer() { return renderer; },
+    get resourcePanel() { return resourcePanel; },
+    get scenePaused() { return scenePaused; },
+    get screenSession() { return screenSession; },
+    get session() { return session; },
+    get toast() { return toast; },
+    get tr() { return tr; },
+});
+const selectCommand = fieldInput.selectCommand.bind(fieldInput);
+const updateCommandBar = fieldInput.updateCommandBar.bind(fieldInput);
+const acceptFieldTap = fieldInput.acceptFieldTap.bind(fieldInput);
+const pointCommand = fieldInput.pointCommand.bind(fieldInput);
+const fieldJumpAllowed = fieldInput.fieldJumpAllowed.bind(fieldInput);
+
+const objectiveView = new ExpeditionObjectiveView({
+    get element() { return $; },
+    get appScenes() { return appScenes; },
+    get boardName() { return boardName; },
+    get closeResourceDetails() { return closeResourceDetails; },
+    get fieldCamera() { return fieldCamera; },
+    get fieldGuide() { return fieldGuide; },
+    get fieldObjectives() { return fieldObjectives; },
+    get focusVillage() { return focusVillage; },
+    get issue() { return issue; },
+    get joinStatus() { return joinStatus; },
+    get minimapPanel() { return minimapPanel; },
+    get renderGuide() { return renderGuide; },
+    get renderer() { return renderer; },
+    get resourcePanel() { return resourcePanel; },
+    get scenePaused() { return scenePaused; },
+    get guideTargets() { return guideTargets; },
+    get screenSession() { return screenSession; },
+    get sees() { return sees; },
+    get selectCommand() { return selectCommand; },
+    get setMapOpen() { return setMapOpen; },
+    get settings() { return settings; },
+    get toast() { return toast; },
+    get tr() { return tr; },
+    get usesBoardMinimap() { return usesBoardMinimap; },
+    get watchBattle() { return watchBattle; },
+});
+const sendScout = objectiveView.sendScout.bind(objectiveView);
+const expeditionGoal = objectiveView.expeditionGoal.bind(objectiveView);
+const trackExpeditionGoal = objectiveView.trackExpeditionGoal.bind(objectiveView);
+const goalDirection = objectiveView.goalDirection.bind(objectiveView);
+const movingToGoal = objectiveView.movingToGoal.bind(objectiveView);
+const expeditionGoalContent = objectiveView.expeditionGoalContent.bind(objectiveView);
+const locateResource = objectiveView.locateResource.bind(objectiveView);
+
+const villageHud = new VillageHud({
+    get element() { return $; },
+    get appScenes() { return appScenes; },
+    get battleView() { return battleView; },
+    get boardName() { return boardName; },
+    get challengeUI() { return challengeUI; },
+    get combatHud() { return combatHud; },
+    get defeatCinematic() { return defeatCinematic; },
+    get diagnosticStateView() { return diagnosticStateView; },
+    get diagnosticsEnabled() { return diagnosticsEnabled; },
+    get encounterName() { return encounterName; },
+    get expeditionMode() { return expeditionMode; },
+    get fieldCamera() { return fieldCamera; },
+    get fieldGuide() { return fieldGuide; },
+    get issue() { return issue; },
+    get minimapPanel() { return minimapPanel; },
+    get planning() { return planning; },
+    get renderer() { return renderer; },
+    get resourcePanel() { return resourcePanel; },
+    get scenePaused() { return scenePaused; },
+    get screenSession() { return screenSession; },
+    get sees() { return sees; },
+    get settings() { return settings; },
+    get showResult() { return showResult; },
+    get tr() { return tr; },
+    get updateDefeatCinematic() { return updateDefeatCinematic; },
+    get updateFacilityBrowser() { return updateFacilityBrowser; },
+    get updateFacilityPlanning() { return updateFacilityPlanning; },
+    updateFieldSights: () => sightPanel.updateFieldSights(),
+    get updateResourceUI() { return updateResourceUI; },
+    get usesBoardMinimap() { return usesBoardMinimap; },
+});
+const watchBattle = villageHud.watchBattle.bind(villageHud);
+const updateBattleView = villageHud.updateBattleView.bind(villageHud);
+const updateHUD = villageHud.updateHUD.bind(villageHud);
+
 const SDK_VERSION = PINMORI_GAMEKIT.pin;
 
 // Pinmori entry module. Game-specific rules and art are loaded from source modules.
@@ -166,103 +388,23 @@ const combatHud = new CombatHud(document);
 const radarForecasts = new RadarForecastController();
 const gameLocale = new GameLocaleView(EN);
 const settings = new PlayerSettings(matchMedia('(prefers-reduced-motion: reduce)').matches);
-const englishNames = {
-    worker: 'Worker',
-    melee: 'Melee',
-    ranged: 'Ranged',
-    shield: 'Shield unit',
-    artillery: 'Artillery',
-    piercer: 'Piercer',
-    charger: 'Charger',
-    electric: 'Shock unit',
-    bomber: 'Bomber',
-    repairUnit: 'Repair unit',
-    core: 'Village core',
-    generator: 'Capacitor station',
-    barracks: 'Barracks',
-    shieldHall: 'Shield barracks',
-    range: 'Range',
-    piercerHall: 'Piercer range',
-    socket: 'Diode',
-    repairHall: 'Medics',
-    artilleryHall: 'Mortars',
-    electricHall: 'Shock hall',
-    chargerHall: 'Chargers',
-    bomberHall: 'Bombers',
-    orbit: 'Orbital rotor',
-    capacitorTurret: 'Mortar',
-    missileTurret: 'Homing missiles',
-    coilTurret: 'Coil tower',
-    engine: 'Overclock engine',
-    radar: 'Radar',
-    magnet: 'Magnetic collector',
-    ram: 'Ram',
-    boost: 'Thruster',
-    saw: 'Flat saw',
-    vertical: 'Vert. saw',
-    flip: 'Flipper',
-    wire: 'Tow cable',
-    bar: 'Spin bar',
-    drum: 'Drum',
-    hammer: 'Hammer',
-    claw: 'Claw',
-    crusher: 'Crusher',
-    arm: 'Punch arm',
-    ring: 'Spinner',
-};
-const englishDescriptions = {
-    socket: 'Targets enemies with the least HP left.',
-    worker: 'Mines parts and brings them back to the village.',
-    melee: 'Closes in to hold the frontline.',
-    ranged: 'Supports the frontline with ranged pulses.',
-    shield: 'Absorbs heavy hits on the frontline.',
-    artillery: 'Lobs a shell that pushes units away from the marked impact.',
-    piercer: 'Takes aim and fires through a line of enemies.',
-    charger: 'Charges into contact and pushes back the enemy frontline.',
-    bomber: 'Leaps into the fight and ignites on landing. Explosions damage enemies and push nearby units.',
-    electric: 'Chains a shock between nearby enemies.',
-    repairUnit: 'Uses power to repair damaged allies and the core.',
-    orbit: 'Orbiting orbs knock back nearby enemies.',
-    capacitorTurret: 'Marks a crowd and fires at the ground. Moving enemies can dodge.',
-    missileTurret: 'Homing missiles split between enemies and burst on impact.',
-    coilTurret: 'Chain lightning slows enemies.',
-    ram: 'Drive into enemies to ram them.',
-    boost: 'Gives the village a burst of speed while moving.',
-    saw: 'Slices across the front of the village.',
-    vertical: 'A vertical blade strikes enemies from below.',
-    flip: 'Flips nearby enemies over the front plate.',
-    wire: 'Pulls in a soldier or reels your village toward an enemy village.',
-    bar: 'Sweeps nearby enemies away with a spinning bar.',
-    drum: 'A rotating drum strikes the front line.',
-    hammer: 'Slams the ground to hit a group of enemies.',
-    claw: 'Clamps down on multiple enemies at once.',
-    crusher: 'Crushes a single target between its jaws.',
-    arm: 'Punches the ground to hit nearby enemies.',
-    ring: 'Hits enemies around the village.',
-};
-const tr = (ko, en) => (settings.language === 'en' ? en : ko);
-function unitName(type) {
-    return tr(
-        CONFIG.units[type].name,
-        englishNames[type === 'repair' ? 'repairUnit' : type],
-    );
-}
-function nameFor(id, def) {
-    return tr(def.name, englishNames[id] || def.name);
-}
-function descFor(id, def) {
-    if (id === 'generator')
-        return tr(`전류 +${def.powerPerSecond}/초 · 최대 전류 +${def.storageCapacity}`,
-            `+${def.powerPerSecond} power/s · +${def.storageCapacity} storage`);
-    if (id === 'engine')
-        return tr(`연속 이동 ${def.rampMs / 1000}초에 ×${def.speedMultiplier} · 최대 전류 ${def.energyPerSecond}/초`,
-            `Reach ×${def.speedMultiplier} in ${def.rampMs / 1000}s · Up to ${def.energyPerSecond} power/s while moving`);
-    if (def.squad && settings.language === 'en') {
-        const { type, capacity } = def.squad;
-        return `${unitName(type)} · Up to ${capacity} · ${squadBenefit(def.squad)}`;
-    }
-    return tr(def.description, englishDescriptions[id] || def.description);
-}
+const localized = new LocalizedGameCopy(settings);
+const unitName = localized.unitName.bind(localized);
+const nameFor = localized.nameFor.bind(localized);
+const descFor = localized.descFor.bind(localized);
+const squadBenefit = localized.squadBenefit.bind(localized);
+const slotLabel = localized.slotLabel.bind(localized);
+const turretStatsText = localized.turretStatsText.bind(localized);
+const eventEnglish = localized.eventEnglish.bind(localized);
+const boardName = localized.boardName.bind(localized);
+const gateReward = localized.gateReward.bind(localized);
+const battleSource = localized.battleSource.bind(localized);
+const tr = localized.tr.bind(localized);
+const socketLabel = localized.socketLabel.bind(localized);
+const blockLabel = localized.blockLabel.bind(localized);
+const { isBarracks, blockOf, joinStatus } = LocalizedGameCopy;
+
+
 function translate() {
     gameLocale.render(document, settings.language, Boolean(community), tr);
     $('lang-ko').classList.toggle('active', settings.language === 'ko');
@@ -296,54 +438,24 @@ function translate() {
     updateHUD();
     updatePause();
 }
-function toast(text, warning = false, highlight = false, construction = false) {
-    if (!text) return;
-    const wrap = $('toasts');
-    if (construction) wrap.querySelector('.construction')?.remove();
-    // 같은 사유로 반복 거부돼도 매번 피드백이 보이도록 기존 토스트를 교체한다.
-    [...wrap.children].find((el) => el.textContent === text)?.remove();
-    const el = document.createElement('div');
-    el.className = `toast${warning ? ' warning' : highlight ? ' milestone' : ''}`;
-    if (construction) el.classList.add('construction');
-    el.textContent = text;
-    wrap.append(el);
-    while (wrap.children.length > 3) wrap.firstChild.remove();
-    setTimeout(
-        () => {
-            el.classList.add('leaving');
-            setTimeout(() => el.remove(), 300);
-        },
-        warning || highlight ? 4800 : 3000,
-    );
-    return el;
-}
-function fail(error) {
-    console.error(error);
-    community?.fail('핀모리를 실행하지 못했어요.');
-    $('boot').hidden = true;
-    $('fatal').hidden = false;
-    $('fatal-message').textContent = String(error?.message).startsWith('WebGL 2 required')
-        ? tr(
-              '이 브라우저에서는 WebGL 2 화면을 열 수 없어요. 그래픽 가속을 사용할 수 있는 최신 Chrome 또는 Edge에서 이 HTML을 열어주세요.',
-              'WebGL 2 is not available in this browser. Open this HTML in a recent Chrome or Edge with graphics acceleration available.',
-          )
-        : tr(
-              '게임 실행 중 문제가 생겼어요. 페이지를 새로고침해 주세요. 기존 저장은 유지됩니다. 오류: ',
-              'An error occurred while running the game. Reload the page to try again. Existing saves are preserved. Error: ',
-          ) + (error?.message || String(error));
-    loop?.stop();
-    void audio.dispose();
-}
+const notices = new ToastTray(document, $('toasts'), (callback, ms) => setTimeout(callback, ms));
+const toast = notices.show.bind(notices);
+const fatalView = new BootFailureView({
+    log: error => console.error(error), element: $, tr,
+    get community() { return community; }, get loop() { return loop; }, disposeAudio: () => audio.dispose(),
+});
+const fail = fatalView.show.bind(fatalView);
 const query = new URLSearchParams(location.search);
 const debugMode = query.get('debug') === '1';
 const showcaseDemo = query.get('showcaseDemo') === '1';
 const buildDebug = !showcaseDemo && window.top === window && query.get('debug') === 'build';
 let debugPanel;
-let showcasePaused = false;
+const windowActivation = new WindowActivation();
 const memoryOnly = buildDebug || showcaseDemo || debugMode || query.get('save') === 'memory';
+const diagnosticStateView = new DiagnosticStateView(document);
 const diagnosticsEnabled = debugMode || query.get('diagnostics') === '1';
 // Numeric, fixed-capacity SDK rings. Formatting and copying happen only on request.
-const renderCounters = ['drawCalls', 'vertices', 'uploadedBytes', 'textureUploads', 'vectorSubmissions', 'visibleUnits'];
+const renderCounters = GamePerformanceReport.counters;
 const frameMetrics = new FrameMetrics({
     capacity: 360,
     stages: [
@@ -358,83 +470,13 @@ const simulationProfile = {
 };
 const frameWindow = new GameFrameWindow(frameMetrics, callback => requestAnimationFrame(callback));
 
-function performanceReport() {
-    const timing = frameMetrics.snapshot({ limit: frameMetrics.capacity });
-    const completed = timing.frames.filter((frame) => frame.intervalMs > 0);
-    const total = (name) => completed.reduce((sum, frame) => sum + (frame.counts[name] ?? 0), 0);
-    const ticks = total('ticks');
-    const renderedFrames = total('renderedFrames');
-    const rate = (count) => timing.windowMs > 0 ? count * 1000 / timing.windowMs : null;
-    const simulationMs = completed.reduce((sum, frame) => sum + frame.stagesMs.simulation, 0);
-    const percentile99 = (values) => {
-        if (!values.length) return null;
-        values.sort((a, b) => a - b);
-        return Math.round(values[Math.ceil(values.length * 0.99) - 1] * 10) / 10;
-    };
-    const hosted = state?.expeditionDisplay;
-    const boards = hosted ? activeExpeditionClient()?.boardMetrics ?? [] : state?.openWorld?.boards?.flatMap((record, boardId) => record ? [{
-        boardId,
-        activeUnits: record.units.length,
-        sleepingUnits: Object.values(record.ecology.sleeping).reduce((sum, units) => sum + units.length, 0) +
-            record.ecology.dormantVillages.reduce((sum, entry) => sum + entry.units.length, 0),
-        villages: record.villages.length,
-        sleepingVillages: record.ecology.dormantVillages.length,
-        projectiles: record.projectiles.length,
-        sleepingProjectiles: record.ecology.dormantProjectiles.length,
-        activeChunks: boardId === state.openWorld.currentBoardId ? CampaignNeighborhood.simulationChunks(state).size : 0,
-    }] : []) ?? [];
-    const renderingFrames = completed.filter((frame) => frame.counts.renderedFrames > 0);
-    const renderStats = Object.fromEntries(renderCounters.map((name) => {
-        const available = Number.isFinite(renderer?.stats?.[name]);
-        if (!available || !renderingFrames.length) return [name, null];
-        const values = renderingFrames.map((frame) => frame.counts[name] ?? 0);
-        return [name, {
-            mean: values.reduce((sum, value) => sum + value, 0) / values.length,
-            max: Math.max(...values),
-        }];
-    }));
-    timing.frames = [];
-    return {
-        game: 'Pinmori',
-        version: CONFIG.version,
-        sdk: SDK_VERSION,
-        screen: screenSession.screen,
-        mode: state?.mode,
-        tick: state?.tick,
-        entities: state?.units.length,
-        campaignBoard: state?.openWorld ? getCampaignBoard(state) : null,
-        boards,
-        speed,
-        paused: scenePaused(),
-        rates: {
-            rafFPS: timing.fps,
-            renderedFPS: rate(renderedFrames),
-            TPS: rate(ticks),
-            ticks,
-            renderedFrames,
-            simulationMsPerTick: ticks > 0 && !hosted ? simulationMs / ticks : null,
-            frameIntervalP99Ms: percentile99(completed.map((frame) => frame.intervalMs)),
-            drawCpuP99Ms: percentile99(renderingFrames.map((frame) => frame.stagesMs.draw)),
-        },
-        viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
-        drawCountersAvailable: Number.isFinite(renderer?.stats?.drawCalls),
-        rendering: {
-            renderedFrameSamples: renderingFrames.length,
-            counters: renderStats,
-            latest: renderer?.stats ?? null,
-        },
-        graphicsRecovery: renderer?.graphicsRecovery() ?? null,
-        multiplayerNetwork: multiplayerSession.connection?.diagnostics() ?? lobbyEntry.lastNetwork,
-        multiplayerSimulationAdapter: multiplayerSession.connection?.mode ?? null,
-        expeditionSimulationAdapter: hosted ? activeExpeditionClient()?.mode ?? null : null,
-        presentationBuffer: renderer?.presentation.pacing ?? null,
-        headroomFeedback: renderer?.presentation.headroomFeedback ?? null,
-        storage: frameWindow.storage,
-        timing,
-        meaning:
-            'FPS/TPS use completed RAF intervals only; for multiplayer TPS counts confirmed ticks visible to this window, see multiplayerNetwork for worker simulation timing. renderedFPS counts successful draw submissions, not GPU completion. sim* stages are inside simulation (not additive with it) and local campaign only. simulation includes gameplay events and demo restart. DOM event callbacks and ResizeObserver work are outside measured stages. No heap-leak verdict.',
-    };
-}
+const diagnosticsReport = new GamePerformanceReport(frameMetrics, frameWindow, () => ({
+    state: appScenes.state, client: activeExpeditionClient(), renderer, screen: screenSession.screen,
+    version: CONFIG.version, sdk: SDK_VERSION, paused: scenePaused(), speed: session.speed,
+    viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
+    connection: multiplayerSession.connection, lastNetwork: lobbyEntry.lastNetwork,
+}));
+const performanceReport = diagnosticsReport.snapshot.bind(diagnosticsReport);
 
 async function copyPerformanceReport() {
     const text = JSON.stringify(performanceReport(), null, 2);
@@ -465,72 +507,93 @@ async function copyPerformanceReport() {
               'Report selected below. Copy the selected text.',
           );
 }
-let state,
-    campaign = null,
-    renderer,
-    loop,
-    preview;
+let renderer, loop;
+const appScenes = new ApplicationScenes();
 const multiplayerSession = new MultiplayerJoinSession();
-let campaignClient = null;
-let startingCampaign = null;
-let sentLocalControl = null;
-const activeExpeditionClient = () => multiplayerSession.connection ?? campaignClient;
-const multiplayerMode = () => state?.mode === 'multiplayer';
-const expeditionMode = () => state?.mode === 'campaign' || multiplayerMode();
-const usesBoardMinimap = () => Boolean(state?.openWorld);
-const minimapBoardId = () => expeditionMode() ? getCampaignBoard(state) : state.unlockedBoard;
-const displayedWorld = () => renderer?.displaySource === state ? renderer.displayState : null;
+const soloSession = new SoloClientSession();
+const activeExpeditionClient = () => multiplayerSession.connection ?? soloSession.active;
+const multiplayerMode = appScenes.multiplayerMode.bind(appScenes);
+const expeditionMode = appScenes.expeditionMode.bind(appScenes);
+const usesBoardMinimap = appScenes.usesBoardMinimap.bind(appScenes);
+const minimapBoardId = () => appScenes.minimapBoard(getCampaignBoard);
+const displayedWorld = () => appScenes.displayedWorld(renderer);
 function getSalvageApproach(current, node) {
     if (!current.expeditionDisplay) return getLocalSalvageApproach(current, node);
     const { id, x, y, parts, force } = node;
     return activeExpeditionClient()?.observe('salvage', { nodeId: id, point: { id, x, y, parts, force } });
 }
 
-const sees = point => state?.openWorld ? CampaignNeighborhood.visible(state,point) :
-    state?.mode !== 'campaign' || getCampaignBoard(state, point.x) === getCampaignBoard(state);
+const sees = point => appScenes.sees(point, (view, candidate) => CampaignNeighborhood.visible(view, candidate), getCampaignBoard);
 const fieldCommands = new FieldCommandSelection();
 const fieldGuide = new FieldGuideSession();
 const screenSession = new ScreenSession();
-let follow = true;
+const fieldCamera = new FieldCameraSession();
 const defeatCinematic = new DefeatCinematic(IC_COLLAPSE.durationMs);
 const systemReducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-let localCollapse = null;
-let previewSize = 100;
-let speed = 1,
-    hoverWorld = null,
-    hoveredCell = null;
-let resourceFocus = null,
-    frameLayout = 0;
+const resourcePanel = new ResourcePanel(document, $);
+const presentationFrames = new PresentationFrames(callback => requestAnimationFrame(callback), id => cancelAnimationFrame(id));
 const planning = new FacilityPlanningSession();
 const fieldRoutes = ['play', 'showcase', 'build'];
 const managementCommands = EXPEDITION_MANAGEMENT_COMMANDS;
 const worldLabels = new WorldLabelView(document, () => $('world-labels'), {
-    tr, strongholdLabel, unitName, boardName: (id) => boardName(CONFIG.boards[id]), powerRate,
+    tr, strongholdLabel: (...args) => minimapPanel.strongholdLabel(...args), unitName, boardName: (id) => boardName(CONFIG.boards[id]), powerRate,
 });
 const hudPulses = new HudPulseView($, (selector) => visibleElement(selector),
     () => settings.reducedMotion, () => matchMedia('(prefers-reduced-motion: reduce)').matches);
-let raidView = null;
+const battleView = new BattleView(IC_COLLAPSE.durationMs, DMath.hypot);
 const rectPicker = new RectPicker(confirmRectangle, clearRectangle);
 window.addEventListener('blur', () => { if (planning.gesture.drag) clearRectangle(); });
 window.addEventListener('resize', () => {
     if (planning.gesture.drag) clearRectangle();
     else if (planning.gesture.release && planning.gesture.footprint)
-        rectPicker.position(renderer.buildRectBounds(state, planning.gesture.footprint), planning.gesture.release);
+        rectPicker.position(renderer.buildRectBounds(appScenes.state, planning.gesture.footprint), planning.gesture.release);
 });
 document.addEventListener('pointerdown', event => {
     if (!rectPicker.panel.hidden && !rectPicker.panel.contains(event.target)) clearRectangle();
 }, true);
-let guidedDemolition = null;
 const minimap = new MinimapView();
+const minimapPanel = new MinimapPanel(minimap, radarForecasts, {
+    element: $,
+    get EN() { return EN; },
+    boardName: (...args) => boardName(...args),
+    get campaign() { return appScenes.campaign; },
+    displayForce: (...args) => displayForce(...args),
+    displayedWorld: (...args) => displayedWorld(...args),
+    expeditionGoal: (...args) => expeditionGoal(...args),
+    expeditionMode: (...args) => expeditionMode(...args),
+    get fieldObjectives() { return fieldObjectives; },
+    focusVillage: (...args) => focusVillage(...args),
+    gateReward: (...args) => gateReward(...args),
+    getSalvageApproach: (...args) => getSalvageApproach(...args),
+    issue: (...args) => issue(...args),
+    minimapBoardId: (...args) => minimapBoardId(...args),
+    multiplayerMode: (...args) => multiplayerMode(...args),
+    get renderer() { return renderer; },
+    scenePaused: (...args) => scenePaused(...args),
+    get screenSession() { return screenSession; },
+    sees: (...args) => sees(...args),
+    selectCommand: (...args) => selectCommand(...args),
+    setMapOpen: (...args) => setMapOpen(...args),
+    get settings() { return settings; },
+    socketLabel: (...args) => socketLabel(...args),
+    get state() { return appScenes.state; },
+    toast: (...args) => toast(...args),
+    tr: (...args) => tr(...args),
+    trackExpeditionGoal: (...args) => trackExpeditionGoal(...args),
+    unitName: (...args) => unitName(...args),
+    usesBoardMinimap: (...args) => usesBoardMinimap(...args),
+    watchBattle: (...args) => watchBattle(...args),
+    manualCamera: () => fieldCamera.manual(),
+    resumeCamera: () => fieldCamera.resume(),
+    get following() { return fieldCamera.following; },
+});
+
 const HUD_INTERVAL_MS = CONFIG.timing.hudIntervalMs;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 // Incompatible records are removed only after confirmation.
-let lastHUDMs = 0,
-    lastFrame = 0,
-    resourceDetailsKey = null;
 const previewCommands = new PreviewCommands(managementCommands);
-const isBarracks = type => Boolean(CONFIG.buildings[type]?.squad);
-const blockOf = type => isBarracks(type) ? 'barracks' : 'socket';
+
+
 const playerStore = memoryOnly
     ? memoryAdapter()
     : indexedDbAdapter({ database: 'pin-village-01', store: 'records' });
@@ -542,99 +605,8 @@ const soloProfile = buildDebug || debugMode || showcaseDemo ? null : new Challen
 });
 const slot = new CampaignSlot(playerStore, () => settings.snapshot());
 const storage = slot.store;
-function outdatedCampaignMessage() {
-    return tr(OUTDATED_SAVE, 'Saves from an earlier version cannot be continued. Start a new expedition.');
-}
-function syncSaveNotice() {
-    let message = '';
-    if (slot.issue === 'conflict')
-        message = tr(
-            '다른 탭에서 기록이 바뀌었어요. 새로고침해 최신 기록을 불러오세요.',
-            'Progress changed in another tab. Reload to use the latest save.',
-        );
-    else if (slot.issue === 'unreadable')
-        message = tr(
-            '기존 기록을 읽을 수 없어 보존해 두었어요. 현재 원정은 설정에서 내보낼 수 있습니다.',
-            'Your unreadable save was preserved. You can export your current expedition in Settings.',
-        );
-    else if (slot.issue)
-        message = tr(
-            '저장할 수 없어요. 설정에서 원정 기록을 내보낼 수 있습니다.',
-            'Saving is unavailable. You can export your expedition in Settings.',
-        );
-    else if (slot.outdated)
-        message = outdatedCampaignMessage();
-    $('save-notice').hidden = !message;
-    $('save-notice').textContent = message;
-    $('storage-note').textContent =
-        message ||
-        (slot.savedAt
-            ? tr(
-                  `마지막 저장 ${new Date(slot.savedAt).toLocaleString('ko-KR')}`,
-                  `Last saved ${new Date(slot.savedAt).toLocaleString('en-US')}`,
-              )
-            : tr(
-                  '도전 과제 해금은 유지돼요. 원정 진행은 직접 저장하세요.',
-                  'Challenge unlocks persist. Save expedition progress manually.',
-              ));
-    return message;
-}
-function saveError(error) {
-    slot.noteFailure(error);
-    const message = syncSaveNotice();
-    if (window.__pinVillageReady) toast(message, true);
-}
-async function askToRemoveOutdatedCampaign() {
-    const yes = $('confirm-yes');
-    const previous = yes.textContent;
-    yes.textContent = tr('기록 삭제', 'Delete save');
-    const decision = confirmAction(
-        tr('이전 원정 기록을 삭제할까요?', 'Delete the old expedition?'),
-        tr('현재 버전과 호환되지 않아 이어 할 수 없어요. 원정 진행 기록만 삭제하고 설정은 유지합니다.',
-            'This save is incompatible with the current version. Only expedition progress will be deleted. Settings will stay.')
-    );
-    $('confirm-no').focus();
-    const remove = await decision;
-    yes.textContent = previous;
-    if (!remove) return false;
-    try {
-        await slot.removeOutdated();
-        syncSaveNotice();
-        syncContinueButton();
-        return true;
-    } catch (error) {
-        saveError(error);
-        return false;
-    }
-}
-async function saveGame() {
-    if (slot.issue) {
-        toast(syncSaveNotice(), true);
-        return;
-    }
-    if (slot.outdated && !(await askToRemoveOutdatedCampaign())) return;
-    const button = $('save-button');
-    if (button.disabled) return;
-    button.disabled = true;
-    frameWindow.requestSave();
-    frameMetrics.count('manualSave');
-    try {
-        const snapshot = campaign ? await campaignSaveRecord() : null;
-        const currentSettings = settings.snapshot();
-        await slot.write(snapshot, currentSettings);
-        syncSaveNotice();
-        frameWindow.commitSave();
-        toast(
-            snapshot
-                ? tr('원정 기록을 저장했어요.', 'Expedition saved.')
-                : tr('설정을 저장했어요.', 'Settings saved.'),
-        );
-    } catch (error) {
-        saveError(error);
-    } finally {
-        button.disabled = false;
-    }
-}
+
+
 const soundCategories = {
     ui: { volume: 0.8, max: 2, gapMs: 70, priority: 3 },
     combat: { volume: 0.65, max: 5, gapMs: 85, priority: 1 },
@@ -778,7 +750,7 @@ const audio = new AudioPlayer({
         },
     },
 });
-const music = { ready: false, bed: null };
+const music = new MusicBedSession(audio, makeScore);
 function makeScore(context) {
     const sampleRate = 16000;
     const beat = 0.49;
@@ -807,26 +779,10 @@ function makeScore(context) {
     return buffer;
 }
 function syncMusic() {
-    if (screenSession.screen === 'main' || !state || state.status !== 'playing' || screenSession.paused || screenSession.modalOpen) {
-        music.bed?.stop(0);
-        music.bed = null;
-        return;
-    }
-    const context = audio.context;
-    if (
-        music.bed ||
-        debugMode ||
-        document.hidden ||
-        settings.muted ||
-        !settings.musicVolume ||
-        context?.state !== 'running'
-    )
-        return;
-    if (!music.ready) {
-        audio.setBuffer('score', makeScore(context));
-        music.ready = true;
-    }
-    music.bed = audio.startBed('score', { fadeMs: 250 });
+    music.sync({
+        stopped: screenSession.screen === 'main' || !appScenes.state || appScenes.state.status !== 'playing' || screenSession.paused || screenSession.modalOpen,
+        debug: debugMode, hidden: document.hidden, muted: settings.muted, volume: settings.musicVolume,
+    });
 }
 // A debug URL describes a fresh campaign. A stale route may reference a
 // facility that does not exist yet, including after reloading in management.
@@ -845,12 +801,11 @@ const navigation = createNavigation({
 screenSession.useNavigation(navigation, () => planning.type);
 function scenePaused() {
     return screenSession.isPaused({
-        online: multiplayerMode(), hidden: document.hidden, status: state?.status, connection: multiplayerSession.connection,
+        online: multiplayerMode(), hidden: document.hidden, status: appScenes.state?.status, connection: multiplayerSession.connection,
     });
 }
 function releaseControls() {
-    hoveredCell = null;
-    hoverWorld = null;
+    fieldPointers.clearHover();
     fieldJump.reset();
     device.releaseAll();
     actions.consume();
@@ -866,22 +821,21 @@ function resetInput() {
 }
 function setMapOpen(open) {
     if (open && fieldGuide.inspected) focusVillage();
-    // The open map always starts zoomed in on the player; drag pans from there.
-    if (open) minimap.resetPan();
+    if (open) minimapPanel.resetPan();
     if (open) fieldJump.reset();
     document.body.classList.toggle('map-open', open);
-    $('map-portal-controls').hidden = !open || !state?.openWorld;
+    $('map-portal-controls').hidden = !open || !appScenes.state?.openWorld;
     if (!open) {
         radarForecasts.reset();
         $('board-news').open = false;
         $('gate-layout').hidden = true;
         $('victory-layout').hidden = true;
-    } else if (rulesOf(state).localRadar) {
+    } else if (rulesOf(appScenes.state).localRadar) {
         // The map replaces the preceding location/clear banner, not new command feedback.
-        $('toasts').querySelectorAll('.milestone').forEach(el => el.remove());
+        notices.clearMilestones();
     }
-    if (minimap.source === state) updateMinimap();
-    if (open && state?.openWorld) updateMapPortalControls();
+    if (minimap.source === appScenes.state) minimapPanel.updateMinimap();
+    if (open && appScenes.state?.openWorld) minimapPanel.updateMapPortalControls();
     const button = $('minimap-toggle');
     button.setAttribute('aria-expanded', String(open));
     button.setAttribute(
@@ -903,7 +857,7 @@ function setRoute(route) {
     clearRectangle();
     const wasPlanning = planning.active;
     screenSession.enterRoute(route, () => {
-        if (state && screenSession.screen === 'main') challengeUI.sync(state, 'main', settings.language);
+        if (appScenes.state && screenSession.screen === 'main') challengeUI.sync(appScenes.state, 'main', settings.language);
         if (screenSession.screen === 'main' && multiplayerSession.connection) closeMultiplayer();
         const stage = route.query.get('stage');
         planning.enterRoute(screenSession.screen, stage, route.item);
@@ -911,14 +865,12 @@ function setRoute(route) {
     if (screenSession.screen === 'build') {
         if (old !== 'build') facilityCatalog.select(planning.type);
     }
-    if (wasPlanning && !planning.active && planning.returnView && renderer && state) {
-        renderer.camera.zoom = planning.returnView.zoom;
-        follow = true;
-        renderer.focus(state.base.x + (renderer.narrow ? 112 : 240), state.base.y - 10, true);
+    if (wasPlanning && !planning.active && planning.returnView && renderer && appScenes.state) {
+        fieldCamera.resume();
+        renderer.focusAtZoom(appScenes.state.base.x + (renderer.narrow ? 112 : 240), appScenes.state.base.y - 10, planning.returnView.zoom);
         planning.forgetFrame();
     }
     planning.clearInspection();
-    if (planning.mode !== 'manage') guidedDemolition = null;
     document.body.classList.toggle('placement-mode', planning.active);
     closeResourceDetails();
     setMapOpen(false);
@@ -926,14 +878,14 @@ function setRoute(route) {
         screenSession.screen === 'play' || (old === 'main' && screenSession.screen === 'build');
     if (campaignRoute && !expeditionMode()) {
         resumeCampaign();
-    } else if (screenSession.screen === 'showcase' && !preview?.playable) {
-        beginPreview(true, previewSize);
-    } else if (!state || (screenSession.screen === 'main' && preview?.playable !== false)) {
+    } else if (screenSession.screen === 'showcase' && !appScenes.preview?.playable) {
+        beginPreview(true, appScenes.previewSize);
+    } else if (!appScenes.state || (screenSession.screen === 'main' && appScenes.preview?.playable !== false)) {
         beginPreview(false);
     }
     if ((planning.mode === 'manage' || planning.mode === 'move') && route.query.has('building')) {
         const id = Number(route.query.get('building'));
-        planning.inspect(state.buildings, id);
+        planning.inspect(appScenes.state.buildings, id);
     }
     $('home').hidden = screenSession.screen !== 'main';
     syncMultiplayerEntry();
@@ -945,8 +897,8 @@ function setRoute(route) {
     $('growth-panel').dataset.screen = screenSession.screen;
     $('settings-overlay').hidden = screenSession.screen !== 'settings';
     $('help-overlay').hidden = screenSession.screen !== 'help';
-    $('demo-badge').hidden = screenSession.screen === 'main' || state?.mode !== 'showcase';
-    $('demo-size').hidden = screenSession.screen === 'main' || state?.mode !== 'showcase';
+    $('demo-badge').hidden = screenSession.screen === 'main' || appScenes.state?.mode !== 'showcase';
+    $('demo-size').hidden = screenSession.screen === 'main' || appScenes.state?.mode !== 'showcase';
     $('multiplayer-hud').hidden = !multiplayerMode() || screenSession.screen === 'main';
     $('speed-button').hidden = multiplayerMode();
     $('pause-button').hidden = multiplayerMode();
@@ -965,28 +917,27 @@ function setRoute(route) {
     updateHUD();
     updatePause();
     if (planning.active && !wasPlanning) {
-        planning.rememberFrame(renderer.camera, follow);
-        follow = true;
+        planning.rememberFrame(renderer.camera, fieldCamera.following);
+        fieldCamera.resume();
     }
     if (growth) scheduleVillageFrame();
     if (old === 'build' && screenSession.screen === 'play') {
         renderGuide();
-        frameFirstHuntOnReturn();
+        guideActions.frameFirstHuntOnReturn();
     }
 }
 function beginPreview(playable = false, size = 100) {
     resetDefeatCinematic();
-    raidView = null;
+    battleView.clear();
     planning.resetView();
-    previewSize = size;
+    appScenes.preparePreview(size);
     $('demo-size').textContent = `${size} × ${size}`;
-    preview?.scenario.dispose();
+    appScenes.disposePreview();
     screenSession.clearResult();
     screenSession.resume();
-    speed = 1;
     session.setSpeed(1);
     fieldCommands.reset();
-    follow = false;
+    fieldCamera.manual();
     const scenario = createScenario({
         definition: {
             seed: CONFIG.seed,
@@ -998,7 +949,7 @@ function beginPreview(playable = false, size = 100) {
         createRun: () => {
             frameMetrics.count('sceneStarts');
             const isolated = createGame({ mode: 'showcase', seed: CONFIG.seed, armySize: size });
-            state = isolated;
+            appScenes.display(isolated);
             return {
                 step: () => {
                     stepGame(isolated, previewCommands.drain());
@@ -1010,7 +961,7 @@ function beginPreview(playable = false, size = 100) {
             };
         },
     });
-    preview = { scenario, playable };
+    appScenes.installPreview(scenario, playable);
     scenario.play({ automatic: false });
     if (renderer) {
         renderer.focus(playable ? 950 : 650, 820, true);
@@ -1020,95 +971,82 @@ function beginPreview(playable = false, size = 100) {
     updateCommandBar();
     updateHUD();
 }
-const fieldObjectives = new FieldObjectives({ state: () => state, sees, movingToGoal });
+const fieldObjectives = new FieldObjectives({ state: () => appScenes.state, sees, movingToGoal });
 function beginCampaign(next, guideCompleted = false) {
     resetDefeatCinematic();
     fieldGuide.observe(next, guideCompleted);
     fieldObjectives.reset();
-    $('toasts').replaceChildren();
-    raidView = null;
+    notices.clear();
+    battleView.clear();
     frameWindow.restart();
-    preview?.scenario.dispose();
-    preview = null;
+    appScenes.discardPreview();
     planning.resetView();
-    state = next;
-    renderer?.setWorld(state);
-    campaign = next;
+    appScenes.activateCampaign(next, current => renderer?.setWorld(current));
     syncContinueButton();
     screenSession.clearResult();
     screenSession.resume();
-    speed = 1;
     session.setSpeed(1);
     fieldCommands.reset();
-    follow = true;
-    renderer?.focus(state.base.x + (innerWidth < 760 ? 110 : 200), state.base.y - 10, true);
+    fieldCamera.resume();
+    renderer?.focus(appScenes.state.base.x + (innerWidth < 760 ? 110 : 200), appScenes.state.base.y - 10, true);
     resetInput();
     buildConstructionUI();
     updateCommandBar();
     updateHUD();
 }
 function launchCampaign(save, completed = false, scene = null) {
-    if (startingCampaign) return;
-    const previous = campaignClient;
+    if (soloSession.pending) return;
     const next = new ExpeditionClient({
         save,
         soloProfile,
         initiallyHidden: document.hidden,
         onStatus() {},
         onLanded() {
-            if (campaignClient === next && fieldGuide.observes(state)) fieldGuide.active.markJumped();
+            if (soloSession.active === next && fieldGuide.observes(appScenes.state)) fieldGuide.active.markJumped();
         },
         onEffects: handleEvents,
         onError(error) {
-            if (startingCampaign === next) startingCampaign = null;
-            if (campaignClient === next) campaignClient = null;
-            next.close();
+            soloSession.fail(next);
             saveError(error);
             if (community) return community.fail(tr('원정을 열 수 없어요.', 'Could not load the expedition.'));
-            if (!campaignClient && screenSession.screen !== 'main') screenSession.navigate('main');
+            if (!soloSession.active && screenSession.screen !== 'main') screenSession.navigate('main');
         },
         onWorld(client, cause) {
             const view = client.player;
-            if (startingCampaign === client) {
-                startingCampaign = null;
-                campaignClient = client;
-                previous?.close();
-                sentLocalControl = null;
+            if (soloSession.promote(client)) {
                 minimap.beginCampaign(Boolean(save));
                 beginCampaign(view, completed);
                 if (scene) {
                     screenSession.restorePause(scene.paused ?? true);
                     navigation.replace({ screen: 'play' });
                     if (scene.camera) {
-                        renderer.camera.zoom = scene.camera.zoom;
-                        renderer.focus(scene.camera.x, scene.camera.y, true);
-                        follow = scene.follow;
+                        renderer.focusAtZoom(scene.camera.x, scene.camera.y, scene.camera.zoom);
+                        fieldCamera.restore(scene.follow);
                     }
                     if (scene.build) enterPlacement();
                     syncLocalExpeditionControl();
                     updatePause();
                 } else if (screenSession.screen === 'main') screenSession.navigate('play');
                 community?.ready();
-            } else if (campaignClient === client) {
-                fieldGuide.inheritView(state, view);
-                state = view;
-                campaign = view;
+            } else if (soloSession.active === client) {
+                fieldGuide.inheritView(appScenes.state, view);
+                appScenes.receiveCampaign(view);
                 if (cause === 'rebuild') {
                     $('result-overlay').hidden = true;
                     screenSession.closeModal();
                     screenSession.clearResult();
-                    screenSession.closeToPlay(state?.mode);
+                    screenSession.closeToPlay(appScenes.state?.mode);
                     focusVillage();
                 }
             }
         },
     });
-    startingCampaign = next;
+    soloSession.launch(next);
 }
 async function startNew() {
     await audio.unlock();
-    if (startingCampaign) return;
-    if (campaign || slot.campaign) {
+    if (soloSession.pending) return;
+    if (appScenes.campaign || slot.campaign) {
         const okay = await confirmAction(
             tr('새 원정을 시작할까요?', 'Start a new expedition?'),
             tr(
@@ -1122,53 +1060,53 @@ async function startNew() {
     else launchCampaign(null);
 }
 function resumeCampaign() {
-    if (buildDebug && !campaignClient) return;
-    if (campaignClient?.player) beginCampaign(campaignClient.player);
-    else if (!startingCampaign)
+    if (buildDebug && !soloSession.active) return;
+    if (soloSession.active?.player) beginCampaign(soloSession.active.player);
+    else if (!soloSession.pending)
         launchCampaign(slot.campaign, storage.data?.firstExpeditionGuideComplete);
 }
 async function continueGame() {
     await audio.unlock();
-    if (!campaign && !slot.campaign) return startNew();
-    if (campaignClient?.player) {
+    if (!appScenes.campaign && !slot.campaign) return startNew();
+    if (soloSession.active?.player) {
         resumeCampaign();
         screenSession.navigate('play');
-    } else if (!startingCampaign) {
+    } else if (!soloSession.pending) {
         launchCampaign(slot.campaign, storage.data?.firstExpeditionGuideComplete);
     }
 }
 function syncContinueButton() {
-    const exists = Boolean(campaign || slot.campaign);
+    const exists = Boolean(appScenes.campaign || slot.campaign);
     $('continue-button').hidden = !exists;
     $('start-button').className = exists ? 'secondary' : 'primary';
     $('multiplayer-button').className = exists ? 'secondary' : 'primary';
 }
 function issue(command) {
     if (
-        !state ||
+        !appScenes.state ||
         screenSession.screen === 'main' ||
-        state.status !== 'playing' ||
+        appScenes.state.status !== 'playing' ||
         screenSession.modalOpen ||
         document.hidden
     )
         return;
     if (['recall', 'move', 'portal', 'attack'].includes(command.type)) {
-        raidView = null;
+        battleView.clear();
         if (fieldGuide.inspected) {
             fieldGuide.leaveInspection();
-            follow = true;
+            fieldCamera.resume();
         }
         fieldObjectives.issue(command);
     }
-    if (fieldGuide.observes(state) && !settings.guideOff && !scenePaused()) fieldGuide.active.noteHuntOrder(state, command);
-    if (state.expeditionDisplay) {
+    if (fieldGuide.observes(appScenes.state) && !settings.guideOff && !scenePaused()) fieldGuide.active.noteHuntOrder(appScenes.state, command);
+    if (appScenes.state.expeditionDisplay) {
         if (!multiplayerMode() || !scenePaused()) activeExpeditionClient()?.command(command);
         return;
     }
     if (screenSession.paused) {
         if (screenSession.paused && !managementCommands.has(command.type)) return;
-        applyCommand(state, command);
-        handleEvents(state);
+        applyCommand(appScenes.state, command);
+        handleEvents(appScenes.state);
         updateHUD();
     } else {
         previewCommands.submit(command);
@@ -1176,221 +1114,9 @@ function issue(command) {
 }
 // Keep activity in the map log. A single field notice may surface between
 // combat and management actions, with rival news first.
-const newsPriority = { rise: 1, arrival: 2, revenge: 3 };
-function notifyVillage(current, news) {
-    if (current.status !== 'playing' || screenSession.screen !== 'play' || screenSession.modalOpen || resourceFocus ||
-        document.body.classList.contains('map-open')) return;
-    const report = battleReports.read(current);
-    // A revenge kill already has a named, actionable encounter result.
-    if (news.kind === 'revenge' && report?.latest?.endMs === current.elapsedMs &&
-        report.latest.drop && report.latest.identity?.rivalry) return;
-    if (news.kind === 'rise' && (report?.fights.size || !$('battle-hud').hidden)) return;
-    const wrap = $('toasts');
-    if (wrap.querySelector('.warning, .milestone')) return;
-    const notice = toast(VillageNewsText.format(news, settings.language), news.kind === 'arrival', news.kind !== 'arrival');
-    notice?.classList.add('village-news');
-}
-function handleEvents(current, events = current.events.splice(0)) {
-    const audible = screenSession.screen !== 'main' && !debugMode;
-    let bulletin;
-    for (const event of events) {
-        if (event.type === 'challenge') {
-            if (audible) audio.play('unlock');
-            challengeUI.celebrate(event.buildingType);
-            continue;
-        }
-        if (event.type === 'villageNews') {
-            if (newsPriority[event.news.kind] > (newsPriority[bulletin?.kind] ?? 0))
-                bulletin = event.news;
-            continue;
-        }
-        if (event.type === 'command' && event.command) {
-            if (screenSession.screen !== 'main') hudPulses.command(event.command);
-        }
-        if (audible && !['energy', 'hit', 'kill', 'pulse'].includes(event.type))
-            audio.play(
-                {
-                    build: 'produce',
-                    demolish: 'produce',
-                    repair: 'produce',
-                    unlock: 'unlock',
-                    fieldVictory: 'unlock',
-                    portal: 'unlock',
-                    moveFacility: 'produce',
-                    rebuild: 'produce',
-                }[event.type] ?? event.type,
-                0.7,
-            );
-        if (screenSession.screen !== 'main' && event.type === 'deposit') hudPulses.resource('parts');
-        if (screenSession.screen !== 'main' && event.type === 'energy') hudPulses.resource('energy');
-        if (screenSession.screen === 'main') continue;
-        if (event.type === 'portal' || event.type === 'rebuild') {
-            raidView = null;
-            renderer.invalidatePresentation();
-            renderer.setWorld(current);
-            if (event.type === 'portal' && current.base.compactGrid) renderer.focusPortalArrival(current.base);
-            else renderer.focus(current.base.x, current.base.y, true);
-            follow = true;
-            hoverWorld = null;
-            if (event.type === 'portal' && !current.multiplayer) {
-                fieldObjectives.reset();
-                $('toasts').replaceChildren();
-                const name = boardName(CONFIG.boards[event.board]);
-                toast(tr(`${name} 도착`, `Arrived in ${name}`), false, true);
-                continue;
-            }
-        }
-        if (event.type === 'build' && event.villageExpanded) {
-            hudPulses.resource('parts');
-            hoveredCell = null;
-            hoverWorld = null;
-            scheduleVillageFrame();
-        }
-        if (event.type === 'moveFacility') {
-            const facility = current.buildings.find((b) => b.id === event.buildingId);
-            if (facility && planning.id === event.buildingId) inspectBuilding(facility);
-            lastHUDMs = 0;
-        }
-        if (event.regionCleared && current.openWorld && !current.multiplayer) {
-            $('toasts').replaceChildren();
-            toast(tr('거점 격파!', 'Stronghold cleared!') + ' · ' +
-                current.clearedRegions.length + '/' + CONFIG.boards.length, false, true);
-            continue;
-        }
-        const placed = event.type === 'build';
-        if (placed && planning.active) {
-            hoveredCell = null;
-            hoverWorld = null;
-        }
-        if (event.type === 'demolish') {
-            if (event.refund.parts > 0) hudPulses.resource('parts');
-            if (event.refund.energy > 0) hudPulses.resource('energy');
-            if (planning.mode === 'manage' && planning.id === event.buildingId &&
-                guidedDemolition?.buildingId === event.buildingId) {
-                const { type } = guidedDemolition;
-                guidedDemolition = null;
-                navigation.replace({ screen: 'build', item: type, query: 'stage=place' });
-            } else if (planning.mode === 'manage' && planning.id === event.buildingId) {
-                navigation.replace({
-                    screen: 'build',
-                    item: planning.type,
-                    query: { stage: 'manage' },
-                });
-                $('facility-mode-manage').focus();
-            }
-        }
-        if (
-            [
-                'warning',
-                'move-recovery',
-                'build',
-                'demolish',
-                'unlock',
-                'portal',
-                'repair',
-                'moveFacility',
-                'rebuild',
-            ].includes(event.type)
-        )
-            toast(
-                settings.language === 'en' ? eventEnglish(event) : event.text,
-                event.type === 'warning',
-                false,
-                (placed && !event.villageExpanded) || event.type === 'demolish',
-            );
-    }
-    if (bulletin) notifyVillage(current, bulletin);
-}
 const worldCues = new ExpeditionCueTrack(audio, CONFIG.timing.simulationStepMs);
-function eventEnglish(event) {
-    if (event.code === 'repair-cost') return `Repair needs ${CORE_REPAIR_COST.parts} parts and ${CORE_REPAIR_COST.energy} power.`;
-    if (event.code === 'unique') return 'Only one ' + socketLabel(event.buildingType) + ' per village.';
-    if (event.type === 'move-recovery') return 'Making room to turn.';
-    if (event.code === 'move-route-blocked' && event.turnRecoveryExhausted)
-        return 'No way out. Choose a different destination.';
-    if (event.type === 'build' && event.villageExpanded)
-        return `Village Lv.${event.level} · +${event.addedCells} cells`;
-    if (event.type === 'build')
-        return nameFor(event.buildingType, CONFIG.buildings[event.buildingType]) +
-            (event.complete ? ' · Complete' : ' · Building');
-    if (event.type === 'demolish')
-        return nameFor(event.buildingType, CONFIG.buildings[event.buildingType]) +
-            ' demolished · +' + event.refund.parts + ' parts';
-    if (event.type === 'repair') return 'Core repaired.';
-    if (event.type === 'portal') return 'Arrived in ' + boardName(CONFIG.boards[event.board]);
-    if (event.type === 'unlock' && event.worldOpened) return 'Training complete. Explore the world through portals!';
-    if (event.type === 'unlock')
-        return event.regionCleared ? 'Regional stronghold defeated.' : 'A new circuit is open!';
-    if (event.type === 'moveFacility') return 'Facility repositioned.';
-    if (event.type === 'rebuild')
-        return event.protectionSeconds
-            ? `Village rebuilt · Core protected for ${event.protectionSeconds}s`
-            : 'Village rebuilt.';
-    if (event.type === 'warning' && event.text?.startsWith('일꾼이 없어'))
-        return 'No workers left. A new worker is on the way.';
-    return event.text;
-}
-function selectCommand(command) {
-    if (command === 'recall') {
-        issue({ type: 'recall' });
-        fieldCommands.reset();
-        hudPulses.command('recall');
-        toast(tr('집결 명령을 내렸어요.', 'Rally ordered.'));
-    } else fieldCommands.select(command);
-    updateCommandBar();
-    if (command === 'attack' && expeditionMode()) focusGuideHunt();
-}
-function updateCommandBar() {
-    document.querySelectorAll('[data-command]').forEach((el) => {
-        const selected = el.dataset.command === fieldCommands.selected;
-        el.classList.toggle('selected', selected);
-        if (el.dataset.command !== 'recall') DomValue.setAttribute(el, 'aria-pressed', selected);
-    });
-    DomValue.setText($('speed-button'), `${speed}×`);
-}
-function acceptFieldTap(x, y) {
-    if (defeatCinematic.active || screenSession.modalOpen || document.hidden || document.elementFromPoint(x, y) !== $('world'))
-        return false;
-    if (resourceFocus) {
-        closeResourceDetails();
-        return false;
-    }
-    return true;
-}
-function pointCommand(x, y, selectDeck = false) {
-    if (!fieldRoutes.includes(screenSession.screen) || screenSession.screen === 'build') return;
-    if (!acceptFieldTap(x,y) || scenePaused()) {
-        if (multiplayerMode() && fieldCommands.selected === 'move')
-            multiplayerSession.connection?.noteMoveBlocked(scenePaused() ? 'scene-paused' : 'tap-not-on-field');
-        return;
-    }
-    if (selectDeck && fieldCommands.selected === 'attack' && openConstructionCell(x, y)) return;
-    const point = renderer.screenToWorld(x, y);
-    hoverWorld = point;
-    const portal = ExplorationContacts.observe(state).portals.find((p) => DMath.hypot(point.x - p.x, point.y - p.y) <= PORTAL.radius);
-    if (portal) {
-        issue({ type: 'portal', to: portal.to });
-        follow = true;
-        return;
-    }
-    if (fieldCommands.selected === 'attack') {
-        const nearest = renderer.pickHostile(state, x, y);
-        if (nearest?.isCore && rulesOf(state).localRadar)
-            return advanceOnVillage(nearest, true);
-        issue(
-            nearest
-                ? { type: 'attack', x: nearest.x, y: nearest.y, targetId: nearest.id, ...(nearest.part != null && {targetPart:nearest.part}) }
-                : { type: 'attack', x: point.x, y: point.y },
-        );
-    } else {
-        issue({ type: 'move', x: point.x, y: point.y });
-    }
-}
-function fieldJumpAllowed(x, y) {
-    return Boolean(screenSession.screen === 'play' && state && rulesOf(state).villageJump &&
-        !resourceFocus && !document.body.classList.contains('map-open') && !scenePaused() &&
-        document.elementFromPoint(x, y) === $('world') && VillageJump.ready(state.base, state.elapsedMs));
-}
+
+
 const fieldJump = new VillageJumpInput(
     (x, y) => {
         if (!fieldJumpAllowed(x, y)) return;
@@ -1399,14 +1125,14 @@ const fieldJump = new VillageJumpInput(
     },
     heldMs => {
         if (screenSession.screen !== 'play' || scenePaused()) return;
-        follow = true;
+        fieldCamera.resume();
         issue({ type: 'village-jump', heldMs });
     },
     () => {
         previewCommands.cancelAim();
-        if (state?.base?.jumpAim && rulesOf(state).villageJump) {
-            if (state.expeditionDisplay) activeExpeditionClient()?.command({ type: 'village-jump-cancel' });
-            else applyCommand(state, { type: 'village-jump-cancel' });
+        if (appScenes.state?.base?.jumpAim && rulesOf(appScenes.state).villageJump) {
+            if (appScenes.state.expeditionDisplay) activeExpeditionClient()?.command({ type: 'village-jump-cancel' });
+            else applyCommand(appScenes.state, { type: 'village-jump-cancel' });
         }
     },
 );
@@ -1414,6 +1140,15 @@ const actions = new ActionState();
 const keySample = {};
 const POINTER_DRAG_SLOP = 10;
 const fieldPointers = new FieldPointers((x,y)=>DMath.hypot(x,y), POINTER_DRAG_SLOP);
+const fieldEvents = new FieldEventPresentation({
+    screen: screenSession, debugMode, audio, hudPulses, battleView, fieldCamera, fieldPointers,
+    fieldObjectives, notices, planning, resourcePanel, presentationFrames, settings, navigation, element: $, tr,
+    get renderer() { return renderer; }, get challengeUI() { return challengeUI; },
+    mapOpen: () => document.body.classList.contains('map-open'),
+    boardName: board => boardName(board), eventEnglish: event => eventEnglish(event),
+    scheduleVillageFrame: () => scheduleVillageFrame(), inspectBuilding: building => inspectBuilding(building),
+});
+const handleEvents = fieldEvents.deliver.bind(fieldEvents);
 const device = createDOMInput({
     target: $('world'),
     state: actions,
@@ -1457,7 +1192,7 @@ const device = createDOMInput({
                 clearRectangle();
             } else if (planning.mode === 'place' && event.originalEvent.button === 0 &&
                 !screenSession.modalOpen && document.elementFromPoint(x,y) === $('world')) {
-                const first = renderer.screenToBuildCell(x,y,state);
+                const first = renderer.screenToBuildCell(x,y,appScenes.state);
                 if (first.inBounds) {
                     planning.gesture.begin(pointerId, first);
                     sampleRectangle(x,y);
@@ -1466,12 +1201,12 @@ const device = createDOMInput({
                 fieldJump.begin(pointerId, { x, y, timeStamp: event.originalEvent.timeStamp });
         }
         if (type === 'down' || type === 'move') {
-            if (planning.mode === 'move' && renderer && state) {
-                const cell = renderer.screenToBuildCell(x, y, state);
-                hoverWorld = cell.inBounds ? cell : null;
+            if (planning.mode === 'move' && renderer && appScenes.state) {
+                const cell = renderer.screenToBuildCell(x, y, appScenes.state);
+                fieldPointers.hover(cell.inBounds ? cell : null);
                 if (cell.inBounds) previewCell(cell.col, cell.row);
-                else hoveredCell = null;
-            } else if (type === 'move' && planning.mode !== 'manage') hoverWorld = renderer?.screenToWorld(x, y);
+                else fieldPointers.clearCell();
+            } else if (type === 'move' && planning.mode !== 'manage') fieldPointers.hover(renderer?.screenToWorld(x, y));
         }
         if (type === 'move') {
             const old = fieldPointers.move(pointerId, x, y);
@@ -1489,11 +1224,11 @@ const device = createDOMInput({
             if (fieldPointers.size === 2) {
                 fieldGuide.leaveInspection();
                 fieldPointers.projectPinch(renderer);
-                follow = false;
+                fieldCamera.manual();
             } else if (old.dragged) {
                 fieldGuide.leaveInspection();
                 renderer.pan(dx, dy);
-                follow = false;
+                fieldCamera.manual();
             }
         }
         if (type === 'up' || type === 'cancel') {
@@ -1539,7 +1274,7 @@ $('world').addEventListener(
             if (screenSession.screen === 'build') return;
             fieldGuide.leaveInspection();
             renderer.zoomBy(DMath.exp(-event.deltaY * 0.001), event.clientX, event.clientY);
-            follow = false;
+            fieldCamera.manual();
         }
     },
     { passive: false },
@@ -1563,15 +1298,15 @@ function collectInput() {
                 if (!$('confirm-overlay').hidden) $('confirm-no').click();
                 else if (!$('multiplayer-lobby').hidden) $('multiplayer-close').click();
 
-            } else if (resourceFocus) {
+            } else if (resourcePanel.focus) {
                 closeResourceDetails();
             } else if (document.body.classList.contains('map-open')) closeMapToField();
             else if (planning.mode === 'manage' && planning.id !== null)
                 navigation.replace({ screen: 'build', item: planning.type, query: { stage: 'manage' } });
             else if (planning.gesture.footprint) clearRectangle();
-            else if (planning.active) screenSession.closeToPlay(state?.mode);
+            else if (planning.active) screenSession.closeToPlay(appScenes.state?.mode);
             else if (screenSession.screen === 'settings' || screenSession.screen === 'help') screenSession.returnToPriorRoute();
-            else if (screenSession.screen === 'build') screenSession.closeToPlay(state?.mode);
+            else if (screenSession.screen === 'build') screenSession.closeToPlay(appScenes.state?.mode);
             else if (screenSession.screen !== 'main') togglePause();
         } else if (screenSession.screen !== 'main' && !screenSession.modalOpen) {
             if (['move', 'attack', 'recall'].includes(name) && !scenePaused()) selectCommand(name);
@@ -1585,15 +1320,15 @@ function collectInput() {
     return {};
 }
 function togglePause() {
-    if (!screenSession.togglePause({ online: multiplayerMode(), hidden: document.hidden, status: state?.status }))
+    if (!screenSession.togglePause({ online: multiplayerMode(), hidden: document.hidden, status: appScenes.state?.status }))
         return;
     releaseControls();
     loop?.resetTiming();
-    if (screenSession.paused && !state.expeditionDisplay) {
+    if (screenSession.paused && !appScenes.state.expeditionDisplay) {
         // The showcase keeps its in-window clock; active expedition control is worker-owned.
         for (const command of previewCommands.drain())
-            if (managementCommands.has(command.type)) applyCommand(state, command);
-        handleEvents(state);
+            if (managementCommands.has(command.type)) applyCommand(appScenes.state, command);
+        handleEvents(appScenes.state);
     }
     syncLocalExpeditionControl();
     updatePause();
@@ -1611,212 +1346,13 @@ function updatePause() {
         $(id).setAttribute('aria-label', label);
     }
 }
-const EN_BOARD_NAMES = [
-    'Emerald circuits',
-    'Memory gardens',
-    'Golden processor',
-    'Copper plains',
-    'Capacitor field',
-    'Power district',
-];
-function boardName(board) {
-    return tr(board.name, EN_BOARD_NAMES[board.id]);
-}
-function gateReward(target) {
-    return target.loot > 0
-        ? tr(`부품 ${target.loot} 드롭`, `Drops ${target.loot} parts`)
-        : tr('지역 목표', 'Regional goal');
-}
 
 
-
-
-
-
-function sendScout(view, point) {
-    if (scenePaused())
-        return toast(tr('원정을 계속한 뒤 이동하세요.', 'Resume before moving.'), true);
-    if (state.base.jump || getPortalTravel(state) || view.power.troops <= 0) return;
-    if (!fieldObjectives.noteScout(view, point)) return;
-    goToFieldPoint('move', point);
-}
-
-
-function expeditionGoal(view = ExplorationContacts.observe(state)) {
-    const ready = settings.guideOff || fieldGuide.active.step >= GUIDE_STEPS.length;
-    const travel = getPortalTravel(state);
-    return ExpeditionGoal.resolve(view, state.openedRegions, fieldObjectives.tracked, travel,
-        ready && !travel ? fieldObjectives.recommend(view) : undefined, state.clearedRegions.includes(view.boardId));
-}
-
-function trackExpeditionGoal(kind, point) {
-    if (!state.openWorld || !rulesOf(state).localRadar) return;
-    fieldObjectives.track(state, kind, point);
-}
-
-const joinStatus = (...items) => items.filter(Boolean).join(' · ');
-function goalMarker(point) {
-    const marker = point && screenPoint(point.x, point.y);
-    return marker && document.elementFromPoint(marker.x, marker.y) === $('world') ? marker : null;
-}
-function goalDirection(point, visibleMarker) {
-    if (!point || visibleMarker) return '';
-    const { label, distance } = worldDirection(point);
-    return `${label} · ${distance.toLocaleString(settings.language)}`;
-}
-
-function movingToGoal(goal) {
-    const { kind, point } = goal;
-    const order = state.order;
-    if (kind === 'fight') return ExpeditionGuide.scoutOrderMatches(state, point);
-    if (kind === 'scout') return Boolean(state.base.target && order.type === 'follow' &&
-        order.x === point.x && order.y === point.y);
-    if (kind === 'gate') return order.type === 'attack' && order.x === point.x && order.y === point.y;
-    const track = fieldObjectives.tracked;
-    return kind === 'deposit' && track?.kind === 'deposit' && track.x === point.x && track.y === point.y &&
-        Boolean(state.base.target && order.type === 'follow' && order.x === track.moveX && order.y === track.moveY);
-}
-
-function expeditionGoalContent() {
-    const view = ExplorationContacts.observe(state);
-    const goal = expeditionGoal(view);
-    const moving = movingToGoal(goal);
-    const action = goal.kind === 'fight' && !(view.power.troops > 0) ? null : ExpeditionGoal.action(goal, moving);
-    const use = action && (() => useExpeditionGoal(goal, action));
-    const position = goalDirection(goal.point);
-    if (goal.kind === 'portal') {
-        const name = boardName(CONFIG.boards[goal.point.to]);
-        return {
-            title: goal.travel?.held ? tr(`${name} 이동 중단`, `${name}: travel paused`)
-                : goal.travel ? tr(`${name} 이동 중`, `Travelling to ${name}`) : tr(`${name} 포털`, `${name} portal`),
-            detail: joinStatus(position,
-                goal.travel?.held && tr('⚠ 경로에 적이 있어요', '⚠ Enemies on the route'),
-                goal.travel?.waiting && tr('도착 지점 찾는 중', 'Finding a landing spot')),
-            action, use,
-        };
-    }
-    if (goal.kind === 'deposit') return {
-        title: moving ? tr('광맥으로 이동 중', 'Travelling to deposit') : tr('광맥에서 부품 모으기', 'Gather parts from a deposit'),
-        detail: joinStatus(position, goal.point.parts ? tr('부품 ', 'Parts ') + Math.floor(goal.point.parts).toLocaleString() : ''),
-        action, use,
-    };
-    if (goal.kind === 'fight') {
-        const target = goal.point;
-        const name = target.kind === 'gate' ? strongholdLabel(target) : compactVillageName(target, false);
-        const warning = !(view.power.troops > 0) ? tr('병력 충원 중', 'Replenishing squads')
-            : target.order && target.strength > view.power.troops * 1.2 ? tr('⚠ 병력 감소', '⚠ Reduced forces')
-                : target.routeGate ? tr('다음 기판 개방', 'Opens the next board') : '';
-        const marker = goalMarker(target);
-        return { title: moving ? tr(`${name} 진격 중`, `Advancing on ${name}`) : name,
-            detail: joinStatus(marker ? '' : position, warning), action, use, enemyPoint: marker };
-    }
-    if (goal.kind === 'scout') return {
-        title: moving ? tr('정찰 중', 'Scouting') : tr('다음 적을 찾아 정찰', 'Scout for the next enemy'),
-        detail: position, action, use,
-    };
-    if (goal.kind === 'reinforce') return {
-        title: tr('병력 충원 중', 'Replenishing squads'),
-    };
-    if (goal.kind === 'gate') {
-        const board = boardName(CONFIG.boards[view.boardId]);
-        const danger = ['danger', 'extreme'].includes(goal.point.risk) || goal.point.interception;
-        return { title: moving ? tr(`${board} 거점으로 진격 중`, `Advancing on the ${board} stronghold`)
-            : tr(`${board} 거점 격파`, `Defeat the ${board} stronghold`),
-        detail: joinStatus(position, danger ? tr('⚠ 위험', '⚠ Danger')
-            : !goal.point.power ? tr('정찰 전', 'Unscouted') : ''), action, use };
-    }
-    return { title: tr('주변 기판 탐험하기', 'Explore nearby circuits'),
-        actionLabel: tr('지도', 'Map'), use: () => setMapOpen(true) };
-}
-
-function useExpeditionGoal(presented, action) {
-    const current = expeditionGoal();
-    if (!ExpeditionGoal.same(presented, current) || ExpeditionGoal.action(current, movingToGoal(current)) !== action) {
-        renderGuide();
-        return;
-    }
-    if (current.kind === 'portal') return travelToPortal(current.point.to);
-    if (current.kind === 'fight') {
-        if (scenePaused()) return toast(tr('원정을 계속한 뒤 진격하세요.', 'Resume first to advance.'), true);
-        if (ExplorationContacts.observe(state).power.troops <= 0) return toast(tr('병력이 충원되는 중이에요.', 'Waiting for reinforcements.'), true);
-        const { point } = current;
-        point.order = { x: point.x, y: point.y };
-        selectCommand('attack');
-        follow = true;
-        issue({ type: 'attack', ...point.order, targetId: sees(point) ? point.id : null });
-        watchBattle(point);
-        return;
-    }
-    if (current.kind === 'scout') return sendScout(ExplorationContacts.observe(state), current.point);
-    if (current.kind === 'gate') return advanceOnGate();
-    if (current.kind === 'deposit') return moveToDeposit(current.point);
-}
 // Manual pan/zoom hands control back to the player. The focus button resumes
 // tracking without issuing another order or changing the player's zoom.
-function watchBattle(point) {
-    follow = true;
-    raidView = { id: point.id, x: point.x, y: point.y };
-}
-function updateBattleView() {
-    const hud = $('battle-hud');
-    const playing = screenSession.screen === 'play' && rulesOf(state).localRadar &&
-        state.openWorld && state.status === 'playing';
-    if (!follow) raidView = null;
-    const target = playing && ExplorationContacts.target(state);
-    hud.hidden = !target || document.body.classList.contains('map-open') || Boolean(resourceFocus);
-    if (!hud.hidden) {
-        const name = encounterName(target);
-        const label = $('battle-name');
-        DomValue.setText(label, name);
-        const description = target.identity ? name + ' · ' + villageRecord(target) : name;
-        DomValue.setAttribute(label, 'title', description);
-        DomValue.setAttribute(label, 'aria-label', description);
-        label.style.color = target.identity ? VillageIdentity.insignia(target.identity).color : '';
-        DomValue.setText($('battle-health'), Math.ceil(target.hp).toLocaleString() + ' / ' + target.maxHp.toLocaleString());
-        $('battle-bar').style.width = Math.max(0, 100 * target.hp / target.maxHp) + '%';
-        DomValue.setText($('battle-focus'), tr('전투 보기', 'View fight'));
-    }
-    if (!playing || !raidView) return;
-    if (target?.id === raidView.id) {
-        raidView.x = target.x;
-        raidView.y = target.y;
-    } else if (sees(raidView) && !state.villages.some(v => v.id === raidView.id && v.base.hp > 0)) {
-        // Hold the last visible impact in frame while the IC powers down.
-        raidView.releaseMs ??= state.elapsedMs + IC_COLLAPSE.durationMs;
-        if (state.elapsedMs < raidView.releaseMs) renderer.focus(raidView.x, raidView.y);
-        else raidView = null;
-        return;
-    }
-    const margin = Math.min(renderer.viewport.width, renderer.viewport.height) /
-        (4 * renderer.camera.zoom);
-    // Frame the approach and the encounter, never a single unit whose death changes ownership.
-    const dx = state.base.x - raidView.x, dy = state.base.y - raidView.y;
-    const ratio = Math.min(0.5, margin / Math.max(1, DMath.hypot(dx, dy)));
-    renderer.focus(raidView.x + dx * ratio, raidView.y + dy * ratio);
-}
-function updateVillageStatus() {
-    const hp = Math.max(0, state.base.hp / state.base.maxHp),
-        health = Math.ceil(hp * 100) + '%';
-    const surge = state.elapsedMs < battleReports.read(state)?.warningUntilMs;
-    const critical = hp < 0.3 || surge;
-    document.querySelector('.village-status').classList.toggle('core-surge', surge);
-    const hpLabel = $('core-hp');
-    DomValue.setText(hpLabel, critical ? '! ' + health : health);
-    DomValue.setAttribute(hpLabel, 'aria-label', critical ? tr('위험 · ', 'Danger · ') + health : health);
-    const bar = $('core-bar').style;
-    const width = hp * 100 + '%';
-    const background = critical ? 'var(--danger)' : 'var(--success)';
-    if (bar.width !== width) bar.width = width;
-    if (bar.backgroundColor !== background) bar.backgroundColor = background;
-    // 수리 버튼은 코어가 다쳤을 때만 보인다.
-    if ($('repair-button').hidden !== hp >= 1) $('repair-button').hidden = hp >= 1;
-    DomValue.setAttribute(
-        $('repair-button'),
-        'title',
-        tr(`부품 ${CORE_REPAIR_COST.parts} · 전류 ${CORE_REPAIR_COST.energy} → 체력 최대 +${CORE_REPAIR_HP}`,
-            `${CORE_REPAIR_COST.parts} parts · ${CORE_REPAIR_COST.energy} power → up to +${CORE_REPAIR_HP} HP`),
-    );
-}
+
+
+
 pinmoriMultiplayer.mountBadge($('multiplayer-hud'));
 const navigationPanels = [document.querySelector('.guide-pill'), document.querySelector('.minimap-wrap')];
 const battleBadge = $('battle-hud');
@@ -1834,283 +1370,34 @@ function updateMultiplayerBadge(now) {
         hidden:document.hidden,locale:settings.language,
     });
 }
-function updateHUD() {
-    updateFieldSights();
-    updateDefeatCinematic(performance.now());
-    if (!state || (screenSession.screen === 'main' && !diagnosticsEnabled)) return;
-    const view = getView(state);
-    if (diagnosticsEnabled) updateDiagnostics(view);
-    if (screenSession.screen === 'main') return;
-    fieldGuide.observe(state);
-    challengeUI.sync(state, screenSession.screen, settings.language);
-    fieldGuide.active.setView(view);
-    document.body.classList.toggle('board-map', usesBoardMinimap() && screenSession.screen === 'play');
-    updateMapPortalControls();
-    discoverMapResources();
 
-    DomValue.setText($('population'), view.population);
-    DomValue.setText($('population-cap'), ` / ${view.cap}`);
-    DomValue.setText($('parts'), Math.floor(state.resources.parts).toLocaleString());
-    DomValue.setText($('energy'), Math.floor(state.resources.energy).toLocaleString());
-    DomValue.setText($('energy-cap'), ` / ${state.energyCap}`);
-    updateResourceUI(view);
-    const board = state.openWorld ? getCampaignBoard(state) : state.unlockedBoard;
-    DomValue.setText($('map-region'), boardName(CONFIG.boards[board]));
-    updateVillageStatus();
-    updateBattleView();
-    const incoming = state.openWorld && rulesOf(state).localRadar && ExplorationContacts.observe(state).incoming;
-    combatHud.update(state, screenSession.screen === 'play' && !document.body.classList.contains('map-open'),
-        issue, tr, worldDirection, scenePaused(), encounterName, incoming);
-    if (planning.active) updateFacilityPlanning();
-    else if (screenSession.screen === 'build') updateFacilityBrowser();
-    if (expeditionMode() && state.status !== 'playing' && !screenSession.resultShown && !defeatCinematic.active) showResult();
-
-}
-function closeResourceDetails() {
-    resourceFocus = null;
-    document.body.classList.remove('resource-open');
-    $('resource-details').hidden = true;
-    $('combat-info').setAttribute('aria-expanded', 'false');
-    $('parts-info').setAttribute('aria-expanded', 'false');
-    $('energy-info').setAttribute('aria-expanded', 'false');
-}
+function closeResourceDetails() { resourcePanel.close(); }
 function toggleResourceDetails(kind) {
-    if (resourceFocus === kind) {
-        closeResourceDetails();
-        return;
-    }
-    resourceFocus = kind;
-    document.body.classList.add('resource-open');
-    $('resource-details').hidden = false;
-    $('combat-info').setAttribute('aria-expanded', String(kind === 'combat'));
-    $('parts-info').setAttribute('aria-expanded', String(kind === 'parts'));
-    $('energy-info').setAttribute('aria-expanded', String(kind === 'energy'));
-    updateResourceUI(getView(state));
+    if (resourcePanel.toggle(kind)) updateResourceUI(getView(appScenes.state));
 }
-function powerRate(rate) {
-    // Retain the exact internal rate. Fractional per-second values are easier to read per minute.
-    const rounded = Math.round(rate);
-    if (Math.abs(rate - rounded) < 1e-9) return `${rounded}/${tr('초', 's')}`;
-    const perMinute = rate * 60;
-    const magnitude = Math.abs(perMinute);
-    const value = Math.round(magnitude);
-    const text = value === 0 ? '<1' : Math.abs(magnitude - value) < 1e-9 ? String(value) : '≈' + value;
-    return `${rate < 0 ? '−' : ''}${text}/${tr('분', 'min')}`;
-}
-function powerBySource({ turret, orbit, engine, magnet, radar, repair }) {
-    const breakdown = [
-        [tr('포탑', 'Turrets'), turret],
-        [socketLabel('orbit'), orbit],
-        [tr('엔진', 'Engine'), engine],
-        [tr('회수기', 'Magnet'), magnet],
-        [tr('레이더', 'Radar'), radar],
-        [tr('수리', 'Repair'), repair],
-    ];
-    return breakdown.filter(([, rate]) => rate > 0)
-        .map(([name, rate]) => name + ' ' + powerRate(rate)).join(' · ') || tr('소비 없음', 'No consumption');
-}
-const displayForce = value => Math.round(value).toLocaleString();
-function updateCombatPower(power) {
-    const button = $('combat-info');
-    if (button.hidden === Boolean(power)) button.hidden = !power;
-    if (!power) return;
-    const current = displayForce(power.current);
-    DomValue.setText($('combat-value'), current);
-    DomValue.setAttribute(button, 'aria-label', tr(`전투력 ${current} · 부대 구성 보기`, `Strength ${current} · Show squads`));
-    DomValue.setAttribute(button, 'title', tr('마을 전투력 보기', 'Show combat strength'));
-}
-
+function powerRate(rate) { return ResourcePanel.rate(rate, tr); }
+const displayForce = ResourcePanel.displayForce;
 function updateResourceUI(view) {
+    const state = appScenes.state;
     const power = state.openWorld && rulesOf(state).localRadar ? ExplorationContacts.observe(state).power : null;
-    updateCombatPower(power);
-    const economy = view.economy;
-    const full = state.resources.energy >= state.energyCap;
-    DomValue.setText(
-        $('workers-source'),
-        tr(`일꾼 ${economy.workersTotal}기`, `${economy.workersTotal} workers`),
-    );
-    DomValue.setText(
-        $('parts-source'),
-        tr(`일꾼 운반 ${economy.partsInTransit}`, `${economy.partsInTransit} in transit`),
-    );
-    DomValue.setText(
-        $('energy-source'),
-        full
-            ? tr('저장 가득 참', 'Storage full')
-            : screenSession.paused
-              ? tr('일시정지', 'Paused')
-              : tr(
-                    `공급 +${powerRate(economy.powerPerSecond)}`,
-                    `+${powerRate(economy.powerPerSecond)} supply`,
-                ),
-    );
-    $('energy-info').classList.toggle('full', full);
-    if (!resourceFocus) return;
+    resourcePanel.render(view, {
+        state, power, paused: screenSession.paused, language: settings.language, tr, unitName, socketLabel,
+        latestEncounter: () => battleReports.read(state)?.latest,
+        renderEncounter: (element, recent) => combatHud.renderEncounter(element, recent, tr, encounterName, battleSource, (...args) => minimapPanel.villageRecord(...args)),
+        refresh: () => updateResourceUI(getView(appScenes.state)),
+        linked: () => hasFacility(state, 'magnet'),
+        workerCapacity: CONFIG.buildings.core.workers.capacity,
+    });
+}
 
-    const recent = resourceFocus === 'combat' && battleReports.read(state)?.latest;
-    const key = `${resourceFocus}:${settings.language}:${recent?.endMs ?? ''}`;
-    if (resourceDetailsKey !== key) {
-        resourceDetailsKey = key;
-        buildResourceDetails(resourceFocus);
-        if (recent) combatHud.renderEncounter($('resource-body'), recent, tr, encounterName, battleSource, villageRecord);
-    }
-    if (resourceFocus === 'combat') {
-        if (!power) return closeResourceDetails();
-        DomValue.setText($('detail-combat-current'), displayForce(power.current));
-        DomValue.setText($('detail-combat-full'), displayForce(power.full));
-        DomValue.setText($('detail-combat-roles'), power.roles.map(({ type, currentCount, count }) =>
-            unitName(type) + ' ' + currentCount + '/' + count,
-        ).join(' · ') || tr('전투 부대 없음', 'No combat squads'));
-    } else if (resourceFocus === 'parts') {
-        DomValue.setText($('detail-parts-in-transit'), economy.partsInTransit);
-        const linked = hasFacility(state, 'magnet');
-        DomValue.setText($('detail-hauling'), linked ? tr('전자석 회수', 'Magnet') : tr('일꾼 운반', 'Hauling'));
-        DomValue.setText($('detail-mining'), linked
-            ? tr('회수 범위 안에서는 일꾼이 계속 채굴해요. 전류가 부족하거나 범위를 벗어나면 직접 운반해요.',
-                'Workers keep mining while the magnet collects. Out of power or out of range, workers haul the parts home.')
-            : tr('코어에서 일꾼을 ' + CONFIG.buildings.core.workers.capacity + '명까지 충원해요. 일꾼은 광맥에서 부품을 캐고 마을에 가져와요.',
-                'The core provides up to ' + CONFIG.buildings.core.workers.capacity + ' workers. They mine the deposits and haul parts home.'));
 
-        DomValue.setText($('detail-working-workers'), `${economy.workingWorkers} / ${economy.workersTotal}`);
-    } else {
-        const status = full ? tr('저장 가득 참', 'Storage full')
-            : screenSession.paused ? tr('일시정지', 'Paused')
-            : tr(`저장 ${Math.floor(state.resources.energy)}/${state.energyCap}`,
-                `Stored ${Math.floor(state.resources.energy)}/${state.energyCap}`);
-        DomValue.setText($('detail-power-status'), status);
-        DomValue.setText($('detail-power-supply'), powerRate(economy.powerPerSecond));
-        if (!$('resource-power-diagnostics').open) return;
-        const recent = economy.recentRates;
-        const windowSeconds = economy.recentEnergyWindowMs / 1000;
-        DomValue.setText($('detail-power-total'), powerRate(economy.powerPerSecond));
-        DomValue.setText($('detail-power-spent'), powerRate(economy.recentEnergySpentPerSecond));
-        DomValue.setText($('detail-power-window'), tr(`최근 ${windowSeconds}초`, `Last ${windowSeconds}s`));
-        DomValue.setText($('detail-power-net'), `${recent.net >= 0 ? '+' : ''}${powerRate(recent.net)}`);
-        DomValue.setText(
-            $('detail-power-generation'),
-            tr(
-                `실제 충전 ${powerRate(recent.generation)}`,
-                `Added ${powerRate(recent.generation)}`,
-            ),
-        );
-        DomValue.setText($('detail-actual-sources'), powerBySource(recent));
-        DomValue.setText($('detail-power-demand'), powerRate(screenSession.paused ? 0 : economy.demandPerSecond));
-        DomValue.setText(
-            $('detail-power-sources'),
-            tr(
-                `코어 ${powerRate(economy.corePowerPerSecond)} · 발전소 ${economy.generatorCount}개 ${powerRate(economy.generatorPowerPerSecond)}` +
-                    (economy.padPowerPerSecond ? ' · 패드 +' + powerRate(economy.padPowerPerSecond) : ''),
-                `Core ${powerRate(economy.corePowerPerSecond)} · Stations (${economy.generatorCount}) ${powerRate(economy.generatorPowerPerSecond)}` +
-                    (economy.padPowerPerSecond ? ' · Pad +' + powerRate(economy.padPowerPerSecond) : ''),
-            ),
-        );
-        DomValue.setText($('detail-demand-sources'), screenSession.paused ? tr('일시정지', 'Paused') : powerBySource({
-            ...recent,
-            turret: economy.turretDemandPerSecond,
-            orbit: economy.orbitDemandPerSecond,
-            engine: economy.engineDemandPerSecond,
-        }));
-        const capacity = $('detail-turret-capacity');
-        DomValue.setText(
-            capacity,
-            tr(
-                `완공된 포탑 ${economy.turretCount}기 · 최대 ${powerRate(economy.turretCapacityPerSecond)}`,
-                `${economy.turretCount} built turrets · Up to ${powerRate(economy.turretCapacityPerSecond)}`,
-            ),
-        );
-        capacity.hidden = economy.turretCount === 0;
-    }
-}
-function buildResourceDetails(kind) {
-    $('locate-resource').parentElement.hidden = kind === 'combat';
-    if (kind === 'combat') {
-        DomValue.setText($('resource-title'), tr('마을 전투력', 'Combat strength'));
-        $('resource-body').innerHTML = `
-            <div class="resource-facts">
-                <span>${tr('현재 전투력', 'Current strength')}<b id="detail-combat-current"></b></span>
-                <span>${tr('완편 시', 'Full strength')}<b id="detail-combat-full"></b></span>
-            </div>
-            <p><b>${tr('병력 / 정원', 'Units / capacity')}</b><br><span id="detail-combat-roles"></span></p>
-            <details><summary>${tr('전투력 계산 기준', 'How strength is estimated')}</summary>
-            <p class="resource-note">${tr(
-                '병력과 전투 시설을 합친 추정치예요. 레이더는 현재 전투력을 필드 IC의 완편 전투력과 비교해요. 병종 상성과 범위 공격에 따라 결과가 달라져요.',
-                'Estimated from squads and combat facilities. Radar compares your current strength with a field IC at full strength. Unit matchups and area attacks can change the outcome.',
-            )}</p></details>`;
-        return;
-    }
-    const parts = kind === 'parts';
-    DomValue.setText(
-        $('resource-title'),
-        parts
-            ? tr('부품 채굴과 회수', 'Mining and collection')
-            : tr('전류 수급', 'Power balance'),
-    );
-    DomValue.setText(
-        $('locate-resource'),
-        parts
-            ? tr('가까운 부품 보기', 'Show nearby salvage')
-            : tr('마을 공급원 보기', 'Show power sources'),
-    );
-    $('resource-body').innerHTML = parts
-        ? `
-        <div class="resource-flow"><span>${GameIcons.svg('parts')}<b>${tr('채굴·전리품', 'Mine & loot')}</b></span><i>›</i><span>${GameIcons.svg('swarm')}<b id="detail-hauling"></b></span><i>›</i><span>${GameIcons.svg('chip')}<b>${tr('마을 입고', 'Delivery')}</b></span></div>
-        <div class="resource-facts"><span>${tr('운반 중', 'In transit')}<b id="detail-parts-in-transit"></b></span><span>${tr('회수 중인 일꾼', 'Working workers')}<b id="detail-working-workers"></b></span></div>
-        <details><summary>${tr('일꾼·회수 방식', 'Workers and collection')}</summary>
-        <p id="detail-mining" class="resource-note"></p></details>`
-        : `
-        <div class="resource-facts">
-            <span>${tr('전류 상태', 'Power status')}<b id="detail-power-status"></b></span>
-            <span>${tr('공급', 'Supply')}<b id="detail-power-supply"></b></span>
-        </div>
-        <details id="resource-power-diagnostics">
-        <summary>${tr('공급·소비 상세', 'Supply and usage details')}</summary>
-        <dl class="power-breakdown">
-            <div><dt>${tr('공급원', 'Supply sources')}<small id="detail-power-sources"></small></dt><dd id="detail-power-total"></dd></div>
-            <div><dt>${tr('실제 소비', 'Actual use')}<small id="detail-power-window"></small><small id="detail-actual-sources"></small></dt><dd id="detail-power-spent"></dd></div>
-            <div><dt>${tr('순증감', 'Net change')}<small id="detail-power-generation"></small></dt><dd id="detail-power-net"></dd></div>
-            <div><dt>${tr('예상 소비', 'Est. use')}<small id="detail-demand-sources"></small><small id="detail-turret-capacity" hidden></small></dt><dd id="detail-power-demand"></dd></div>
-        </dl></details>`;
-    if (!parts) $('resource-power-diagnostics').ontoggle = () => {
-        if (resourceFocus === 'energy') updateResourceUI(getView(state));
-    };
-}
-function nearbySalvage() {
-    const board = usesBoardMinimap() ? null : getWorldMap(state).boards[state.unlockedBoard];
-    return state.nodes
-        .filter((node) => SalvageSite.harvestable(node) && (!board || node.x <= board.x + board.w) && sees(node))
-        .sort(
-            (a, b) =>
-                DMath.hypot(a.x - state.base.x, a.y - state.base.y) -
-                DMath.hypot(b.x - state.base.x, b.y - state.base.y),
-        );
-}
-function locateResource() {
-    if (resourceFocus === 'parts') {
-        const [node] = nearbySalvage();
-        if (node) {
-            renderer.focus(node.x, node.y, true);
-            follow = false;
-        } else
-            toast(
-                tr(
-                    '시야 안에 부품이 없어요. 지도를 열어 주변을 탐색하세요.',
-                    'No parts in sight. Open the map to explore nearby.',
-                ),
-            );
-    } else if (screenSession.screen === 'build') focusVillage();
-    else {
-        renderer.focusVillage(state);
-        follow = false;
-    }
-    closeResourceDetails();
-}
 // ---- 첫 원정 안내: 단계 판단은 guide.js, 여기서는 문구와 가리킬 곳을 고른다.
 async function campaignSaveRecord() {
-    const save = campaign ? await campaignClient.snapshot() : structuredClone(slot.campaign);
+    const save = appScenes.campaign ? await soloSession.active.snapshot() : structuredClone(slot.campaign);
     return {
         campaign: soloProfile ? await soloProfile.includeIn(save) : save,
-        firstExpeditionGuideComplete: campaign
-            ? fieldGuide.completed(campaign)
+        firstExpeditionGuideComplete: appScenes.campaign
+            ? fieldGuide.completed(appScenes.campaign)
             : storage.data?.firstExpeditionGuideComplete === true,
     };
 }
@@ -2119,1738 +1406,57 @@ function openGuidedGrowth() {
     enterPlacement(fieldGuide.growthFacility);
 }
 
+const guideTargets = new GuideTargeting({
+    state: () => appScenes.state, renderer: () => renderer, displayed: displayedWorld,
+    planning, guide: fieldGuide, guideOff: () => settings.guideOff,
+    usesBoardMinimap, screenWidth: () => innerWidth, screenHeight: () => innerHeight,
+    onWorld: (x, y) => document.elementFromPoint(x, y) === $('world'),
+    sees, tabTypes: (w, h) => tabTypes(w, h), getSalvageApproach,
+});
 const visibleElement = (selector) => {
     const el = document.querySelector(selector);
     return el?.checkVisibility({ visibilityProperty: true }) ? el : null;
 };
-function screenPoint(x, y, z = 20) {
-    const point = renderer.worldToScreen(x, y, z);
-    const inside =
-        point.x > 30 && point.x < innerWidth - 30 && point.y > 130 && point.y < innerHeight - 90;
-    return inside ? { x: point.x, y: point.y } : null;
-}
-function freeCellPoint(type, width = 1) {
-    const shown = displayedWorld();
-    if (!shown?.base) return null;
-    const projected = (col, row) => {
-        const spot = getBuildingPosition(shown.base, { col, row, w: 1, h: 1 });
-        const point = screenPoint(spot.x, spot.y, renderer.getDeckHeight(shown));
-        if (!point || document.elementFromPoint(point.x, point.y) !== $('world')) return null;
-        const pick = renderer.screenToBuildCell(point.x, point.y, state);
-        return pick.col === col && pick.row === row ? point : null;
-    };
-    for (let row = state.base.rows - 1; row >= 0; row--) {
-        for (let col = state.base.cols - width; col >= 0; col--) {
-            const preview = planning.mode === 'move' ? getMovePreview(state, planning.id, col, row)
-                : getRectPreview(state, type, col, row, width, 1);
-            if (!preview.ok) continue;
-            const first = projected(col, row);
-            if (!first) continue;
-            if (width === 1) return first;
-            const last = projected(col + width - 1, row);
-            if (last) return [first, last];
-        }
-    }
-    return null;
-}
-function guideHuntTarget() {
-    if (state.stats.kills && !fieldGuide.active.huntAdvancing(state)) {
-        const drop = nearbySalvage().find(node => node.deposit == null && node.force === 1);
-        if (drop) return { x: drop.x, y: drop.y, loot: true };
-    }
-    const target = ExpeditionGuide.openingVillage(state);
-    fieldGuide.active.setHuntVillage(target?.id ?? null);
-    return target;
-}
-function focusGuideHunt({ allowPaused = false } = {}) {
-    if (
-        GUIDE_STEPS[fieldGuide.active.step]?.id !== 'hunt' ||
-        screenSession.screen !== 'play' ||
-        state.status !== 'playing' ||
-        screenSession.modalOpen ||
-        document.hidden ||
-        (!allowPaused && scenePaused()) ||
-        settings.guideOff
-    )
-        return false;
-    const hunt = guideHuntTarget();
-    if (!hunt) return false;
-    // Leave room above the projected ground point for the raised enemy label.
-    frameGuidePoints([hunt], 64);
-    return true;
-}
-function frameFirstHuntOnReturn() {
-    if (fieldGuide.active.huntFramed || state.order.type === 'attack' || fieldCommands.selected !== 'attack' ||
-        !rulesOf(state).localRadar || !state.openWorld) return;
-    fieldGuide.active.setHuntFramed(focusGuideHunt({ allowPaused: true }));
-}
-function frameGuidePoints(targets, headroom = 0) {
-    setMapOpen(false);
-    follow = false;
-    const top = Math.max(130, $('guide').getBoundingClientRect().bottom + 8) + headroom;
-    const area = { left: 28, top, width: innerWidth - 56, height: innerHeight - 90 - top };
-    renderer.focusVillage(state, {
-        area: area.width > 40 && area.height > 40 ? area : undefined,
-        targets,
-    });
-    renderGuide();
-}
-function focusGuideParts(includeLoot = false) {
-    if (screenSession.screen === 'build') screenSession.closeToPlay(state?.mode);
-    let target = null;
-    for (const node of nearbySalvage()) {
-        if ((!includeLoot && node.deposit == null) || node.force !== 1) continue;
-        target = getSalvageApproach(state, node);
-        if (target) break;
-    }
-    if (!target) {
-        setMapOpen(true);
-        toast(tr('회로 지도에서 광맥이나 적 마을을 찾아요.', 'Look for a deposit or enemy village on the circuit map.'));
-        return;
-    }
-    fieldGuide.active.setSalvage({ id: target.node.id, tick: state.tick, target });
-    frameGuidePoints(target.point ? [target.point, target.node] : [target.node]);
-    if (includeLoot) {
-        selectCommand('move');
-        toast(target.point
-            ? tr('부품 옆 빈 땅을 눌러 마을을 옮기세요.', 'Tap the ground near the parts to move there.')
-            : tr('일꾼이 회수할 수 있는 거리예요.', 'Workers are within collecting range.'));
-    }
-}
-function guideSalvage() {
-    const saved = fieldGuide.active.salvage;
-    if (!saved) return null;
-    if (saved.tick !== state.tick) {
-        const node = state.nodes.find((item) => item.id === saved.id);
-        saved.target = node && sees(node) ? getSalvageApproach(state, node) : null;
-        saved.tick = state.tick;
-    }
-    return saved.target;
-}
-function gatheringGuide(title, cost) {
-    const parts = Math.floor(state.resources.parts);
-    const balance = tr(`부품 ${parts}/${cost}`, `Parts ${parts}/${cost}`);
-    const controls = { title, detail: balance, focusParts: true };
-    if (screenSession.screen !== 'play' || !fieldGuide.active.salvage) return controls;
-    if (state.base.target && state.order.type === 'follow') return {
-        title: tr('마을이 이동 중이에요', 'Village on the move'),
-        detail: balance,
-    };
-    const salvage = guideSalvage();
-    if (!salvage) return controls;
-    if (!salvage.point) return {
-        title: tr('일꾼이 광맥에서 부품을 회수해요', 'Workers collect parts from the deposit'),
-        detail: balance,
-    };
-    if (fieldCommands.selected !== 'move') return {
-        title: tr('마을 이동을 선택하세요', 'Select Village Move'),
-        detail: balance,
-        target: '#cmd-move',
-    };
-    const point = screenPoint(salvage.point.x, salvage.point.y, 0);
-    return point && document.elementFromPoint(point.x, point.y) === $('world') ? {
-        title: tr('광맥 옆 표시로 이동하세요', 'Move to the marker by the deposit'),
-        detail: balance + ' · ' + tr('일꾼이 자동으로 회수해요', 'Workers collect automatically'),
-        point,
-    } : controls;
-}
-function guideRect() {
-    if (!state?.openWorld || settings.guideOff || planning.mode !== 'place' || !rulesOf(state).localRadar)
-        return null;
-    const id = GUIDE_STEPS[fieldGuide.active.step]?.id;
-    const plan = id === 'squad' ? ExpeditionGuide.squadPlan(state) : id === 'radar' ? fieldGuide.active.radarPlan(state) : null;
-    return plan?.type && tabTypes(plan.w, plan.h).includes(plan.type) && state.resources.parts >= plan.cost ? { ...plan, valid: true } : null;
-}
+const guideActions = new GuideActions({
+    fieldGuide, screenSession, appScenes, document, scenePaused, settings, guideTargets, fieldCommands,
+    setMapOpen: open => setMapOpen(open), fieldCamera, $, get innerWidth() { return innerWidth; },
+    get innerHeight() { return innerHeight; }, get renderer() { return renderer; }, renderGuide,
+    toast: (...args) => toast(...args), tr, selectCommand, fieldObjectives, movingToGoal: goal => movingToGoal(goal),
+    sendScout: (...args) => sendScout(...args), issue, sees,
+});
+const guideLesson = new GuideLessonContent({
+    appScenes, tr, screenSession, fieldGuide, guideTargets, fieldCommands, document, $, socketLabel, unitName,
+    planning, get facilityCatalog() { return facilityCatalog; }, goalDirection: (...args) => goalDirection(...args),
+    guideActions, fieldObjectives, movingToGoal: goal => movingToGoal(goal), isBarracks, blockLabel, displayedWorld,
+    presentationFrames, get renderer() { return renderer; }, get navigation() { return navigation; }, EN,
+});
+const sightPanel = new FieldSightPanel({
+    tr, settings, joinStatus, displayedWorld, scenePaused, screenSession, appScenes, sees, fieldGuide,
+    battleView, fieldCamera, get renderer() { return renderer; }, $, renderGuide,
+    focusVillage: (...args) => focusVillage(...args), moveToDeposit: point => minimapPanel.moveToDeposit(point),
+    fieldCommands, updateCommandBar, issue, resourcePanel, defeatCinematic, document,
+    get innerWidth() { return innerWidth; }, get innerHeight() { return innerHeight; },
+});
 
-function buildLesson(plan) {
-    const radar = plan.type === 'radar';
-    const label = radar ? socketLabel('radar') : unitName(CONFIG.buildings[plan.type].squad.type);
-    const growthRoute = radar ? 'radar' : 'build';
-    if (screenSession.screen !== 'build' || planning.mode !== 'place' || facilityCatalog.tab !== (radar ? 'socket' : 'barracks')) return {
-        title: radar ? tr('레이더를 지으세요', 'Build a radar') : tr('새 부대를 만드세요', 'Add a squad'),
-        detail: tr(label + ' · 부품 ' + plan.cost, label + ' · ' + plan.cost + ' parts'),
-        target: screenSession.screen !== 'build' ? '#growth-button' : radar ? '#facility-mode-utility' : '#facility-mode-build',
-        growthRoute,
-    };
-    const picker = $('rect-picker');
-    if (picker && !picker.hidden && picker.querySelector('[data-place-type="' + plan.type + '"]:enabled'))
-        return { title: tr(label + ' 선택', 'Choose ' + label), growthRoute };
-    const size = plan.w + '×' + plan.h;
-    return {
-        title: plan.type === 'barracks' ? tr('빈 한 칸을 누르세요', 'Tap one free cell')
-            : tr(size + '칸을 드래그하세요', 'Drag over ' + size + ' cells'),
-        detail: tr(label + ' 선택', 'Choose ' + label),
-        focusCell: true,
-        growthRoute,
-    };
-}
-
-function radarGuide() {
-    const plan = fieldGuide.active.radarPlan(state);
-    if (!plan) return {
-        title: tr('레이더를 놓을 자리를 만드세요', 'Make room for the radar'),
-        detail: tr('시설을 옮겨 2×2칸을 비우거나 마을을 확장하세요', 'Clear a 2×2 space or expand your village'),
-        target: screenSession.screen === 'build' ? '#facility-mode-manage' : '#growth-button',
-    };
-    if (plan.facility) return demolitionGuide('socket', plan.facility, plan.cost);
-    if (plan.radar) return { title: tr('레이더 건설 중', 'Building radar') };
-    if (state.resources.parts < plan.cost)
-        return gatheringGuide(tr('레이더에 쓸 부품을 모으세요', 'Gather parts for the radar'), plan.cost);
-    return buildLesson(plan);
-}
-
-function scoutFightContent() {
-    if (screenSession.screen === 'build') return {
-        title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
-        detail: tr('레이더로 찾은 적을 확인할 차례예요', 'See what the radar has found'),
-        target: '#close-growth',
-    };
-    const view = fieldGuide.active.scoutView ?? ExplorationContacts.observe(state);
-    if (!view.reading) return {
-        title: tr('레이더 탐지 대기', 'Waiting for radar'),
-        detail: tr(`탐지에 전류 ${CONFIG.buildings.radar.energyPerScan} 필요`,
-            `Needs ${CONFIG.buildings.radar.energyPerScan} power per scan`),
-    };
-    const target = fieldGuide.active.scoutRecommendation(state, view);
-    if (!target) return scoutSearchContent(view);
-    const name = tr('정찰한 적 마을', 'Scouted village');
-    const advancing = ExpeditionGuide.scoutOrderMatches(state, target);
-    const marker = goalMarker(target);
-    return {
-        title: advancing ? tr(`${name}로 진격 중`, 'Advancing to the scouted enemy') : tr(`${name} 공략`, `Attack: ${name}`),
-        detail: goalDirection(target, marker),
-        enemyPoint: marker,
-        point: marker,
-        action: advancing ? null : 'advance',
-        use: advancing ? null : () => advanceScoutFight(target),
-    };
-}
-
-function scoutSearchContent(view) {
-    if (!(view.power.troops > 0)) return {
-        title: tr('병력 충원 중', 'Replenishing squads'),
-    };
-    const point = fieldObjectives.scout(view);
-    if (!point) return {
-        title: tr('주변에 싸울 만한 적이 없어요', 'No suitable enemies nearby'),
-        detail: tr('미니맵에서 다음 구역을 살펴보세요', 'Check the map for another area'),
-    };
-    const moving = movingToGoal({ kind: 'scout', point });
-    const canScout = !moving && !state.base.jump;
-    return {
-        title: moving ? tr('정찰 중', 'Scouting') : tr('싸울 만한 적을 찾아보세요', 'Find a fight your squad can take'),
-        detail: goalDirection(point),
-        action: canScout ? 'scout' : null,
-        use: canScout ? () => advanceScoutSearch(point) : null,
-    };
-}
-
-function advanceScoutSearch(presented) {
-    if (screenSession.screen !== 'play' || settings.guideOff || GUIDE_STEPS[fieldGuide.active.step]?.id !== 'scout-fight') return;
-    const view = ExplorationContacts.observe(state);
-    if (!view.reading || fieldGuide.active.scoutRecommendation(state, view) ||
-        !(view.power.troops > 0) || getPortalTravel(state)) return renderGuide();
-    const point = fieldObjectives.scout(view);
-    if (point !== presented || movingToGoal({ kind: 'scout', point })) return renderGuide();
-    sendScout(view, point);
-}
-
-function advanceScoutFight(presented) {
-    if (scenePaused()) return toast(tr('원정을 계속한 뒤 진격하세요.', 'Resume first to advance.'), true);
-    if (GUIDE_STEPS[fieldGuide.active.step]?.id !== 'scout-fight' || settings.guideOff) return;
-    const view = ExplorationContacts.observe(state);
-    const target = fieldGuide.active.scoutRecommendation(state, view);
-    if (!target || target !== presented) return renderGuide();
-    if (view.power.troops <= 0) return toast(tr('병영에서 충원 중이에요.', 'Waiting for reinforcements.'), true);
-    const id = target.id;
-    const point = { x: target.x, y: target.y };
-    fieldGuide.active.commitScoutOrder(state, point);
-    selectCommand('attack');
-    follow = true;
-    issue({ type: 'attack', ...point, targetId: sees(point) ? id : null });
-}
-
-function jumpPracticePoint() {
-    const base = state.base;
-    const onField = (point) => {
-        const screen = screenPoint(point.x, point.y, 0);
-        return screen && document.elementFromPoint(screen.x, screen.y) === $('world') ? screen : null;
-    };
-    const previous = fieldGuide.active.jumpPoint;
-    // Keep one place to aim until the player moves away or the camera loses it.
-    if (previous && DMath.hypot(base.x - previous.originX, base.y - previous.originY) < 60) {
-        const screen = onField(previous);
-        if (screen) return screen;
-    }
-    const map = getWorldMap(state);
-    const gap = VillageFrame.farthestDistance(base, base) + 30;
-    const portals = getWorldPortals(state);
-    const preferred = ExpeditionGuide.openingJumpDirection(state) ?? VillageFrame.heading(base);
-    for (const angle of [0, -Math.PI / 4, Math.PI / 4, -Math.PI / 2, Math.PI / 2, Math.PI]) {
-        const direction = preferred + angle;
-        const distance = gap + 150;
-        const point = { x: base.x + DMath.cos(direction) * distance, y: base.y + DMath.sin(direction) * distance };
-        if (!clearGroundPoint(map, point, gap) || portals.some(p =>
-            DMath.hypot(p.x - point.x, p.y - point.y) < PORTAL.radius + gap)) continue;
-        const screen = onField(point);
-        if (screen) {
-            fieldGuide.active.setJumpPoint({ ...point, originX: base.x, originY: base.y });
-            return screen;
-        }
-    }
-    return null;
-}
-
-function jumpGuideContent() {
-    if (screenSession.screen === 'build') return {
-        title: tr('전장으로 돌아가세요', 'Return to the battlefield'), target: '#close-growth',
-    };
-    if (state.base.jump) return {
-        title: tr('마을이 뛰는 중', 'Village in the air'),
-    };
-    if (state.base.jumpAim) return {
-        title: tr('놓으면 점프', 'Release to jump'),
-    };
-    const point = jumpPracticePoint();
-    return {
-        title: point ? tr('꾹 눌러 점프 조준', 'Hold to aim your jump')
-            : tr('마을 앞 빈 바닥을 꾹 누르기', 'Hold the ground in front of your village'),
-        point,
-    };
-}
-
-function fullDeckGuide(type) {
-    const cells = state.base.cols * state.base.rows;
-    if (state.buildings.reduce((used, item) => used + (item.cells?.length ?? item.w * item.h), 0) < cells) return null;
-    // Protect the only trained squad where possible and choose the smallest investment.
-    const candidates = state.buildings.filter((item) => getDemolitionPreview(state, item.id).ok);
-    const spare = candidates.filter((item) => !isBarracks(item.type));
-    const chosen = (spare.length ? spare : candidates).sort(
-        (a, b) => a.invested.parts - b.invested.parts || a.id - b.id,
-    )[0];
-    return chosen ? demolitionGuide(type, chosen) : null;
-}
-function demolitionGuide(type, chosen, remainingCost) {
-    const label = isBarracks(chosen.type) ? blockLabel('barracks') : socketLabel(chosen.type);
-    const refund = getDemolitionPreview(state, chosen.id).refund.parts;
-    const shown = displayedWorld();
-    const target = shown && !frameLayout ? getBuildingPosition(shown.base, chosen) : null;
-    const point = target ? screenPoint(target.x, target.y, renderer.getDeckHeight(shown)) : null;
-    return {
-        title: remainingCost == null ? tr('빈 칸을 하나 만드세요', 'Make a free cell')
-            : tr('레이더를 놓을 자리를 만드세요', 'Make room for the radar'),
-        detail: label + (remainingCost == null
-            ? tr(' · 철거 후 다시 배치', ' · Remove it, then place again')
-            : tr(` · 철거 시 +${refund} 부품 · 레이더 ${remainingCost}`,
-                ` · Remove for +${refund} parts · Radar ${remainingCost}`)),
-        point: planning.mode === 'manage' && point &&
-            document.elementFromPoint(point.x, point.y) === $('world') ? point : null,
-        actionLabel: tr('철거할 시설 보기', 'Show facility'),
-        use: () => {
-            guidedDemolition = { buildingId: chosen.id, type };
-            navigation.navigate({ screen: 'build', item: type,
-                query: { stage: 'manage', building: String(chosen.id) } });
-            requestAnimationFrame(() => $('demolish-building').focus({ preventScroll: true }));
-        },
-    };
-}
-function guideContent(id) {
-    if (id === 'jump') return jumpGuideContent();
-    if (id === 'radar') return radarGuide();
-    if (id === 'scout-fight') return scoutFightContent();
-    if (id === 'squad') {
-        const plan = ExpeditionGuide.squadPlan(state);
-        if (!plan) return fullDeckGuide('barracks') ?? {};
-        if (state.resources.parts < plan.cost)
-            return gatheringGuide(tr('병영을 지을 부품을 모으세요', 'Gather parts for barracks'), plan.cost);
-        return buildLesson(plan);
-    }
-    if (id === 'hunt') {
-        if (screenSession.screen === 'build') return {
-            title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
-            detail: tr('새 부대를 진격시켜 보세요', 'Try advancing your squad'), target: '#close-growth',
-        };
-        if (fieldCommands.selected !== 'attack') return {
-            title: tr('진격을 선택하세요', `Select ${EN.attack}`),
-            detail: tr('부대가 앞장서고 마을이 따라와요', 'Squads lead, the village follows'), target: '#cmd-attack',
-        };
-        const hunt = guideHuntTarget();
-        const point = goalMarker(hunt);
-        if (fieldGuide.active.huntAdvancing(state) && (state.base.moving || ExpeditionGuide.squadInAction(state))) return {
-            title: tr('부대가 진격 중이에요', 'Squads advancing'),
-            detail: tr('부대가 앞장서고 마을이 따라와요', 'Squads lead, the village follows'),
-        };
-        if (!hunt) return {
-            title: tr('빈 땅을 눌러 진격하세요', 'Tap open ground to advance'),
-            detail: tr('부대가 앞장서고 마을이 따라와요', 'Squads lead, the village follows'),
-        };
-        return {
-            title: hunt.loot ? tr('떨어진 부품 쪽으로 진격하세요', 'Advance toward the dropped parts')
-                : tr('약한 적 마을을 누르세요', 'Tap the weak enemy village'),
-            detail: goalDirection(hunt, point),
-            point, enemyPoint: hunt.loot ? null : point,
-            focusHunt: !point,
-            actionLabel: hunt.loot && !point ? tr('부품 위치', 'Find parts') : null,
-        };
-    }
-}
-const trackerActions = {
-    advance: ['진격', EN.attack], move: ['이동', 'Move'], resume: ['이동 재개', 'Resume'],
-    scout: ['정찰', 'Scout'],
-};
-
-function renderTrackerAction(button, content) {
-    const { use, action, target, focusHunt, focusParts, focusCell } = content;
-    let label = content.actionLabel ?? (action ? tr(...trackerActions[action]) : '');
-    fieldGuide.offerAction(use ?? null);
-    if (!use && (focusHunt || focusParts || focusCell)) {
-        label ||= focusHunt ? tr('적 마을', 'Enemy village') : focusParts ? tr('부품 위치', 'Find parts') : tr('자리 보기', 'Show cell');
-        fieldGuide.offerAction(focusHunt ? focusGuideHunt : focusParts ? focusGuideParts : focusVillage);
-    }
-    if (!fieldGuide.hasAction && target) {
-        const labels = { '#cmd-attack': tr('진격 선택', `Select ${EN.attack}`), '#cmd-move': tr('이동 선택', 'Select Move'),
-            '#close-growth': tr('전장', 'Field'),
-            '#growth-button': tr('건설', 'Build') };
-        label = labels[target] ?? (target.startsWith('[data-pattern')
-            ? tr('배치', 'Place')
-            : content.growthRoute === 'radar' && target !== '#facility-mode-manage'
-              ? tr('건물', 'Buildings') : target === '#facility-mode-manage' ? tr('시설 관리', 'Facilities')
-                : tr('병종', 'Units'));
-        fieldGuide.offerAction(() => visibleElement(target)?.click());
-    }
-    button.hidden = !fieldGuide.hasAction;
-    DomValue.setText(button, label);
-    DomValue.setAttribute(button, 'data-action', action ?? '');
-    if (label) DomValue.setAttribute(button, 'aria-label', label + ' · ' + content.title);
-}
-
-
-function sightName(site) {
-    if (site.kind === 'mine') return tr('광맥', 'Deposit') + ' · ' + Math.floor(site.point.parts);
-    if (site.kind === 'giant')
-        return tr(GIANTS[site.giant].name, GIANTS[site.giant].en);
-    const name = site.identity ? VillageIdentity.nameOf(site.identity, settings.language) : tr('다른 마을', 'Rival');
-    return joinStatus(name, site.kind === 'fight' ? tr('교전 중', 'Fighting') : tr('운반 중', 'Hauling'));
-}
-
-function liveSight(key) {
-    const shown = displayedWorld();
-    if (!shown?.base || scenePaused() || screenSession.screen !== 'play' || state !== campaign) return null;
-    return FieldSights.visible(shown).find(item => item.key === key && sees(item.point));
-}
-
-function inspectSite(key) {
-    const site = liveSight(key);
-    if (!site) return;
-    // A peek moves only the camera. Leave the order, zoom and tutorial intact.
-    fieldGuide.inspect(site);
-    raidView = null;
-    follow = false;
-    const other = site.guard?.point ?? site.point;
-    renderer.focus((site.point.x + other.x) / 2, (site.point.y + other.y) / 2, true);
-    $('field-sights').hidden = true;
-    renderGuide();
-}
-
-function sightContent(site) {
-    const mine = site.kind === 'mine';
-    const giant = site.kind === 'giant';
-    return {
-        title: sightName(site),
-        detail: site.guard ? sightName(site.guard) : '',
-        action: mine ? 'move' : giant ? 'advance' : null,
-        use: !mine && !giant ? null : () => {
-            if (scenePaused() || fieldGuide.inspected?.key !== site.key) return;
-            const current = liveSight(site.key);
-            if (!current) return focusVillage();
-            if (mine) return moveToDeposit(current.point);
-            const { id, x, y } = current.point;
-            fieldCommands.select('attack');
-            updateCommandBar();
-            issue({ type: 'attack', x, y, targetId: id });
-        },
-    };
-}
-
-function updateFieldSights() {
-    const root = $('field-sights');
-    const shown = displayedWorld();
-    const visible = state && state === campaign && screenSession.screen === 'play' && shown?.base &&
-        !resourceFocus && !scenePaused() && !defeatCinematic.active && !document.body.classList.contains('map-open');
-    if (!visible) {
-        root.hidden = true;
-        if (screenSession.screen !== 'play' || state !== campaign || state?.status !== 'playing') fieldGuide.leaveInspection();
-        return;
-    }
-    if (getCombatAlert(state)?.danger || battleReports.read(state)?.warningUntilMs > state.elapsedMs ||
-        shown.base.jump || shown.base.jumpAim || getPortalTravel(state)) {
-        root.hidden = true;
-        if (fieldGuide.inspected) focusVillage();
-        return;
-    }
-    if (raidView || !follow) {
-        root.hidden = true;
-        if (fieldGuide.inspected) {
-            const current = liveSight(fieldGuide.inspected.key);
-            if (!current) return focusVillage();
-            fieldGuide.inspect(current);
-        }
-        return;
-    }
-    const choices = FieldSights.markers(FieldSights.visible(shown), p => renderer.worldToScreen(p.x, p.y), innerWidth, innerHeight);
-    for (const button of Array.from(root.children)) {
-        if (!choices.some(site => site.key === button.dataset.key)) button.remove();
-    }
-    for (const site of choices) {
-        const { key, kind, edge, point, guard } = site;
-        let button = Array.from(root.children).find(item => item.dataset.key === key);
-        if (!button) {
-            button = document.createElement('button');
-            button.type = 'button';
-            button.dataset.key = key;
-            button.onclick = () => inspectSite(key);
-            root.append(button);
-        }
-        const tag = kind + ':' + Boolean(guard);
-        if (button.dataset.tag !== tag) {
-            button.dataset.tag = tag;
-            button.dataset.kind = kind;
-            button.innerHTML = '<span>' + GameIcons.svg(kind === 'mine' || kind === 'haul' ? 'parts' : 'sword') +
-                '<b></b>' + (guard ? GameIcons.svg('threat') : '') + '</span>' + GameIcons.svg('arrow');
-        }
-        const title = joinStatus(sightName(site), guard && sightName(guard));
-        DomValue.setAttribute(button, 'aria-label', tr('둘러보기 · ', 'Look at ') + title);
-        DomValue.setAttribute(button, 'title', title);
-        DomValue.setText(button.querySelector('b'), kind === 'mine' ? Math.floor(point.parts)
-            : kind === 'giant' ? tr('보스', 'Boss') : site.crest?.mark ?? tr('마을', 'IC'));
-        const transform = `translate(${edge.x}px,${edge.y}px) translate(-50%,-50%)`;
-        if (button.style.transform !== transform) button.style.transform = transform;
-        const bearing = edge.angle.toFixed(2) + 'rad';
-        if (button.style.getPropertyValue('--bearing') !== bearing) button.style.setProperty('--bearing', bearing);
-    }
-    root.hidden = !choices.length;
-}
-
-function renderGuide() {
-    const root = $('guide');
-    fieldGuide.observe(state);
-    const expedition = rulesOf(state).localRadar;
-    const active = state.openWorld && state.status === 'playing' && expedition &&
-        (screenSession.screen === 'play' || screenSession.screen === 'build') && !screenSession.modalOpen && !resourceFocus;
-    const wasScoutFight = GUIDE_STEPS[fieldGuide.active.step]?.id === 'scout-fight';
-    if (active && expedition && !settings.guideOff && wasScoutFight) fieldGuide.active.observeScout(ExplorationContacts.observe(state));
-    const step = active && expedition && !settings.guideOff ? fieldGuide.active.advance(state) : GUIDE_STEPS.length;
-    const id = GUIDE_STEPS[step]?.id;
-    const open = document.body.classList.contains('map-open');
-    const looking = fieldGuide.inspected && screenSession.screen === 'play' && state === campaign;
-    const teaching = !looking && Boolean(id) && !getPortalTravel(state);
-    // Rally and a distant scout objective must not compete for the same tap.
-    const defending = active && screenSession.screen === 'play' && id === 'scout-fight' &&
-        (getCombatAlert(state)?.danger || battleReports.read(state)?.warningUntilMs > state.elapsedMs);
-    const shown = active && !open && !defending && (teaching || screenSession.screen === 'play');
-    if (shown && teaching && id === 'jump' && screenSession.screen === 'play' && !fieldGuide.active.jumpLessonShown) {
-        fieldGuide.active.showJumpLesson();
-        if (state.order.type !== 'attack') selectCommand('move');
-    }
-    let content = {};
-    if (shown) content = looking ? sightContent(fieldGuide.inspected) : teaching ? guideContent(id) : expeditionGoalContent();
-    if (shown && wasScoutFight && fieldGuide.active.scout?.won && step === GUIDE_STEPS.length)
-        fieldGuide.active.announceScout(true);
-    if (shown && !teaching && !looking && fieldGuide.active.scout?.announced && content.action === 'advance') {
-        const advance = content.use;
-        content.use = () => { fieldGuide.active.announceScout(false); advance(); };
-    }
-    const locate = $('guide-action');
-    if (root.hidden === shown) root.hidden = !shown;
-    document.body.classList.toggle('objective-visible', shown);
-    if (!shown) {
-        fieldGuide.offerAction(null);
-        locate.hidden = true;
-        fieldGuide.routeGrowth(null);
-        return;
-    }
-    const { title, detail, target, point, enemyPoint, growthRoute } = content;
-    fieldGuide.routeGrowth(growthRoute ?? null);
-    renderTrackerAction(locate, content);
-    DomValue.setText($('guide-title'), title);
-    const guideDetail = $('guide-detail');
-    DomValue.setText(guideDetail, detail ?? '');
-    guideDetail.hidden = !detail;
-    const count = $('guide-count');
-    count.hidden = !teaching;
-    if (teaching) {
-        DomValue.setText(count, `${step + 1}/${GUIDE_STEPS.length}`);
-        DomValue.setAttribute(count, 'aria-label', tr(`튜토리얼 ${GUIDE_STEPS.length}단계 중 ${step + 1}단계`,
-            `Tutorial step ${step + 1} of ${GUIDE_STEPS.length}`));
-    }
-    $('guide-skip').hidden = !teaching && !looking;
-    DomValue.setText($('guide-skip'), looking ? tr('복귀', 'Back') : tr('건너뛰기', 'Skip'));
-    DomValue.setAttribute($('guide-skip'), 'aria-label', looking ? tr('내 마을로 복귀', 'Back to village') : tr('튜토리얼 건너뛰기', 'Skip tutorial'));
-    const enemyLabel = $('guide-enemy');
-    enemyLabel.hidden = !enemyPoint;
-    if (enemyPoint) {
-        DomValue.setText(enemyLabel.lastElementChild, teaching && id !== 'scout-fight' ? tr('약한 적 마을', 'Weak enemy village') : '');
-        const x = Math.round(enemyPoint.x);
-        const y = Math.round(enemyPoint.y - 8);
-        enemyLabel.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
-    }
-    const element = target && visibleElement(target);
-    const box = element
-        ? element.getBoundingClientRect()
-        : point && { x: point.x - 28, y: point.y - 28, width: 56, height: 56 };
-    const ring = $('guide-ring');
-    const aim = id === 'jump' && Boolean(point);
-    if (ring.classList.contains('jump-aim') !== aim) {
-        ring.classList.toggle('jump-aim', aim);
-        ring.innerHTML = aim ? GameIcons.svg('pointer') : '';
-    }
-    ring.hidden = !box;
-    if (!box) return;
-    ring.style.transform = `translate(${Math.round(box.x - 5)}px, ${Math.round(box.y - 5)}px)`;
-    ring.style.width = `${Math.round(box.width + 10)}px`;
-    ring.style.height = `${Math.round(box.height + 10)}px`;
+const guidePanel = new GuidePanelView({
+    guide:fieldGuide, element:$, body:document.body, tr, attackLabel:EN.attack,
+    focusGuideHunt:guideActions.focusGuideHunt.bind(guideActions),focusGuideParts:guideActions.focusGuideParts.bind(guideActions),focusVillage,visibleElement,
+    selectCommand,sightContent:sightPanel.sightContent.bind(sightPanel),guideContent:guideLesson.guideContent.bind(guideLesson),expeditionGoalContent,battleReport:state=>battleReports.read(state),
+});
+function renderGuide(){
+    guidePanel.render({state:appScenes.state,campaign:appScenes.campaign,screen:screenSession.screen,modalOpen:screenSession.modalOpen,resourceFocus:resourcePanel.focus,guideOff:settings.guideOff});
 }
 
 // Portal buttons are a view of the existing command and actual travel state, not a second routing system.
-function chooseMapPortal(portals) {
-    const travel = getPortalTravel(state);
-    const chosen = portals.find((p) => p.to === (travel?.to ?? minimap.selectedTo));
-    if (chosen) return chosen;
-    const rank = (p) => state.openedRegions.includes(p.to) ? 1 : 0;
-    return [...portals].sort((a,b) => rank(a)-rank(b) ||
-        DMath.hypot(a.x-state.base.x,a.y-state.base.y)-DMath.hypot(b.x-state.base.x,b.y-state.base.y) || a.to-b.to)[0];
-}
-function worldDirection(portal) {
-    const from = renderer.worldToScreen(state.base.x, state.base.y);
-    const to = renderer.worldToScreen(portal.x, portal.y);
-    const dx = to.x-from.x, dy = to.y-from.y;
-    const degrees = Math.atan2(dx,-dy)*180/Math.PI;
-    const labels = settings.language === 'en'
-        ? ['N','NE','E','SE','S','SW','W','NW'] : ['↑ 북','↗ 북동','→ 동','↘ 남동','↓ 남','↙ 남서','← 서','↖ 북서'];
-    return { degrees, label: labels[(Math.round(degrees/45)+8)%8],
-        distance: Math.round(Math.hypot(portal.x-state.base.x,portal.y-state.base.y)) };
-}
-function strongholdLabel(target) {
-    return tr(target.name, boardName(CONFIG.boards[target.boardId]) + ' stronghold');
-}
-function updateStrongholdControls() {
-    const target = state && ExplorationContacts.observe(state).stronghold;
-    const button = $('map-stronghold');
-    const campaignPlay = screenSession.screen === 'play' && Boolean(target);
-    button.hidden = !campaignPlay;
-    const advance = $('map-advance');
-    advance.hidden = !campaignPlay || target.cleared || !rulesOf(state).localRadar;
-    if (!advance.hidden) DomValue.setText(advance, tr('진격', EN.attack));
-    if (!campaignPlay || !renderer) {
-        $('gate-layout').hidden = true;
-        return;
-    }
-    const name = strongholdLabel(target);
-    const analysis = $('map-stronghold-info');
-    const layout = $('gate-layout');
-    analysis.hidden = !target.power;
-    if (target.power) {
-        const summary = [fieldICName(target), squadSummary(target.power), facilitySummary(target), contactActivity(target),
-            target.interception && tr('⚠ 다른 마을 개입 주의', '⚠ Other villages nearby')];
-        DomValue.setText(analysis, summary.filter(Boolean).join(' · '));
-    }
-    showForecast($('gate-forecast'), target.power && minimap.radar?.forecast(target));
-    if (!target.layout || layout.dataset.village !== String(target.id)) layout.hidden = true;
-    if (!layout.hidden) renderLayout(layout, target);
-    DomValue.setAttribute(button, 'aria-expanded', !layout.hidden);
-    const direction = worldDirection(target);
-    const status = target.cleared ? tr('격파 완료', 'Defeated') : direction.label + ' · ' + direction.distance.toLocaleString();
-    const inspect = target.layout ? layout.hidden ? tr(' · 배치 보기', ' · Layout') : tr(' · 접기', ' · Hide') : '';
-    const tracked = rulesOf(state).localRadar && expeditionGoal().kind === 'gate';
-    DomValue.setAttribute(button, 'data-tracked', tracked);
-    if (minimap.stronghold) DomValue.setAttribute(minimap.stronghold, 'data-tracked', tracked);
-    DomValue.setText($('map-stronghold-name'), '◆ ' + name + inspect);
-    DomValue.setText($('map-stronghold-status'), target.cleared ? status : status + ' · ' + gateReward(target));
-    DomValue.setAttribute(button, 'data-cleared', target.cleared);
-}
-function advanceOnGate() {
-    const target = ExplorationContacts.observe(state).stronghold;
-    if (!target || target.cleared || !rulesOf(state).localRadar) return;
-    advanceOnVillage(target, sees(target));
-}
-function advanceOnVillage(target, visible) {
-    if (scenePaused()) return toast(tr('원정을 계속한 뒤 진격하세요.', 'Resume first to advance.'), true);
-    if (!state.units.some(u => u.villageId === (state.id ?? 0) && u.hp > 0 && u.type !== 'worker'))
-        return toast(tr('병영을 짓고 충원을 기다리세요.', 'Build barracks and wait for reinforcements.'), true);
-    setMapOpen(false);
-    selectCommand('attack');
-    issue({ type: 'attack', x: target.x, y: target.y, targetId: visible ? target.id : null });
-    watchBattle(target);
-}
-function previewStronghold() {
-    const target = ExplorationContacts.observe(state).stronghold;
-    if (!target) return;
-    if (!target.cleared) trackExpeditionGoal('gate', target);
-    if (target.layout) {
-        const panel = $('gate-layout');
-        panel.hidden = !panel.hidden;
-        if (!panel.hidden) {
-            minimap.radar.choose(null);
-            renderLayout(panel, target);
-        }
-        updateMinimap();
-        if (!panel.hidden) panel.scrollIntoView({ block: 'nearest' });
-        return;
-    }
-    follow = false;
-    if (CampaignNeighborhood.discovered(state, target.x, target.y)) renderer.focus(target.x, target.y, true);
-    else focusVillage();
-    updateMinimapPose(displayedWorld(), true);
-}
-function previewMapPortal(to) {
-    const portal = ExplorationContacts.observe(state).portals.find((p) => p.to === to);
-    if (!portal) return;
-    minimap.choosePortal(to);
-    if (!portal.locked) trackExpeditionGoal('portal', portal);
-    follow = false;
-    if (CampaignNeighborhood.discovered(state, portal.x, portal.y)) renderer.focus(portal.x, portal.y, true);
-    else focusVillage();
-    updateMinimapPose(displayedWorld(), true);
-    updateMapPortalControls();
-}
-function travelToPortal(to) {
-    if (!state?.openWorld || !ExplorationContacts.observe(state).portals.some((p) => p.to === to && !p.locked)) return;
-    if (scenePaused()) {
-        toast(tr('원정을 계속한 뒤 이동하세요.', 'Resume the expedition before travelling.'), true);
-        return;
-    }
-    if (screenSession.screen !== 'play') screenSession.closeToPlay(state?.mode);
-    setMapOpen(false);
-    follow = true;
-    issue({type:'portal',to});
-}
-function updateMapPortalControls() {
-    if (!state?.openWorld || screenSession.screen !== 'play' || !renderer ||
-        !document.body.classList.contains('map-open')) return;
-    const { portals, lastVictory } = ExplorationContacts.observe(state);
-    const archive = $('last-victory');
-    const layout = $('victory-layout');
-    archive.hidden = !lastVictory;
-    if (!lastVictory || layout.dataset.village !== String(lastVictory.id)) layout.hidden = true;
-    if (lastVictory) {
-        const label = lastVictory.stronghold ? strongholdLabel(lastVictory) : compactVillageName(lastVictory);
-        DomValue.setText(archive, tr('최근 격파 설계도 · ', 'Last defeated · ') + label);
-        DomValue.setAttribute(archive, 'aria-expanded', !layout.hidden);
-        if (!layout.hidden) renderLayout(layout, lastVictory);
-    }
-    const travel = getPortalTravel(state);
-    minimap.visitPortals(state, getCampaignBoard(state));
-    const selected = chooseMapPortal(portals);
-    const panel = $('map-portal-controls');
-    panel.hidden = false;
-    for (const [id,value] of [['map-legend-self',tr('아군','Allies')],['map-legend-portal',tr('포털','Portal')],['map-legend-enemy',tr('적 병력·마을','Enemy forces')],['map-legend-resource',tr('광맥','Deposit')],['map-legend-boss',tr('보스 서식지','Boss habitat')],['map-legend-gate',tr('관문 마을','Gate stronghold')],['map-connected-heading',portals.length ? tr('연결된 기판','Connected boards') : tr('주변에 포털 없음','No portal in range')],['map-home',tr('내 위치','My location')]]) DomValue.setText($(id),value);
-    const key = [minimap.portalBoard,settings.language,portals.map(p=>p.to+':'+p.locked).join(',')].join('/');
-    const list = $('map-portal-list');
-    if (minimap.portalKey !== key) {
-        minimap.showPortalList(key);
-        list.replaceChildren(...portals.map((p) => {
-            const row = document.createElement('div');
-            row.className = 'map-portal-row';
-            row.dataset.to = p.to;
-            const preview = document.createElement('button');
-            preview.className = 'map-portal-preview';
-            preview.dataset.portalPreview = p.to;
-            const name = document.createElement('b');
-            name.textContent = boardName(CONFIG.boards[p.to]);
-            const details = document.createElement('small');
-            preview.append(name,details);
-            const go = document.createElement('button');
-            go.className = 'map-portal-go';
-            go.dataset.portalGo = p.to;
-            row.append(preview,go);
-            return row;
-        }));
-    }
-    for (const row of list.children) {
-        const portal = portals.find((p)=>p.to===Number(row.dataset.to));
-        if (!portal) continue;
-        const d = worldDirection(portal);
-        const moving = travel?.to === portal.to;
-        const chosen = selected?.to === portal.to;
-        row.dataset.selected = String(chosen);
-        const roster = portal.to === minimap.selectedTo ? ' · ' + WORLD_ROSTERS[portal.to].map(unitName).join(' / ') : '';
-        DomValue.setText(row.firstElementChild.lastElementChild, d.label+' · '+d.distance.toLocaleString()+
-            (state.openedRegions.includes(portal.to)?' · '+tr('방문','Visited'):'') + roster);
-        const go = row.lastElementChild;
-        DomValue.setText(go, moving && travel.held ? tr('계속 이동', 'Resume') :
-            moving ? (travel.waiting?tr('대기 중','Waiting'):tr('이동 중','Travelling')) : tr('이동','Go'));
-        go.disabled = portal.locked || (moving && !travel.held);
-        DomValue.setAttribute(go,'aria-label',boardName(CONFIG.boards[portal.to])+' '+go.textContent);
-    }
-    for (const marker of $('minimap').querySelectorAll('[data-portal-to]')) {
-        const chosen = Number(marker.dataset.portalTo)===selected?.to;
-        DomValue.setAttribute(marker,'stroke',chosen?'#fff1aa':'#edfaff');
-        DomValue.setAttribute(marker,'stroke-width',chosen?'1.4':'.7');
-    }
-}
-function buildMinimap(map) {
-    radarForecasts.reset();
-    if (minimap.source !== state || minimap.board !== minimapBoardId()) $('board-news').open = false;
-    let terrain = '';
-    const worldMap = getWorldMap(state);
-    const boardMap = usesBoardMinimap();
-    const scale = boardMap ? OPEN_WORLD.fogCell : 20;
-    const local = boardMap ? worldMap.boards[0] :
-        expeditionMode() ? CONFIG.boards[getCampaignBoard(state)] : null;
-    const bounds = local ?? { x: 0, y: 0, w: worldMap.width, h: worldMap.height };
-    const space = minimap.project(renderer.viewport.projection, scale, bounds);
-    DomValue.setAttribute(map, 'viewBox', MinimapSpace.viewBox(space.full));
-    const markerScale = minimap.markerScale;
-    let labels = '';
-    for (const board of local ? [local] : worldMap.boards) {
-        const open = board.id <= state.unlockedBoard;
-        terrain += `<rect x="${board.x / scale}" y="${(board.y ?? 0) / scale}" width="${board.w / scale}" height="${board.h / scale}" fill="${state.openWorld ? '#182f32' : open ? board.palette ?? '#416b50' : '#2b4d42'}" stroke="${open ? '#9cbf79' : '#56735a'}" stroke-width=".8"/>`;
-        if (!boardMap) {
-            const p = space.point(board.x + board.w / 2, (board.y ?? 0) + board.h / 2);
-            labels += `<text x="${p.x}" y="${p.y}" fill="#c2d4a8" opacity=".45" font-size="6" text-anchor="middle" font-family="sans-serif">0${board.id + 1}</text>`;
-        }
-    }
-    for (const bridge of local ? [] : worldMap.bridges) {
-        terrain += `<rect x="${bridge.x / scale}" y="${bridge.y / scale}" width="${bridge.w / scale}" height="${bridge.h / scale}" fill="${bridge.id < state.unlockedBoard ? '#d6b465' : '#68775a'}"/>`;
-    }
-    if (state.openWorld) {
-        terrain += '<path id="minimap-discovered-ground" data-map-discovered fill="' + (local.palette ?? '#416b50') + '"/>';
-        if (worldMap.terrainWalls?.length || worldMap.landmarks.some((item) => item.terrainKind)) {
-            const walls = worldMap.terrainWalls.map(({ x, y, w, h }) =>
-                `<rect x="${x / scale}" y="${y / scale}" width="${w / scale}" height="${h / scale}"/>`);
-            const rounds = worldMap.landmarks.filter((item) => item.terrainKind).map(({ x, y, r }) =>
-                `<circle cx="${x / scale}" cy="${y / scale}" r="${r / scale}"/>`);
-            terrain += '<clipPath id="minimap-terrain-fog"><use href="#minimap-discovered-ground"/></clipPath>' +
-                '<g clip-path="url(#minimap-terrain-fog)" fill="#253640" stroke="#a3b4bb" stroke-width=".35">' +
-                walls.join('') + rounds.join('') + '</g>';
-        }
-    }
-    // World geometry transforms together. Point markers remain round and upright.
-    map.innerHTML = `<g data-map-ground transform="matrix(${space.matrix.join(' ')})">${terrain}</g>
-        <g data-map-labels>${labels}</g>
-        <g data-radar visibility="hidden">
-            <g transform="matrix(${space.matrix.join(' ')})" fill="none" stroke="#70efd4">
-                <circle data-scan-range stroke-dasharray="3 3" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".45"/>
-                <circle data-scan-wave stroke-width="2" vector-effect="non-scaling-stroke"/>
-            </g>
-            <path data-scan-deposits fill="#7ff0d6"/>
-            <path data-scan-rich fill="#7ff0d6" stroke="#ffe49a" stroke-width="1.25" vector-effect="non-scaling-stroke"/>
-            <path data-scan-pads fill="#ffe185"/>
-            <path data-scan-villages fill="#f0a279"/>
-            <path data-scan-alerts fill="#ff665e" stroke="#ffd6b1" stroke-width=".6" vector-effect="non-scaling-stroke"/>
-            <path data-scan-bosses fill="#fc6ea7" stroke="#fff" stroke-width=".9" vector-effect="non-scaling-stroke"/>
-            <path data-scan-bosses-dormant fill="#fc6ea7" opacity=".35" stroke="#fff" stroke-width=".9" vector-effect="non-scaling-stroke"/>
-            <circle data-scan-selected fill="none" stroke="#fff7ad" stroke-width="1.8" vector-effect="non-scaling-stroke"/>
-        </g>
-        <g data-map-resources></g><g data-map-enemies></g>
-        <g data-map-village><circle r="${(state.openWorld ? 4.5 : 5) * markerScale}" fill="#d8f8b6" opacity=".28"/><circle r="${2.5 * markerScale}" fill="#e7f8c9" stroke="#4a725c" stroke-width=".8" vector-effect="non-scaling-stroke"/><path d="M0 -1 L1 0 L0 1Z" fill="#ffd477" data-map-heading/></g>
-        <polygon data-map-camera fill="#ebeedb" fill-opacity=".08" stroke="#ebeedb" stroke-opacity=".95" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
-        <g data-field-villages></g>
-        <g data-map-portals></g>
-        <g data-map-stronghold visibility="hidden"><path d="M0 -1 L1 0 L0 1 L-1 0Z" stroke="#fff1aa" stroke-width=".35" fill="#b86b22"/><path data-stronghold-check d="M-.48 0 L-.13 .4 L.5 -.4" stroke="#fff" stroke-width=".22" fill="none" visibility="hidden"/><title></title></g>`;
-    minimap.attach(map, state, minimapBoardId(), worldMap, settings.language);
-    $('map-radar').hidden = true;
-}
-// Radar contacts never reveal terrain or affect live visibility.
-function currentRadar() {
-    if (!CampaignBoards.isOpen(state) || state.base.hp <= 0) return null;
-    return state.buildings.find(b => b.type === 'radar' && b.progress >= 1);
-}
-function radarReading(building = currentRadar()) {
-    const scan = state.expeditionDisplay ? state.exploration?.reading : building?.scan;
-    return scan?.boardId === minimapBoardId() ? scan : null;
-}
-const RISK_LABELS = {
-    favored: ['우세', 'Advantage'],
-    even: ['접전', 'Even'],
-    danger: ['위험', 'Danger'],
-    extreme: ['매우 위험', 'Extreme'],
-};
-function styleName(point) {
-    return tr(...SETTLEMENT_STYLES[point.style].label);
-}
-function compactVillageName(point, withMark = true) {
-    const { identity } = point;
-    if (!identity) return styleName(point);
-    const title = identity.rivalry ? tr('숙적 ', 'Rival ') : VillageIdentity.isChampion(identity) ? tr('강자 ', 'Champion ') : '';
-    return title + (withMark ? VillageIdentity.insignia(identity).mark + ' ' : '') + VillageIdentity.nameOf(identity, settings.language);
-}
-function villageRecord(point) {
-    const { identity } = point;
-    if (!identity) return '';
-    const { wins, rivalry, stage } = identity;
-    return [
-        styleName(point),
-        wins && tr(`마을 ${wins}곳 격파`, `${wins} village${wins === 1 ? '' : 's'} defeated`),
-        rivalry && tr(`나를 ${rivalry}번 격파`, `Beat me ×${rivalry}`),
-        stage && tr(`확장 ${stage}회`, `Expanded ×${stage}`),
-    ].filter(Boolean).join(' · ');
-}
-function fieldICName(point, withMark = true) {
-    return compactVillageName(point, withMark) + tr(' · 전력 ', ' · STR ') + displayForce(point.power.full) +
-        ' · ' + tr(...RISK_LABELS[point.risk]);
-}
-function squadSummary(power) {
-    const visible = power.roles.slice(0, 2).map(({ type, count }) => unitName(type) + ' ' + count);
-    const remaining = power.roles.length - visible.length;
-    return visible.join(' · ') + (remaining ? tr(` 외 ${remaining}종`, ` +${remaining}`) : '');
-}
-function facilitySummary(point) {
-    return point.facilities.slice(0, 2).map(({type, count}) => socketLabel(type) + ' ×' + count)
-        .join(' · ');
-}
-
-// One number per facility type links the scanner's rotated tiles to its legend.
-// Render only after selection. Map updates must not move focus during inspection.
-function renderLayout(panel, point) {
-    const key = [point.id, settings.language, point.identity?.rivalry, point.identity?.wins,
-        point.cols, point.rows, ...point.layout.map(b => b.type)].join('/');
-    if (panel.dataset.layout !== key) {
-        panel.dataset.layout = key;
-        panel.dataset.village = point.id;
-        const grid = document.createElement('div');
-        grid.className = 'ic-grid';
-        grid.style.setProperty('--cols', point.cols);
-        grid.style.setProperty('--rows', point.rows);
-        const legend = document.createElement('div');
-        legend.className = 'ic-legend';
-        const types = new Map();
-        for (const building of point.layout) {
-            const { type, col, row, cells, w, h } = building;
-            const def = CONFIG.buildings[type];
-            if (!types.has(type)) {
-                const name = type === 'core' ? tr('코어', 'Core') :
-                    def.squad ? unitName(def.squad.type) : socketLabel(type);
-                const key = document.createElement('span');
-                const code = String(types.size + 1);
-                const badge = document.createElement('b');
-                badge.textContent = code;
-                badge.style.backgroundColor = def.color;
-                key.append(badge, name);
-                legend.append(key);
-                types.set(type, code);
-            }
-            for (const tile of cells ?? [{ col: 0, row: 0 }]) {
-                const block = document.createElement('span');
-                block.style.gridColumn = (col + tile.col + 1) + ' / span ' + (cells ? 1 : w);
-                block.style.gridRow = (row + tile.row + 1) + ' / span ' + (cells ? 1 : h);
-                block.style.backgroundColor = def.color;
-                block.textContent = types.get(type);
-                grid.append(block);
-            }
-        }
-        const title = document.createElement('b');
-        title.textContent = (point.identity ? compactVillageName(point) : tr('마을 배치', 'Village layout')) +
-            ' · ' + point.cols + '×' + point.rows;
-        const inspect = document.createElement('button');
-        inspect.type = 'button';
-        inspect.textContent = tr('전장에서 보기', 'View on field');
-        inspect.onclick = () => {
-            const { stronghold, villages } = ExplorationContacts.observe(state);
-            const current = stronghold?.id === point.id ? stronghold : villages.find(v => v.id === point.id);
-            if (!current?.visible) return;
-            setMapOpen(false);
-            follow = false;
-            renderer.focus(current.x, current.y, true);
-        };
-        panel.replaceChildren(title, grid, legend, inspect);
-    }
-    panel.lastElementChild.hidden = !point.visible;
-}
-function contactActivity(point) {
-    const motion = point.approach;
-    return [
-        motion && tr('접근 중 ', 'Closing ') + motion.from.toLocaleString() + ' → ' + motion.to.toLocaleString(),
-        point.fighting && tr('최근 교전', 'Recent combat'),
-    ].filter(Boolean).join(' · ');
-}
-// Keep the actual signal location on the board. When symbols overlap, move
-// only the label and connect it to the signal. Commands still use world x/y.
-function drawFieldVillages(layer, villages, expanded) {
-    const size = minimap.dotScale * (expanded ? 1 : 0.4);
-    const used = [];
-    const box = expanded && (minimap.box ?? minimap.space.full);
-    const sorted = expanded ? [...villages].sort((a, b) => a.id - b.id) : villages;
-    sorted.forEach((point, i) => {
-        let marker = layer.children[i];
-        if (!marker) {
-            marker = document.createElementNS(SVG_NS, 'g');
-            marker.innerHTML = `
-                <title></title>
-                <path fill="var(--signal)" stroke="#123c40" stroke-width=".8"/>
-                <text text-anchor="middle" font-size="9" font-weight="900" fill="#fff" stroke="#781f32" stroke-width="2.5" paint-order="stroke"></text>
-                <text text-anchor="middle" x="-9" y="-4" font-size="8" font-weight="900" stroke="#102f35" stroke-width="2.5" paint-order="stroke"></text>
-                <text text-anchor="middle" y="3.75" fill="#102f35" font-size="7.5" font-weight="800"></text>
-                <path stroke="#fff" stroke-width="0.9" fill="none" pointer-events="none"/>`;
-            layer.append(marker);
-        }
-        const origin = minimap.space.point(point.x, point.y);
-        const pos = minimap.placeLabel(point, origin, size, box, used);
-        const dx = (origin.x - pos.x) / size, dy = (origin.y - pos.y) / size;
-        const length = Math.hypot(dx, dy);
-        DomValue.setAttribute(marker.children[5], 'd', length > 10
-            ? `M${dx * 10 / length} ${dy * 10 / length}L${dx} ${dy}` : '');
-        DomValue.setAttribute(marker, 'transform', `translate(${pos.x} ${pos.y}) scale(${size})`);
-        DomValue.setAttribute(marker, 'data-field-ic', point.id);
-        DomValue.setAttribute(marker, 'data-risk', point.risk);
-        DomValue.setText(marker.firstElementChild, [fieldICName(point), villageRecord(point), contactActivity(point)].filter(Boolean).join(' · '));
-        const crest = expanded && point.identity && VillageIdentity.insignia(point.identity);
-        DomValue.setText(marker.children[3], crest ? crest.mark : '');
-        if (crest) DomValue.setAttribute(marker.children[3], 'fill', crest.color);
-        const badge = marker.children[2];
-        DomValue.setAttribute(badge, 'x', expanded ? 10 : 5);
-        DomValue.setAttribute(badge, 'y', expanded ? -4 : -1);
-        DomValue.setText(badge, point.approach ? '!' : point.fighting ? '×' : '');
-        DomValue.setAttribute(marker.children[1], 'd', expanded
-            ? 'M-10 -4 L0 -9 L10 -4 V7 H-10 Z'
-            : 'M-4 -1 L0 -5 L4 -1 V4 H-4 Z');
-        DomValue.setText(marker.children[4], expanded ? Math.round(point.power.full) : '');
-    });
-    while (layer.children.length > villages.length) layer.lastElementChild.remove();
-}
-function drawRadarSignals(radar, snapshot, reading, expanded) {
-    const { space, scale, dotScale } = minimap;
-    const size = dotScale * (expanded ? 1 : 0.4);
-    const radii = { vein: 1.9, rich: 2.6, pad: 3, village: 3, threat: 2.1, boss: 5 };
-    const symbol = ({ x, y }, marker) => {
-        const point = space.point(x, y);
-        const r = radii[marker] * size;
-        if (marker === 'pad')
-            return `M${point.x} ${point.y}m${-r} 0a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
-        if (marker === 'vein' || marker === 'rich')
-            return `M${point.x - r} ${point.y - r}h${2 * r}v${2 * r}h${-2 * r}Z`;
-        if (marker === 'village')
-            return `M${point.x} ${point.y - r}l${r} ${r}v${r}h${-2 * r}v${-r}Z`;
-        return `M${point.x} ${point.y - r}l${r} ${2 * r}h${-2 * r}Z`;
-    };
-    const path = (tag, points, marker) => DomValue.setAttribute(
-        radar.layer.querySelector('[data-scan-' + tag + ']'),
-        'd', points.map(point => symbol(point, marker)).join(''),
-    );
-    radar.observeSignals(reading, expanded);
-    if (!snapshot && !reading) return;
-    const { deposits, threats } = snapshot ?? reading;
-    path('deposits', deposits.filter(p => !p.large && p.parts !== 0), 'vein');
-    path('rich', deposits.filter(p => p.large && p.parts !== 0), 'rich');
-    path('pads', snapshot?.pads ?? [], 'pad');
-    path('villages', snapshot ? [] : reading?.villages ?? [], 'village');
-    if (snapshot) drawFieldVillages(radar.villages, snapshot.villages, expanded);
-    path('alerts', threats.filter(t => !t.boss), 'threat');
-    path('bosses', threats.filter(t => t.boss && !t.dormant), 'boss');
-    path('bosses-dormant', threats.filter(t => t.boss && t.dormant), 'boss');
-    if (!reading) return;
-    for (const ring of [radar.range, radar.wave]) {
-        DomValue.setAttribute(ring, 'cx', reading.x / scale);
-        DomValue.setAttribute(ring, 'cy', reading.y / scale);
-    }
-    DomValue.setAttribute(radar.range, 'r', CONFIG.buildings.radar.scanRadius / scale);
-}
-function contactKey(kind, point) {
-    if (kind === 'village') return kind + '/' + point.id;
-    if (kind === 'threat' && point.boss) return kind + '/habitat/' + point.habitat;
-    return kind + '/' + point.x + '/' + point.y;
-}
-function mapContacts(snapshot, reading, objective) {
-    const contacts = [];
-    const add = (kind, points) => {
-        for (const point of points) {
-            if (point.parts === 0) continue;
-            const { label, distance } = worldDirection(point);
-            contacts.push({ kind, point, key: contactKey(kind, point), label, distance,
-                recommended: point === objective?.point });
-        }
-    };
-    add('deposit', snapshot ? snapshot.deposits : reading?.deposits ?? []);
-    // The shared map never offers a command targeting a radar-only multiplayer contact.
-    if (snapshot) {
-        add('pad', snapshot.pads);
-        add('threat', snapshot.threats);
-        add('village', snapshot.villages);
-    }
-    // Villages already arrive in scouting priority order. Don't bury a
-    // productive deposit behind a few leftover parts from a nearer one.
-    const order = { village: 0, deposit: 1, pad: 2, threat: 3 };
-    const low = c => Number(Boolean(c.point.lowStock));
-    return contacts.sort((a, b) => Number(b.recommended) - Number(a.recommended) ||
-        order[a.kind] - order[b.kind] || low(a) - low(b) ||
-        (a.kind === 'village' ? 0 : a.distance - b.distance));
-}
-function contactName({ kind, point }) {
-    if (kind === 'village') return fieldICName(point, false);
-    if (kind === 'pad') return tr('ϟ 충전소', 'ϟ Charger');
-    if (kind === 'threat') return point.boss
-        ? '▲ ' + tr(GIANTS[point.giant].name, GIANTS[point.giant].en) + (point.dormant ? tr(' · 리스폰 대기', ' · Respawning') : '')
-        : tr('▲ 적 병력', '▲ Enemy forces');
-    const name = point.large ? tr('■ 대형 광맥', '■ Rich deposit') : tr('■ 광맥', '■ Deposit');
-    return name + (point.parts == null ? '' : ' · ' + Math.floor(point.parts).toLocaleString());
-}
-
-// Compare paid readings the player actually inspected, not two automatic
-// pulses five seconds apart. These notes belong to this map and radar only.
-function updateScoutNotes(radar, snapshot, facility) {
-    radar.observeScouts(snapshot, facility, () => radarForecasts.reset());
-}
-function scoutingChange(point, before) {
-    if (!before || before.layout === point.layout) return '';
-    const delta = Math.round(point.power.full) - Math.round(before.power.full);
-    const change = delta ? tr('전력 ', 'STR ') + (delta > 0 ? '▲' : '▼') + displayForce(Math.abs(delta)) : '';
-    const added = (now, old, label) => {
-        for (const { type, count } of now) {
-            const gain = count - (old.find(item => item.type === type)?.count ?? 0);
-            if (gain > 0) return label(type) + ' +' + gain;
-        }
-    };
-    const squad = added(point.power.roles, before.power.roles, unitName);
-    const facility = added(point.facilities, before.facilities, socketLabel);
-    return [change, squad, facility].filter(Boolean).join(' · ');
-}
-// The map is a reader of the board's recorded observations. Never infer
-// a defeat from a contact disappearing from range or losing radar power.
-function showBoardNews(radar, snapshot) {
-    const panel = $('board-news');
-    const events = snapshot && VillageIntelligence.feed(state);
-    panel.hidden = !events?.length;
-    if (panel.hidden) {
-        panel.open = false;
-        radar.setNews(null);
-        return;
-    }
-    if (radar.latestNews === events[0]) return;
-    radar.setNews(events[0]);
-    const [summary, list] = panel.children;
-    DomValue.setText(summary.firstElementChild, tr('기판 소식', 'Board news') + ' ' + events.length);
-    DomValue.setText(summary.lastElementChild, VillageNewsText.format(events[0], settings.language));
-    DomValue.setAttribute(list, 'aria-label', tr('최근 소식부터', 'Most recent first'));
-    list.replaceChildren(...events.map(event => {
-        const item = document.createElement('li');
-        const symbol = document.createElement('b');
-        const crest = VillageIdentity.insignia(event.subject);
-        symbol.textContent = crest.mark;
-        symbol.style.color = crest.color;
-        item.append(symbol, VillageNewsText.format(event, settings.language));
-        return item;
-    }));
-}
-// Query the original top choice even after a warning disqualifies it. Otherwise
-// each response would schedule another simulation and reorder a held target.
-function forecastObjective(radar, snapshot, stale) {
-    if (stale || !snapshot.reading || state.status !== 'playing') {
-        radarForecasts.prune([]);
-        return ExplorationContacts.objective(state, snapshot, () => true);
-    }
-    const primary = ExplorationContacts.objective(state, snapshot);
-    const gate = snapshot.stronghold;
-    const selected = !$('gate-layout').hidden ? gate :
-        snapshot.villages.find(point => contactKey('village', point) === radar.selectedKey);
-    const top = primary.kind === 'gate' ? gate : primary.point;
-    const targets = [selected, top].filter((point, index, all) =>
-        point?.layout && !point.cleared && all.indexOf(point) === index);
-    radarForecasts.prune(targets.map(point => point.id));
-    for (const point of targets) {
-        const result = radarForecasts.forecast(state, point);
-        if (result) radar.rememberForecast(point, result);
-    }
-    if (radar.forecast(top)?.verdict !== 'unfavorable') return primary;
-    // A recently inspected alternative may already carry its own warning.
-    // Keep that warning after closing its layout, without starting a third job.
-    return ExplorationContacts.objective(state, snapshot, point => {
-        const result = radar.forecast(point) ?? radarForecasts.forecast(state, point, { cachedOnly: true });
-        if (result?.verdict !== 'unfavorable') return false;
-        radar.rememberForecast(point, result);
-        return true;
-    });
-}
-const forecastLabels = {
-    running: ['계산 중…', 'Running…'],
-    unavailable: ['계산 불가', 'Unavailable'],
-    favorable: ['유리', 'Favorable'],
-    uncertain: ['판단 보류', 'Inconclusive'],
-    unfavorable: ['불리', 'Unfavorable'],
-};
-function showForecast(element, result) {
-    element.hidden = !result;
-    if (!result) {
-        element.removeAttribute('data-forecast');
-        DomValue.setText(element, '');
-        return;
-    }
-    const code = result.status === 'ready' ? result.verdict : result.status;
-    DomValue.setAttribute(element, 'data-forecast', code);
-    DomValue.setText(element, tr('단기 모의전 · ', 'Opening simulation · ') + tr(...forecastLabels[code]));
-}
-function contactRow(contact) {
-    const row = document.createElement('div');
-    row.className = 'map-contact';
-    row.dataset.kind = contact.kind;
-    row.dataset.key = contact.key;
-    const preview = document.createElement('button');
-    preview.type = 'button';
-    preview.append(document.createElement('b'));
-    if (contact.kind === 'village') {
-        preview.append(document.createElement('span'), document.createElement('span'),
-            document.createElement('em'), document.createElement('em'), document.createElement('span'),
-            document.createElement('em'), document.createElement('span'));
-        preview.lastElementChild.className = 'ic-record';
-    }
-    preview.append(document.createElement('small'));
-    const go = document.createElement('button');
-    go.type = 'button';
-    go.dataset.contactGo = contact.kind;
-    if (contact.kind === 'village') {
-        const actions = document.createElement('div');
-        const inspect = document.createElement('button');
-        inspect.type = 'button';
-        inspect.className = 'ic-preview';
-        const layout = document.createElement('div');
-        layout.className = 'ic-layout';
-        layout.hidden = true;
-        actions.append(go, inspect);
-        row.append(preview, actions, layout);
-    } else row.append(preview, go);
-    return row;
-}
-function updateContactList(radar) {
-    const list = $('contact-list');
-    const selected = radar.contacts.find(c => c.key === radar.selectedKey);
-    const recommended = radar.contacts.find(c => c.recommended);
-    // Keep one option per budget band, plus any specific map selection.
-    const choices = new Set();
-    const featured = radar.contacts.filter(c => {
-        const key = c.kind === 'village' ? 'village/' + c.point.rank : c.kind;
-        if (choices.has(key)) return c === selected || c === recommended || c.point.approach ||
-            c.point.fighting || c.point.identity?.rivalry || VillageIdentity.isChampion(c.point.identity);
-        choices.add(key);
-        return true;
-    });
-    const more = $('contact-more');
-    const extra = radar.contacts.length - featured.length;
-    more.hidden = !extra;
-    DomValue.setText(more, radar.showAll ? tr('접기', 'Show less') : tr('더 보기', 'Show more') + '  +' + extra);
-    DomValue.setAttribute(more, 'aria-expanded', Boolean(radar.showAll));
-    const visible = radar.showAll ? radar.contacts : featured;
-    // Reuse buttons while distance and stock change. Never retarget a held tap.
-    const rows = new Map(Array.from(list.children, row => [row.dataset.key, row]));
-    visible.forEach((contact, index) => {
-        const row = rows.get(contact.key) ?? contactRow(contact);
-        const preview = row.firstElementChild;
-        const go = row.querySelector('[data-contact-go]');
-        const name = contactName(contact);
-        const direction = contact.label + ' · ' + contact.distance.toLocaleString();
-        const village = contact.kind === 'village';
-        let detail = direction;
-        if (village) {
-            const { power, loot, risk, identity } = contact.point;
-            DomValue.setAttribute(row, 'data-risk', risk);
-            const record = preview.children[7];
-            record.hidden = !identity;
-            if (identity) {
-                const { color, mark, tier } = VillageIdentity.insignia(identity);
-                DomValue.setAttribute(preview.firstElementChild, 'data-mark', mark);
-                preview.style.setProperty('--crest-color', color);
-                DomValue.setAttribute(preview, 'data-tier', tier);
-                DomValue.setText(record, villageRecord(contact.point));
-            }
-            DomValue.setText(preview.children[1], squadSummary(power) || tr('수비대 없음', 'No squads'));
-            DomValue.setText(preview.children[2], facilitySummary(contact.point));
-            preview.children[2].hidden = !contact.point.facilities.length;
-            const change = preview.children[3];
-            const summary = scoutingChange(contact.point, radar.baselineFor(contact.point.id));
-            change.hidden = !summary;
-            if (summary) DomValue.setText(change, summary);
-            showForecast(preview.children[5], radar.forecast(contact.point));
-            const activity = preview.children[6];
-            const pulse = contactActivity(contact.point);
-            activity.hidden = !pulse;
-            if (pulse) DomValue.setText(activity, pulse);
-            const warning = preview.children[4];
-            const panel = row.lastElementChild;
-            panel.hidden = contact !== selected;
-            if (!panel.hidden) renderLayout(panel, contact.point);
-            const inspect = row.querySelector('.ic-preview');
-            DomValue.setText(inspect, panel.hidden ? tr('배치 보기', 'Layout') : tr('접기', 'Hide'));
-            DomValue.setAttribute(inspect, 'aria-expanded', !panel.hidden);
-            const warnings = [
-                contact.point.interception && tr('다른 마을 개입 주의', 'Other villages nearby'),
-                contact.point.artilleryWarning && tr('곡사포에 취약', 'Vulnerable to artillery'),
-            ].filter(Boolean);
-            warning.hidden = !warnings.length;
-            if (!warning.hidden) DomValue.setText(warning, '⚠ ' + warnings.join(' · '));
-            detail += ' · ' + tr('부품 ', 'Parts ') + loot.toLocaleString();
-        }
-        DomValue.setText(preview.firstElementChild, name);
-        DomValue.setText(preview.lastElementChild, detail);
-        DomValue.setAttribute(preview, 'aria-pressed', contact === selected);
-        DomValue.setText(go, village || contact.kind === 'threat' ? tr('진격', EN.attack) : tr('이동', 'Move'));
-        DomValue.setAttribute(go, 'aria-label', name + ' ' + detail + ' ' + go.textContent);
-        go.disabled = scenePaused();
-        if (list.children[index] !== row) list.insertBefore(row, list.children[index] ?? null);
-    });
-    while (list.children.length > visible.length) list.lastElementChild.remove();
-    if (!selected) radar.choose(null);
-    const highlighted = selected ?? recommended;
-    DomValue.setAttribute(radar.selected, 'visibility', highlighted ? 'visible' : 'hidden');
-    if (!highlighted) return;
-    const pos = minimap.labelPosition(highlighted.point);
-    DomValue.setAttribute(radar.selected, 'cx', pos.x);
-    DomValue.setAttribute(radar.selected, 'cy', pos.y);
-    DomValue.setAttribute(radar.selected, 'r', (highlighted.kind === 'village' ? 13 : 5) * minimap.dotScale);
-}
-function updateRadar(snapshot, expanded) {
-    const radar = minimap.radar;
-    const facility = currentRadar();
-    const reading = snapshot ? snapshot.reading : radarReading(facility);
-    if (expanded && !radar.expanded) $('map-details').scrollTop = 0;
-    if (expanded && snapshot) updateScoutNotes(radar, snapshot, facility);
-    $('map-radar').hidden = !expanded || (!snapshot && !facility);
-    const stale = reading && (state.tick - reading.tick) * CONFIG.timing.simulationStepMs >=
-        CONFIG.buildings.radar.scanIntervalMs;
-    // Placement hides the map. Present the first paid return when the player can
-    // actually see both surfaces, even if construction finished several scans ago.
-    if (state === campaign && screenSession.screen === 'play' && minimap.visible)
-        minimap.observeFirstScan(facility, reading, stale, state.elapsedMs, CONFIG.buildings.radar.scanIntervalMs);
-    $('minimap').classList.toggle('first-scan', state === campaign && minimap.firstScan?.startedMs != null);
-    DomValue.setAttribute(radar.layer, 'visibility', snapshot || reading ? 'visible' : 'hidden');
-    DomValue.setAttribute(radar.layer, 'opacity', stale ? 0.55 : 1);
-    DomValue.setAttribute(radar.villages, 'opacity', stale ? 0.55 : 1);
-    DomValue.setAttribute(radar.range, 'visibility', reading ? 'visible' : 'hidden');
-    if (!reading) DomValue.setAttribute(radar.wave, 'visibility', 'hidden');
-    if (snapshot || reading !== radar.reading || expanded !== radar.expanded) {
-        drawRadarSignals(radar, snapshot, reading, expanded);
-    }
-    radar.clearForecasts();
-    if ($('map-radar').hidden) {
-        radar.hide();
-        DomValue.setAttribute(radar.selected, 'visibility', 'hidden');
-        return;
-    }
-    // Preserve order while the map is open, even as the village and enemies move.
-    showBoardNews(radar, snapshot);
-    radar.setObjective(snapshot && forecastObjective(radar, snapshot, stale));
-    const goal = radar.objective?.kind;
-    DomValue.setAttribute($('map-details'), 'data-goal', goal ?? '');
-    const comparison = $('radar-comparison');
-    comparison.hidden = !snapshot || (!snapshot.villages.length && !snapshot.stronghold?.power && goal !== 'build');
-    if (!comparison.hidden) {
-        const own = displayForce(snapshot.power.current);
-        const message = tr(`내 전투력 ${own} · 적은 충원 완료 기준`,
-            `My strength ${own} · Enemies at full strength`);
-        const seconds = BATTLE_HORIZON_MS / 1000;
-        const caveat = radar.forecastCount
-            ? tr(`\n평지 최대 ${seconds}초 · 추가 건설·수리 명령 제외`,
-                `\nUp to ${seconds}s on open ground · no build or repair orders`) : '';
-        DomValue.setText(comparison, message + caveat);
-    }
-    const previous = new Map(radar.contacts.map((c, i) => [c.key, i]));
-    const rank = c => previous.get(c.key) ?? previous.size;
-    radar.list(mapContacts(snapshot, reading, radar.objective).sort((a, b) => rank(a) - rank(b)));
-    const status = !facility ? tr('현재 시야', 'In sight')
-        : !reading ? tr('탐지 대기', 'Waiting')
-        : stale ? tr('지난 탐지', 'Last scan') : tr('레이더', 'Radar');
-    DomValue.setText($('radar-radius'), status + ' · ' + radar.contacts.length);
-    DomValue.setText($('radar-threat'), !facility ? tr('레이더 미설치', 'No radar installed')
-        : !reading ? tr('필요 전류 ', 'Power needed ') + CONFIG.buildings.radar.energyPerScan
-        : stale ? tr('전류 부족', 'Low power')
-        : !snapshot && reading.threats.length ? tr('적 신호 ', 'Threats ') + reading.threats.length
-        : snapshot?.villages.some(v => v.approach || v.fighting)
-            ? tr('! 접근 중 · × 최근 교전', '! Closing · × Recent combat')
-            : tr('지도에서 선택', 'Tap a marker'));
-    updateContactList(radar);
-}
-function drawRadarWave(shown) {
-    const radar = minimap.radar;
-    if (!radar?.reading) return;
-    const period = CONFIG.buildings.radar.scanIntervalMs;
-    const start = state === campaign ? minimap.firstScan?.startedMs : null;
-    const age = shown.elapsedMs - (start ?? radar.reading.tick * CONFIG.timing.simulationStepMs);
-    const progress = age / (period / 2);
-    if (settings.reducedMotion || progress < 0 || progress >= 1) {
-        DomValue.setAttribute(radar.wave, 'visibility', 'hidden');
-        return;
-    }
-    DomValue.setAttribute(radar.wave, 'visibility', 'visible');
-    DomValue.setAttribute(radar.wave, 'r', progress * CONFIG.buildings.radar.scanRadius / minimap.scale);
-    DomValue.setAttribute(radar.wave, 'opacity', 1 - progress);
-}
-function selectMapContact(event) {
-    const radar = minimap.radar;
-    if (!radar || !document.body.classList.contains('map-open')) return false;
-    const matrix = $('minimap').getScreenCTM();
-    if (!matrix) return false;
-    const ic = event.target.closest('[data-field-ic]');
-    let closest = 12;
-    let selected = null;
-    for (const contact of radar.contacts) {
-        if (ic) {
-            if (contact.key !== 'village/' + ic.dataset.fieldIc) continue;
-            selected = contact;
-            break;
-        }
-        const pos = minimap.labelPosition(contact.point);
-        const p = new DOMPoint(pos.x, pos.y).matrixTransform(matrix);
-        const gap = DMath.hypot(p.x - event.clientX, p.y - event.clientY);
-        if (gap < closest) { closest = gap; selected = contact; }
-    }
-    if (!selected) return false;
-    radar.choose(selected.key);
-    if (selected.kind === 'deposit') trackExpeditionGoal('deposit', selected.point);
-    radar.collapse();
-    $('gate-layout').hidden = true;
-    updateMinimap();
-    $('contact-list').querySelector('button[aria-pressed="true"]')
-        ?.closest('.map-contact').scrollIntoView({ block: 'nearest' });
-    return true;
-}
-function activateMapContact(event) {
-    const row = event.target.closest('.map-contact');
-    const radar = minimap.radar;
-    if (!row || !radar || event.target.closest('.ic-layout') ||
-        minimap.source !== state || minimap.board !== minimapBoardId()) return;
-    // Re-check the live view: a radar can be dismantled and contacts can leave sight mid-tap.
-    const snapshot = state.openWorld && rulesOf(state).localRadar ? ExplorationContacts.observe(state) : null;
-    const contact = mapContacts(snapshot, radarReading()).find(c => c.key === row.dataset.key);
-    if (!contact) return updateMinimap();
-    if (!event.target.closest('[data-contact-go]')) {
-        radar.toggleContact(contact.key);
-        if (contact.kind === 'deposit' && radar.selectedKey) trackExpeditionGoal('deposit', contact.point);
-        $('gate-layout').hidden = true;
-        updateMinimap();
-        if (contact.kind === 'village' && radar.selectedKey) row.scrollIntoView({ block: 'nearest' });
-        return;
-    }
-    if (scenePaused()) return;
-    const { point, kind } = contact;
-    if (kind === 'village') return advanceOnVillage(point, point.visible);
-    if (kind === 'deposit') return moveToDeposit(point);
-    goToFieldPoint(kind === 'threat' ? 'attack' : 'move', point);
-}
-function goToFieldPoint(type, point) {
-    setMapOpen(false);
-    selectCommand(type);
-    follow = true;
-    issue({ type, x: point.x, y: point.y });
-}
-function moveToDeposit(point) {
-    if (scenePaused()) return toast(tr('원정을 계속한 뒤 이동하세요.', 'Resume before moving.'), true);
-    const approach = getSalvageApproach(state, { ...point, force: 1, parts: point.parts ?? 1 });
-    if (approach?.point === null) return toast(tr('이미 채굴 범위 안이에요.', 'The deposit is already within reach.'));
-    trackExpeditionGoal('deposit', point);
-    // Worker observation may not have returned yet. Never park over the ore.
-    const destination = approach?.point ?? salvageStagingPoint(state.base, point);
-    if (state.openWorld && rulesOf(state).localRadar && fieldObjectives.tracked?.kind === 'deposit') {
-        fieldObjectives.aimDeposit(destination);
-    }
-    goToFieldPoint('move', destination);
-}
-function updateVisibleTerrain(chunks) {
-    const key = Array.from(chunks).join(',');
-    if (key === minimap.discoveryKey) return;
-    const size = OPEN_WORLD.simulationChunk / minimap.scale;
-    const width = OPEN_WORLD.boardSize / OPEN_WORLD.simulationChunk;
-    let path = '';
-    for (const chunk of chunks) {
-        const x = (chunk % width) * size, y = Math.floor(chunk / width) * size;
-        path += 'M' + x + ' ' + y + 'h' + size + 'v' + size + 'h-' + size + 'z';
-    }
-    minimap.showTerrain(key);
-    DomValue.setAttribute(minimap.discovered, 'd', path);
-}
-function updatePortalMarkers(portals) {
-    const key = portals.map(p => p.to + ':' + p.locked).join('/');
-    if (minimap.markerKey === key) return;
-    minimap.showPortalMarkers(key);
-    let marks = '';
-    for (const portal of portals) {
-        const p = minimap.space.point(portal.x, portal.y);
-        marks += `<circle data-portal-to="${portal.to}" cx="${p.x}" cy="${p.y}" r="${3.4 * minimap.markerScale}" fill="${portal.locked ? '#7b8c91' : '#b0ecff'}" stroke="#edfaff" stroke-width=".8" vector-effect="non-scaling-stroke"/>`;
-    }
-    $('minimap').querySelector('[data-map-portals]').innerHTML = marks;
-}
-const RESOURCE_DISCOVERY_RADIUS = 850;
-function discoverMapResources(shown = displayedWorld()) {
-    minimap.discoverResources(state, shown, RESOURCE_DISCOVERY_RADIUS);
-}
-function drawMinimapResources(shown, snapshot) {
-    const known = minimap.resourcesFor(state);
-    const group = minimap.resources;
-    const local = usesBoardMinimap() && !document.body.classList.contains('map-open');
-    let index = 0;
-    // Expedition deposits already live in the unified contact layer.
-    const nodes = snapshot ? shown.nodes.filter(node => node.deposit === undefined && sees(node))
-        : state.openWorld ?[...shown.nodes.filter(n=>n.deposit===undefined),...state.nodes.filter(n=>n.deposit!==undefined&&CampaignNeighborhood.discovered(state,n.x,n.y))]:shown.nodes;
-    for (const node of nodes) {
-        const deposit = node.deposit !== undefined;
-        if (!SalvageSite.visible(node) || (!state.openWorld && !known?.has(node.id))) continue;
-        let mark = group.children[index++];
-        if (!mark) {
-            mark = document.createElementNS(SVG_NS, 'rect');
-            group.append(mark);
-        }
-        const size = (node.force > 1 || deposit ? 4 : 2.5) * (local ? .4 : 1) * minimap.dotScale;
-        const p = minimap.space.point(node.x, node.y);
-        DomValue.setAttribute(mark, 'x', p.x - size / 2);
-        DomValue.setAttribute(mark, 'y', p.y - size / 2);
-        DomValue.setAttribute(mark, 'width', size);
-        DomValue.setAttribute(mark, 'height', size);
-        DomValue.setAttribute(mark, 'fill', deposit ? '#7ff0d6' : '#ebdba5');
-    }
-    while (group.children.length > index) group.lastElementChild.remove();
-}
-function updateMinimap() {
-    if (!minimap.visible || !state || screenSession.screen === 'main') return;
-    const shown = displayedWorld();
-    if (!shown?.base) return;
-    const onlinePlayers = multiplayerMode() ? new Set(state.multiplayer.players.map(p=>p.villageId)) : null;
-    if (minimap.source !== state || minimap.board !== minimapBoardId() || minimap.unlock !== state.unlockedBoard || minimap.mode !== state.mode || minimap.language !== settings.language)
-        buildMinimap($('minimap'));
-    const snapshot = state.openWorld && rulesOf(state).localRadar ? ExplorationContacts.observe(state) : null;
-    const expanded = document.body.classList.contains('map-open');
-    // Both closed and open are zoomed local views. Open, the circuit map
-    // can be drag-panned across the board from the player's surroundings.
-    minimap.frame(snapshot, expanded, CONFIG.buildings.radar.scanRadius, OPEN_WORLD);
-    updatePortalMarkers(snapshot ? snapshot.portals : getWorldPortals(state));
-    if (snapshot) updateVisibleTerrain(snapshot.chunks);
-    else if(state.openWorld&&minimap.discovered){
-        const words=state.openWorld.boards[getCampaignBoard(state)].ecology.discovered;
-        const key=words.join(',');
-        if(key!==minimap.discoveryKey){
-            minimap.showTerrain(key);
-            const n=OPEN_WORLD.boardSize/OPEN_WORLD.fogCell, segments=[];
-            for(let y=0;y<n;y++){
-                let start=-1;
-                for(let x=0;x<=n;x++){
-                    const bit=y*n+x, visited=x<n&&!!(words[bit>>>5]&(1<<(bit&31)));
-                    if(visited&&start<0)start=x;
-                    if(!visited&&start>=0){segments.push('M'+start+' '+y+'h'+(x-start)+'v1h-'+(x-start)+'z');start=-1;}
-                }
-            }
-            DomValue.setAttribute(minimap.discovered,'d',segments.join(''));
-        }
-    }
-    discoverMapResources(shown);
-    drawMinimapResources(shown, snapshot);
-    updateRadar(snapshot, expanded);
-    if (expanded) updateStrongholdControls();
-    const group = minimap.enemyGroup;
-    const local = usesBoardMinimap() && !document.body.classList.contains('map-open');
-    let index = 0;
-    const markEnemy = (x, y, radius, fill, opacity) => {
-        let dot = group.children[index++];
-        if (!dot) {
-            dot = document.createElementNS(SVG_NS, 'circle');
-            group.append(dot);
-        }
-        const p = minimap.space.point(x, y);
-        DomValue.setAttribute(dot, 'cx', p.x);
-        DomValue.setAttribute(dot, 'cy', p.y);
-        DomValue.setAttribute(dot, 'r', radius * minimap.dotScale * (local ? .4 : 1));
-        DomValue.setAttribute(dot, 'fill', fill);
-        DomValue.setAttribute(dot, 'opacity', opacity);
-    };
-    const hostileChunks = !snapshot && CampaignBoards.isOpen(state) ? new Map() : null;
-    if (!snapshot) for (const unit of shown.units) {
-        if (unit.hp <= 0 || unit.board > state.unlockedBoard) continue;
-        if (onlinePlayers?.has(unit.villageId)) {
-            const fill = unit.villageId === shown.localVillageId ? '#a7dcf5' : '#dd8f85';
-            markEnemy(unit.x, unit.y, 1, fill, 0.8);
-        } else if (unit.side === 1 && hostileChunks) {
-            const key = EcologyGrid.chunk(unit.x, unit.y);
-            const entry = hostileChunks.get(key) ?? { x: 0, y: 0, count: 0 };
-            entry.x += unit.x;
-            entry.y += unit.y;
-            entry.count++;
-            hostileChunks.set(key, entry);
-        } else if (unit.side === 1) {
-            markEnemy(unit.x, unit.y, 1, '#dd8f85', 0.8);
-        }
-    }
-    if (hostileChunks) for (const entry of hostileChunks.values())
-        markEnemy(entry.x / entry.count, entry.y / entry.count, 1.5, '#dd8f85', 0.8);
-    const discovered = state.openWorld ? null
-        : new Set(state.villages.filter((v) => v.discovered).map((v) => v.id));
-    const stronghold = snapshot ? snapshot.stronghold : getRegionalStronghold(state);
-    for (const village of shown.villages) {
-        if ((snapshot && (!sees(village.base) || snapshot.villages.some(v => v.id === village.id))) ||
-            village.id === stronghold?.id || village.id === shown.localVillageId || village.base.hp <= 0 ||
-            (discovered && !discovered.has(village.id))) continue;
-        const fill = onlinePlayers?.has(village.id) ? '#dd8f85' : '#f0a279';
-        markEnemy(village.base.x, village.base.y, 4, fill, 1);
-    }
-    if (state.openWorld && !snapshot) for (const {village} of state.openWorld.boards[getCampaignBoard(state)].ecology.dormantVillages) {
-        if (village.id !== stronghold?.id && village.discovered && village.base.hp > 0)
-            markEnemy(village.base.x,village.base.y,4,'#f0a279',.55);
-    }
-    while (group.children.length > index) group.lastElementChild.remove();
-    updateMinimapPose(shown, true);
-}
-function updateStrongholdMarker(box, expanded) {
-    const marker = minimap.stronghold;
-    if (!marker) return;
-    const target = minimap.snapshot ? minimap.snapshot.stronghold : getRegionalStronghold(state);
-    if (!target) {
-        DomValue.setAttribute(marker, 'visibility', 'hidden');
-        return;
-    }
-    const point = minimap.space.point(target.x, target.y);
-    const scale = (expanded ? 4 : 2.5) * minimap.dotScale;
-    const margin = scale * 1.4;
-    const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
-    const dx = point.x - cx, dy = point.y - cy;
-    const t = Math.min(1, Math.max(0, box.width / 2 - margin) / Math.abs(dx),
-        Math.max(0, box.height / 2 - margin) / Math.abs(dy));
-    const outside = t < 1;
-    if (target.cleared && outside && !expanded) {
-        DomValue.setAttribute(marker, 'visibility', 'hidden');
-        return;
-    }
-    const x = cx + dx * t, y = cy + dy * t;
-    DomValue.setAttribute(marker, 'visibility', 'visible');
-    DomValue.setAttribute(marker, 'transform', `translate(${x} ${y}) scale(${scale})`);
-    DomValue.setAttribute(marker, 'data-offscreen', outside);
-    DomValue.setAttribute(marker, 'data-cleared', target.cleared);
-    DomValue.setAttribute(marker.firstElementChild, 'fill', target.cleared ? '#278b65' : '#b86b22');
-    DomValue.setAttribute(marker.children[1], 'visibility', target.cleared ? 'visible' : 'hidden');
-    DomValue.setText(marker.lastElementChild, strongholdLabel(target) + (target.cleared ? tr(' · 격파 완료', ' · Defeated') : ''));
-}
-function updateMinimapPose(shown, updateView = false) {
-    if (!minimap.visible || screenSession.screen === 'main' || !shown?.base) return;
-    // The first visible presentation can arrive after the resize callback
-    // but before the next throttled HUD refresh, including a portal transfer.
-    if (!minimap.space || minimap.source !== state || minimap.board !== minimapBoardId()) {
-        if (!updateView) updateMinimap();
-        return;
-    }
-    drawRadarWave(shown);
-    const space = minimap.space;
-    const p = space.point(shown.base.x, shown.base.y);
-    DomValue.setAttribute(minimap.village, 'transform', `translate(${p.x.toFixed(4)} ${p.y.toFixed(4)})`);
-    const heading=VillageFrame.heading(shown.base);
-    const q=space.point(shown.base.x+Math.cos(heading)*100,shown.base.y+Math.sin(heading)*100);
-    const angle=Math.atan2(q.y-p.y,q.x-p.x)*180/Math.PI;
-    const markerSize=(document.body.classList.contains('map-open')?4.5:2)*minimap.dotScale;
-    DomValue.setAttribute(minimap.village.children[2],'transform',`rotate(${angle}) translate(${markerSize} 0) scale(${markerSize*.75})`);
-    const expanded = document.body.classList.contains('map-open');
-    // While the player drags the closed minimap, keep its viewBox still:
-    // recentering on the panning camera would shift the world under the
-    // pointer and the camera would run away from the drag. On the open map
-    // the drag pans the view itself, so the viewBox follows the pan center.
-    if (updateView && usesBoardMinimap() && (minimap.pointer == null || expanded)) {
-        const center = follow ? shown.base : renderer.camera;
-        const box = expanded && minimap.snapshot
-            ? space.compact(minimap.panCenter ?? shown.base, minimap.span)
-            : expanded ? space.full
-            : minimap.snapshot ? space.compact(shown.base, minimap.span)
-            : space.compact(center, OPEN_WORLD.activeRadius * 4);
-        minimap.box = box;
-        DomValue.setAttribute($('minimap'), 'viewBox', MinimapSpace.viewBox(box));
-        updateStrongholdMarker(box, expanded);
-        for (const portal of $('minimap').querySelectorAll('[data-portal-to]'))
-            DomValue.setAttribute(portal, 'r', (expanded ? 3.5 : 1.25) * minimap.dotScale);
-        const marker = minimap.village.children;
-        DomValue.setAttribute(marker[0], 'r', (expanded ? 4.5 : 2) * minimap.dotScale);
-        DomValue.setAttribute(marker[1], 'r', (expanded ? 2.5 : 1.15) * minimap.dotScale);
-    }
-    const points = space.cameraPoints(renderer.viewport);
-    DomValue.setAttribute(minimap.camera, 'points', points.map(({ x, y }) => x.toFixed(4) + ',' + y.toFixed(4)).join(' '));
-}
-function observeMinimap() {
-    // The stylesheet controls when the map is visible. The HUD never queries layout.
-    const observer = new ResizeObserver(([entry]) => {
-        const { width, height } = entry.contentRect;
-        const visible = width > 0 && height > 0;
-        if (visible === minimap.visible) return;
-        minimap.resize(visible);
-        // The SVG already has its CSS size here. Populate it before the first
-        // paint instead of waiting for a second animation frame.
-        if (visible) updateMinimap();
-    });
-    observer.observe($('minimap'));
-}
 // 병사·건물 그림은 한 번 만들어 두고, 화면을 다시 그릴 때마다 같은 것을 붙인다.
 const facilityCatalog = new FacilityCatalogView(menuPictures, document);
 const fillPictures = () => facilityCatalog.populate();
-const SOCKET_LABELS = {
-    socket: ['다이오드', 'Diode'],
-    generator: ['발전소', 'Station'],
-    capacitorTurret: ['포격포', 'Mortar'],
-    missileTurret: ['미사일', 'Missiles'],
-    coilTurret: ['코일탑', 'Coil'],
-    radar: ['레이더', 'Radar'],
-    engine: ['엔진', 'Engine'],
-    magnet: ['회수기', 'Magnet'],
-};
-const socketLabel = (type) => {
-    const labels = SOCKET_LABELS[type];
-    return labels ? tr(...labels) : nameFor(type, CONFIG.buildings[type]);
-};
-const blockLabel = type => type === 'socket' ? tr('소켓', 'Socket') : nameFor(type, CONFIG.buildings[type]);
-
-function facilityEffect(type) {
-    const def = CONFIG.buildings[type];
-    if (type === 'radar' && !rulesOf(state).localRadar)
-        return tr(
-            `${def.scanIntervalMs / 1000}초마다 전류 ${def.energyPerScan} · 기판의 광맥·마을과 반경 ${def.scanRadius.toLocaleString()}의 적 탐지`,
-            `${def.energyPerScan} power every ${def.scanIntervalMs / 1000}s · Deposits and villages on this board, enemies within ${def.scanRadius.toLocaleString()}`,
-        );
-    if (type === 'radar')
-        return tr(
-            `${def.scanIntervalMs / 1000}초마다 전류 ${def.energyPerScan} · 반경 ${def.scanRadius.toLocaleString()}의 광맥·적·거점·충전소·포털 탐지`,
-            `${def.energyPerScan} power every ${def.scanIntervalMs / 1000}s · Deposits, enemies, gates, pads and portals within ${def.scanRadius.toLocaleString()}`,
-        );
-    if (type === 'magnet')
-        return tr(
-            `반경 ${def.pickupRange} · 초당 최대 ${1000 / def.pickupIntervalMs}개 · 회수당 전류 ${def.energyPerPickup}`,
-            `Range ${def.pickupRange} · Up to ${1000 / def.pickupIntervalMs}/s · ${def.energyPerPickup} power per pickup`,
-        );
-    return descFor(type, def);
-}
-
-function utilityStatus(building) {
-    if (screenSession.paused) return tr('일시정지', 'Paused');
-    const def = CONFIG.buildings[building.type];
-    if (def.machine) return slotLabel(building.type) + tr(' 장착', ' equipped');
-    const low = tr('전류 부족', 'Low power');
-    if (building.type === 'radar') {
-        if (building.scan?.boardId !== minimapBoardId()) return tr('탐지 대기', 'Awaiting scan');
-        const ageMs = (state.tick - building.scan.tick) * CONFIG.timing.simulationStepMs;
-        return ageMs >= def.scanIntervalMs ? tr('탐지 지연', 'Scan delayed') : tr('탐지 중', 'Scanning');
-    }
-    if (building.type === 'engine') {
-        if (engineActive(state)) {
-            const boost = 1 + (def.speedMultiplier - 1) * state.base.overclock;
-            return tr('가속 중', 'Boosting') + ' ×' + boost.toFixed(2);
-        }
-        return state.base.moving ? low : tr('정지 중', 'Idle');
-    }
-    return state.resources.energy < def.energyPerPickup ? low : tr('자동 회수', 'Collecting');
-}
-
-function patternDiagram(w, h, machine) {
-    // Draw actual deck cells, with slightly wider seams between machine modules.
-    let blocks = '';
-    for (let y = 0; y < w; y++) {
-        for (let x = 0; x < h; x++) {
-            const wide = machine && x % 2 === 0;
-            const tall = machine && y % 2 === 0;
-            blocks += `<rect x="${x * 10}" y="${y * 10}" width="${wide ? 9 : 8}" height="${tall ? 9 : 8}" rx="1.5"/>`;
-        }
-    }
-    return `<b class="footprint" aria-hidden="true"><svg viewBox="0 0 ${Math.max(h, 3) * 10} ${Math.max(w, 2) * 10}" fill="currentColor">
-        <g transform="translate(${Math.max(0, 3 - h) * 5 + 1} ${Math.max(0, 2 - w) * 5 + 1})">${blocks}</g>
-    </svg>${w}×${h}</b>`;
-}
 
 
-const SQUAD_ROLES = {
-    melee: ['근접전', 'Melee'],
-    ranged: ['후방 사격', 'Support'],
-    piercer: ['직선 관통', 'Pierce'],
-    shield: ['전면 방어', 'Guard'],
-    charger: ['돌진', 'Charge'],
-    repair: ['아군 수리', 'Heal'],
-    artillery: ['범위 포격', 'Area hit'],
-    electric: ['연쇄 공격', 'Chain'],
-    bomber: ['폭발', 'Blast'],
-};
+function facilityEffect(type) { return localized.facilityEffect(type, rulesOf(appScenes.state).localRadar); }
+
+function utilityStatus(building) { return localized.utilityStatus(building, appScenes.state, screenSession.paused, minimapBoardId); }
+
 const challengeUI = new ChallengePanel({
     tr, fillPictures,
     category: () => screenSession.screen === 'build' ? facilityCatalog.tab : 'all',
@@ -3859,7 +1465,7 @@ const challengeUI = new ChallengePanel({
         return {
             label: def.squad ? unitName(def.squad.type) : socketLabel(type),
             art: def.squad ? 'units:' + def.squad.type : 'buildings:' + type,
-            tab: def.squad ? 'barracks' : def.machine ? 'machine' : 'socket',
+            tab: FacilityCatalogView.category(type),
         };
     },
     hold() {
@@ -3871,497 +1477,20 @@ const challengeUI = new ChallengePanel({
 });
 
 
-function highlightPatterns(types) {
-    for (const item of $('pattern-list').children)
-        item.classList.toggle('highlighted', types.includes(item.dataset.pattern));
-}
-
-function tabTypes(w, h) {
-    return FacilityRecipe.types(w, h).filter(type => {
-        const def = CONFIG.buildings[type];
-        return facilityCatalog.tab === (def.squad ? 'barracks' : def.machine ? 'machine' : 'socket');
-    });
-}
-
-function slotLabel(type) {
-    switch (MachineMount.slot(type)) {
-        case 'rear': return tr('후면', 'Rear');
-        case 'rim': return tr('외곽', 'Rim');
-        default: return tr('전면', 'Front');
-    }
-}
+const highlightPatterns = facilityCatalog.highlightPatterns.bind(facilityCatalog);
+const tabTypes = facilityCatalog.tabTypes.bind(facilityCatalog);
 function updatePatternList() {
-    const list = $('pattern-list');
-    if (facilityCatalog.needsDraw()) {
-        const barracks = facilityCatalog.tab === 'barracks';
-        const machine = facilityCatalog.tab === 'machine';
-        DomValue.setText($('pattern-title'), tr('필요한 공간', 'Deck cells'));
-        DomValue.setText($('pattern-note'), machine
-            ? tr('2×2 단위 · 위치별 1개', '2×2 units · One per mount')
-            : barracks
-              ? tr('부품 · ×부대 인원', 'Parts · ×Squad size')
-              : tr('부품 · ★ 마을당 1개', 'Parts · ★ One per village'));
-        list.dataset.block = facilityCatalog.tab;
-        list.innerHTML = rectangleSizes.map(([w, h]) => {
-            const entries = tabTypes(w, h);
-            return entries.map((type, index) => {
-                const def = CONFIG.buildings[type];
-                const unit = def.squad?.type;
-                const label = barracks ? unitName(unit) : socketLabel(type);
-                const role = barracks ? tr(...SQUAD_ROLES[unit]) : facilityEffect(type);
-                const roster = barracks ? ' · ×' + def.squad.capacity : '';
-                const details = label + ' · ' + w + '×' + h + tr('칸 · 총 부품 ', ' cells · Total parts ') +
-                    '{cost}' + roster + ' · ' + role;
-                const picture = barracks ? 'units:' + unit : 'buildings:' + type;
-                return `<li data-pattern="${type}" data-count="${entries.length}" data-info="${details}">
-                    ${index ? '' : patternDiagram(w, h, machine)}<img data-art="${picture}" alt="">
-                    <span>${label}<small></small></span>
-                </li>`;
-            }).join('');
-        }).join('');
-        fillPictures();
-    }
-    for (const el of list.children) {
-        const type = el.dataset.pattern;
-        const def = CONFIG.buildings[type];
-        const locked = ChallengePanel.locked(state,type);
-        if (locked) {
-            const meter = challengeUI.meter(type);
-            if (el.dataset.availability === 'locked' && el.dataset.meter === meter) continue;
-            el.dataset.availability = 'locked';
-            el.dataset.meter = meter;
-            el.classList.remove('owned');
-            el.setAttribute('role', 'button');
-            el.setAttribute('aria-haspopup', 'dialog');
-            el.tabIndex = 0;
-            el.querySelector('small').innerHTML = GameIcons.svg('lock') + meter;
-            const name = def.squad ? unitName(def.squad.type) : socketLabel(type);
-            const text = [name, challengeUI.name(type), challengeUI.condition(type), meter].join(' · ');
-            el.title = text;
-            DomValue.setAttribute(el, 'aria-label', text);
-            continue;
-        }
-        const owned = def.unique && state.buildings.some(b => b.type === type);
-        const blocked = !owned && def.machine && MachineMount.owner(state.buildings, type);
-        const status = owned ? 'owned' : blocked ? 'busy' : 'free';
-        const price = def.cost.parts;
-        if (el.dataset.availability === status && Number(el.dataset.price) === price) continue;
-        el.dataset.availability = status;
-        el.dataset.price = price;
-        el.removeAttribute('role');
-        el.removeAttribute('aria-haspopup');
-        el.removeAttribute('tabindex');
-        el.classList.toggle('owned', owned);
-        const note = owned ? tr('보유 1/1', 'Owned') : blocked ? tr('전면 사용 중', 'Front busy') : '';
-        const role = def.machine ? ' ' + slotLabel(type) : def.unique ? ' ★' : def.squad ? ' · ×' + def.squad.capacity : '';
-        el.querySelector('small').innerHTML = note || GameIcons.svg('parts') + price + role;
-        el.title = el.dataset.info.replace('{cost}', price);
-        DomValue.setAttribute(el, 'aria-label', el.title + (note ? ' · ' + note : ''));
-    }
+    facilityCatalog.renderPatterns(appScenes.state, { tr, unitName, socketLabel, facilityEffect, slotLabel, challengeUI });
 }
-
 function buildConstructionUI() {
     facilityCatalog.localize(settings.language);
 }
-function squadBenefit(squad) {
-    return tr(CONFIG.units[squad.type].description, englishDescriptions[squad.type === 'repair' ? 'repairUnit' : squad.type]);
-}
+
 function getVillageExpansion(current) {
     return current.expeditionDisplay ? activeExpeditionClient()?.observe('expand') : getLocalVillageExpansion(current);
 }
-function updateVillageExpansion() {
-    const plan = getVillageExpansion(state);
-    const button = $('village-expand');
-    if (!plan) {
-        button.disabled = true;
-        DomValue.setText($('village-expand-label'), tr('확장 확인 중', 'Checking expansion'));
-        return;
-    }
-    const added = plan.nextCells - plan.cells;
-    DomValue.setText($('village-grid-level'), tr(`마을 Lv.${plan.level}`, `Village Lv.${plan.level}`));
-    DomValue.setText($('village-grid-usage'), tr(`${plan.cols}×${plan.rows} · ${plan.used}/${plan.cells}칸`,
-        `${plan.cols}×${plan.rows} · ${plan.used}/${plan.cells} cells`));
-    const price = plan.cost.parts.toLocaleString(settings.language);
-    const unavailable = plan.code === 'limit' || plan.code === 'inactive';
-    button.disabled = !plan.ok || previewCommands.has('expand-village');
-    button.dataset.level = String(plan.level);
-    DomValue.setText($('village-expand-label'), unavailable ? tr('확장 한계', 'Grid limit') :
-        tr(`확장 +${added}칸`, `Expand +${added}`));
-    DomValue.setText($('village-expand-cost'), unavailable ? '—' : tr(`부품 ${price}`, `${price} parts`));
-    const bonus = plan.coreHpGain ? tr(`코어 체력 +${plan.coreHpGain}`, `Core HP +${plan.coreHpGain}`) : '';
-    button.title = bonus;
-    const note = plan.code === 'space'
-        ? tr('주변 장애물과 마을에서 떨어지세요.', 'Move away from obstacles.')
-        : plan.code === 'parts'
-          ? tr(`부품 ${Math.max(0, plan.cost.parts - Math.floor(state.resources.parts)).toLocaleString()} 부족`,
-                `${Math.max(0, plan.cost.parts - Math.floor(state.resources.parts)).toLocaleString()} parts short`)
-          : '';
-    $('village-expand-note').hidden = !note && !bonus;
-    $('village-expand-note').classList.toggle('bonus', !note);
-    DomValue.setText($('village-expand-note'), note || bonus);
-}
 
-function updateFacilityBrowser() {
-    buildConstructionUI();
-    updateFacilityMode();
-    updatePatternList();
-}
-function openConstructionCell(x, y) {
-    const cell = renderer.screenToBuildCell(x, y, state);
-    if (!cell.inBounds) return false;
-    const { col, row } = cell;
-    const building = getBuildingAtCell(state, col, row);
-    if (building) {
-        inspectBuilding(building);
-        return true;
-    }
-    enterPlacement(planning.type);
-    return true;
-}
-function enterPlacement(item = planning.type) {
-    navigation.navigate({ screen: 'build', item, query: 'stage=place' });
-}
-function inspectBuilding(building) {
-    if (planning.mode === 'place') return;
-    const route = {
-        screen: 'build',
-        item: blockOf(building.type),
-        query: { stage: 'manage', building: String(building.id) },
-    };
-    if (planning.mode === 'manage' || planning.mode === 'move') navigation.replace(route);
-    else navigation.navigate(route);
-}
-function updateFacilityMode() {
-    const editing = planning.mode === 'manage' || planning.mode === 'move';
-    $('growth-panel').dataset.facilityMode = planning.mode;
-    $('facility-mode-build').innerHTML = GameIcons.svg('swarm') + tr('병종', 'Units');
-    $('facility-mode-utility').innerHTML = GameIcons.svg('build') + tr('건물', 'Buildings');
-    $('facility-mode-machine').innerHTML = GameIcons.svg('chip') + tr('기계', 'Machines');
-    $('facility-mode-manage').innerHTML = GameIcons.svg('settings') + tr('관리', 'Manage');
-    DomValue.setAttribute($('facility-mode-build'), 'aria-pressed', !editing && facilityCatalog.tab === 'barracks');
-    DomValue.setAttribute($('facility-mode-utility'), 'aria-pressed', !editing && facilityCatalog.tab === 'socket');
-    DomValue.setAttribute($('facility-mode-machine'), 'aria-pressed', !editing && facilityCatalog.tab === 'machine');
-    DomValue.setAttribute($('facility-mode-manage'), 'aria-pressed', editing);
-}
 
-function turretStatsText(weapon) {
-    if (weapon.kind === 'orbit')
-        return tr(
-            '외곽 ' + weapon.range + ' 이내 자동 추적 · 충격량 비례 피해 · 고속 전류 ' + powerRate(weapon.energy * 1000 / weapon.intervalMs),
-            'Tracks within ' + weapon.range + ' of deck · Impact damage · Boost ' + powerRate(weapon.energy * 1000 / weapon.intervalMs),
-        );
-    const damage = weapon.damage.toLocaleString(settings.language, { maximumFractionDigits: 2 });
-    const range = weapon.minRange ? weapon.minRange + '–' + weapon.range : weapon.range;
-    const interval = weapon.intervalMs % 1000 === 0
-        ? (weapon.intervalMs / 1000) + tr('초', 's')
-        : weapon.intervalMs + 'ms';
-    const volley = weapon.kind === 'swarm';
-    const hit = damage + (volley ? '×' + weapon.count : '') +
-        (weapon.splashRadius ? tr(' · 반경 ', ' · Radius ') + weapon.splashRadius : '');
-    return tr(
-        '사거리 ' + range + ' · 피해 ' + hit + ' · ' + interval + ' 간격 · ' + (volley ? '일제' : '발당') + ' 전류 ' + weapon.energy,
-        'Range ' + range + ' · ' + hit + ' dmg · ' + interval + ' · ' + weapon.energy + ' power/' + (volley ? 'volley' : 'shot'),
-    );
-}
-function powerLinkLabel() {
-    const saving = fieldGuide.active.view.economy.linkSaving * 100;
-    return tr(`⚡ 발전소 연결 · 발당 전류 −${saving}%`, `⚡ Linked · −${saving}% power per shot`);
-}
-function updateTurretDetails(building) {
-    const { code, weapon } = getTurretStatus(state, building.id);
-    const status =
-        code === 'building'
-            ? tr('건설 중', 'Under construction')
-            : screenSession.paused
-              ? tr('일시정지', 'Paused')
-              : {
-                    idle: tr('적 접근 대기', 'Waiting for enemies'),
-                    charging: tr('재충전 중', 'Recharging'),
-                    'no-power': tr('전류 부족', 'Low power'),
-                    active: tr('교전 중', 'Engaged'),
-                }[code];
-    const orbit = weapon.kind === 'orbit' && !screenSession.paused && code !== 'building';
-    DomValue.setText($('build-selection').children[1], orbit
-        ? code === 'active' ? tr('고속 회전', 'Boosted')
-            : code === 'no-power' ? tr('전류 부족 · 저속', 'Low power · Idle') : tr('저속 회전', 'Slow spin')
-        : status);
-
-    const description = descFor(building.type, CONFIG.buildings[building.type]);
-    DomValue.setText(
-        $('build-reason'),
-        code === 'building'
-            ? `${Math.floor(building.progress * 100)}% · ${description}`
-            : weapon.energy < CONFIG.buildings[building.type].weapon.energy
-              ? powerLinkLabel()
-            : description,
-    );
-    $('build-reason').classList.remove('invalid');
-    $('build-selection').classList.toggle('power-shortage', code === 'no-power' && !screenSession.paused);
-}
-function updateSquadDetails(building) {
-    const squad = getSquadStatus(state, building.id);
-    if (!squad) return;
-    const ready = building.progress >= 1;
-    const status = !ready ? tr('공사 중', 'Building')
-        : squad.count >= squad.capacity ? tr('완편', 'Full')
-        : tr(`충원 ${Math.floor(squad.progress * 100)}%`, `Filling ${Math.floor(squad.progress * 100)}%`);
-    DomValue.setText($('build-selection').children[1], `${unitName(squad.type)} ${squad.count}/${squad.capacity} · ${status}`);
-    if (building.cells) {
-        const label = tr(`${building.cells.length}칸`, `${building.cells.length} cells`);
-        DomValue.setText($('build-selection').children[0], nameFor(building.type, CONFIG.buildings[building.type]) + ' · ' + label);
-    }
-    DomValue.setText($('build-reason'), squadBenefit(squad));
-}
-function updateFacilityPlanning() {
-    const managing = planning.mode === 'manage';
-    if (managing) updateVillageExpansion();
-    const inspected = managing
-        ? state.buildings.find((building) => building.id === planning.id)
-        : null;
-    const moving = planning.mode === 'move' ? state.buildings.find(b => b.id === planning.id) : null;
-    const type = inspected?.type ?? moving?.type ?? planning.type;
-    const def = CONFIG.buildings[type];
-    const grouped = Boolean(inspected?.cells);
-    $('build-placement').classList.toggle('group-actions', grouped);
-    const selection = $('build-selection');
-    DomValue.setText(selection.children[0], nameFor(type, def));
-    if (!inspected || !def.weapon) selection.classList.remove('power-shortage');
-    if (planning.mode === 'place') {
-        buildConstructionUI();
-        updatePatternList();
-        if (planning.gesture.release && planning.gesture.footprint) showRectangle();
-    }
-    $('facility-manage-selection').hidden = !inspected || grouped;
-    $('move-facility').hidden = !grouped || inspected.progress < 1;
-    DomValue.setText($('move-facility'), tr('재배치', 'Move'));
-    DomValue.setText($('facility-manage-selection'), tr('선택 해제', 'Deselect'));
-    const demolish = $('demolish-building');
-    demolish.hidden = !inspected;
-    if (inspected) {
-        const preview = getDemolitionPreview(state, inspected.id);
-        demolish.disabled = !preview.ok;
-        DomValue.setText(
-            demolish,
-            preview.ok
-                ? tr(`철거 +${preview.refund.parts}`, `Remove +${preview.refund.parts}`)
-                : tr('철거 불가', 'Protected'),
-        );
-        DomValue.setAttribute(
-            demolish,
-            'aria-label',
-            preview.ok
-                ? tr(`철거 · 부품 ${preview.refund.parts} 반환`, `Demolish · refund ${preview.refund.parts} parts`)
-                : tr(preview.reason ?? '철거 불가', 'Protected facility'),
-        );
-    }
-    const stats = $('build-turret-stats');
-    stats.hidden = !(inspected && def.weapon);
-    if (managing && !inspected) {
-        DomValue.setText(selection.children[0], tr('시설 관리', 'Manage facilities'));
-        DomValue.setText(selection.children[1], tr('선택 없음', 'No selection'));
-        $('build-reason').classList.remove('invalid');
-        DomValue.setText($('build-reason'), tr('마을에서 관리할 시설을 직접 누르세요.', 'Select a facility on your village.'));
-        return;
-    }
-    if (inspected) {
-        if (def.weapon) {
-            DomValue.setText(stats, turretStatsText(getTurretStatus(state, inspected.id).weapon));
-            updateTurretDetails(inspected);
-        } else {
-            DomValue.setText(
-                selection.children[1],
-                inspected.progress >= 1
-                    ? tr('설치 완료', 'Built')
-                    : tr(`건설 중 ${Math.floor(inspected.progress * 100)}%`, `Building ${Math.floor(inspected.progress * 100)}%`),
-            );
-            $('build-reason').classList.remove('invalid');
-            DomValue.setText(
-                $('build-reason'),
-                inspected.type === 'core'
-                    ? tr('코어에서 일꾼을 ' + CONFIG.buildings.core.workers.capacity + '명까지 충원해요.', 'The core replenishes up to ' + CONFIG.buildings.core.workers.capacity + ' workers.')
-                    : descFor(type, def),
-            );
-        }
-        if (def.unique) {
-            if (inspected.progress >= 1) DomValue.setText(selection.children[1], utilityStatus(inspected));
-            DomValue.setText($('build-reason'), facilityEffect(type));
-        }
-        if (grouped && !isBarracks(type))
-            DomValue.setText(selection.children[0], socketLabel(type) + tr(' · ' + inspected.cells.length + '칸', ' · ' + inspected.cells.length + ' cells'));
-        if (isBarracks(type)) updateSquadDetails(inspected);
-        return;
-    }
-    if (moving) {
-        DomValue.setText(selection.children[1], tr('무료 재배치', 'Free move'));
-        if (hoveredCell) previewCell(hoveredCell.col, hoveredCell.row);
-        else DomValue.setText($('build-reason'), tr('첫 칸을 놓을 곳을 누르세요. 모양은 그대로 유지돼요.', 'Tap a destination for the first cell. The shape stays intact.'));
-        return;
-    }
-    DomValue.setText(selection.children[0], planning.gesture.footprint ? rectangleTitle() : tr('건설','Build'));
-    DomValue.setText(selection.children[1], '');
-    const reason = $('build-reason');
-    reason.classList.toggle('invalid', Boolean(planning.gesture.footprint && !planning.gesture.footprint.valid));
-    DomValue.setText(reason, planning.gesture.footprint ? rectangleMessage() : tr('빈칸을 누르거나 사각형으로 드래그하세요', 'Tap or drag a rectangle on empty cells'));
-    highlightPatterns(planning.gesture.footprint ? tabTypes(planning.gesture.footprint.w, planning.gesture.footprint.h) : []);
-}
-function buildCheckReason(check) {
-    if (check.code === 'mount') return tr('전면 사용 중 · ', 'Front busy · ') + socketLabel(check.mounted);
-    if (check.code === 'unique') {
-        const label = socketLabel(check.chain.type);
-        return tr(label + ' 보유 중 · 공사 중 포함 1개만 가능', 'Only one ' + label + ' per village, including construction.');
-    }
-    if (check.code === 'parts') {
-        const label = check.chain && !isBarracks(check.chain.type) ? socketLabel(check.chain.type) + ' · ' : '';
-        const short = Math.max(0, Math.ceil(check.cost.parts - state.resources.parts));
-        return label + tr('부품 ' + check.cost.parts + ' 필요 · ' + short + ' 부족',
-            'Costs ' + check.cost.parts + ' parts · Need ' + short + ' more');
-    }
-    if (settings.language === 'ko') return check.reason;
-    switch (check.code) {
-        case 'bounds':
-            return 'The entire facility needs to fit on the grid.';
-        case 'occupied':
-            return 'This space overlaps another facility.';
-        case 'capacity': return `Troop capacity is already ${MAX_VILLAGE_UNITS} or more. Other facilities can still be built.`;
-        case 'connect': return 'Separate single cells from matching groups.';
-        case 'target': return 'Choose a different cell.';
-        case 'no-layout':
-        case 'radar-lesson': return check.reason;
-        default:
-            return 'This facility cannot be placed.';
-    }
-}
-function previewCell(col, row) {
-    if (!planning.placing) return;
-    hoveredCell = { col, row };
-    const check = getMovePreview(state, planning.id, col, row);
-    $('build-reason').classList.toggle('invalid', !check.ok);
-    DomValue.setText($('build-reason'),check.ok ? tr('이 칸으로 재배치', 'Move to this cell') : buildCheckReason(check));
-    return check;
-}
-function frameVillageInPanel() {
-    if (!renderer || !state || !follow || screenSession.screen !== 'build') return;
-    const panel = $('growth-panel').getBoundingClientRect();
-    const bar = document.querySelector('.resourcebar').getBoundingClientRect();
-    const controls = document.querySelector('.commandbar').getBoundingClientRect();
-    const below = panel.left < innerWidth * 0.1 && panel.right > innerWidth * 0.9;
-    const top = bar.bottom + 8;
-    const right = below ? innerWidth : panel.left;
-    const panelBottom = below ? panel.top : controls.height ? controls.top : innerHeight;
-    const inManagement = planning.mode === 'manage' || planning.mode === 'move';
-    const bottom = inManagement
-        ? Math.min(panelBottom, $('facility-world-status').getBoundingClientRect().top)
-        : panelBottom;
-    const area = {
-        left: 8,
-        top,
-        width: Math.max(1, right - 16),
-        height: Math.max(1, bottom - top - 8),
-    };
-    if (area.width >= 140 && area.height >= 100)
-        renderer.focusVillage(state, { planning: planning.active, area });
-}
-function scheduleVillageFrame() {
-    if (frameLayout) cancelAnimationFrame(frameLayout);
-    frameLayout = requestAnimationFrame(() => {
-        frameLayout = 0;
-        if (screenSession.screen === 'build') {
-            const height = $('growth-panel').getBoundingClientRect().height;
-            document.body.style.setProperty('--facility-panel-height', `${height}px`);
-        }
-        frameVillageInPanel();
-    });
-}
-function focusVillage() {
-    fieldGuide.leaveInspection();
-    raidView = null;
-    follow = true;
-    if (screenSession.screen === 'build') frameVillageInPanel();
-    else renderer.focus(state.base.x + (renderer.narrow ? 112 : 240), state.base.y - 10, true);
-}
-function manageOnVillage(x, y) {
-    if (planning.mode !== 'manage' || state?.status !== 'playing' || !acceptFieldTap(x, y)) return;
-    const cell = renderer.screenToBuildCell(x, y, state);
-    const building = cell.inBounds ? getBuildingAtCell(state, cell.col, cell.row) : null;
-    if (building) inspectBuilding(building);
-    else if (planning.id !== null)
-        navigation.replace({ screen: 'build', item: planning.type, query: { stage: 'manage' } });
-}
-function placeOnVillage(x, y) {
-    if (!planning.placing || state?.status !== 'playing') return;
-    if (!acceptFieldTap(x, y)) {
-        if (!screenSession.modalOpen && !resourceFocus)
-            toast(tr('마을 위의 격자를 눌러주세요.', 'Tap a grid cell on the village.'), true);
-        return;
-    }
-    const cell = renderer.screenToBuildCell(x, y, state);
-    hoverWorld = cell.inBounds ? cell : null;
-    if (!cell.inBounds) {
-        hoveredCell = null;
-        toast(tr('마을 위의 격자를 눌러주세요.', 'Tap a grid cell on the village.'), true);
-        return;
-    }
-    const check = previewCell(cell.col, cell.row);
-    if (!check.ok) {
-        toast(buildCheckReason(check), true);
-        return;
-    }
-    if (planning.mode === 'move') issue({ type: 'moveFacility', buildingId: planning.id, col: cell.col, row: cell.row });
-}
-
-function clearRectangle() {
-    planning.gesture.cancel();
-    rectPicker.close();
-}
-function sampleRectangle(x, y) {
-    const end = renderer.screenToBuildCell(x, y, state);
-    planning.gesture.sample(end, end.inBounds && document.elementFromPoint(x, y) === $('world'), tabTypes,
-        (type, col, row, w, h) => getRectPreview(state, type, col, row, w, h), facilityCatalog.tab === 'machine');
-}
-function rectangleTitle() {
-    const { w, h, machine } = planning.gesture.footprint;
-    return w + '×' + h + (machine ? tr(' · 기계 ', ' · Machine ') + w / 2 + '×' + h / 2 : '');
-}
-function rectangleMessage() {
-    if (!planning.gesture.footprint.valid) return tabTypes(planning.gesture.footprint.w, planning.gesture.footprint.h).length
-        ? tr('다른 시설과 겹쳐요', 'Space occupied') : tr('조합표에 있는 크기로 그려보세요', 'Try a size shown in the table');
-    return planning.gesture.release ? tr('지을 시설을 선택하세요', 'Choose a facility') : tr('놓아서 선택', 'Release to choose');
-}
-function showRectangle() {
-    if (state.status !== 'playing' || screenSession.modalOpen || planning.mode !== 'place') return clearRectangle();
-    const { col, row, w, h } = planning.gesture.footprint;
-    const suggested = guideRect()?.type;
-    const items = tabTypes(w, h).map(type => {
-        const check = getRectPreview(state, type, col, row, w, h);
-        const squad = CONFIG.buildings[type].squad;
-        const locked = ChallengePanel.locked(state, type);
-        const price = CONFIG.buildings[type].cost.parts + tr(' 부품', ' parts');
-        return {
-            type, price, locked, recommended: !locked && suggested === type,
-            hint: locked ? challengeUI.condition(type) : '',
-            label: squad ? unitName(squad.type) : socketLabel(type),
-            art: squad ? 'units:' + squad.type : 'buildings:' + type,
-            reason: locked ? tr('도전 과제','Challenge') : check.ok ? '' : check.code === 'parts' ? price + tr(' 필요', ' needed')
-                : check.code === 'mount' ? tr('전면 사용 중', 'Front busy')
-                : check.code === 'unique' ? tr('설치됨', 'Owned')
-                : check.code === 'capacity' ? tr('정원 초과', 'At capacity') : tr('설치 불가', 'Unavailable'),
-        };
-    });
-    rectPicker.show({
-        title: rectangleTitle(), dismiss: tr('취소', 'Cancel'), items,
-        box: renderer.buildRectBounds(state, planning.gesture.footprint), release: planning.gesture.release, fillPictures,
-    });
-}
-function confirmRectangle(buildingType, inspectedLock = false) {
-    if (!planning.gesture.footprint || !planning.gesture.release || planning.mode !== 'place') return;
-    const { col, row, w, h } = planning.gesture.footprint;
-    if (!tabTypes(w, h).includes(buildingType)) return clearRectangle();
-    if (inspectedLock || ChallengePanel.locked(state, buildingType)) return challengeUI.show(buildingType);
-    const check = getRectPreview(state, buildingType, col, row, w, h);
-    clearRectangle();
-    if (!check.ok) return toast(buildCheckReason({ ...check, chain: { type: buildingType } }), true);
-    issue({ type: 'buildRect', buildingType, col, row, w, h });
-}
 function updateHelp() {
     const groups = [
         ['pointer', tr('조작', 'Controls'), [
@@ -4427,314 +1556,347 @@ function finishConfirm(value) {
         syncLocalExpeditionControl();
     });
 }
-function encounterName(fight) {
-    if (fight.identity) return compactVillageName(fight);
-    if (!fight.style) return tr('적 마을', 'Enemy village');
-    return fight.stronghold ? strongholdLabel(fight) : styleName(fight);
+class BattleResultPresenter {
+    #reports;
+    #screen;
+    constructor(reports, screen) {
+        this.#reports = reports;
+        this.#screen = screen;
+    }
+
+    encounterName(fight) {
+        if (fight.identity) return minimapPanel.compactVillageName(fight);
+        if (!fight.style) return tr('적 마을', 'Enemy village');
+        return fight.stronghold ? minimapPanel.strongholdLabel(fight) : minimapPanel.styleName(fight);
+    }
+
+    #battleHighlights(current) {
+        const report = this.#reports.read(current);
+        if (!report) return [];
+        const leader = [...report.damage].sort((a, b) => b[1] - a[1])[0];
+        const number = value => Math.round(value).toLocaleString(settings.language);
+        return [
+            leader && battleSource(leader[0]) + tr(' 피해 ', ' damage ') + number(leader[1]),
+            report.blocked && tr('방패로 차단 ', 'Blocked ') + number(report.blocked),
+            report.healed && tr('수리병 회복 ', 'Restored ') + number(report.healed),
+            report.chain > 1 && tr('최대 연쇄 ', 'Best chain ') + report.chain,
+        ].filter(Boolean);
+    }
+    #updateBattleReport() {
+        const local = appScenes.state.openWorld && !multiplayerMode();
+        $('result-report').hidden = $('result-download').hidden = !local;
+        if (!local) return;
+        const report = this.#reports.read(appScenes.state);
+        const board = boardName(CONFIG.boards[getCampaignBoard(appScenes.state)]);
+        const last = report?.lastHit;
+        const portal = minimapPanel.chooseMapPortal(ExplorationContacts.observe(appScenes.state).portals);
+        const distance = portal && minimapPanel.worldDirection(portal).distance.toLocaleString(settings.language);
+        const rival = appScenes.state.defeatedBy;
+        const attacker = rival && minimapPanel.compactVillageName({ identity: rival });
+        const cause = [
+            rival && attacker + tr(`에게 ${rival.rivalry}회 패배`, ` · Beat me ×${rival.rivalry}`),
+            last && tr('마지막 공격 · ', 'Final hit · ') + battleSource(last),
+        ].filter(Boolean).join('\n') || board;
+        const tip = CONFIG.units[last]?.range > CONFIG.units.melee.range
+            ? tr('방패병을 앞세워 원거리 공격을 막아 보세요.', 'Put shields in front to intercept ranged fire.')
+            : tr('적이 붙기 전에 집결하고 포탑으로 추격대를 끊어 보세요.',
+                'Rally early and let your turrets cover the retreat.');
+        const route = portal ? board + ' → ' + boardName(CONFIG.boards[portal.to]) +
+            tr('까지 ', ' · ') + distance + tr(' 남음', ' left') : board;
+        const highlights = this.#battleHighlights(appScenes.state);
+        const score = highlights.length ? tr('이번 접속 · ', 'Session · ') + highlights.join(' · ') : '';
+        DomValue.setText($('result-kicker'), route);
+        DomValue.setText($('result-cause'), cause);
+        DomValue.setText($('result-tip'), tip);
+        DomValue.setText($('result-highlights'), score);
+        DomValue.setText($('result-download'), tr('전적 내려받기', 'Save report'));
+        const totals = [
+            tr('누적 처치 ', 'Total kills ') + appScenes.state.stats.kills,
+            tr('부대 충원 ', 'Reinforcements ') + appScenes.state.stats.produced,
+            tr('회수 부품 ', 'Parts collected ') + appScenes.state.stats.partsCollected,
+            tr('거점 격파 ', 'Strongholds ') + appScenes.state.clearedRegions.length,
+        ].join(' · ');
+        const lines = ['PINMORI v' + CONFIG.version, route, totals, score, cause];
+        $('result-download').onclick = () => {
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain;charset=UTF-8' }));
+            link.download = 'pinmori-report.txt';
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        };
+    }
+    showResult() {
+        this.#screen.markResultShown();
+        notices.clear();
+        this.#screen.openModal();
+        resetInput();
+        GameIcons.set($('result-symbol'), 'chip');
+        $('result-kicker').textContent = tr('재건', 'REBUILD');
+        $('result-title').textContent = tr('마을 코어가 파괴됐어요', 'Your core was destroyed');
+        this.#updateBattleReport();
+        $('result-description').textContent = tr(
+            '시설과 탐험 기록을 유지해요. 자원은 일부 잃고 각 부대는 절반부터 다시 충원돼요.',
+            'Keep your facilities and exploration progress. Lose some resources and rebuild with half of each squad.',
+        );
+        const cleared = appScenes.state.clearedRegions.length;
+        $('result-stats').innerHTML =
+            `<div><strong>${appScenes.state.stats.kills}</strong><small>${tr('누적 처치', 'Total kills')}</small></div><div><strong>${appScenes.state.stats.produced}</strong><small>${tr('누적 충원', 'Reinforcements')}</small></div><div><strong>${cleared}</strong><small>${tr('거점 격파', 'Strongholds')}</small></div>`;
+        $('result-primary').hidden = false;
+        $('result-primary').disabled = false;
+        $('result-primary').textContent = tr('안전한 곳에서 재건', 'Rebuild at a safe site');
+        $('result-primary').onclick = () => {
+            if (appScenes.state.expeditionDisplay) { activeExpeditionClient()?.command({ type:'rebuild' }); return; }
+            applyCommand(appScenes.state, { type: 'rebuild' });
+            if (appScenes.state.status !== 'playing') return;
+            $('result-overlay').hidden = true;
+            this.#screen.closeModal();
+            this.#screen.clearResult();
+            resetInput();
+            handleEvents(appScenes.state);
+            this.#screen.closeToPlay(appScenes.state?.mode);
+            focusVillage();
+            updateHUD();
+        };
+        $('result-overlay').hidden = false;
+        $('result-primary').focus();
+    }
 }
-function battleSource(type) {
-    if (Object.hasOwn(CONFIG.units, type)) return unitName(type);
-    if (Object.hasOwn(CONFIG.buildings, type)) return nameFor(type, CONFIG.buildings[type]);
-    return tr('적 시설', 'Enemy facility');
-}
-function battleHighlights(current) {
-    const report = battleReports.read(current);
-    if (!report) return [];
-    const leader = [...report.damage].sort((a, b) => b[1] - a[1])[0];
-    const number = value => Math.round(value).toLocaleString(settings.language);
-    return [
-        leader && battleSource(leader[0]) + tr(' 피해 ', ' damage ') + number(leader[1]),
-        report.blocked && tr('방패로 차단 ', 'Blocked ') + number(report.blocked),
-        report.healed && tr('수리병 회복 ', 'Restored ') + number(report.healed),
-        report.chain > 1 && tr('최대 연쇄 ', 'Best chain ') + report.chain,
-    ].filter(Boolean);
-}
-function updateBattleReport() {
-    const local = state.openWorld && !multiplayerMode();
-    $('result-report').hidden = $('result-download').hidden = !local;
-    if (!local) return;
-    const report = battleReports.read(state);
-    const board = boardName(CONFIG.boards[getCampaignBoard(state)]);
-    const last = report?.lastHit;
-    const portal = chooseMapPortal(ExplorationContacts.observe(state).portals);
-    const distance = portal && worldDirection(portal).distance.toLocaleString(settings.language);
-    const rival = state.defeatedBy;
-    const attacker = rival && compactVillageName({ identity: rival });
-    const cause = [
-        rival && attacker + tr(`에게 ${rival.rivalry}회 패배`, ` · Beat me ×${rival.rivalry}`),
-        last && tr('마지막 공격 · ', 'Final hit · ') + battleSource(last),
-    ].filter(Boolean).join('\n') || board;
-    const tip = CONFIG.units[last]?.range > CONFIG.units.melee.range
-        ? tr('방패병을 앞세워 원거리 공격을 막아 보세요.', 'Put shields in front to intercept ranged fire.')
-        : tr('적이 붙기 전에 집결하고 포탑으로 추격대를 끊어 보세요.',
-            'Rally early and let your turrets cover the retreat.');
-    const route = portal ? board + ' → ' + boardName(CONFIG.boards[portal.to]) +
-        tr('까지 ', ' · ') + distance + tr(' 남음', ' left') : board;
-    const highlights = battleHighlights(state);
-    const score = highlights.length ? tr('이번 접속 · ', 'Session · ') + highlights.join(' · ') : '';
-    DomValue.setText($('result-kicker'), route);
-    DomValue.setText($('result-cause'), cause);
-    DomValue.setText($('result-tip'), tip);
-    DomValue.setText($('result-highlights'), score);
-    DomValue.setText($('result-download'), tr('전적 내려받기', 'Save report'));
-    const totals = [
-        tr('누적 처치 ', 'Total kills ') + state.stats.kills,
-        tr('부대 충원 ', 'Reinforcements ') + state.stats.produced,
-        tr('회수 부품 ', 'Parts collected ') + state.stats.partsCollected,
-        tr('거점 격파 ', 'Strongholds ') + state.clearedRegions.length,
-    ].join(' · ');
-    const lines = ['PINMORI v' + CONFIG.version, route, totals, score, cause];
-    $('result-download').onclick = () => {
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain;charset=UTF-8' }));
-        link.download = 'pinmori-report.txt';
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    };
-}
+const battleResultPresenter = new BattleResultPresenter(battleReports, screenSession);
+const encounterName = battleResultPresenter.encounterName.bind(battleResultPresenter);
+const showResult = battleResultPresenter.showResult.bind(battleResultPresenter);
+
 function resetDefeatCinematic() {
     defeatCinematic.reset();
-    localCollapse = null;
     $('hud').inert = false;
 }
 
 function updateDefeatCinematic(now) {
-    if (!state?.base || screenSession.screen === 'main' || !expeditionMode()) return null;
-    const owner = multiplayerSession.connection ?? campaignClient ?? state;
-    const { base } = state;
-    const begin = defeatCinematic.update(owner, state.id ?? base.id ?? 0, state.status, now,
+    if (!appScenes.state?.base || screenSession.screen === 'main' || !expeditionMode()) return null;
+    const owner = multiplayerSession.connection ?? soloSession.active ?? appScenes.state;
+    const { base } = appScenes.state;
+    const begin = defeatCinematic.update(owner, appScenes.state.id ?? base.id ?? 0, appScenes.state.status, now,
         !settings.reducedMotion && !systemReducedMotion.matches && !document.hidden);
     if (begin) {
         const { x, y, halfWidth, halfHeight } = VillageFrame.shape(base);
-        localCollapse = { id: base.id ?? 0, type: 'ic-collapse', x, y, dir: VillageFrame.heading(base),
-            radius: halfWidth, halfHeight, durationMs: IC_COLLAPSE.durationMs, ageMs: 0 };
+        defeatCinematic.beginEffect({ id: base.id ?? 0, type: 'ic-collapse', x, y, dir: VillageFrame.heading(base),
+            radius: halfWidth, halfHeight, durationMs: IC_COLLAPSE.durationMs, ageMs: 0 });
         if (confirmation.pending) finishConfirm(false);
-        if (resourceFocus) closeResourceDetails();
+        if (resourcePanel.focus) closeResourceDetails();
         setMapOpen(false);
-        $('toasts').replaceChildren();
+        notices.clear();
         $('hud').inert = true;
         resetInput();
-        raidView = null;
-        if (screenSession.screen !== 'play') screenSession.closeToPlay(state?.mode);
+        battleView.clear();
+        if (screenSession.screen !== 'play') screenSession.closeToPlay(appScenes.state?.mode);
         if (!debugMode) audio.play('collapse', 0.68);
     }
     if (!defeatCinematic.active) {
-        if (localCollapse) {
-            localCollapse = null;
-            $('hud').inert = false;
-        }
+        if (defeatCinematic.clearEffect()) $('hud').inert = false;
         return null;
     }
-    localCollapse.ageMs = defeatCinematic.ageMs;
-    return localCollapse;
+    return defeatCinematic.effectFrame();
 }
 
-function showResult() {
-    screenSession.markResultShown();
-    $('toasts').replaceChildren();
-    screenSession.openModal();
-    resetInput();
-    GameIcons.set($('result-symbol'), 'chip');
-    $('result-kicker').textContent = tr('재건', 'REBUILD');
-    $('result-title').textContent = tr('마을 코어가 파괴됐어요', 'Your core was destroyed');
-    updateBattleReport();
-    $('result-description').textContent = tr(
-        '시설과 탐험 기록을 유지해요. 자원은 일부 잃고 각 부대는 절반부터 다시 충원돼요.',
-        'Keep your facilities and exploration progress. Lose some resources and rebuild with half of each squad.',
-    );
-    const cleared = state.clearedRegions.length;
-    $('result-stats').innerHTML =
-        `<div><strong>${state.stats.kills}</strong><small>${tr('누적 처치', 'Total kills')}</small></div><div><strong>${state.stats.produced}</strong><small>${tr('누적 충원', 'Reinforcements')}</small></div><div><strong>${cleared}</strong><small>${tr('거점 격파', 'Strongholds')}</small></div>`;
-    $('result-primary').hidden = false;
-    $('result-primary').disabled = false;
-    $('result-primary').textContent = tr('안전한 곳에서 재건', 'Rebuild at a safe site');
-    $('result-primary').onclick = () => {
-        if (state.expeditionDisplay) { activeExpeditionClient()?.command({ type:'rebuild' }); return; }
-        applyCommand(state, { type: 'rebuild' });
-        if (state.status !== 'playing') return;
-        $('result-overlay').hidden = true;
-        screenSession.closeModal();
-        screenSession.clearResult();
-        resetInput();
-        handleEvents(state);
-        screenSession.closeToPlay(state?.mode);
-        focusVillage();
-        updateHUD();
-    };
-    $('result-overlay').hidden = false;
-    $('result-primary').focus();
-}
 const lobbyEntry = multiplayerSession.entry;
 
-function configureMultiplayerEntry() {
-    const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-    const configured = local
-        ? query.get('relay') || location.origin.replace(/^http/, 'ws') + '/multiplayer'
-        : document.querySelector('meta[name="pinmori-multiplayer-endpoint"]')?.content;
-    try {
-        const endpoint = new URL(configured);
-        if (!['wss:', 'ws:'].includes(endpoint.protocol) || endpoint.username || endpoint.password ||
-            (!local && endpoint.protocol !== 'wss:')) return;
-        const health = new URL(endpoint);
-        health.protocol = endpoint.protocol === 'wss:' ? 'https:' : 'http:';
-        health.pathname = '/health';
-        health.search = '';
-        health.hash = '';
-        lobbyEntry.configure(endpoint.href, createMultiplayerAvailability({
-            protocol: pinmoriMultiplayer.settings.protocol,
-            probe: createHttpMultiplayerProbe({ url: health }),
-        }), renderMultiplayerEntry);
-    } catch {
-        // Missing or invalid deployment configuration leaves the entry disabled.
+class MultiplayerEntryPresenter {
+    #session;
+    #screen;
+    #entry;
+    constructor(session, screen) {
+        this.#session = session;
+        this.#screen = screen;
+        this.#entry = session.entry;
     }
-}
-function multiplayerAvailabilityLabel(status) {
-    if (status === 'incompatible')
-        return tr('게임을 새로고침해 주세요. 서버 버전이 달라요.', 'Refresh the game. Server version differs.');
-    if (status === 'checking' || status === 'idle')
-        return tr('멀티 서버 확인 중…', 'Checking multiplayer server…');
-    return tr('지금은 멀티플레이에 접속할 수 없어요.', 'Multiplayer is unavailable right now.');
-}
-function renderMultiplayerEntry() {
-    const availability = lobbyEntry.availability?.state;
-    const button = $('multiplayer-button');
-    const notice = $('multiplayer-entry-status');
-    if (buildDebug) { button.hidden = notice.hidden = true; return; }
-    button.disabled = !availability?.canJoin || lobbyEntry.pending;
-    notice.hidden = !!availability?.canJoin;
-    DomValue.setText(notice, notice.hidden ? '' : multiplayerAvailabilityLabel(availability?.status));
-}
-function syncMultiplayerEntry() {
-    if (!community && screenSession.screen === 'main' && !document.hidden && $('multiplayer-lobby').hidden && !debugMode)
-        lobbyEntry.availability?.start();
-    else lobbyEntry.availability?.stop();
-    renderMultiplayerEntry();
-}
-function showMultiplayerJoinStatus(message, retry = false) {
-    const opening = $('multiplayer-lobby').hidden;
-    screenSession.openModal();
-    $('home').inert = true;
-    $('world').inert = true;
-    $('multiplayer-lobby').hidden = false;
-    DomValue.setText($('multiplayer-title'), tr('멀티 원정', 'Multiplayer expedition'));
-    DomValue.setText($('multiplayer-status'), message);
-    DomValue.setText($('multiplayer-retry'), tr('다시 시도', 'Try again'));
-    DomValue.setText($('multiplayer-close'), retry ? tr('닫기', 'Close') : tr('취소', 'Cancel'));
-    $('multiplayer-retry').hidden = !retry;
-    if (opening || retry) $(retry ? 'multiplayer-retry' : 'multiplayer-close').focus();
-    syncMultiplayerEntry();
-}
-function closeMultiplayer() {
-    multiplayerSession.close();
-    $('multiplayer-lobby').hidden=true; $('multiplayer-hud').hidden=true; $('home').inert=false;$('world').inert=false;
-    screenSession.closeModal();
-    if(multiplayerMode())state=null;
-    syncMultiplayerReturnOverlay();
-    syncMultiplayerEntry();
-}
-function syncMultiplayerReturnOverlay() {
-    const dialog = $('multiplayer-return');
-    const progress = multiplayerMode() ? multiplayerSession.connection?.returnProgress : null;
-    if (!progress || document.hidden) {
-        if (dialog.open) dialog.close();
-        return;
-    }
-    if (!dialog.open) {
-        DomValue.setText($('multiplayer-return-mode'), tr('멀티 원정', 'Multiplayer expedition'));
-        DomValue.setText($('multiplayer-return-title'), tr('현재 시점으로 복귀 중', 'Returning to the live world'));
-        dialog.showModal();
-    }
-    const captions = {
-        reconnecting: tr('같은 마을로 다시 연결 중이에요.', 'Reconnecting to your village.'),
-        checking: tr('최신 상태를 확인하고 있어요.', 'Checking the live world.'),
-        checkpoint: tr('최신 월드 상태를 불러오고 있어요.', 'Loading the latest world state.'),
-        applying: tr('최근 변경사항을 적용하고 있어요.', 'Applying recent changes.'),
-        finalizing: tr('복귀를 마무리하고 있어요.', 'Finishing synchronization.'),
-    };
-    DomValue.setText($('multiplayer-return-phase'), captions[progress.phase]);
-    const meter = $('multiplayer-return-progress');
-    const label = $('multiplayer-return-percent');
-    label.hidden = progress.percent === null;
-    if (progress.percent === null) meter.removeAttribute('value');
-    else {
-        if (meter.getAttribute('value') !== String(progress.percent)) meter.value = progress.percent;
-        DomValue.setText(label, progress.percent + '%');
-    }
-}
 
-function beginMultiplayer(active) {
-    resetDefeatCinematic();
-    raidView = null;
-    const first=!multiplayerMode();
-    preview?.scenario.dispose();preview=null;
-    state=active.player;
-    renderer.invalidatePresentation();renderer.setWorld(state);
-    if(first) {
-        lobbyEntry.admitted();
-        planning.resetView();screenSession.clearResult();
-        screenSession.resume();speed=1;session.setSpeed(1);follow=true;fieldCommands.reset();
-        $('multiplayer-lobby').hidden=true;$('home').inert=false;$('world').inert=false;screenSession.closeModal();
-        $('result-overlay').hidden=true;resetInput();buildConstructionUI();
-        renderer.focus(state.base.x,state.base.y,true);screenSession.navigate('play');
+    configureMultiplayerEntry() {
+        const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+        const configured = local
+            ? query.get('relay') || location.origin.replace(/^http/, 'ws') + '/multiplayer'
+            : document.querySelector('meta[name="pinmori-multiplayer-endpoint"]')?.content;
+        try {
+            const endpoint = new URL(configured);
+            if (!['wss:', 'ws:'].includes(endpoint.protocol) || endpoint.username || endpoint.password ||
+                (!local && endpoint.protocol !== 'wss:')) return;
+            const health = new URL(endpoint);
+            health.protocol = endpoint.protocol === 'wss:' ? 'https:' : 'http:';
+            health.pathname = '/health';
+            health.search = '';
+            health.hash = '';
+            this.#entry.configure(endpoint.href, createMultiplayerAvailability({
+                protocol: pinmoriMultiplayer.settings.protocol,
+                probe: createHttpMultiplayerProbe({ url: health }),
+            }), this.renderMultiplayerEntry.bind(this));
+        } catch {
+            // Missing or invalid deployment configuration leaves the entry disabled.
+        }
     }
-    loop?.resetTiming();updateCommandBar();updateHUD();
-}
-function multiplayerJoinFailure(error) {
-    if (community) {
-        closeMultiplayer();
-        if (community.party) return void community.requestReturn();
-        community.fail(tr('멀티 원정에 연결하지 못했어요.', 'Could not join the expedition.'));
-        return;
+    #multiplayerAvailabilityLabel(status) {
+        if (status === 'incompatible')
+            return tr('게임을 새로고침해 주세요. 서버 버전이 달라요.', 'Refresh the game. Server version differs.');
+        if (status === 'checking' || status === 'idle')
+            return tr('멀티 서버 확인 중…', 'Checking multiplayer server…');
+        return tr('지금은 멀티플레이에 접속할 수 없어요.', 'Multiplayer is unavailable right now.');
     }
-    const wasPlaying = multiplayerMode();
-    closeMultiplayer();
-    if (wasPlaying) screenSession.navigate('main');
-    const messages = {
-        'No live checkpoint for this village': tr('이전 멀티 마을을 복구할 수 없어요.', 'The multiplayer village can no longer be recovered.'),
-        'Multiplayer recovery timed out': tr('멀티 마을 재연결 시간을 넘겼어요.', 'Reconnecting to your village timed out.'),
-        'No free starting position': tr('빈 시작 자리가 없어요. 잠시 뒤 다시 시도해 주세요.', 'No free starting position. Try again shortly.'),
-        'Multiplayer catch-up timed out': tr('월드를 따라잡지 못했어요. 다시 시도해 주세요.', 'Could not catch up. Try again.'),
-    };
-    showMultiplayerJoinStatus(Object.hasOwn(messages,error.message) ? messages[error.message] :
-        tr('멀티 서버에 연결하지 못했어요.', 'Could not connect to multiplayer.'), true);
+    renderMultiplayerEntry() {
+        const availability = this.#entry.availability?.state;
+        const button = $('multiplayer-button');
+        const notice = $('multiplayer-entry-status');
+        if (buildDebug) { button.hidden = notice.hidden = true; return; }
+        button.disabled = !availability?.canJoin || this.#entry.pending;
+        notice.hidden = !!availability?.canJoin;
+        DomValue.setText(notice, notice.hidden ? '' : this.#multiplayerAvailabilityLabel(availability?.status));
+    }
+    syncMultiplayerEntry() {
+        if (!community && this.#screen.screen === 'main' && !document.hidden && $('multiplayer-lobby').hidden && !debugMode)
+            this.#entry.availability?.start();
+        else this.#entry.availability?.stop();
+        this.renderMultiplayerEntry();
+    }
+    #showMultiplayerJoinStatus(message, retry = false) {
+        const opening = $('multiplayer-lobby').hidden;
+        this.#screen.openModal();
+        $('home').inert = true;
+        $('world').inert = true;
+        $('multiplayer-lobby').hidden = false;
+        DomValue.setText($('multiplayer-title'), tr('멀티 원정', 'Multiplayer expedition'));
+        DomValue.setText($('multiplayer-status'), message);
+        DomValue.setText($('multiplayer-retry'), tr('다시 시도', 'Try again'));
+        DomValue.setText($('multiplayer-close'), retry ? tr('닫기', 'Close') : tr('취소', 'Cancel'));
+        $('multiplayer-retry').hidden = !retry;
+        if (opening || retry) $(retry ? 'multiplayer-retry' : 'multiplayer-close').focus();
+        this.syncMultiplayerEntry();
+    }
+    closeMultiplayer() {
+        this.#session.close();
+        $('multiplayer-lobby').hidden=true; $('multiplayer-hud').hidden=true; $('home').inert=false;$('world').inert=false;
+        this.#screen.closeModal();
+        appScenes.closeMultiplayer();
+        this.syncMultiplayerReturnOverlay();
+        this.syncMultiplayerEntry();
+    }
+    syncMultiplayerReturnOverlay() {
+        const dialog = $('multiplayer-return');
+        const progress = multiplayerMode() ? this.#session.connection?.returnProgress : null;
+        if (!progress || document.hidden) {
+            if (dialog.open) dialog.close();
+            return;
+        }
+        if (!dialog.open) {
+            DomValue.setText($('multiplayer-return-mode'), tr('멀티 원정', 'Multiplayer expedition'));
+            DomValue.setText($('multiplayer-return-title'), tr('현재 시점으로 복귀 중', 'Returning to the live world'));
+            dialog.showModal();
+        }
+        const captions = {
+            reconnecting: tr('같은 마을로 다시 연결 중이에요.', 'Reconnecting to your village.'),
+            checking: tr('최신 상태를 확인하고 있어요.', 'Checking the live world.'),
+            checkpoint: tr('최신 월드 상태를 불러오고 있어요.', 'Loading the latest world state.'),
+            applying: tr('최근 변경사항을 적용하고 있어요.', 'Applying recent changes.'),
+            finalizing: tr('복귀를 마무리하고 있어요.', 'Finishing synchronization.'),
+        };
+        DomValue.setText($('multiplayer-return-phase'), captions[progress.phase]);
+        const meter = $('multiplayer-return-progress');
+        const label = $('multiplayer-return-percent');
+        label.hidden = progress.percent === null;
+        if (progress.percent === null) meter.removeAttribute('value');
+        else {
+            if (meter.getAttribute('value') !== String(progress.percent)) meter.value = progress.percent;
+            DomValue.setText(label, progress.percent + '%');
+        }
+    }
+
+    #beginMultiplayer(active) {
+        resetDefeatCinematic();
+        battleView.clear();
+        const first=!multiplayerMode();
+        appScenes.discardPreview();
+        appScenes.display(active.player);
+        renderer.invalidatePresentation();renderer.setWorld(appScenes.state);
+        if(first) {
+            this.#entry.admitted();
+            planning.resetView();this.#screen.clearResult();
+            this.#screen.resume();session.setSpeed(1);fieldCamera.resume();fieldCommands.reset();
+            $('multiplayer-lobby').hidden=true;$('home').inert=false;$('world').inert=false;this.#screen.closeModal();
+            $('result-overlay').hidden=true;resetInput();buildConstructionUI();
+            renderer.focus(appScenes.state.base.x,appScenes.state.base.y,true);this.#screen.navigate('play');
+        }
+        loop?.resetTiming();updateCommandBar();updateHUD();
+    }
+    #multiplayerJoinFailure(error) {
+        if (community) {
+            this.closeMultiplayer();
+            if (community.party) return void community.requestReturn();
+            community.fail(tr('멀티 원정에 연결하지 못했어요.', 'Could not join the expedition.'));
+            return;
+        }
+        const wasPlaying = multiplayerMode();
+        this.closeMultiplayer();
+        if (wasPlaying) this.#screen.navigate('main');
+        const messages = {
+            'No live checkpoint for this village': tr('이전 멀티 마을을 복구할 수 없어요.', 'The multiplayer village can no longer be recovered.'),
+            'Multiplayer recovery timed out': tr('멀티 마을 재연결 시간을 넘겼어요.', 'Reconnecting to your village timed out.'),
+            'No free starting position': tr('빈 시작 자리가 없어요. 잠시 뒤 다시 시도해 주세요.', 'No free starting position. Try again shortly.'),
+            'Multiplayer catch-up timed out': tr('월드를 따라잡지 못했어요. 다시 시도해 주세요.', 'Could not catch up. Try again.'),
+        };
+        this.#showMultiplayerJoinStatus(Object.hasOwn(messages,error.message) ? messages[error.message] :
+            tr('멀티 서버에 연결하지 못했어요.', 'Could not connect to multiplayer.'), true);
+    }
+    joinMultiplayerUI() {
+        return this.#session.join({
+            environment: () => ({
+                community, screen: this.#screen.screen, hidden: document.hidden,
+                lobbyHidden: $('multiplayer-lobby').hidden,
+            }),
+            status: (event, message) => {
+                if (event === 'checking')
+                    this.#showMultiplayerJoinStatus(tr('서버 확인 후 바로 입장해요.', 'Checking the server, then joining.'));
+                else this.#showMultiplayerJoinStatus(message, true);
+            },
+            availabilityLabel: this.#multiplayerAvailabilityLabel.bind(this),
+            failure: this.#multiplayerJoinFailure.bind(this),
+            close: this.closeMultiplayer.bind(this),
+            captions: () => ({
+                connecting: tr('서버에 연결 중…', 'Connecting to the server…'),
+                waiting: tr('월드 입장 대기 중…', 'Waiting to enter the world…'),
+                observing: tr('월드를 따라잡는 중…', 'Catching up to the world…'),
+                joining: tr('마을 합류 준비 중…', 'Preparing your village…'),
+                synchronizing: tr('월드 동기화 중…', 'Synchronizing the world…'),
+            }),
+            createGuest: () => createGuestProfile({ gameCode: 'pinmori', locale: settings.language }),
+            openParty,
+            createClient: options => new ExpeditionClient(options),
+            protocol: MULTIPLAYER_PROTOCOL,
+            replay: () => ExpeditionMetrics.start({
+                version: CONFIG.version, locale: settings.language,
+                isolated: memoryOnly || diagnosticsEnabled || showcaseDemo || this.#screen.screen === 'showcase',
+            }),
+            onWorld: this.#beginMultiplayer.bind(this),
+            onLanded: () => {
+                if (this.#session.connection?.player === appScenes.state && fieldGuide.observes(appScenes.state)) fieldGuide.active.markJumped();
+            },
+            onEffects: handleEvents,
+            onStatus: message => DomValue.setText($('multiplayer-status'), message),
+        });
+    }
 }
-function joinMultiplayerUI() {
-    return multiplayerSession.join({
-        environment: () => ({
-            community, screen: screenSession.screen, hidden: document.hidden,
-            lobbyHidden: $('multiplayer-lobby').hidden,
-        }),
-        status: (event, message) => {
-            if (event === 'checking')
-                showMultiplayerJoinStatus(tr('서버 확인 후 바로 입장해요.', 'Checking the server, then joining.'));
-            else showMultiplayerJoinStatus(message, true);
-        },
-        availabilityLabel: multiplayerAvailabilityLabel,
-        failure: multiplayerJoinFailure,
-        close: closeMultiplayer,
-        captions: () => ({
-            connecting: tr('서버에 연결 중…', 'Connecting to the server…'),
-            waiting: tr('월드 입장 대기 중…', 'Waiting to enter the world…'),
-            observing: tr('월드를 따라잡는 중…', 'Catching up to the world…'),
-            joining: tr('마을 합류 준비 중…', 'Preparing your village…'),
-            synchronizing: tr('월드 동기화 중…', 'Synchronizing the world…'),
-        }),
-        createGuest: () => createGuestProfile({ gameCode: 'pinmori', locale: settings.language }),
-        openParty,
-        createClient: options => new ExpeditionClient(options),
-        protocol: MULTIPLAYER_PROTOCOL,
-        replay: () => ExpeditionMetrics.start({
-            version: CONFIG.version, locale: settings.language,
-            isolated: memoryOnly || diagnosticsEnabled || showcaseDemo || screenSession.screen === 'showcase',
-        }),
-        onWorld: beginMultiplayer,
-        onLanded() {
-            if (multiplayerSession.connection?.player === state && fieldGuide.observes(state)) fieldGuide.active.markJumped();
-        },
-        onEffects: handleEvents,
-        onStatus: message => DomValue.setText($('multiplayer-status'), message),
-    });
-}
+const multiplayerEntryPresenter = new MultiplayerEntryPresenter(multiplayerSession, screenSession);
+const configureMultiplayerEntry = multiplayerEntryPresenter.configureMultiplayerEntry.bind(multiplayerEntryPresenter);
+const renderMultiplayerEntry = multiplayerEntryPresenter.renderMultiplayerEntry.bind(multiplayerEntryPresenter);
+const syncMultiplayerEntry = multiplayerEntryPresenter.syncMultiplayerEntry.bind(multiplayerEntryPresenter);
+const closeMultiplayer = multiplayerEntryPresenter.closeMultiplayer.bind(multiplayerEntryPresenter);
+const syncMultiplayerReturnOverlay = multiplayerEntryPresenter.syncMultiplayerReturnOverlay.bind(multiplayerEntryPresenter);
+const joinMultiplayerUI = multiplayerEntryPresenter.joinMultiplayerUI.bind(multiplayerEntryPresenter);
+
+const recordTransfer = new CampaignRecordTransfer(document, {
+    element: $,
+    source: () => appScenes.campaign || slot.campaign,
+    campaignSaveRecord,
+    toast,
+    tr,
+    outdatedCampaignMessage,
+    confirmAction,
+    launchCampaign,
+});
 function bindButtons() {
     $('multiplayer-button').onclick = joinMultiplayerUI;
     $('multiplayer-retry').onclick = joinMultiplayerUI;
@@ -4754,11 +1916,11 @@ function bindButtons() {
     $('close-settings').onclick = () => screenSession.returnToPriorRoute();
     $('close-help').onclick = () => screenSession.returnToPriorRoute();
     $('growth-button').onclick = openGuidedGrowth;
-    $('close-growth').onclick = () => screenSession.closeToPlay(state?.mode);
+    $('close-growth').onclick = () => screenSession.closeToPlay(appScenes.state?.mode);
     $('village-expand').onclick = () => {
         if (planning.mode !== 'manage') return;
         const level = Number($('village-expand').dataset.level);
-        const plan = getVillageExpansion(state);
+        const plan = getVillageExpansion(appScenes.state);
         if (plan?.ok && level === plan.level) issue({ type: 'expand-village', level });
         if (planning.mode === 'manage') updateVillageExpansion();
     };
@@ -4791,7 +1953,7 @@ function bindButtons() {
     $('demolish-building').onclick = () => {
         if (planning.mode !== 'manage' || planning.id === null || screenSession.modalOpen) return;
         const buildingId = planning.id;
-        if (!getDemolitionPreview(state, buildingId).ok) return;
+        if (!getDemolitionPreview(appScenes.state, buildingId).ok) return;
         issue({ type: 'demolish', buildingId });
     };
     $('combat-info').onclick = () => toggleResourceDetails('combat');
@@ -4810,15 +1972,14 @@ function bindButtons() {
         if (!scenePaused()) selectCommand('recall');
     };
     $('demo-size').onclick = () => {
-        beginPreview(true, previewSize === 100 ? MAX_VILLAGE_UNITS : 100);
+        beginPreview(true, appScenes.previewSize === 100 ? MAX_VILLAGE_UNITS : 100);
         screenSession.navigate('showcase');
     };
     $('focus-button').onclick = focusVillage;
     $('sheet-pause').onclick = $('pause-button').onclick = $('resume-button').onclick = togglePause;
     $('speed-button').onclick = () => {
         if (multiplayerMode()) return;
-        speed = speed === 1 ? 2 : 1;
-        session.setSpeed(speed);
+        session.toggleSpeed();
         loop.resetTiming();
         updateCommandBar();
     };
@@ -4828,44 +1989,40 @@ function bindButtons() {
         renderGuide();
         if (opening) $('map-close').focus({ preventScroll: true });
     };
-    $('map-stronghold').onclick = previewStronghold;
+    $('map-stronghold').onclick = (...args) => minimapPanel.previewStronghold(...args);
     $('last-victory').onclick = () => {
-        const { lastVictory } = ExplorationContacts.observe(state);
+        const { lastVictory } = ExplorationContacts.observe(appScenes.state);
         if (!lastVictory) return;
         const layout = $('victory-layout');
         layout.hidden = !layout.hidden;
         if (!layout.hidden) {
-            renderLayout(layout, lastVictory);
+            minimapPanel.renderLayout(layout, lastVictory);
             layout.scrollIntoView({ block: 'nearest' });
         }
         DomValue.setAttribute($('last-victory'), 'aria-expanded', !layout.hidden);
     };
     $('battle-focus').onclick = () => {
-        const target = ExplorationContacts.target(state);
+        const target = ExplorationContacts.target(appScenes.state);
         if (target) {
             watchBattle(target);
             updateBattleView();
         }
     };
-    $('map-advance').onclick = advanceOnGate;
-    $('contact-list').onclick = activateMapContact;
+    $('map-advance').onclick = (...args) => minimapPanel.advanceOnGate(...args);
+    $('contact-list').onclick = (...args) => minimapPanel.activateMapContact(...args);
     $('board-news').ontoggle = () => {
         if (!$('board-news').open) $('board-news').lastElementChild.scrollTop = 0;
     };
     $('contact-more').onclick = () => {
         minimap.radar.toggleList();
-        updateContactList(minimap.radar);
+        minimapPanel.updateContactList(minimap.radar);
     };
-    $('map-home').onclick = () => {
-        minimap.resetPan();
-        focusVillage();
-        updateMinimap();
-    };
+    $('map-home').onclick = () => minimapPanel.home();
     $('map-portal-list').onclick = (event) => {
         const preview = event.target.closest('[data-portal-preview]');
         const go = event.target.closest('[data-portal-go]');
-        if (preview) previewMapPortal(Number(preview.dataset.portalPreview));
-        else if (go && !go.disabled) travelToPortal(Number(go.dataset.portalGo));
+        if (preview) minimapPanel.previewMapPortal(Number(preview.dataset.portalPreview));
+        else if (go && !go.disabled) minimapPanel.travelToPortal(Number(go.dataset.portalGo));
     };
     $('map-close').onclick = closeMapToField;
     $('guide-action').onclick = () => fieldGuide.activate();
@@ -4884,86 +2041,7 @@ function bindButtons() {
         settings.setGuideOff(!target.checked);
         renderGuide();
     };
-    const mapElement = $('minimap');
-    const panMap = (event) => {
-        // Construction keeps the village framing fixed, minimap included.
-        if (screenSession.screen === 'build') return;
-        const matrix = mapElement.getScreenCTM();
-        if (!matrix || !minimap.space || minimap.source !== state ||
-            minimap.board !== minimapBoardId()) return;
-        const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
-        const box = mapElement.viewBox.baseVal;
-        // Letterboxed margins and the empty corners of the projected board are not world positions.
-        if (point.x < box.x || point.x > box.x + box.width ||
-            point.y < box.y || point.y > box.y + box.height) return;
-        const world = minimap.space.world(point.x, point.y);
-        if (!minimap.space.contains(world)) return;
-        const map = getWorldMap(state);
-        const target = {
-            x: Math.min(map.width, Math.max(0, world.x)),
-            y: Math.min(map.height, Math.max(0, world.y)),
-        };
-        renderer.focus(target.x, target.y, true);
-        if (document.body.classList.contains('map-open')) minimap.movePan(target);
-        follow = false;
-        updateMinimapPose(displayedWorld(), true);
-    };
-    mapElement.onclick = (event) => {
-        // A drag that already panned the camera must not also select a
-        // contact or jump again on release.
-        if (minimap.consumeDrag()) return;
-        const portal = event.target.closest('[data-portal-to]');
-        if (state.openWorld && event.target.closest('[data-map-stronghold]')) previewStronghold();
-        else if (state.openWorld && portal) previewMapPortal(Number(portal.dataset.portalTo));
-        else if (!selectMapContact(event)) panMap(event);
-    };
-    // Closed minimap: press-drag pans the field camera live, a tap jumps
-    // to that point (the click handler above). Open circuit map: press-drag
-    // pans the map view itself across the board at the same zoom, without
-    // dragging the field camera along; a tap still jumps the camera there.
-    // Pointer capture keeps the drag on the map so it never leaks into
-    // field orders or page scroll; touch-action:none covers touch.
-    mapElement.onpointerdown = (event) => {
-        // Markers included: a tap on one still previews via click, a drag
-        // starting on one still pans (the release click is suppressed).
-        if (!usesBoardMinimap() || screenSession.screen === 'build' || event.button !== 0) return;
-        const expanded = document.body.classList.contains('map-open');
-        const shown = displayedWorld();
-        minimap.beginDrag(event.pointerId, event.clientX, event.clientY,
-            expanded && shown?.base ? { ...(minimap.panCenter ?? shown.base) } : null);
-        mapElement.setPointerCapture(event.pointerId);
-        event.preventDefault();
-    };
-    mapElement.onpointermove = (event) => {
-        if (!minimap.dragTo(event.pointerId, event.clientX, event.clientY)) return;
-        if (!document.body.classList.contains('map-open') || !minimap.panStart) {
-            panMap(event);
-            return;
-        }
-        // Grab-the-world pan: the map content follows the pointer, so the
-        // view center moves opposite the drag delta at the current zoom.
-        const rect = mapElement.getBoundingClientRect();
-        const box = mapElement.viewBox.baseVal;
-        const scale = Math.min(rect.width / box.width, rect.height / box.height);
-        if (!(scale > 0) || !minimap.space) return;
-        const start = minimap.space.point(minimap.panStart.x, minimap.panStart.y);
-        const point = {
-            x: start.x - (event.clientX - minimap.dragStart.x) / scale,
-            y: start.y - (event.clientY - minimap.dragStart.y) / scale,
-        };
-        const world = minimap.space.world(point.x, point.y);
-        const map = getWorldMap(state);
-        minimap.movePan({
-            x: Math.min(map.width, Math.max(0, world.x)),
-            y: Math.min(map.height, Math.max(0, world.y)),
-        });
-        updateMinimapPose(displayedWorld(), true);
-    };
-    mapElement.onpointerup = mapElement.onpointercancel = (event) => {
-        if (!minimap.endDrag(event.pointerId)) return;
-        // The viewBox was frozen during the drag; recenter on the camera now.
-        updateMinimapPose(displayedWorld(), true);
-    };
+    minimapPanel.bindInput();
     $('volume').oninput = () => {
         settings.setVolume(+$('volume').value);
         syncAudio();
@@ -4988,7 +2066,7 @@ function bindButtons() {
             }),
     );
     $('save-button').onclick = () => {
-        if (!$('save-button').disabled) pendingSave = saveGame();
+        if (!$('save-button').disabled) windowActivation.saveRequested(saveGame());
     };
     $('performance-copy').onclick = copyPerformanceReport;
     $('menu-button').onclick = () => {
@@ -5006,120 +2084,65 @@ function bindButtons() {
     };
     $('confirm-no').onclick = () => finishConfirm(false);
     $('confirm-yes').onclick = () => finishConfirm(true);
-    $('export-button').onclick = async () => {
-        const source = campaign || slot.campaign;
-        if (!source) {
-            toast(tr('아직 저장할 원정이 없어요.', 'There is no expedition to export.'), true);
-            return;
-        }
-        const data = {
-            game: 'pin-village',
-            version: 1,
-            ...await campaignSaveRecord(),
-        };
-        const link = document.createElement('a');
-        const url = URL.createObjectURL(
-            new Blob([JSON.stringify(data)], { type: 'application/json' }),
-        );
-        link.href = url;
-        link.download = 'pinmori-save.json';
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        toast(tr('원정 기록을 내보냈어요.', 'Expedition exported.'));
-    };
-    $('import-button').onclick = () => $('import-file').click();
-    $('import-file').onchange = async () => {
-        const file = $('import-file').files[0];
-        $('import-file').value = '';
-        if (!file) return;
-        try {
-            // Six populated boards can exceed 5 MB even without expansions.
-            if (file.size > 64 * 1024 * 1024)
-                throw new Error(tr('기록 파일이 너무 큽니다.', 'Save file is too large.'));
-            const data = JSON.parse(await file.text());
-            if (data.game !== 'pin-village' || data.version !== 1)
-                throw new Error(tr('핀모리 기록 파일이 아닙니다.', 'This is not a Pinmori save.'));
-            if (isOutdatedCampaignSave(data.campaign))
-                throw new Error(outdatedCampaignMessage());
-            restoreGame(data.campaign);
-            if (
-                !(await confirmAction(
-                    tr('이 기록을 불러올까요?', 'Import this expedition?'),
-                    tr(
-                        '해금한 도전 과제는 합쳐집니다. 가져온 원정 진행을 보관하려면 설정에서 지금 저장을 누르세요.',
-                        'Challenge unlocks will be combined. Save the imported expedition manually in Settings.',
-                    ),
-                ))
-            )
-                return;
-            $('result-overlay').hidden = true;
-            launchCampaign(data.campaign, data.firstExpeditionGuideComplete);
-            toast(tr('원정 기록을 불러왔어요.', 'Expedition imported.'));
-        } catch (error) {
-            toast(error.message, true);
-        }
-    };
+    recordTransfer.bind();
     document
         .querySelectorAll('button')
         .forEach((button) => button.addEventListener('click', () => audio.play('click', 0.5)));
 }
 const session = new PreviewSession(CONFIG, {
-    state: () => state, preview: () => preview, now: () => performance.now(),
+    state: () => appScenes.state, preview: () => appScenes.preview, now: () => performance.now(),
     commands: previewCommands, metrics: frameMetrics, profile: simulationProfile,
     releaseWorldInput, stepGame, handleEvents,
     landed: current => { if (fieldGuide.observes(current)) fieldGuide.active.markJumped(); },
 });
 function render(frameTimeMs) {
-    if (!state || !renderer || multiplayerSession.connection?.returning) return;
+    if (!appScenes.state || !renderer || multiplayerSession.connection?.returning) return;
     syncMusic();
     const defeatCollapse = updateDefeatCinematic(frameTimeMs);
-    const frameDeltaMs = lastFrame
-        ? Math.min(CONFIG.timing.maxRenderDeltaMs, Math.max(0, frameTimeMs - lastFrame))
-        : CONFIG.timing.renderFrameMs;
-    lastFrame = frameTimeMs;
+    const frameDeltaMs = presentationFrames.renderDelta(frameTimeMs, CONFIG.timing.maxRenderDeltaMs, CONFIG.timing.renderFrameMs);
     let started = performance.now();
     const previousStats = renderer.stats;
-    const presented = renderer.draw(state, {
+    const presented = renderer.draw(appScenes.state, {
         jumpHeldMs: fieldJump.previewMs(frameTimeMs),
         selectedCommand: fieldCommands.selected,
-        firstScan: state === campaign && screenSession.screen === 'play' && !settings.reducedMotion &&
-            minimap.firstScan?.startedMs != null && state.exploration?.reading?.boardId === minimap.firstScan.boardId
+        firstScan: appScenes.state === appScenes.campaign && screenSession.screen === 'play' && !settings.reducedMotion &&
+            minimap.firstScan?.startedMs != null && appScenes.state.exploration?.reading?.boardId === minimap.firstScan.boardId
             ? minimap.firstScan : null,
-        buildType: planning.mode === 'move' ? state.buildings.find(b => b.id === planning.id)?.type
+        buildType: planning.mode === 'move' ? appScenes.state.buildings.find(b => b.id === planning.id)?.type
             : planning.placing ? planning.type : null,
-        rectBuild: planning.mode === 'place' ? planning.gesture.footprint ?? (planning.gesture.drag ? null : guideRect()) : null,
+        rectBuild: planning.mode === 'place' ? planning.gesture.footprint ?? (planning.gesture.drag ? null : guideTargets.guideRect()) : null,
         movingBuildingId: planning.mode === 'move' ? planning.id : null,
         inspectedBuildingId: planning.mode === 'manage' ? planning.id : null,
-        hoverWorld: planning.mode === 'manage' ? null : hoveredCell || hoverWorld,
+        hoverWorld: planning.mode === 'manage' ? null : fieldPointers.renderHover,
         frameTimeMs: frameDeltaMs,
         frameNowMs: frameTimeMs,
         multiplayerConnection:multiplayerSession.connection,
         hidden:document.hidden,
         paused: scenePaused(),
-        speed,
+        speed: session.speed,
         planning: planning.active,
         growthOpen: screenSession.screen === 'build',
-        resourceFocus,
+        resourceFocus: resourcePanel.focus,
         defeatCollapse,
-        follow: !defeatCollapse && follow && screenSession.screen !== 'main' && !(raidView && screenSession.screen === 'play'),
-        showcase: state.mode === 'showcase',
+        follow: !defeatCollapse && fieldCamera.following && screenSession.screen !== 'main' && !(battleView.tracking && screenSession.screen === 'play'),
+        showcase: appScenes.state.mode === 'showcase',
         title: screenSession.screen === 'main',
         reducedMotion: settings.reducedMotion,
     });
     debugPanel?.frame($('world'));
     frameMetrics.stage('draw', performance.now() - started);
     if (presented) {
-        worldCues.present(state, renderer.displayState, presented, multiplayerSession.connection ?? state, screenSession.screen !== 'main' && !debugMode && !document.hidden);
+        worldCues.present(appScenes.state, renderer.displayState, presented, multiplayerSession.connection ?? appScenes.state, screenSession.screen !== 'main' && !debugMode && !document.hidden);
         const poseStarted = performance.now();
-        updateMinimapPose(renderer.displayState);
+        minimapPanel.updateMinimapPose(renderer.displayState);
         frameMetrics.stage('minimapPose', performance.now() - poseStarted);
     }
     if (renderer.stats !== previousStats) {
         frameMetrics.count('renderedFrames');
         if (multiplayerMode() && presented && screenSession.screen !== 'main' && !document.hidden) {
             pinmoriMultiplayer.noteRendered({
-                now:frameTimeMs,frame:presented,appliedTick:state.tick,
-                elapsedMs:state.elapsedMs,connection:multiplayerSession.connection,
+                now:frameTimeMs,frame:presented,appliedTick:appScenes.state.tick,
+                elapsedMs:appScenes.state.elapsedMs,connection:multiplayerSession.connection,
             });
         }
         for (const name of renderCounters) {
@@ -5132,78 +2155,40 @@ function render(frameTimeMs) {
         !screenSession.modalOpen && !defeatCinematic.active && fieldRoutes.includes(screenSession.screen),
         planning.mode === 'manage' && planning.id !== null ? `energy:${planning.id}` : null,
         settings.language,
-        () => renderer.resourceMarkers(state, multiplayerSession.connection?.profileForPlayer),
+        () => renderer.resourceMarkers(appScenes.state, multiplayerSession.connection?.profileForPlayer),
     );
     renderGuide();
     frameMetrics.stage('labels', performance.now() - started);
-    if (frameTimeMs - lastHUDMs > HUD_INTERVAL_MS) {
-        lastHUDMs = frameTimeMs;
+    if (presentationFrames.hudDue(frameTimeMs, HUD_INTERVAL_MS)) {
         started = performance.now();
         updateHUD();
         frameMetrics.stage('hud', performance.now() - started);
         started = performance.now();
-        updateMinimap();
+        minimapPanel.updateMinimap();
         frameMetrics.stage('minimap', performance.now() - started);
     }
 }
-function updateDiagnostics(view) {
-    let el = $('diagnostic-state');
-    if (!el) {
-        el = document.createElement('pre');
-        el.id = 'diagnostic-state';
-        el.style.cssText =
-            'position:fixed;left:8px;bottom:8px;z-index:99;background:#102d27dd;color:#d6efb1;font:10px monospace;padding:8px;pointer-events:none;max-width:320px;white-space:pre-wrap';
-        document.body.append(el);
-    }
-    DomValue.setText(
-        el,
-        JSON.stringify(
-            {
-                version: CONFIG.version,
-                seed: state.seed,
-                tick: state.tick,
-                mode: state.mode,
-                status: state.status,
-                base: { x: Math.round(state.base.x), y: Math.round(state.base.y), heading: VillageFrame.heading(state.base) },
-                order: state.order.type,
-                parts: state.resources.parts,
-                population: view.population,
-                cap: view.cap,
-                kills: state.stats.kills,
-                unlockedBoard: state.unlockedBoard,
-                drawCalls: renderer.stats?.drawCalls,
-                visibleUnits: renderer.stats?.visibleUnits,
-            },
-            null,
-            2,
-        ),
-    );
-}
 function syncLocalExpeditionControl() {
-    if (!campaignClient) return;
-    const playing = state?.mode === 'campaign' && state.expeditionDisplay && !screenSession.modalOpen && !screenSession.soloOverlayOpen && screenSession.screen !== 'main' && !multiplayerSession.connection;
-    const key = [playing, screenSession.paused, speed].join(':');
-    if (sentLocalControl === key) return;
-    sentLocalControl = key;
-    campaignClient.setLocalControl({ playing, paused: screenSession.paused, speed });
+    if (!soloSession.active) return;
+    const playing = appScenes.state?.mode === 'campaign' && appScenes.state.expeditionDisplay && !screenSession.modalOpen && !screenSession.soloOverlayOpen && screenSession.screen !== 'main' && !multiplayerSession.connection;
+    soloSession.control(playing, screenSession.paused, session.speed);
 }
 // Only read and present here. The chosen GameKit adapter owns multiplayer ticks.
 function readExpeditionFrame(frameTimeMs) {
-    const before = state;
-    const beforeTick = state?.tick;
-    const client = multiplayerSession.connection ?? startingCampaign ?? (screenSession.screen !== 'main' ? campaignClient : null);
+    const before = appScenes.state;
+    const beforeTick = appScenes.state?.tick;
+    const client = multiplayerSession.connection ?? soloSession.pending ?? (screenSession.screen !== 'main' ? soloSession.active : null);
     client?.read((model, packet, connection) => {
         if (before === model && packet.mode !== 'reset') frameMetrics.count('ticks', model.tick - beforeTick);
-        state = model;
-        if (model.mode === 'campaign') campaign = model;
-        if (screenSession.resultShown && state.status === 'playing') {
+        appScenes.receiveFrame(model);
+        if (screenSession.resultShown && appScenes.state.status === 'playing') {
             $('result-overlay').hidden = true;
             screenSession.closeModal();
             screenSession.clearResult();
             focusVillage();
         }
         const captureStarted = performance.now();
-        renderer.captureExpedition(state, packet, frameTimeMs, connection);
+        renderer.captureExpedition(appScenes.state, packet, frameTimeMs, connection);
         frameMetrics.stage('capture', performance.now() - captureStarted);
     });
 }
@@ -5223,11 +2208,11 @@ function createGameLoop() {
             updateMultiplayerBadge(performance.now());
         },
         getInput: () => ({}),
-        canAdvance: () => Boolean(state) && !state.expeditionDisplay && !multiplayerSession.connection?.observing && !scenePaused(),
+        canAdvance: () => Boolean(appScenes.state) && !appScenes.state.expeditionDisplay && !multiplayerSession.connection?.observing && !scenePaused(),
         onAdvance: (result, submission, tickTimeMs) => {
-            if (result.status !== 'advanced' || !state) return;
+            if (result.status !== 'advanced' || !appScenes.state) return;
             const started = performance.now();
-            renderer.capture(state, tickTimeMs);
+            renderer.capture(appScenes.state, tickTimeMs);
             frameMetrics.stage('capture', performance.now() - started);
         },
         onBacklogDrop: ({ droppedMs }) => {
@@ -5238,10 +2223,10 @@ function createGameLoop() {
     });
 }
 
-let community, pendingSave;
+let community;
 
 async function leaveCommunity() {
-    if (campaignClient && !(await confirmAction(
+    if (soloSession.active && !(await confirmAction(
         tr('대기방으로 돌아갈까요?', 'Return to the hall?'),
         tr('저장하지 않은 진행은 사라집니다. 계속하려면 설정에서 먼저 저장하세요.',
             'Unsaved progress will be lost. Save in Settings first to resume later.'),
@@ -5281,8 +2266,8 @@ function frameShowcase() {
     // at 0×0: keep the current zoom then and let the resize handler reframe
     // once the panel is revealed with a real size.
     if (innerWidth > 0 && innerHeight > 0)
-        renderer.camera.zoom = Math.min(0.82, innerWidth / 800, innerHeight / 500);
-    renderer.focus(875, 750, true);
+        renderer.focusAtZoom(875, 750, Math.min(0.82, innerWidth / 800, innerHeight / 500));
+    else renderer.focus(875, 750, true);
 }
 
 async function boot() {
@@ -5317,17 +2302,16 @@ async function boot() {
     const panelObserver = new ResizeObserver(scheduleVillageFrame);
     panelObserver.observe($('growth-panel'));
     panelObserver.observe(document.querySelector('.resourcebar'));
-    observeMinimap();
+    minimapPanel.observeMinimap();
     window.addEventListener('blur', releaseWorldInput);
     window.addEventListener('pagehide', ({ persisted }) => {
         radarForecasts.reset();
-        if (!persisted) { lobbyEntry.availability?.close(); multiplayerSession.releaseTransport(); campaignClient?.close(); startingCampaign?.close(); void audio.dispose(); }
+        if (!persisted) { lobbyEntry.availability?.close(); multiplayerSession.releaseTransport(); soloSession.active?.close(); soloSession.pending?.close(); void audio.dispose(); }
     });
     $('multiplayer-return').addEventListener('cancel', (event) => event.preventDefault());
     document.addEventListener('visibilitychange', () => {
         multiplayerSession.connection?.setHidden(document.hidden);
-        campaignClient?.setHidden(document.hidden);
-        startingCampaign?.setHidden(document.hidden);
+        soloSession.setHidden(document.hidden);
         pinmoriMultiplayer.resetDiagnostics();
         syncMultiplayerEntry();
         if (!document.hidden && multiplayerMode()) renderer?.invalidatePresentation();
@@ -5355,19 +2339,18 @@ async function boot() {
             // before start() also covers a host that is already paused.
             bindShowcasePause({
                 pause: () => {
-                    showcasePaused = true;
+                    windowActivation.pauseShowcase();
                     loop.stop();
                 },
                 resume: () => {
-                    if (!showcasePaused) return;
-                    showcasePaused = false;
-                    lastFrame = 0;
+                    if (!windowActivation.resumeShowcase()) return;
+                    presentationFrames.resetRenderClock();
                     frameMetrics.skipInterval();
                     loop.start();
                 },
             });
         }
-        if (!showcasePaused) loop.start();
+        if (!windowActivation.showcasePaused) loop.start();
         // Lightweight ready flag for the showcase host (src/entry.js); the
         // host polls this instead of building the full diagnostics object.
         if (showcaseDemo) document.documentElement.dataset.showcaseReady = '1';
@@ -5375,13 +2358,13 @@ async function boot() {
             settings.setGuideOff(true);
             debugPanel = new DebugPanel({
                 giantPreview: renderer.art.giantPreview,
-                available: () => !!campaignClient && !startingCampaign && state?.status === 'playing' &&
+                available: () => !!soloSession.active && !soloSession.pending && appScenes.state?.status === 'playing' &&
                     !screenSession.modalOpen && !multiplayerSession.connection && ['play', 'build'].includes(screenSession.screen),
                 paused: () => screenSession.paused,
                 setPaused(value) { if (screenSession.paused !== value) togglePause(); },
-                state: () => state,
-                snapshot: () => campaignClient.snapshot(),
-                view: () => ({camera: {...renderer.camera}, follow, build: screenSession.screen === 'build'}),
+                state: () => appScenes.state,
+                snapshot: () => soloSession.active.snapshot(),
+                view: () => ({camera: {...renderer.camera}, follow: fieldCamera.following, build: screenSession.screen === 'build'}),
                 load: scene => launchCampaign(scene.save, true, scene),
             }, query);
             debugPanel.start();
@@ -5394,33 +2377,33 @@ async function boot() {
     }
     // Read-only diagnostics; gameplay remains controlled through the actual UI/command path.
     window.__pinVillage = {
-        snapshot: () => state?.expeditionDisplay ? (multiplayerMode() ? {mode:'multiplayer',tick:state.tick,players:state.multiplayer.players.length} : campaignClient.snapshot()) : state ? snapshotGame(state) : null,
+        snapshot: () => appScenes.state?.expeditionDisplay ? (multiplayerMode() ? {mode:'multiplayer',tick:appScenes.state.tick,players:appScenes.state.multiplayer.players.length} : soloSession.active.snapshot()) : appScenes.state ? snapshotGame(appScenes.state) : null,
         diagnostics: () => ({
             sdk: SDK_VERSION,
             renderer: renderer.stats,
             graphicsRecovery: renderer.graphicsRecovery(),
             camera: {...renderer.camera},
-            campaignBoard: state?.openWorld ? getCampaignBoard(state) : null,
-            portalTravel: state?.openWorld ? getPortalTravel(state) : null,
-            basePosition: state?.base ? {x:state.base.x,y:state.base.y,heading:VillageFrame.heading(state.base)} : null,
+            campaignBoard: appScenes.state?.openWorld ? getCampaignBoard(appScenes.state) : null,
+            portalTravel: appScenes.state?.openWorld ? getPortalTravel(appScenes.state) : null,
+            basePosition: appScenes.state?.base ? {x:appScenes.state.base.x,y:appScenes.state.base.y,heading:VillageFrame.heading(appScenes.state.base)} : null,
             audio: audio.snapshot(),
-            mode: state.mode,
-            multiplayerPlayers: state?.multiplayer?.players.length ?? 0,
+            mode: appScenes.state.mode,
+            multiplayerPlayers: appScenes.state?.multiplayer?.players.length ?? 0,
             multiplayerGroup: multiplayerSession.connection?.group?.id ?? null,
-            multiplayerRegionZones: state?.multiplayer?.region?.zones.length ?? 0,
+            multiplayerRegionZones: appScenes.state?.multiplayer?.region?.zones.length ?? 0,
             multiplayerLocalId: multiplayerSession.connection?.id ?? null,
             multiplayerTransitioning: multiplayerSession.connection?.transitioning ?? false,
             multiplayerNetwork: multiplayerSession.connection?.diagnostics() ?? lobbyEntry.lastNetwork,
             multiplayerSimulationAdapter: multiplayerSession.connection?.mode ?? null,
-            expeditionSimulationAdapter: state?.expeditionDisplay ? activeExpeditionClient()?.mode ?? null : null,
+            expeditionSimulationAdapter: appScenes.state?.expeditionDisplay ? activeExpeditionClient()?.mode ?? null : null,
             presentationBuffer: renderer?.presentation.pacing ?? null,
             headroomFeedback: renderer?.presentation.headroomFeedback ?? null,
-            facilities: state.buildings.map(b => b.type),
-            freeBuildPair: planning.mode === 'place' ? freeCellPoint('range', 2) : null,
-            freeBuildCell: planning.placing ? freeCellPoint(planning.type) : null,
-            tick: state.tick,
+            facilities: appScenes.state.buildings.map(b => b.type),
+            freeBuildPair: planning.mode === 'place' ? guideTargets.freeCellPoint('range', 2) : null,
+            freeBuildCell: planning.placing ? guideTargets.freeCellPoint(planning.type) : null,
+            tick: appScenes.state.tick,
             saveBlocked: Boolean(slot.issue),
-            showcasePaused,
+            showcasePaused: windowActivation.showcasePaused,
         }),
         performance: performanceReport,
         connection: () => ({ connected: multiplayerSession.connection?.connected ?? false, transitioning: multiplayerSession.connection?.transitioning ?? false, error: multiplayerSession.connection?.error?.message ?? null }),
@@ -5428,8 +2411,7 @@ async function boot() {
     };
 }
 function makeDebugScene(mode, seed, size) {
-    preview?.scenario.dispose();
-    preview = null;
+    appScenes.discardPreview();
     const scenario = createScenario({
         definition: {
             seed,
@@ -5439,12 +2421,12 @@ function makeDebugScene(mode, seed, size) {
             timeline: [],
         },
         createRun: () => {
-            state = createGame({ mode, seed, armySize: size });
+            appScenes.display(createGame({ mode, seed, armySize: size }));
             return {
                 step: () => {
-                    stepGame(state, []);
+                    stepGame(appScenes.state, []);
                     // Debug capture does not present gameplay events.
-                    state.events.length = 0;
+                    playerEvents.clear(appScenes.state);
                 },
                 render: () => {},
                 dispose: () => {},
@@ -5456,20 +2438,20 @@ function makeDebugScene(mode, seed, size) {
     $('home').hidden = true;
     $('hud').hidden = false;
     $('demo-badge').hidden = mode !== 'showcase';
-    follow = false;
+    fieldCamera.manual();
     renderer.focus(mode === 'showcase' ? 950 : 600, 820, true);
     return {
         step: () => scenario.step(),
         render: () => {
-            render(state.elapsedMs);
+            render(appScenes.state.elapsedMs);
             updateHUD();
         },
         state: () => ({
-            tick: state.tick,
-            mode: state.mode,
-            status: state.status,
-            stats: state.stats,
-            view: getView(state),
+            tick: appScenes.state.tick,
+            mode: appScenes.state.mode,
+            status: appScenes.state.status,
+            stats: appScenes.state.stats,
+            view: getView(appScenes.state),
             renderer: renderer.stats,
         }),
         dispose: () => scenario.dispose(),
@@ -5488,19 +2470,19 @@ if (
     void import('@game/pwa')
         .then(({ PwaInstallLifecycle }) => PwaInstallLifecycle.mount({
             tr, notice: toast, warmExpeditionAssets: ExpeditionClient.warmAssets,
-            safeToReload: () => screenSession.screen === 'main' && !lobbyEntry.pending && !multiplayerSession.connection && !screenSession.modalOpen && !campaign && !startingCampaign && navigator.onLine,
+            safeToReload: () => screenSession.screen === 'main' && !lobbyEntry.pending && !multiplayerSession.connection && !screenSession.modalOpen && !appScenes.campaign && !soloSession.pending && navigator.onLine,
         }))
         .catch((error) => console.warn('[Pinmori PWA]', error));
 }
 export async function startPinmori(connection) {
     community = connection;
     community?.onDeactivate(async () => {
-        await pendingSave;
+        await windowActivation.pendingSave;
         await soloProfile?.flush();
         multiplayerSession.closeParty();
         closeMultiplayer();
-        startingCampaign?.close();
-        campaignClient?.close();
+        soloSession.pending?.close();
+        soloSession.active?.close();
         lobbyEntry.availability?.close();
         loop?.stop();
         storage.dispose();

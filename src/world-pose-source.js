@@ -1,3 +1,4 @@
+import { UnitImpactModel } from './unit-impact.js';
 import { MAX_LINKS } from './body-layout.js';
 import { RenderObject } from '@gamekit/multiplayer';
 import { CONFIG, presentationTimelines } from '@game/sim';
@@ -7,27 +8,29 @@ import { CombatLabelMotion, COMBAT_LABELS } from './combat-labels.js';
 const HIT_SPARK_MS = CONFIG.timing.simulationStepMs;
 const KILL_SPARK_MS = HIT_SPARK_MS * 2;
 const FUSE_WAVE_MS = 360;
-const airborne = (unit) => unit.z > 0 || unit.impact?.vzFP > 0;
 
-export const presentUnit = (unit) =>
-    unit.hp > 0 ||
-    airborne(unit) ||
+
+export class PoseVisibility {
+    static unit(unit) { return unit.hp > 0 ||
+    UnitImpactModel.isAirborne(unit) ||
     unit.fuseQueued ||
-    (unit.special?.kind === 'fuse' && unit.special.phase === 'warning');
+    (unit.special?.kind === 'fuse' && unit.special.phase === 'warning'); }
+    static effectDuration(effect) {
+        if (effect.type === 'hit')
+            return Math.min(effect.durationMs, Number.isFinite(effect.dir) ? COMBAT_LABELS.sparkMs : HIT_SPARK_MS);
+        if (effect.type === 'repair-beam') return Math.min(effect.durationMs, COMBAT_LABELS.repairBeamMs);
+        if (effect.type === 'kill')
+            return Math.min(effect.durationMs, KILL_SPARK_MS);
+        if (effect.attackKind === 'fuse')
+            return Math.min(effect.durationMs, FUSE_WAVE_MS);
+        return effect.durationMs;
+    }
 
-export function effectDuration(effect) {
-    if (effect.type === 'hit')
-        return Math.min(effect.durationMs, Number.isFinite(effect.dir) ? COMBAT_LABELS.sparkMs : HIT_SPARK_MS);
-    if (effect.type === 'repair-beam') return Math.min(effect.durationMs, COMBAT_LABELS.repairBeamMs);
-    if (effect.type === 'kill')
-        return Math.min(effect.durationMs, KILL_SPARK_MS);
-    if (effect.attackKind === 'fuse')
-        return Math.min(effect.durationMs, FUSE_WAVE_MS);
-    return effect.durationMs;
+    // Only declared presentation fields are sampled; authoritative simulation objects
+    // remain untouched. Stable IDs let the SDK keep spawn/despawn and movement together.
 }
+export const { unit: presentUnit, effectDuration } = PoseVisibility;
 
-// Only declared presentation fields are sampled; authoritative simulation objects
-// remain untouched. Stable IDs let the SDK keep spawn/despawn and movement together.
 class VillagePose extends RenderObject {
     static renderSchema = {
         id: this.STEP,
@@ -157,11 +160,6 @@ class ArticulatedPose extends BossUnitPose {
         ]).flat()),
     };
 }
-function unitPoseType(unit) {
-    if (unit.chain) return ArticulatedPose;
-    if (unit.boss) return BossUnitPose;
-    return CONFIG.units[unit.type]?.special ? AbilityUnitPose : UnitPose;
-}
 class LootPose extends RenderObject {
     static renderSchema = {
         id: this.STEP,
@@ -244,100 +242,144 @@ class EffectPose extends RenderObject {
 }
 
 // Use the same pose declarations and lifecycle seeds in both execution environments.
-export function collectWorldPoses(state, discontinuity, onScene, queue) {
-    const localId = state.id ?? 0;
-    const stepMs = CONFIG.timing.simulationStepMs;
-    for (const village of state.villages) {
-        if (
-            village.id !== localId &&
-            (village.base.hp <= 0 || !onScene(village.base))
-        )
-            continue;
-        // The badge travels with the delayed deck pose. It never samples a
-        // newer victory or an off-screen village from the live world.
-        const deck = village.identity
-            ? { ...village.base, identity: village.identity }
-            : village.base;
-        queue(deck, VillagePose, 'village:', `village:${village.id}`);
-        for (const building of village.buildings) {
-            const buildMs = CONFIG.buildings[building.type].buildMs;
+// Per-capture writer for shared Worker and local renderer pose submission. Its
+// callbacks and reset flag never escape the frame or become replay state.
+export class WorldPoseFrame {
+    #state; #reset; #onScene; #queue;
+    constructor(state, reset, onScene, queue) {
+        this.#state = state; this.#reset = reset; this.#onScene = onScene; this.#queue = queue;
+    }
+    static typeFor(unit) {
+        if (unit.chain) return ArticulatedPose;
+        if (unit.boss) return BossUnitPose;
+        return CONFIG.units[unit.type]?.special ? AbilityUnitPose : UnitPose;
+    }
+    emit() {
+        this.#villages();
+        this.#units();
+        this.#loot();
+        this.#shots();
+        this.#effects();
+        this.#endpoints();
+    }
+    #villages() {
+        const state = this.#state, onScene = this.#onScene, queue = this.#queue;
+        const stepMs = CONFIG.timing.simulationStepMs;
+        const localId = state.id ?? 0;
+        for (const village of state.villages) {
+            if (
+                village.id !== localId &&
+                (village.base.hp <= 0 || !onScene(village.base))
+            )
+                continue;
+            // The badge travels with the delayed deck pose. It never samples a
+            // newer victory or an off-screen village from the live world.
+            const deck = village.identity
+                ? { ...village.base, identity: village.identity }
+                : village.base;
+            queue(deck, VillagePose, 'village:', `village:${village.id}`);
+            for (const building of village.buildings) {
+                const buildMs = CONFIG.buildings[building.type].buildMs;
+                const initial =
+                    !this.#reset &&
+                    building.progress > 0 &&
+                    building.progress < 1 &&
+                    building.progress <= stepMs / buildMs + 1e-9
+                        ? {
+                              initialSource: { ...building, progress: 0 },
+                              initialTimeMs: state.elapsedMs - stepMs,
+                          }
+                        : undefined;
+                queue(
+                    building,
+                    BuildingPose,
+                    '',
+                    `building:${village.id}:${building.id}`,
+                    initial,
+                );
+            }
+        }
+    }
+    #units() {
+        const state = this.#state, onScene = this.#onScene, queue = this.#queue;
+        const stepMs = CONFIG.timing.simulationStepMs;
+        for (const unit of state.units) {
+            if (!presentUnit(unit) || !onScene(unit)) continue;
+            const launch = unit.deployment;
+            const initial = !this.#reset && launch && state.elapsedMs - launch.startedMs <= stepMs
+                ? { initialSource: { ...unit, x: launch.x, y: launch.y, z: launch.z },
+                    initialTimeMs: state.elapsedMs - stepMs }
+                : undefined;
+            queue(unit, WorldPoseFrame.typeFor(unit), 'unit:', undefined, initial);
+        }
+    }
+    #loot() {
+        const state = this.#state, onScene = this.#onScene, queue = this.#queue;
+        for (const node of state.nodes)
+            if (SalvageSite.visible(node) && onScene(node))
+                queue(node, LootPose, 'loot:');
+    }
+    #shots() {
+        const state = this.#state, onScene = this.#onScene, queue = this.#queue;
+        const stepMs = CONFIG.timing.simulationStepMs;
+        for (const shot of state.projectiles) {
+            if (!onScene(shot)) continue;
+            // Straight shots advance once on their launch tick. Lobbed shots launch at the
+            // completed tick boundary (age 0); they must not be backdated by a generic spawn seed.
             const initial =
-                !discontinuity &&
-                building.progress > 0 &&
-                building.progress < 1 &&
-                building.progress <= stepMs / buildMs + 1e-9
+                !this.#reset &&
+                shot.special !== 'artillery' &&
+                shot.ageMs === stepMs
                     ? {
-                          initialSource: { ...building, progress: 0 },
+                          initialSource: {
+                              ...shot,
+                              x: shot.originX,
+                              y: shot.originY,
+                              z: 0,
+                              ageMs: 0,
+                          },
                           initialTimeMs: state.elapsedMs - stepMs,
                       }
                     : undefined;
-            queue(
-                building,
-                BuildingPose,
-                '',
-                `building:${village.id}:${building.id}`,
-                initial,
-            );
+            queue(shot, ShotPose, 'shot:', undefined, initial);
         }
     }
-    for (const unit of state.units) {
-        if (!presentUnit(unit) || !onScene(unit)) continue;
-        const launch = unit.deployment;
-        const initial = !discontinuity && launch && state.elapsedMs - launch.startedMs <= stepMs
-            ? { initialSource: { ...unit, x: launch.x, y: launch.y, z: launch.z },
-                initialTimeMs: state.elapsedMs - stepMs }
-            : undefined;
-        queue(unit, unitPoseType(unit), 'unit:', undefined, initial);
-    }
-    for (const node of state.nodes)
-        if (SalvageSite.visible(node) && onScene(node))
-            queue(node, LootPose, 'loot:');
-    for (const shot of state.projectiles) {
-        if (!onScene(shot)) continue;
-        // Straight shots advance once on their launch tick. Lobbed shots launch at the
-        // completed tick boundary (age 0); they must not be backdated by a generic spawn seed.
-        const initial =
-            !discontinuity &&
-            shot.special !== 'artillery' &&
-            shot.ageMs === stepMs
-                ? {
-                      initialSource: {
-                          ...shot,
-                          x: shot.originX,
-                          y: shot.originY,
-                          z: 0,
-                          ageMs: 0,
-                      },
-                      initialTimeMs: state.elapsedMs - stepMs,
-                  }
-                : undefined;
-        queue(shot, ShotPose, 'shot:', undefined, initial);
-    }
-    for (const fx of state.effects) {
-        // Retain the last interval used to interpolate the fade, then retire the pose.
-        if (fx.ageMs - stepMs >= Math.max(effectDuration(fx), CombatLabelMotion.life(fx)) || !onScene(fx)) continue;
-        const initial =
-            !discontinuity && fx.ageMs > 0 && fx.ageMs <= stepMs
-                ? {
-                      initialSource: { ...fx, ageMs: 0 },
-                      initialTimeMs: state.elapsedMs - fx.ageMs,
-                  }
-                : undefined;
-        queue(fx, EffectPose, 'effect:', undefined, initial);
-    }
-    if (!discontinuity) {
-        for (const sample of presentationTimelines.read(state)) {
-            if (!onScene(sample.source)) continue;
-            const type =
-                sample.kind === 'unit'
-                    ? unitPoseType(sample.source)
-                    : sample.kind === 'shot'
-                      ? ShotPose
-                      : EffectPose;
-            queue(sample.source, type, sample.kind + ':', undefined, sample);
+    #effects() {
+        const state = this.#state, onScene = this.#onScene, queue = this.#queue;
+        const stepMs = CONFIG.timing.simulationStepMs;
+        for (const fx of state.effects) {
+            // Retain the last interval used to interpolate the fade, then retire the pose.
+            if (fx.ageMs - stepMs >= Math.max(effectDuration(fx), CombatLabelMotion.life(fx)) || !onScene(fx)) continue;
+            const initial =
+                !this.#reset && fx.ageMs > 0 && fx.ageMs <= stepMs
+                    ? {
+                          initialSource: { ...fx, ageMs: 0 },
+                          initialTimeMs: state.elapsedMs - fx.ageMs,
+                      }
+                    : undefined;
+            queue(fx, EffectPose, 'effect:', undefined, initial);
         }
+    }
+    #endpoints() {
+        const state = this.#state, onScene = this.#onScene, queue = this.#queue;
+        if (!this.#reset) {
+            for (const sample of presentationTimelines.read(state)) {
+                if (!onScene(sample.source)) continue;
+                const type =
+                    sample.kind === 'unit'
+                        ? WorldPoseFrame.typeFor(sample.source)
+                        : sample.kind === 'shot'
+                          ? ShotPose
+                          : EffectPose;
+                queue(sample.source, type, sample.kind + ':', undefined, sample);
+            }
+        }
+    }
+    static submit(state, discontinuity, onScene, queue) {
+        new WorldPoseFrame(state, discontinuity, onScene, queue).emit();
     }
 }
+export const collectWorldPoses = WorldPoseFrame.submit;
 
 export const worldPoseTypes = Object.freeze([
     VillagePose,

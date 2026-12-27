@@ -1,14 +1,14 @@
 import { GameRenderer } from '@game/renderer';
 import { createGame } from '@game/sim';
 import { project } from '@game/art';
-import { drawGear } from '../../src/machine-gear.js';
+import { GearDrawFrame } from '../../src/machine-gear.js';
 import { TOOLS } from './physics.js';
+import { LabGeometry } from './physics-geometry.js';
 import { GUNNERS } from './specials.js';
 import { FIST_SIZE } from './fist.js';
 import { VillageFrame } from '@game/village-footprint';
 
 const C = Math.SQRT1_2;
-const speed = (b) => Math.hypot(b.vx, b.vy);
 export class Arena extends GameRenderer {
     constructor(canvas) {
         super(canvas);
@@ -20,6 +20,19 @@ export class Arena extends GameRenderer {
         this.shake = 0;
         this.traces = [];
         this.reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+    resetPresentation() {
+        this.traces.length = this.effects.length = 0;
+        this.shake = 0;
+        this.snap = true;
+    }
+    presentEvent(event, time) {
+        if (['jump', 'boost', 'arm'].includes(event.kind)) return;
+        if (!this.reduced) this.shake = Math.max(this.shake, event.power * 6);
+        this.effects.push({ ...event, time });
+    }
+    trimEffects() {
+        if (this.effects.length > 64) this.effects.splice(0, this.effects.length - 64);
     }
     displayFrame(state) {
         this.displaySource = this.displayState = state;
@@ -93,7 +106,7 @@ export class Arena extends GameRenderer {
                 rows: red && !this.duel ? 6 : 4,
                 stage: red && !this.duel ? 2 : 0,
                 compactGrid: true,
-                moving: speed(actor) > 20,
+                moving: LabGeometry.speed(actor) > 20,
             },
             buildings: red && !this.duel ? this.tiles : this.tiles.slice(0, 2),
             elapsedMs: now,
@@ -120,15 +133,19 @@ export class Arena extends GameRenderer {
                     side: 1,
                     level: 1,
                     radius: b.r,
-                    dir: speed(b) > 25 ? Math.atan2(b.vy, b.vx) : (-3 * Math.PI) / 4,
-                    action: speed(b) > 15 ? 'walk' : 'idle',
+                    dir: LabGeometry.speed(b) > 25 ? Math.atan2(b.vy, b.vx) : (-3 * Math.PI) / 4,
+                    action: LabGeometry.speed(b) > 15 ? 'walk' : 'idle',
                     hitMs: b.hitMs || 0,
                     attackMs: 0,
                 });
             else if (b.kind === 'heavy' || b.kind === 'rival') state.villages.push(village(b, true));
             else state.nodes.push({ ...b, parts: 1, force: 1 });
         }
-        if (speed(player) > 220 && !player.z && (!this.traces.length || time - this.traces.at(-1).time > 0.04))
+        if (
+            LabGeometry.speed(player) > 220 &&
+            !player.z &&
+            (!this.traces.length || time - this.traces.at(-1).time > 0.04)
+        )
             this.traces.push({ ...player, time });
         this.traces = this.traces.filter((t) => time - t.time < 0.5);
         this.effects = this.effects.filter((f) => time - f.time < 0.55);
@@ -151,14 +168,7 @@ export class Arena extends GameRenderer {
                 const dir = t.heading - Math.PI / 4;
                 const x = p.x + side * 56 * Math.sin(dir),
                     y = p.y - side * 56 * C * Math.cos(dir);
-                this.line(
-                    x,
-                    y,
-                    x + Math.cos(dir) * 18,
-                    y + Math.sin(dir) * 13,
-                    t.boosting ? '#9ffdfa' : '#082d36',
-                    5,
-                );
+                this.line(x, y, x + Math.cos(dir) * 18, y + Math.sin(dir) * 13, t.boosting ? '#9ffdfa' : '#082d36', 5);
             }
         }
         this.ctx.globalAlpha = 1;
@@ -243,7 +253,7 @@ export class Arena extends GameRenderer {
     drawBase(s, options, now) {
         const local = !s.factionId;
         const gear = local ? this.parts : this.duel?.parts;
-        if (gear) drawGear(this, s.base, gear, now / 1000, 'back');
+        if (gear) new GearDrawFrame(this, s.base, gear, now / 1000).draw('back');
         super.drawBase(s, options, now);
         for (const { owner, pose, age } of this.crew) {
             if (owner !== s.base.id) continue;
@@ -258,7 +268,7 @@ export class Arena extends GameRenderer {
                 this.fxFlash('glow', sx, from, 13, '#fff2ae');
             }
         }
-        if (gear) drawGear(this, s.base, gear, now / 1000, 'front');
+        if (gear) new GearDrawFrame(this, s.base, gear, now / 1000).draw('front');
         if (this.duel && !local) {
             const top = project(s.base.x, s.base.y, s.base.z + 142);
             const size = 1 / this.camera.zoom;
@@ -302,7 +312,7 @@ export class Arena extends GameRenderer {
         const { base, elapsedMs } = this.displayState;
         for (const actor of [base, this.duel?.rival]) {
             if (actor?.tool?.kind === 'arm' && actor.tool.phase > 0)
-                drawGear(this, actor, {}, elapsedMs / 1000, 'over');
+                new GearDrawFrame(this, actor, {}, elapsedMs / 1000).draw('over');
         }
         for (const e of this.effects) {
             const age = this.displayState.elapsedMs / 1000 - e.time;

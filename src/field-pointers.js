@@ -5,10 +5,19 @@ export class FieldPointers {
     #suppressed = null;
     #hypot;
     #slop;
+    #hoverWorld = null;
+    #hoveredCell = null;
     constructor(hypot, dragSlop) {
         this.#hypot = hypot;
         this.#slop = dragSlop;
     }
+    get hoveredCell() { return this.#hoveredCell; }
+    get renderHover() { return this.#hoveredCell || this.#hoverWorld; }
+    hover(point) { this.#hoverWorld = point; }
+    hoverCell(col, row) { this.#hoveredCell = { col, row }; }
+    clearCell() { this.#hoveredCell = null; }
+    clearHover() { this.#hoverWorld = this.#hoveredCell = null; }
+
     get size() {
         return this.#points.size;
     }

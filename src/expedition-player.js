@@ -1,8 +1,7 @@
 // Private record in, validated tactical frames out. Bundled as a standalone
 // Worker with the very same simulation graph used by the live expedition.
 import { installReplayPlayer } from '@gamekit/replay';
-import { CONFIG, restoreMultiplayer, serializeMultiplayerCheckpoint, multiplayerPlayer,
-    joinMultiplayer, leaveMultiplayer, stepGame } from '@game/sim';
+import { CONFIG, restoreMultiplayer, serializeMultiplayerCheckpoint, ExpeditionRoster, stepGame } from '@game/sim';
 import { SIMULATION, SEGMENT_TICKS, TICK_RATE, ReplayEnvelope } from './expedition-replay.js';
 import { DETERMINISTIC_MATH_VERSION } from './simulation-sdk.js';
 import { ExpeditionProtocol } from './multiplayer-protocol.js';
@@ -44,7 +43,7 @@ class ExpeditionReplayPlayer {
     }
 
     static #pose(world) {
-        const players = world.multiplayer.players.map(({id})=>multiplayerPlayer(world,id));
+        const players = world.multiplayer.players.map(({id})=>ExpeditionRoster.player(world,id));
         const lead = players[0];
         const {x,y} = lead.base;
         const units = [];
@@ -70,8 +69,8 @@ class ExpeditionReplayPlayer {
             const c = r.changes[index];
             let commands=[];
             if (c?.tick===r.start+i) {
-                if (c.join) joinMultiplayer(world,c.join.playerId,c.join.faction,{live:true});
-                for (const id of c.leave ?? []) leaveMultiplayer(world,id);
+                if (c.join) ExpeditionRoster.for(world).join(c.join.playerId,c.join.faction,{live:true});
+                for (const id of c.leave ?? []) ExpeditionRoster.for(world).leave(id);
                 commands = (c.commands ?? []).map(cmd=>ReplayEnvelope.command(cmd,cmd.playerId));
                 index++;
             }

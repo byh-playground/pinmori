@@ -40,25 +40,6 @@ export class PresentationTimelines {
 }
 export const presentationTimelines = new PresentationTimelines();
 
-export function advanceEffects(state, dtMs) {
-    if (!state.effects.length) return;
-    for (const fx of state.effects) {
-        const ageMs = fx.ageMs;
-        fx.ageMs += dtMs;
-        if (fx.ageMs >= fx.durationMs && ageMs < fx.durationMs) {
-            presentationTimelines.record(
-                state,
-                'effect',
-                { ...fx, ageMs: fx.durationMs },
-                { ...fx, ageMs },
-                state.elapsedMs - dtMs,
-                state.elapsedMs - dtMs + fx.durationMs - ageMs,
-            );
-        }
-    }
-    state.effects = state.effects.filter((fx) => fx.ageMs < fx.durationMs);
-}
-
 // Local presentation data only. A load starts a new session. No actor references,
 // new projectile fields, replay inputs or changes to the campaign save format.
 export class BattleReportSessions {

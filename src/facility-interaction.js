@@ -37,6 +37,7 @@ export class FacilityPlanningSession {
     #type = 'barracks';
     #id = null;
     #returnView = null;
+    #guidedDemolition = null;
     gesture = new BuildFootprintGesture();
 
     get mode() { return this.#mode; }
@@ -49,6 +50,16 @@ export class FacilityPlanningSession {
     enterRoute(screen, stage, item) {
         this.#mode = screen !== 'build' ? null : ['place', 'manage', 'move'].includes(stage) ? stage : 'place';
         if (screen === 'build') this.#type = item;
+        if (this.#mode !== 'manage') this.#guidedDemolition = null;
+    }
+
+    guideDemolition(buildingId, type) { this.#guidedDemolition = { buildingId, type }; }
+    consumeGuidedDemolition(buildingId) {
+        if (this.#mode !== 'manage' || this.#id !== buildingId || this.#guidedDemolition?.buildingId !== buildingId)
+            return null;
+        const { type } = this.#guidedDemolition;
+        this.#guidedDemolition = null;
+        return type;
     }
 
     clearInspection() { this.#id = null; }

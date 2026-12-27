@@ -39,3 +39,99 @@
 - 투영·유닛 표시·효과 순서·쇼케이스 배경·시설 기하·색상은 각각 명명된 렌더 영역이며, 캔버스 작업은 렌더러 메서드다. 고정 도형 DTO/키 프레임, GameKit 어댑터와 등록 콜백, 핫패스 배열 쓰기는 곧바로 객체 설계 위반이 아니다.
 - 검수 증거: 3개 시드·18개 보드·30개 진행 스냅샷과 포털 반복/취소, 16개 종/120프레임, 실제 렌더 명령 7,981건을 이전 버전과 대조한다. 이 동등성은 모든 화면·성능이나 실제 모바일 하드웨어를 증명하지 않는다.
 - 잔여 구조 부채는 함수 개수가 아니라 책임을 기준으로 관리한다. main의 지도·시설·전투 HUD 조립/이벤트 바인딩과 sim의 대형 물리 접촉/이동 루프, 렌더러의 기존 긴 메서드들은 여전히 크기·복잡도 검수 대상이다. 본 변경은 엔진 전체의 기존 린트 경고 제거를 뜻하지 않는다.
+
+### 0.74.24: 보호·참가·표현 수명 검수
+
+| 소유자 | 이전에 흩어져 있던 변경 | 회귀 기준 |
+|---|---|---|
+| ExpeditionRoster / VillageOpeningRoster | 실제 월드별 명단·자리·첫 배치·재가입·이탈과 체크포인트 경계 | 17가지 원본 상태: 마지막 참가자 이탈 거절, 주 플레이어 이탈, 같은 식별자 재가입, 비활성 지역 및 복원 |
+| FieldEntityRoster / VillageDevelopment | 주민·부스러기·거점의 생성과 등록, 시설 확장 지출·격자 이동과 용량 | 3개 씨드, 전체 보드 18개 + 시간별 저장 30개. 저장에 클래스 정보나 추가 필드를 기록하지 않음 |
+| VillageRouteMotor / CombatAwareness / EscortRadar | 선체의 목적지와 회전 복구·주행, 마을/캠프의 유효한 피격 기억, 관문을 보류시키는 근접 경계 | 원정 경로·포털 왕복·취소·체크포인트, 좌석별 보드 구획. 경계 메모리는 월드별이고 화면 미리보기는 독립 복사 |
+| WorldEffects / WorldPoseFrame | 조용한 예측에서도 같은 ID를 소비하는 효과 수명, 마지막 보간용 포즈·샷·효과의 순서 | 공유 워커/보간·투사·점프·격투, 원본 시뮬레이션과 동일 ID |
+| SoloClientSession / ResourcePanel / BattleView | 싱글 교체 중 예전 세션 유지와 입력 중복 방지, 자원 상세의 표시/기억, 관전 대상과 파괴 뒤 카메라 해제 | UI 수명 회귀, 실제 PWA 첫 진입·저장·재개. 가상 DOM과 실제 브라우저 검증 구분 |
+| GearDrawFrame / 장비별 painter / GiantToolTell | 장비의 투영축과 캔버스 그리기, 거인 경고선의 실제 작용면 | 장비 13종·방향 5·위상 6·모션 감소 여부·복합 장착 399,567개 결과 및 씬 명령 7,981개 원본과 동일 |
+
+- 무상태 판단과 수식은 같은 영역에 모았다. 예: FacilityInspection의 이동·해체·조립 미리보기, CircuitInspection의 기판/충전 판정, VillageDevelopment의 전력 및 확장비, GiantSpecies의 종 정의. 기존 named export는 기존 버전의 모듈 진입 계약을 유지한다.
+- 확인 영역은 제품 루트 src와 relay 서버, pinned Community SDK 및 GameKit 자산, 공개 브라우저 진입과 초기화 순서다. 고정 버퍼의 동시 접촉·인덱스 순회, seed 기반 정수 순서, input/snapshot DTO와 DOM·Worker·GameKit 구독 콜백은 데이터 계약이다. 인위적인 상속·믹스인이나 개체당 임시 물리 객체를 넣지 않았다.
+- 알려진 잔여: main의 일부 안내·편집 패널 화면 조립, sim의 원정 재건과 원거리 AI 오케스트레이션 및 동시 충돌 단계는 여전히 큰 함수다. 접촉 처리 결과는 많은 개체에 동시에 적용되므로 단순히 한 개체 메서드로 옮기는 것은 잘못이다. 반대로 UI/시뮬레이션 전체에 외부 상태 변경이 하나도 없거나 파일 크기 경고가 모두 사라졌다고 간주하지 않는다.
+
+
+### 시뮬레이션 심볼별 검수 범위
+
+아래는 최초 0.74.23 후보에 남아 있던 `src/sim.js` 모듈 수준 함수 188개의 **기존 이름**이다. 155개는 아래 책임으로 이동했고 나머지 33개는 이미 있던 소유자 호출이다. 게임 숫자·순서·저장 형식을 바꾼 목록이 아니다. 소유자가 잡는 상태는 원본 보드·개체/일시적 런타임에만 연결된다. 체크포인트에는 기존 데이터만 저장한다.
+
+| 구현 소유자 또는 무상태 규칙 | 이전 진입 이름 |
+|---|---|
+| FieldMetric | `actorRadiusLimit`, `periodDue`, `DISTANCE`, `clamp`, `hullExtent`, `gridStage`, `containsPoint`, `getBuildingPosition` |
+| VillageAffiliation | `worldOf`, `primaryPlayer`, `ownerId`, `portalKey`, `portalFor`, `getWorldMap`, `playerOwned`, `owned`, `villageOf` |
+| SettlementGrowth | `growthLimit`, `settlementBrain`, `squadFacility`, `populationOf`, `unitCounts` |
+| WorldVillageDirectory | `nextId`, `attachVillage`, `attachPlayerFields`, `initializeWorld` |
+| VillageRebuild | `rebuild`, `defeatPlayer`, `clearTurret` |
+| RecoveryPlacement | `planMultiplayerRebuild`, `soloRebuildPositions` |
+| SettlementEcology | `deploySettlements`, `advanceDistantVillages`, `moveDistantVillage`, `discoverVillages` |
+| SettlementAutonomy | `settlementPolicy`, `deployBattleDeck` |
+| RegionAuthority | `ownsDormantTurn` |
+| FieldPublication | `event`, `attackEffect` |
+| OpenBoardPopulation | `camp`, `refillDeposits`, `serviceOpenBoard`, `placeBoardDeposits`, `placeBoardStronghold`, `initializeOpenBoard`, `initializeOpenCampaign` |
+| ExpeditionOpening | `visitCampPosts`, `campaignOpening`, `initialGameState`, `createBattleWorld`, `createGame` |
+| MultiplayerImage | `multiplayerSnapshotData`, `snapshotMultiplayer`, `serializeMultiplayerCheckpoint`, `multiplayerRegionReport`, `configureMultiplayerRegion`, `recoverAbandonedMultiplayerRegions` |
+| MultiplayerRestore | `restoreMultiplayer`, `hasMultiplayerRegionAuthority`, `composeMultiplayerRegions` |
+| BoardPopulation | `removeClearedRegionOpponents` |
+| ExpeditionInspection | `boardAt`, `getCampaignBoard`, `getRegionStrongholdName`, `villageLoot`, `getRegionalStronghold`, `getPortalTravel`, `getVillagePath`, `getWorldPortals`, `launchDeckPose` |
+| TerrainPassage | `nearbyPosition`, `positionFromAnchor`, `villageApproach`, `visibleConnector`, `projectBlockedGoal`, `terrainRoute`, `canReach`, `desiredStep` |
+| UnitLocomotion | `directStep` |
+| VillageRouteQuery | `recoverVillagePosition`, `commandDestination` |
+| FieldChallengeTracker | `checkPowerChallenge` |
+| WorkshopSupply | `findBuildingOverlap`, `powerLink`, `turretEnergy`, `turretTarget`, `turretPowerDemand`, `getTurretStatus` |
+| CombatNeighborhood | `queryHostileUnits` |
+| TacticalPicture | `buildSpatial`, `nearestEnemy`, `playerTarget`, `campAlert`, `opponentTarget`, `repairTarget`, `think` |
+| CombatReach | `distanceToAttackSegment`, `canStrike`, `withinCombatArea`, `staggered`, `sharesBodyHeight`, `clearsVillageHeight`, `blastHeightGap`, `blastReach`, `blastCanHit` |
+| SalvageAccess | `pickupPosition`, `approachAroundVillages`, `siteAccess`, `getSalvageApproach` |
+| SalvageGeometry | `crewPosition`, `salvageStagingPoint` |
+| FieldFormation | `compactRallySlots`, `prepareFormationLayouts`, `formationGoal`, `settledFormationPosition`, `formationArrived`, `formationStep` |
+| CombatSteering | `combatTarget`, `rangedRetreat`, `attackObjective`, `combatGoal`, `portalYieldGoal`, `desiredUnitMotion` |
+| HullKinematics | `airVillageBody`, `airContactImpulse` |
+| HullManifold | `exchangeVillageMomentum`, `applyAirContact`, `airContactRemainder`, `solveAirVillageContact`, `separateVillagePositions`, `unitHullContact`, `recordVelocity` |
+| BoardMotion | `limitVillagePush`, `moveBodies` |
+| StrikeResolution | `damage`, `fire`, `visitWeaponBodies`, `mechanicalHit`, `giantContact`, `blastAt`, `bossPatternTarget`, `strikeContacts`, `updateBossPatterns`, `updateCombat` |
+| ImpactResponse | `recoilUnit`, `applyStrikeImpact`, `applyImpulseAlong` |
+| ExpeditionTurn | `stepBoard` |
+| CampaignImage | `getView`, `forkGame`, `snapshotGame`, `restoreOpenCampaign`, `isOutdatedCampaignSave`, `restoreGame` |
+
+기존 얇은 호출 33개:
+
+| 기존 소유자 | 기존 이름 |
+|---|---|
+| VillageDevelopment | `getBuildingPowerPerSecond`, `hasFacility`, `engineActive`, `getVillageExpansion`, `expandVillage`, `capacity`, `villageMaxHp`, `syncStorage` |
+| FieldEntityRoster | `makeSettlement`, `addUnit`, `addNode`, `makeBuilding` |
+| VillageSquads / UnitCombatStats | `getSquadStatus`, `unitMaxHp`, `unitDamageMultiplier`, `unitRange` |
+| WorldEffects | `effect` |
+| ExpeditionRoster | `joinMultiplayer`, `leaveMultiplayer`, `applyMultiplayerCommand` |
+| CircuitInspection | `getCircuitLane`, `getChargingPad`, `getCircuitEffect` |
+| FacilityInspection | `getBuildingAtCell`, `powerConnection`, `getMovePreview`, `getRectPreview`, `getDemolitionPreview` |
+| VillageRouteMotor / VillageOrderBook / EscortRadar / CombatAwareness / ExpeditionTurns | `setBaseDestination`, `applyCommand`, `getCombatAlert`, `recordCombatAlert`, `stepGame` |
+
+- 내부 호출은 도메인에서 직접 실행한다. 외부 named export와 장비·포털·사격 등 기존 콜백 포트에는 입력을 전달하는 함수가 남을 수 있다. 어댑터는 게임 상태를 쓰거나 의사결정을 재구현하지 않는다.
+- 선체 접촉은 두 몸을 **동시에** 해결하는 시스템이다. `HullManifold`의 고정순서 페어 순회와 `unitHullContact`의 typed lane 출력은 한 프레임의 솔버 계약이다. 개체마다 새 충돌 객체를 추가하지 않으며, 초기 중첩/새 스윕/공중 접촉을 구분한다.
+- 실제 보드 재건은 마을 상태만 바꾸는 명령이 아니다. 병력 철수는 FieldEntityRoster, 이동/도약 종료는 VillageRouteMotor와 VillageFlight, 투사체의 활성/휴면 목록은 BoardShots, HP와 피격 표시 리셋은 CombatVitals, 병영 리필 시각은 VillageSquads가 각각 처리한다.
+- `CampaignImage`와 `MultiplayerRestore`는 **새로 복제한** 월드/저장 DTO를 재구성한다. 실행 중인 슬롯 상태나 네트워크 메시지 형태를 확장하지 않는다.
+| File | Original symbol(s) | Actual owner / disposition |
+| --- | --- | --- |
+| server/cloudflare/worker.mjs | locationHint, roomName, channelName, privateName, channelCount, roomStub | HostedRoomRouting static naming/validated count/DO namespace bridge; same env defaults, same names/arguments. Adjacent socketAdmissions WeakMap now private in same routing scope, exact header-derived metadata and socket key. |
+| server/cloudflare/worker.mjs | enabled | RelayDeployment.enabled shared with health and local relay; original predicate exact. |
+| server/multiplayer-health.mjs | readMultiplayerHealth | RelayDeployment.health static metrics projection; strips dispatch, preserves protocol/available/commit and named alias. |
+| server/multiplayer-relay.mjs | startMultiplayerRelay | LocalMultiplayerRelay.start constructs actual owner; HAS-A runtime, HTTP server, WSS. Read-only server handle, metrics query; close owns ordered shutdown; named entry alias and detached cleanup callback retained. |
+| src/articulated-body.js | distance, clamp, q | ArticulatedBody private distance, shared static signed limit and quantize used by ArticulatedLink. Same deterministic DMath/round/operation order. |
+| src/body-layout.js | validPart | BodyLayout.validPart static, named export alias retained for protocol/previous consumers. Adjacent authored taper callback moved to same coherent scope; layout/max links data unchanged. |
+| src/content.js | stats | UnitStatScale.define with owned immutable base scale and same authored values. |
+| src/content.js | squadBuilding, squadRoofHeight | SquadFacilityDefinition.fromRecipe / roofHeight; named roof alias and original frozen DTOs. |
+| src/content.js | boardPoint, stop | BoardCoordinates.fromDesign / stop; named design coordinate alias, exact 40k board transform and same frozen authored stops. |
+| src/machine-mounts.js | pair, horizontal | MachineMounts private mount recipe, two stable frozen instances and static selector; named mount/rate aliases same identity/values. |
+| src/mode-rules.js | rulesOf | ExpeditionRules.of static selects same frozen policy instance; named alias preserves the import/cycle initialization boundary. |
+| src/renderer.js | createWorldPresentation | GameRenderer private static provider factory on existing owner, same GameKit PresentationRuntime / multiplayer presentation options. |
+| src/static-obstacle-routes.js | distance | ObstacleGraph private static distance, same deterministic visibility graph and typed cache. |
+| src/village-collision.js | at, roots | VillageCollision private static interpolation/sample and quadratic root solver, same arithmetic and collision windows. |
+| src/expedition-runtime.js | createSimulationRuntime | **Retained documented external adapter:** named GameKit inline/Transferable/SAB loader factory constructs existing ExpeditionRuntime Class, no independent domain/state behavior. No file edit. |
+
+
+[게임 진입 코드: 기존 228개 심볼별 책임](class-ownership-entry.md) · [공개 물리 연구소 88개 심볼/그룹](physics-lab-ownership.csv)

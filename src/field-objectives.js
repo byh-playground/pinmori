@@ -9,10 +9,19 @@ import { ExpeditionGuide } from '@game/guide';
 // A player view owns its recommendation, recon cooldown, visited board and selected objective.
 // Nothing here is added to the authoritative world, save format or multiplayer command.
 export class FieldObjectives {
-    #visit = null; #tracked = null; #port;
-    constructor(port) { this.#port = port; }
-    get tracked() { return this.#tracked; }
-    reset() { this.#tracked = null; this.#visit = null; }
+    #visit = null;
+    #tracked = null;
+    #port;
+    constructor(port) {
+        this.#port = port;
+    }
+    get tracked() {
+        return this.#tracked;
+    }
+    reset() {
+        this.#tracked = null;
+        this.#visit = null;
+    }
     track(state, kind, point) {
         this.#tracked = { kind, boardId: getCampaignBoard(state), to: point.to, x: point.x, y: point.y };
     }
@@ -23,8 +32,15 @@ export class FieldObjectives {
         }
     }
     issue(command) {
-        if (this.#tracked?.kind === 'deposit' && (command.type !== 'move' ||
-            command.x !== this.#tracked.moveX || command.y !== this.#tracked.moveY)) this.#tracked = null;
+        if (
+            this.#tracked?.kind === 'deposit' &&
+            (command.type !== 'move' || command.x !== this.#tracked.moveX || command.y !== this.#tracked.moveY)
+        )
+            this.#tracked = null;
+    }
+    confirmOrder(point) {
+        point.order = { x: point.x, y: point.y };
+        return point.order;
     }
     noteScout(view, point) {
         const visit = this.#forBoard(view);
@@ -32,35 +48,64 @@ export class FieldObjectives {
         visit.recon = { ...point, issued: view.tick };
         return true;
     }
+    static matchesMovement(state, goal, track) {
+        const { kind, point } = goal;
+        const order = state.order;
+        if (kind === 'fight') return ExpeditionGuide.scoutOrderMatches(state, point);
+        if (kind === 'scout')
+            return Boolean(state.base.target && order.type === 'follow' && order.x === point.x && order.y === point.y);
+        if (kind === 'gate') return order.type === 'attack' && order.x === point.x && order.y === point.y;
+        return (
+            kind === 'deposit' &&
+            track?.kind === 'deposit' &&
+            track.x === point.x &&
+            track.y === point.y &&
+            Boolean(state.base.target && order.type === 'follow' && order.x === track.moveX && order.y === track.moveY)
+        );
+    }
+
     static #observed(view) {
-        const rivals = view.villages.filter(point => !point.fighting && !point.interception);
+        const rivals = view.villages.filter((point) => !point.fighting && !point.interception);
         if (view.stronghold?.power && !view.stronghold.cleared && !view.stronghold.interception)
             rivals.push({ ...view.stronghold, kind: 'gate' });
-        return rivals.map(point => ({
-            ...point, kind: point.kind ?? 'village', strength: point.power.full,
+        return rivals.map((point) => ({
+            ...point,
+            kind: point.kind ?? 'village',
+            strength: point.power.full,
         }));
     }
     #refresh(target, view, observed) {
         const state = this.#port.state();
         if (!target) return null;
-        const contact = observed.find(point => point.kind === target.kind && point.id === target.id);
+        const contact = observed.find((point) => point.kind === target.kind && point.id === target.id);
         if (contact) {
             Object.assign(target, { x: contact.x, y: contact.y });
             target.strength = Math.max(target.strength, contact.strength);
         }
-        if (!target.order && ExpeditionGuide.scoutOrderMatches(state, target)) target.order = { x: state.order.x, y: state.order.y };
+        if (!target.order && ExpeditionGuide.scoutOrderMatches(state, target))
+            target.order = { x: state.order.x, y: state.order.y };
         const atLastPosition = this.#port.sees(target);
         if (target.kind === 'gate') return state.clearedRegions.includes(view.boardId) ? null : target;
-        if (view.lastVictory?.id === target.id || (atLastPosition && !view.villages.some(point => point.id === target.id)))
+        if (
+            view.lastVictory?.id === target.id ||
+            (atLastPosition && !view.villages.some((point) => point.id === target.id))
+        )
             return null;
         return target;
     }
-    static #clearGround(map, point, gap) {
+    static clearGround(map, point, gap) {
         const { x, y } = point;
-        return x > gap && y > gap && x < map.width - gap && y < map.height - gap &&
-            !map.terrainWalls?.some(wall => x > wall.x - gap && x < wall.x + wall.w + gap &&
-                y > wall.y - gap && y < wall.y + wall.h + gap) &&
-            !map.landmarks.some(rock => DMath.hypot(rock.x - x, rock.y - y) < rock.r + gap);
+        return (
+            x > gap &&
+            y > gap &&
+            x < map.width - gap &&
+            y < map.height - gap &&
+            !map.terrainWalls?.some(
+                (wall) =>
+                    x > wall.x - gap && x < wall.x + wall.w + gap && y > wall.y - gap && y < wall.y + wall.h + gap,
+            ) &&
+            !map.landmarks.some((rock) => DMath.hypot(rock.x - x, rock.y - y) < rock.r + gap)
+        );
     }
     #reconPoint(view, rejected) {
         const state = this.#port.state();
@@ -68,19 +113,27 @@ export class FieldObjectives {
         const { width, height } = map;
         const gap = Math.max(VillageFrame.farthestDistance(state.base, state.base) + 16, 160);
         const { activeRadius, simulationChunk } = OPEN_WORLD;
-        const dangers = [...view.villages, view.stronghold].filter(enemy => enemy && !enemy.cleared &&
-            enemy.power && enemy.power.full > view.power.troops * 1.2);
-        const safe = point => FieldObjectives.#clearGround(map, point, gap) &&
+        const dangers = [...view.villages, view.stronghold].filter(
+            (enemy) => enemy && !enemy.cleared && enemy.power && enemy.power.full > view.power.troops * 1.2,
+        );
+        const safe = (point) =>
+            FieldObjectives.clearGround(map, point, gap) &&
             !rejected.has(EcologyGrid.chunk(point.x, point.y)) &&
-            !dangers.some(enemy => DMath.hypot(enemy.x - point.x, enemy.y - point.y) < simulationChunk);
-        const unknown = point => !view.chunks.has(EcologyGrid.chunk(point.x, point.y)) && safe(point);
+            !dangers.some((enemy) => DMath.hypot(enemy.x - point.x, enemy.y - point.y) < simulationChunk);
+        const unknown = (point) => !view.chunks.has(EcologyGrid.chunk(point.x, point.y)) && safe(point);
         // Choose the nearest unmapped lane rather than sending the player to a random compass heading.
-        let best = null, nearest = Infinity;
+        let best = null,
+            nearest = Infinity;
         for (let y = simulationChunk / 2; y < height; y += simulationChunk) {
             for (let x = simulationChunk / 2; x < width; x += simulationChunk) {
                 const distance = DMath.hypot(x - state.base.x, y - state.base.y);
-                if (distance < activeRadius || distance >= nearest ||
-                    CampaignNeighborhood.discovered(state, x, y) || !unknown({ x, y })) continue;
+                if (
+                    distance < activeRadius ||
+                    distance >= nearest ||
+                    CampaignNeighborhood.discovered(state, x, y) ||
+                    !unknown({ x, y })
+                )
+                    continue;
                 best = { x, y };
                 nearest = distance;
             }
@@ -89,7 +142,14 @@ export class FieldObjectives {
     }
     #forBoard(view) {
         if (!this.#visit || this.#visit.board !== view.boardId)
-            this.#visit = { board: view.boardId, target: null, recon: null, rejected: new Set(), lastScoutSearch: null, view: null };
+            this.#visit = {
+                board: view.boardId,
+                target: null,
+                recon: null,
+                rejected: new Set(),
+                lastScoutSearch: null,
+                view: null,
+            };
         return this.#visit;
     }
     scout(view, visit = this.#forBoard(view)) {
@@ -120,24 +180,29 @@ export class FieldObjectives {
         const observed = FieldObjectives.#observed(view);
         const current = this.#refresh(visit.target, view, observed);
         const combat = getCombatAlert(state);
-        const choice = ExpeditionGoal.challenge(observed, state.base, view.power.troops, current,
-            Boolean(current?.order || combat?.count));
+        const choice = ExpeditionGoal.challenge(
+            observed,
+            state.base,
+            view.power.troops,
+            current,
+            Boolean(current?.order || combat?.count),
+        );
         visit.view = view;
         visit.target = choice === current ? current : { ...choice, order: null, selectedStrength: view.power.troops };
         if (choice) {
             visit.lastScoutSearch = null;
             visit.recon = null;
-            return visit.goal = { kind: 'fight', point: visit.target };
+            return (visit.goal = { kind: 'fight', point: visit.target });
         }
-        if (!(view.power.troops > 0)) return visit.goal = { kind: 'reinforce' };
+        if (!(view.power.troops > 0)) return (visit.goal = { kind: 'reinforce' });
         const point = this.scout(view, visit);
-        if (point) return visit.goal = { kind: 'scout', point };
+        if (point) return (visit.goal = { kind: 'scout', point });
         // If we have no more unscouted ground, a safe regional gate still opens the next board.
-        const gate = observed.find(point => point.kind === 'gate' && point.strength <= view.power.troops);
+        const gate = observed.find((point) => point.kind === 'gate' && point.strength <= view.power.troops);
         if (gate) {
             visit.target = { ...gate, routeGate: true, order: null, selectedStrength: view.power.troops };
-            return visit.goal = { kind: 'fight', point: visit.target };
+            return (visit.goal = { kind: 'fight', point: visit.target });
         }
-        return visit.goal = { kind: 'explore' };
+        return (visit.goal = { kind: 'explore' });
     }
 }

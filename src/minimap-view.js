@@ -29,14 +29,14 @@ export class MinimapView {
         return pos;
     }
     #pointer = null; #dragStart = null; #dragged = false;
-    // Open-map pan center in world coordinates; null means centered on the
-    // player. Panning moves only the map view, never the field camera.
-    #pan = null; #panStart = null;
+    #pan = null; #panStart = null; #box = null;
 
     get pointer() { return this.#pointer; }
     get panCenter() { return this.#pan; }
     get panStart() { return this.#panStart; }
     get dragStart() { return this.#dragStart; }
+    get box() { return this.#box; }
+    showBox(box) { this.#box = box; }
     movePan(center) { this.#pan = center; }
     resetPan() { this.#pan = null; }
     beginDrag(id, x, y, panCenter = null) {

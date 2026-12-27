@@ -40,17 +40,30 @@ class ExpeditionTurn {
         if (rules.multiplayer) this.#advancePlayers(dtMs, profile);
         else {
             const open = CampaignBoards.isOpen(world);
-            this.#port.board(world, dtMs, profile);
+            this.#board(dtMs, profile);
             if (open && world.status === 'playing') this.#port.travel(world);
         }
         return world;
+    }
+    #board(dtMs, profile) {
+        const state = this.#world;
+        const frame = { state, dtMs, rules: this.#port.rulesOf(state), chunks: null, rt: null, stopped: [] };
+        let stamp = profile?.now();
+        for (const [name, run] of this.#port.systems()) {
+            run(frame);
+            if (profile) {
+                const now = profile.now();
+                profile.stage(name, now - stamp);
+                stamp = now;
+            }
+        }
     }
     #advancePlayers(dtMs, profile) {
         const world = this.#world;
         const players = world.multiplayer.players.map(player => this.#port.player(world, player.id));
         const boardIds = [...new Set(players.map(player => player.boardId))].sort((a, b) => a - b);
         const boards = CampaignBoards.for(world);
-        for (const id of boardIds) boards.withBoard(id, () => this.#port.board(world, dtMs, profile));
+        for (const id of boardIds) boards.withBoard(id, () => this.#board(dtMs, profile));
         for (const player of players) boards.withBoard(player.boardId, () => this.#port.travel(player));
     }
 }

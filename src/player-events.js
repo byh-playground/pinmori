@@ -1,6 +1,8 @@
 // Presentation suppression and event delivery are process-local, never saved world rules.
 class PlayerEventStreams {
     #silent = new WeakSet();
+    drain(view) { return view.events.splice(0); }
+    clear(view) { view.events.length = 0; }
     supports(state) { return !this.#silent.has(state.world ?? state); }
     suppress(branch) { this.#silent.add(branch); }
     emit(v, type, text, details) {

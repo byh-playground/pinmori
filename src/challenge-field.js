@@ -23,6 +23,17 @@ export class FieldChallengeTracker {
     }
     return owner;
   }
+    checkPowerChallenge(powerConnection) {
+        const v = this.#village;
+        if (ChallengeLedger.unlocked(v, 'coilTurret')) return;
+        for (const generator of v.buildings) {
+            if (generator.type !== 'generator' || generator.progress < 1) continue;
+            let links = 0;
+            for (const other of v.buildings)
+                if (powerConnection(generator, other)) links++;
+            if (ChallengeLedger.of(v).progress('coilTurret', links)) break;
+        }
+    }
   static #enemy(v, other) {
     return (
       other.base.hp > 0 &&

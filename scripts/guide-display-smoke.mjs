@@ -115,3 +115,7 @@ assert.equal(field.noteScout({ boardId: 0, tick: 5 }, { x: 0, y: 1 }), true);
 assert.equal(field.noteScout({ boardId: 0, tick: 15 }, { x: 1, y: 0 }), false);
 assert.equal(field.noteScout({ boardId: 0, tick: 16 }, { x: 1, y: 0 }), true);
 assert.equal(field.noteScout({ boardId: 1, tick: 16 }, { x: 1, y: 0 }), true);
+
+await import('./guide-targeting-smoke.mjs');
+await import('./guide-panel-smoke.mjs');
+await import('./guide-content-sights-smoke.mjs');

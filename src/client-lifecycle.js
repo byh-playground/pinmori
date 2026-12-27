@@ -95,3 +95,46 @@ export class ConfirmationChoice {
         resolve?.(value);
     }
 }
+
+
+// Independent RAF cadence for presentation and panel layout, not simulation.
+export class PresentationFrames {
+    #lastFrame = 0;
+    #lastHud = 0;
+    #layout = 0;
+    #schedule;
+    #cancel;
+    constructor(schedule, cancel) {
+        this.#schedule = schedule;
+        this.#cancel = cancel;
+    }
+    get layoutPending() { return Boolean(this.#layout); }
+    renderDelta(timestamp, maxDelta, firstDelta) {
+        const delta = this.#lastFrame ? Math.min(maxDelta, Math.max(0, timestamp - this.#lastFrame)) : firstDelta;
+        this.#lastFrame = timestamp;
+        return delta;
+    }
+    hudDue(timestamp, interval) {
+        if (timestamp - this.#lastHud <= interval) return false;
+        this.#lastHud = timestamp;
+        return true;
+    }
+    invalidateHud() { this.#lastHud = 0; }
+    resetRenderClock() { this.#lastFrame = 0; }
+    requestLayout(callback) {
+        if (this.#layout) this.#cancel(this.#layout);
+        this.#layout = this.#schedule(() => {
+            this.#layout = 0;
+            callback();
+        });
+    }
+}
+
+// The camera tracks the local village until a manual view or a saved view takes over.
+export class FieldCameraSession {
+    #following = true;
+    get following() { return this.#following; }
+    resume() { this.#following = true; }
+    manual() { this.#following = false; }
+    restore(following) { this.#following = following; }
+}
