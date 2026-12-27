@@ -5,7 +5,7 @@ const { CONFIG, createBattleWorld, getBuildingPosition, stepGame, TIME } = await
 const { createForecast } = await import('@game/forecast');
 const { rectangleCells, rectangleSizes, rectangleTypes } = await import('@game/rect-build');
 const { chainSpec, contactBodies, initArticulation } = await import('../src/articulated-body.js');
-const { villageShape } = await import('../src/village-footprint.js');
+const { VillageFrame } = await import('../src/village-footprint.js');
 const { OrbitMotion } = await import('../src/orbit.js');
 
 // Straighten one real boss across the edge of the weapon query so that the
@@ -23,7 +23,7 @@ function encounter(type, distance) {
     const building = world.buildings.at(-1);
     const weapon = CONFIG.buildings[type].weapon;
     const origin = weapon ? getBuildingPosition(world.base,building) :
-        { x:world.base.x+villageShape(world.base).halfWidth, y:world.base.y };
+        { x:world.base.x+VillageFrame.shape(world.base).halfWidth, y:world.base.y };
     if (weapon) building.weapon.fireAcc = TIME.start(weapon.intervalMs);
     const boss = world.units.at(-1);
     boss.type = 'charger';

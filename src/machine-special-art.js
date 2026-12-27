@@ -1,4 +1,4 @@
-import { worldToLocal } from '@game/village-footprint';
+import { VillageFrame } from '@game/village-footprint';
 import { fistPose, FIST_HIT } from './machine-fist.js';
 
 const tau = 2 * Math.PI;
@@ -57,7 +57,7 @@ export function drawSpecial(renderer, player, time, front, g) {
         rivet(117, y, 43);
     }
     function local(target) {
-        const xy = worldToLocal(player, target.x, target.y);
+        const xy = VillageFrame.toLocal(player, target.x, target.y);
         return [xy.x, xy.y, (target.z ?? 0) - (player.z ?? 0)];
     }
     function wire() {

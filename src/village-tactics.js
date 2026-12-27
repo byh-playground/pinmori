@@ -6,7 +6,7 @@ import { CONFIG, SALVAGE, hasFacility, hostile } from './sim.js';
 import { expeditionValue } from './expedition-value.js';
 import { boardRecord, playerNeighborhood } from './board-runtime.js';
 import { chunkAt } from './world-ecology.js';
-import { hullDistance, hullExterior } from './village-footprint.js';
+import { VillageHull } from './village-footprint.js';
 import { VillageJumpPolicy } from './village-jump-policy.js';
 import { UnitGrowth } from './unit-growth.js';
 import { CombatPower } from './combat-power.js';
@@ -54,7 +54,7 @@ function observations(v) {
     for (const unit of v.units) {
         if (unit.hp <= 0 || !hostile(v, unit) || !sees(unit)) continue;
         enemies.push(unit);
-        const gap = hullDistance(v.base, unit);
+        const gap = VillageHull.distance(v.base, unit);
         if (gap > TACTICS.dangerRange || unit.type === 'worker') continue;
         nearbyForce += fighterPower(CONFIG.units[unit.type], unit.hp, UnitGrowth.power(unit.level));
         if (!closest || gap < closest.gap) closest = { target: unit, gap };
@@ -64,7 +64,7 @@ function observations(v) {
         if (other.base.hp <= 0 || !hostile(v, other) || !sees(other.base)) continue;
         fortifications.push(other);
         if (roaming && other.stronghold) continue;
-        const gap = hullDistance(v.base, other.base) - other.base.radius;
+        const gap = VillageHull.distance(v.base, other.base) - other.base.radius;
         const army = enemies.filter(unit => unit.villageId === other.id);
         const power = CombatPower.ofVillage(other, army);
         cores.push({
@@ -124,7 +124,7 @@ function chooseRival(v, view, traits, remembered, rush, harvestValue) {
     // Nearby fighters constantly trade places. A visible, reachable target
     // keeps its order until the commitment expires or a core takes priority.
     const current = view.enemies.find(u => u.id === remembered);
-    if (current && hullDistance(v.base, current) <= TACTICS.dangerRange &&
+    if (current && VillageHull.distance(v.base, current) <= TACTICS.dangerRange &&
         view.allowed(current)) return current;
     const unit = view.closest?.target;
     return unit && view.allowed(unit) ? unit : null;
@@ -137,7 +137,7 @@ function harvest(v, view, remembered, traits) {
         // A tempting deposit can sit just behind an enemy turret. Judge the
         // guarded site using observed defenders before committing the deck.
         if (view.cores.some(({ target, strength }) =>
-            hullDistance(target, node) < TACTICS.dangerRange &&
+            VillageHull.distance(target, node) < TACTICS.dangerRange &&
             strength >= view.power.current * traits.aggression) ||
             view.reports.some(({ target, strength }) =>
                 distance(target, node) < TACTICS.dangerRange &&
@@ -297,7 +297,7 @@ export function tacticalDecision(v, brain, options = {}) {
         const closing = closeToTarget(target);
         if (closing) return closing;
         if (activeRaid && target.isCore) {
-            const point = hullExterior(target, v.base, v.base.radius + TACTICS.safetyGap);
+            const point = VillageHull.exterior(target, v.base, v.base.radius + TACTICS.safetyGap);
             if (view.allowed(point)) return move('attack', point, target.id);
         }
         const current = v.order.type === 'attack' && distance(v.order, target) < TACTICS.movementTolerance;

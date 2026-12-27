@@ -4,7 +4,7 @@ import './lib/game-imports.mjs';
 const { createBattleWorld, stepGame, CONFIG, FP, TIME, impulseDamage } = await import('@game/sim');
 const { createForecast } = await import('@game/forecast');
 const { rectangleCells, rectangleSizes, rectangleTypes } = await import('@game/rect-build');
-const { villageShape, localToWorld } = await import('@game/village-footprint');
+const { VillageFrame } = await import('@game/village-footprint');
 
 function clash(type, cols = 6, soldier = false) {
     const [w, h] = rectangleSizes.find(([x, y]) => rectangleTypes(x, y).includes(type));
@@ -25,7 +25,7 @@ for (const [type, x, y] of [
     const game = clash(type, 6, true);
     const enemy = game.units[0];
     const base = game.base;
-    const start = localToWorld(base, villageShape(base).halfWidth + x, y);
+    const start = VillageFrame.toWorld(base, VillageFrame.shape(base).halfWidth + x, y);
     Object.assign(enemy, start, { homeX: start.x, homeY: start.y, hp: 5000, maxHp: 5000, hitStopMs: 500 });
     for (let i = 0; i < 2 && enemy.hp === 5000; i++) stepGame(game);
     assert(enemy.hp < 5000 && enemy.impact?.vzFP > 0, type + ' missing launch');
@@ -46,7 +46,7 @@ for (const [type, x, y] of [
 function hullStrike(type, cols) {
     const world = clash(type, cols);
     const [a, b] = world.villages.map(v => v.base);
-    b.x = a.x + villageShape(a).halfWidth + villageShape(b).halfWidth + 60;
+    b.x = a.x + VillageFrame.shape(a).halfWidth + VillageFrame.shape(b).halfWidth + 60;
     const start = b.x;
     for (let i = 0; i < 2 && b.hp === b.maxHp; i++) stepGame(world);
     assert(b.hp < b.maxHp && b.recoil?.vx > 0, type + ' missing hull impulse');
@@ -72,7 +72,7 @@ function collide(speed, airborne = false) {
     const world = createBattleWorld({ a: deck, b: deck });
     const [a, b] = world.villages.map(v => v.base);
     world.order = { type: 'follow', x: a.x, y: a.y, targetId: null };
-    b.x = a.x + 2 * villageShape(a).halfWidth + 1;
+    b.x = a.x + 2 * VillageFrame.shape(a).halfWidth + 1;
     a.recoil = { vx: speed, vy: 0 };
     if (airborne) {
         delete a.recoil;
@@ -93,7 +93,7 @@ function charge(vx) {
     const world = clash('boost', 6, true);
     const driver = world.units[0];
     const hull = world.base;
-    const edge = hull.x + villageShape(hull).halfWidth;
+    const edge = hull.x + VillageFrame.shape(hull).halfWidth;
     Object.assign(driver, {
         x: edge + 24, y: hull.y, type: 'charger', radius: CONFIG.units.charger.radius,
         special: { kind: 'charger', phase: 'charge', angle: Math.PI, motorStarted: true,

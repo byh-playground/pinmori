@@ -56,7 +56,7 @@ import { bindShowcasePause } from './community/bridge.js';
 import { MULTIPLAYER_PROTOCOL, EXPEDITION_MANAGEMENT_COMMANDS } from './multiplayer-protocol.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { createMultiplayerAvailability, createHttpMultiplayerProbe, createGuestProfile } from '@gamekit/transport';
-import { hullFarthestDistance, villageHeading, villageShape } from '@game/village-footprint';
+import { VillageFrame } from '@game/village-footprint';
 import { IC_COLLAPSE, PORTAL, WORLD_ROSTERS } from '@game/content';
 import { GameRenderer } from '@game/renderer';
 import { createMinimapSpace, minimapViewBox } from '@game/minimap-projection';
@@ -1971,7 +1971,7 @@ function clearGroundPoint(map, point, gap) {
 function reconPoint(view, rejected) {
     const map = getWorldMap(state);
     const { width, height } = map;
-    const gap = Math.max(hullFarthestDistance(state.base, state.base) + 16, 160);
+    const gap = Math.max(VillageFrame.farthestDistance(state.base, state.base) + 16, 160);
     const { activeRadius, simulationChunk } = OPEN_WORLD;
     const dangers = [...view.villages, view.stronghold].filter(enemy => enemy && !enemy.cleared &&
         enemy.power && enemy.power.full > view.power.troops * 1.2);
@@ -2814,9 +2814,9 @@ function jumpPracticePoint() {
         if (screen) return screen;
     }
     const map = getWorldMap(state);
-    const gap = hullFarthestDistance(base, base) + 30;
+    const gap = VillageFrame.farthestDistance(base, base) + 30;
     const portals = getWorldPortals(state);
-    const preferred = openingJumpDirection(state) ?? villageHeading(base);
+    const preferred = openingJumpDirection(state) ?? VillageFrame.heading(base);
     for (const angle of [0, -Math.PI / 4, Math.PI / 4, -Math.PI / 2, Math.PI / 2, Math.PI]) {
         const direction = preferred + angle;
         const distance = gap + 150;
@@ -4358,7 +4358,7 @@ function updateMinimapPose(shown, updateView = false) {
     const space = minimap.space;
     const p = space.point(shown.base.x, shown.base.y);
     setAttribute(minimap.village, 'transform', `translate(${p.x.toFixed(4)} ${p.y.toFixed(4)})`);
-    const heading=villageHeading(shown.base);
+    const heading=VillageFrame.heading(shown.base);
     const q=space.point(shown.base.x+Math.cos(heading)*100,shown.base.y+Math.sin(heading)*100);
     const angle=Math.atan2(q.y-p.y,q.x-p.x)*180/Math.PI;
     const markerSize=(document.body.classList.contains('map-open')?4.5:2)*minimap.dotScale;
@@ -5159,8 +5159,8 @@ function updateDefeatCinematic(now) {
     const begin = defeatCinematic.update(owner, state.id ?? base.id ?? 0, state.status, now,
         !settings.reducedMotion && !systemReducedMotion.matches && !document.hidden);
     if (begin) {
-        const { x, y, halfWidth, halfHeight } = villageShape(base);
-        localCollapse = { id: base.id ?? 0, type: 'ic-collapse', x, y, dir: villageHeading(base),
+        const { x, y, halfWidth, halfHeight } = VillageFrame.shape(base);
+        localCollapse = { id: base.id ?? 0, type: 'ic-collapse', x, y, dir: VillageFrame.heading(base),
             radius: halfWidth, halfHeight, durationMs: IC_COLLAPSE.durationMs, ageMs: 0 };
         if (confirmResolve) finishConfirm(false);
         if (resourceFocus) closeResourceDetails();
@@ -5831,7 +5831,7 @@ function updateDiagnostics(view) {
                 tick: state.tick,
                 mode: state.mode,
                 status: state.status,
-                base: { x: Math.round(state.base.x), y: Math.round(state.base.y), heading: villageHeading(state.base) },
+                base: { x: Math.round(state.base.x), y: Math.round(state.base.y), heading: VillageFrame.heading(state.base) },
                 order: state.order.type,
                 parts: state.resources.parts,
                 population: view.population,
@@ -6072,7 +6072,7 @@ async function boot() {
             camera: {...renderer.camera},
             campaignBoard: state?.openWorld ? getCampaignBoard(state) : null,
             portalTravel: state?.openWorld ? getPortalTravel(state) : null,
-            basePosition: state?.base ? {x:state.base.x,y:state.base.y,heading:villageHeading(state.base)} : null,
+            basePosition: state?.base ? {x:state.base.x,y:state.base.y,heading:VillageFrame.heading(state.base)} : null,
             audio: audio.snapshot(),
             mode: state.mode,
             multiplayerPlayers: state?.multiplayer?.players.length ?? 0,

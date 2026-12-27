@@ -398,7 +398,7 @@ await checkVillageHistory();
 // landing and presentation. Test real fixed ticks, not synthetic impulses.
 {
     const { VILLAGE_JUMP, VillageJump } = await import('../src/village-jump.js');
-    const { hullSeparation, villageShape } = await import('../src/village-footprint.js');
+    const { VillageHull, VillageFrame } = await import('../src/village-footprint.js');
     const seed = 271828;
     const jump = { type: 'village-jump', heldMs: VILLAGE_JUMP.maxChargeMs };
     const flightTicks = distance => Math.ceil(VillageJump.duration({ distance }) / 100);
@@ -407,7 +407,7 @@ await checkVillageHistory();
     const x = charged.base.x;
     const aim = s => ({ type: 'village-jump-aim', x: s.base.x + 1, y: s.base.y });
     const maximum = VillageJump.distance(charged.base, VILLAGE_JUMP.maxChargeMs);
-    assert.equal(maximum, villageShape(charged.base).halfWidth * 10);
+    assert.equal(maximum, VillageFrame.shape(charged.base).halfWidth * 10);
     const shortDistance = VillageJump.distance(charged.base, VILLAGE_JUMP.minChargeMs);
     stepGame(charged, [{ ...jump, heldMs: 10 }]);
     assert.equal(charged.base.x, x, 'tap does not leap');
@@ -480,7 +480,7 @@ await checkVillageHistory();
     stepGame(push); stepGame(push);
     const y = push.base.y;
     const landingX = push.base.x + shortDistance;
-    const half = villageShape(push.base).halfHeight;
+    const half = VillageFrame.shape(push.base).halfHeight;
     const ally = push.units.find(u => u.factionId === 0);
     const enemy = push.units.find(u => u.villageId === opening.id && u.type === 'melee');
     assert(ally && enemy);
@@ -504,7 +504,7 @@ await checkVillageHistory();
 
     const hit = createGame({ seed });
     const npc = savedBoardVillages(boardRecord(hit)).find(v => v.villageSlot != null && !v.opening);
-    const halfSum = villageShape(hit.base).halfWidth + villageShape(npc.base).halfWidth;
+    const halfSum = VillageFrame.shape(hit.base).halfWidth + VillageFrame.shape(npc.base).halfWidth;
     npc.base.x = hit.base.x + halfSum + 6;
     npc.base.y = hit.base.y;
     npc.base.heading = npc.base.dir = 0;
@@ -517,7 +517,7 @@ await checkVillageHistory();
     assert(Math.abs(atPeak(hit.base.jump) - maximum / 3) < 1e-9, 'rebound does not resize the arc');
     elapsed(hit, flightTicks(maximum) - 1);
     assert(hit.base.x < contactX && npc.base.x > nx, 'both hulls react rather than overlap');
-    assert.equal(hullSeparation(hit.base, npc.base), null);
+    assert.equal(VillageHull.separation(hit.base, npc.base), null);
     assert(hit.effects.some(e => e.type === 'village-landing'), 'a rebound still lands once');
 
     const turning = createGame({ seed });
@@ -548,8 +548,8 @@ await checkVillageHistory();
     stepGame(opposing);
     opposing.units.length = 0;
     const { ActorMotion } = await import('../src/actor-motion.js');
-    const radiusA = villageShape(opposing.base).halfWidth;
-    const radiusB = villageShape(other.base).halfWidth;
+    const radiusA = VillageFrame.shape(opposing.base).halfWidth;
+    const radiusB = VillageFrame.shape(other.base).halfWidth;
     const distanceB = VillageJump.distance(other.base, VILLAGE_JUMP.maxChargeMs);
     assert.notEqual(distanceB, maximum);
     assert.equal(distanceB, radiusB * 10, 'full charge scales to the other hull size');
@@ -566,7 +566,7 @@ await checkVillageHistory();
     assert(relativeStep > other.base.x - opposing.base.x - radiusA - radiusB);
     stepGame(opposing);
     assert(opposing.base.jump.vx < 0 && other.base.jump.vx > 0, 'fast unequal moving hulls rebound');
-    assert.equal(hullSeparation(opposing.base, other.base), null);
+    assert.equal(VillageHull.separation(opposing.base, other.base), null);
     assert(opposing.base.x < other.base.x, 'fast hulls do not tunnel');
     const flyover = createGame({ seed });
     const under = savedBoardVillages(boardRecord(flyover))[1];
@@ -581,7 +581,7 @@ await checkVillageHistory();
         (2 * ActorMotion.gravity) - maximum / 3) < 1e-9, 'height is solved from actor gravity');
     let separatedInZ = false;
     while (flyover.base.jump) {
-        if (hullSeparation(flyover.base, under.base)) {
+        if (VillageHull.separation(flyover.base, under.base)) {
             assert(VillageJump.lift(flyover.base, flyover.elapsedMs) > VillageJump.deckHeight(under.base));
             separatedInZ = true;
         }
@@ -608,7 +608,7 @@ await checkVillageHistory();
         assert(!collision || collision.depth < 4, 'descending bodies do not substantially interpenetrate');
     }
     assert(bouncedVertically, 'descending onto a deck uses a vertical impulse');
-    assert(!descent.base.jump && !hullSeparation(descent.base, down.base), 'moving hull slides off and lands');
+    assert(!descent.base.jump && !VillageHull.separation(descent.base, down.base), 'moving hull slides off and lands');
 
     function roundedDrop(sign) {
         const world = createGame({ seed });
@@ -618,7 +618,7 @@ await checkVillageHistory();
         lower.base.dir = lower.base.heading = 0;
         stepGame(world);
         world.units.length = 0;
-        const separation = villageShape(world.base).halfWidth + villageShape(lower.base).halfWidth - 8;
+        const separation = VillageFrame.shape(world.base).halfWidth + VillageFrame.shape(lower.base).halfWidth - 8;
         lower.base.x = world.base.x - sign * separation;
         lower.base.y = world.base.y;
         const x = world.base.x, lowerX = lower.base.x;
@@ -650,7 +650,7 @@ await checkVillageHistory();
     assert(orbitTarget);
     orbitJump.units.splice(0, orbitJump.units.length, orbitTarget);
     const keepNear = () => {
-        orbitTarget.x = orbitJump.base.x + villageShape(orbitJump.base).halfWidth + 70;
+        orbitTarget.x = orbitJump.base.x + VillageFrame.shape(orbitJump.base).halfWidth + 70;
         orbitTarget.y = orbitJump.base.y;
         orbitTarget.z = 0;
         orbitTarget.hitStopMs = 1000;
@@ -671,7 +671,7 @@ await checkVillageHistory();
     boundary.units.length = 0;
     stepGame(boundary, [aim(boundary), jump]);
     elapsed(boundary, flightTicks(maximum) - 1);
-    assert(boundary.base.x >= villageShape(boundary.base).halfWidth - 1 && boundary.base.x < 160);
+    assert(boundary.base.x >= VillageFrame.shape(boundary.base).halfWidth - 1 && boundary.base.x < 160);
 
     const legacy = createGame({ seed });
     stepGame(legacy, [{ type: 'discharge' }]);

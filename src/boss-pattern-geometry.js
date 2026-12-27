@@ -1,6 +1,6 @@
 import { deterministicMath as DMath } from './simulation-sdk.js';
 import { pointSegmentDistance } from './simulation-sdk.js';
-import { hullDistance, hullExterior, hullSegmentDistance } from './village-footprint.js';
+import { VillageHull } from './village-footprint.js';
 
 const direction = (angle) => ({ x: DMath.cos(angle), y: DMath.sin(angle) });
 
@@ -30,7 +30,7 @@ function distanceToAxis(target, origin, axis, length) {
     const tx = origin.x + axis.x * length;
     const ty = origin.y + axis.y * length;
     return target.isCore
-        ? hullSegmentDistance(target, origin.x, origin.y, tx, ty)
+        ? VillageHull.segmentDistance(target, origin.x, origin.y, tx, ty)
         : pointSegmentDistance(target.x, target.y, origin.x, origin.y, tx, ty);
 }
 
@@ -40,8 +40,8 @@ export function bossStrikeTouches(shape, target, sliceRadius) {
         return distanceToAxis(target, shape, shape.axis, shape.radius) <= sliceRadius + bodyRadius;
     }
 
-    if (target.isCore && hullDistance(target, shape) <= 0) return true;
-    const point = target.isCore ? hullExterior(target, shape) : target;
+    if (target.isCore && VillageHull.distance(target, shape) <= 0) return true;
+    const point = target.isCore ? VillageHull.exterior(target, shape) : target;
     const dx = point.x - shape.x;
     const dy = point.y - shape.y;
     const distance = DMath.hypot(dx, dy);

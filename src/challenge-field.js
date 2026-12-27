@@ -1,6 +1,6 @@
 import { CHALLENGE_TARGETS } from './challenge-targets.js';
 import { award, challengeState, progress } from './challenges.js';
-import { hullDistance, hullSegmentDistance, localToWorld, villageShape } from './village-footprint.js';
+import { VillageHull, VillageFrame } from './village-footprint.js';
 import { VILLAGE_JUMP } from './village-jump.js';
 import { factionsHostile } from './content.js';
 
@@ -11,16 +11,16 @@ const enemy = (v, other) => other.base.hp > 0 && factionsHostile(v.base.factionI
 // Project the four actual edges. A bounding circle would count empty
 // corners or exclude a legitimate landing when the deck rotates.
 function landedBeside(base, other) {
-    const { halfWidth: x, halfHeight: y } = villageShape(base);
+    const { halfWidth: x, halfHeight: y } = VillageFrame.shape(base);
     const vertices = [
-        localToWorld(base, -x, -y),
-        localToWorld(base, x, -y),
-        localToWorld(base, x, y),
-        localToWorld(base, -x, y),
+        VillageFrame.toWorld(base, -x, -y),
+        VillageFrame.toWorld(base, x, -y),
+        VillageFrame.toWorld(base, x, y),
+        VillageFrame.toWorld(base, -x, y),
     ];
     return vertices.some((p, i) => {
         const q = vertices[(i + 1) % 4];
-        return hullSegmentDistance(other, p.x, p.y, q.x, q.y) <= VILLAGE_JUMP.landingMargin;
+        return VillageHull.segmentDistance(other, p.x, p.y, q.x, q.y) <= VILLAGE_JUMP.landingMargin;
     });
 }
 
@@ -50,13 +50,13 @@ export function noteRepair(v) {
                 u.hp > 0 &&
                 u.type !== 'worker' &&
                 factionsHostile(v.base.factionId, u.factionId) &&
-                hullDistance(v.base, u) <= NEAR_CORE,
+                VillageHull.distance(v.base, u) <= NEAR_CORE,
         )
     )
         return;
     if (
         v.villages.some(
-            (other) => enemy(v, other) && hullDistance(other.base, v.base) <= NEAR_CORE + v.base.radius,
+            (other) => enemy(v, other) && VillageHull.distance(other.base, v.base) <= NEAR_CORE + v.base.radius,
         )
     )
         return;
@@ -134,7 +134,7 @@ export function crateOrigin(source) {
 function riskyLoot(v, node) {
     return (
         node.deposit === undefined &&
-        v.villages.some((other) => enemy(v, other) && hullDistance(other.base, node) <= NEAR_CORE)
+        v.villages.some((other) => enemy(v, other) && VillageHull.distance(other.base, node) <= NEAR_CORE)
     );
 }
 export function notePickup(v, worker, node) {
@@ -145,7 +145,7 @@ export function notePickup(v, worker, node) {
 export function noteDelivery(v, source) {
     const tracker = challengeState(v);
     if (!tracker || !(v.base.hp > 0)) return;
-    if (source.riskyPickup && source.type === 'worker' && source.hp > 0 && hullDistance(v.base, source) <= 35)
+    if (source.riskyPickup && source.type === 'worker' && source.hp > 0 && VillageHull.distance(v.base, source) <= 35)
         award(v, 'wire');
     if (
         !source.coreLoot ||

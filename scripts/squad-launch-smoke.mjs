@@ -22,7 +22,7 @@ registerHooks({
 
 const { applyCommand, createGame, createMultiplayerWorld, multiplayerPlayer, getBuildingAtCell, getBuildingPosition,
     getRectPreview, stepGame, snapshotGame, restoreGame, CONFIG } = await import('@game/sim');
-const { hullDistance } = await import('@game/village-footprint');
+const { VillageHull } = await import('@game/village-footprint');
 const { collectWorldPoses } = await import('../src/world-pose-source.js');
 const step = CONFIG.timing.simulationStepMs;
 const build = { type: 'buildRect', buildingType: 'barracks', col: 0, row: 0, w: 1, h: 1 };
@@ -56,7 +56,7 @@ for(const u of troops) {
     const { x,y,z,landX,landY } = u.deployment;
     assert.ok(Math.hypot(x-roof.x,y-roof.y)<0.02);
     assert.ok(u.z > z && z > 65);
-    assert.ok(hullDistance(one.seat.base,{x:landX,y:landY}) > u.radius);
+    assert.ok(VillageHull.distance(one.seat.base,{x:landX,y:landY}) > u.radius);
     assert.ok(u.impact.vzFP>0);
     points.add(landX+':'+landY);
 }
@@ -81,7 +81,7 @@ for (let i=0; i<18; i++) {
 }
 assert.ok(landed);
 assert.ok(heights.some((z,i)=>i>0&&z>heights[i-1])&&heights.some((z,i)=>i>0&&z<heights[i-1]));
-assert.ok(landed.every(u=>hullDistance(one.seat.base,u)>=u.radius-0.03));
+assert.ok(landed.every(u=>VillageHull.distance(one.seat.base,u)>=u.radius-0.03));
 // Leaving the launch segment does not alter the roster.
 assert.equal(snapshotGame(one.world).schema,30);
 console.log('Roof origin, upward velocity, separate outward landing sites, real gravity and identical local/online/restored flight PASS',heights);

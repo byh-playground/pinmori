@@ -1,8 +1,8 @@
 import { deterministicMath as DMath } from './simulation-sdk.js';
-import { hullMotionClear, hullSeparation, hullTravelDistance, interpolateVillageMotion } from './village-footprint.js';
+import { VillageHull, VillageFrame } from './village-footprint.js';
 import { VillageJump } from './village-jump.js';
 
-const at = (base, next, t) => ({ ...base, ...interpolateVillageMotion(base, next, t) });
+const at = (base, next, t) => ({ ...base, ...VillageFrame.interpolate(base, next, t) });
 const EPSILON = 1e-8;
 const BEVEL = 14; // Combined rounding of the two small deck edges, in world units.
 const MAX_SAMPLE_TRAVEL = BEVEL / 3;
@@ -53,7 +53,7 @@ export class VillageCollision {
     }
 
     static roundedContact(a, b, nowMs) {
-        const overlap = hullSeparation(a, b);
+        const overlap = VillageHull.separation(a, b);
         if (!overlap) return null;
         const horizontal = DMath.hypot(overlap.x, overlap.y);
         const z = VillageJump.lift(a, nowMs) - VillageJump.lift(b, nowMs);
@@ -89,11 +89,11 @@ export class VillageCollision {
 
     static firstContact(a, na, b, nb, startMs, dt) {
         const windows = this.heightWindows(a, b, startMs, dt);
-        const sweep = hullTravelDistance(a, na) + hullTravelDistance(b, nb);
+        const sweep = VillageFrame.travelDistance(a, na) + VillageFrame.travelDistance(b, nb);
         const contact = t => this.roundedContact(at(a, na, t), at(b, nb, t), startMs + dt * t);
         for (const [from, to] of windows) {
             const p = at(a, na, from), q = at(b, nb, from);
-            if (!hullSeparation(p, q) && hullMotionClear(p, at(a, na, to), q, at(b, nb, to))) continue;
+            if (!VillageHull.separation(p, q) && VillageHull.motionClear(p, at(a, na, to), q, at(b, nb, to))) continue;
             const initial = contact(from);
             if (initial) return { t: from, normal: initial };
             // Bound spatial step length so two fast hulls cannot step across

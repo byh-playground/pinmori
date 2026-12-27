@@ -1,5 +1,5 @@
 import { deterministicMath as DMath } from './simulation-sdk.js';
-import { hullDistance, hullExterior, localToWorld, villageShape } from './village-footprint.js';
+import { VillageHull, VillageFrame } from './village-footprint.js';
 
 export const ORBIT_CLEARANCE_Z = 15;
 
@@ -7,7 +7,7 @@ const TAU = 2 * Math.PI;
 
 export class OrbitMotion {
     static radius(base, clearance) {
-        const { halfWidth, halfHeight } = villageShape(base);
+        const { halfWidth, halfHeight } = VillageFrame.shape(base);
         return DMath.hypot(halfWidth, halfHeight) + clearance;
     }
 
@@ -66,14 +66,14 @@ function cornerGap(from, to, shape, point) {
     for (let i = 0; i < 4; i++) {
         const x = i & 1 ? shape.halfWidth : -shape.halfWidth;
         const y = i & 2 ? shape.halfHeight : -shape.halfHeight;
-        gap = Math.min(gap, hullDistance(to, localToWorld(from, x, y, point)));
+        gap = Math.min(gap, VillageHull.distance(to, VillageFrame.toWorld(from, x, y, point)));
     }
     return gap;
 }
 
 export function orbitGap(base, enemy, range) {
-    if (!enemy.isCore) return hullDistance(base, enemy) - enemy.radius;
-    const a = villageShape(base), b = villageShape(enemy);
+    if (!enemy.isCore) return VillageHull.distance(base, enemy) - enemy.radius;
+    const a = VillageFrame.shape(base), b = VillageFrame.shape(enemy);
     const reach = DMath.hypot(a.halfWidth, a.halfHeight) + DMath.hypot(b.halfWidth, b.halfHeight) + range;
     if ((base.x - enemy.x) ** 2 + (base.y - enemy.y) ** 2 > reach ** 2) return Infinity;
     const point = {};
@@ -81,6 +81,6 @@ export function orbitGap(base, enemy, range) {
 }
 
 export function orbitTargetClearance(base, enemy) {
-    const target = enemy.isCore ? hullExterior(enemy, base) : enemy;
+    const target = enemy.isCore ? VillageHull.exterior(enemy, base) : enemy;
     return DMath.hypot(target.x - base.x, target.y - base.y) - OrbitMotion.radius(base, 0);
 }

@@ -1,5 +1,5 @@
 import { project, PITCH_SIN, PITCH_COS } from '@game/art';
-import { localToWorld } from '@game/village-footprint';
+import { VillageFrame } from '@game/village-footprint';
 import { horizontal, vertical, rotorRate } from './machine-mounts.js';
 import { drawTool } from './machine-tool-art.js';
 import { drawSpecial } from './machine-special-art.js';
@@ -14,7 +14,7 @@ const tau = 2 * Math.PI;
 
 export function drawGear(renderer, player, parts, time, pass) {
     const at = (u, v) => {
-        const p = localToWorld(player, u, v);
+        const p = VillageFrame.toWorld(player, u, v);
         return project(p.x, p.y, player.z ?? 0);
     };
     const origin = at(0, 0),
