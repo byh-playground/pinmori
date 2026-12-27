@@ -1,8 +1,16 @@
 import { occupiesCell } from './grid-patterns.js';
 import { CONFIG, campaignVisible, getDemolitionPreview } from '@game/sim';
-import { boardRecord } from './board-runtime.js';
+import { boardRecord, boardDefinition } from './board-runtime.js';
 import { fieldGroupPower, riskBand } from './combat-power.js';
 import { chunkAt } from './world-ecology.js';
+
+// Point along the first patrol's approach. The vein is just off this line.
+export function openingJumpDirection(state) {
+    if (!state.openWorld) return null;
+    const { start, jumpTarget } = boardDefinition(state);
+    if (!jumpTarget || Math.hypot(state.base.x - start.x, state.base.y - start.y) > 500) return null;
+    return Math.atan2(jumpTarget.y - state.base.y, jumpTarget.x - state.base.x);
+}
 
 function hasNewSquad(state) {
     let count = 0;

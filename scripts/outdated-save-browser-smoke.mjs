@@ -53,8 +53,8 @@ try {
     await title();
     await play();
     const campaign = await page.evaluate(() => window.__pinVillage.snapshot());
-    assert.ok(campaign.schema > 25);
-    campaign.schema = 25;
+    assert.ok(campaign.schema > 26);
+    campaign.schema = 26;
     const record = {
         schema: 1,
         revision: 7,
@@ -94,7 +94,7 @@ try {
     await play();
     assert.deepEqual(await page.evaluate(playerRecord), remaining, 'Starting a new campaign must not autosave');
     assert.deepEqual(errors, []);
-    console.log('Schema 25 IndexedDB: decline preserves record, confirm clears expedition only, reload and new game PASS');
+    console.log('Schema 26 IndexedDB: decline preserves record, confirm clears expedition only, reload and new game PASS');
 } finally {
     await browser?.close();
     server.close();

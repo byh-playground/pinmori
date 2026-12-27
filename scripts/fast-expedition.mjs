@@ -7,7 +7,6 @@ const { values } = parseArgs({ options: {
     seed: { type: 'string', default: '271828' },
     seconds: { type: 'string', default: '180' },
     verify: { type: 'boolean' },
-    stay: { type: 'boolean' },
 } });
 const seed = Number(values.seed);
 const seconds = Number(values.seconds);
@@ -28,10 +27,7 @@ const price = CONFIG.buildings.ram.cost.parts;
 function commands(s) {
     let input = openingJump(s);
     if (isUnlocked(s, 'ram')) {
-        if (reached.unlock == null) {
-            reached.unlock = s.tick;
-            if (!values.stay) input = { type: 'move', x: source.base.x, y: source.base.y };
-        }
+        reached.unlock ??= s.tick;
         if (!machine(s) && s.resources.parts >= price) {
             const quote = getRectPreview(s, 'ram', build.col, build.row, build.w, build.h);
             assert(quote.ok, 'Cannot install ram: ' + quote.code);
@@ -49,7 +45,7 @@ const ticks = run.advance(seconds * CONFIG.tickRate, { commands, until: complete
 const elapsed = (performance.now() - start) / 1000;
 const duration = ticks / CONFIG.tickRate;
 const s = run.state;
-console.log({ seed, stay: !!values.stay, ticks, ...reached, parts: s.resources.parts, status: s.status });
+console.log({ seed, ticks, ...reached, parts: s.resources.parts, status: s.status });
 console.log(duration.toFixed(1) + ' game seconds in ' + elapsed.toFixed(3) +
     's (' + (duration / elapsed).toFixed(1) + 'x, excluding Node startup and verification)');
 assert.equal(source.tick, 0);

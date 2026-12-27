@@ -15,7 +15,7 @@ import {
 export const OPEN_WORLD = Object.freeze({
     generationVersion: 3,
     terrainGenerationVersion: 1,
-    schema: 26,
+    schema: 27,
     boardSize: BOARD_SIZE,
     zoneSize: ECOLOGY_ZONE_SIZE,
     patrolsPerVillage: 0.75,
@@ -310,6 +310,28 @@ function regionalDepth({ x, y }, portals) {
     return Math.min(edge, portal * 0.72);
 }
 
+export function starterPatrol(groups, mine) {
+    return groups.filter(g => g.starterHome)
+        .reduce((a, b) => distance2(a.starterHome, mine) <= distance2(b.starterHome, mine) ? a : b);
+}
+
+// Offset from the jump axis so the deck doesn't cover the vein. Keep the
+// deposit inside the patrol, on the workers' approach from the first mine.
+function landingVein(start, target, field, deposits) {
+    const length = DMath.hypot(target.x - start.x, target.y - start.y);
+    const dx = (target.x - start.x) / length, dy = (target.y - start.y) / length;
+    for (const forward of [1160, 1100, 1020, 950]) {
+        for (const side of [180, -180, 250, -250]) {
+            const p = {
+                x: Math.round(start.x + dx * forward - dy * side),
+                y: Math.round(start.y + dy * forward + dx * side),
+            };
+            if (field.pointClear(p.x, p.y, 25) && away(p, deposits, 150)) return p;
+        }
+    }
+    throw new Error('No clear site for the opening landing vein');
+}
+
 export function makeBoardDefinition(
     seed, boardId, boards, links, rosters, fixedSites = [], generationVersion = C.generationVersion,
 ) {
@@ -444,7 +466,15 @@ export function makeBoardDefinition(
     // respawn logic. Keep the same total number of nodes per board.
     const mines = route?.mines ?? [];
     for (const point of mines) addDeposit(point, C.depositProfiles.length - 1);
-    for (let i = 0; i < C.freeDeposits - mines.length; i++) {
+    const jumpTarget = route && starter ? starterPatrol(groups, STARTER_ROUTE.mine).starterHome : null;
+    let jumpMine;
+    const neutralCount = C.freeDeposits - mines.length;
+    for (let i = 0; i < neutralCount; i++) {
+        if (jumpTarget && i === neutralCount - 1) {
+            addDeposit(landingVein(start, jumpTarget, field, deposits), C.depositProfiles.length - 1);
+            jumpMine = deposits.at(-1);
+            continue;
+        }
         const rng = rand(seed, boardId, 307, i);
         let point;
         for (let attempt = 0; attempt < C.attempts; attempt++) {
@@ -484,7 +514,7 @@ export function makeBoardDefinition(
     }
     const definition = {
         boardId, seed: seed >>> 0, generationVersion, starter, start, portals, reserved: protectedSites,
-        landing, station: route?.station,
+        landing, jumpTarget, jumpMine, station: route?.station,
         zones, groups, villages, deposits, allocation, strongholds, ecologyAnchors,
         map,
         guardedSites: [...strongholds, ...villages.map(v => v.home)],
@@ -524,7 +554,7 @@ export function openingGuards(def, firstId) {
     if (!def.landing || !def.starter) return guards;
     const { start, groups, deposits } = def;
     const available = groups.filter(g => g.starterHome && g.id !== firstId);
-    const [near] = deposits.filter(p => p.clusterId == null && distance2(start, p) >
+    const [near] = deposits.filter(p => p !== def.jumpMine && p.clusterId == null && distance2(start, p) >
         C.starter.depositDistance[1] ** 2).sort((a, b) => distance2(a, start) - distance2(b, start));
     const [min, max] = C.starter.distance;
     const margin = C.formationSpacing * 2;
