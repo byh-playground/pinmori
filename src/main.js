@@ -1,3 +1,4 @@
+import { ExpeditionLobbyEntry, GameFrameWindow, ConfirmationChoice } from './client-lifecycle.js';
 import { GameLocaleView } from './game-locale-view.js';
 import { DomValue, GameIcons } from './game-dom.js';
 import { ChallengePanel } from './challenge-ui.js';
@@ -361,24 +362,7 @@ const simulationProfile = {
     now: () => performance.now(),
     stage: (name, ms) => frameMetrics.stage(name, ms),
 };
-let resetPerformanceWindow = false;
-let manualSaveRequests = 0;
-let manualSaveCommits = 0;
-
-function requestGameFrame(callback) {
-    return requestAnimationFrame((timestamp) => {
-        if (resetPerformanceWindow) {
-            frameMetrics.clear();
-            resetPerformanceWindow = false;
-        }
-        frameMetrics.beginFrame(timestamp);
-        try {
-            callback(timestamp);
-        } finally {
-            frameMetrics.endFrame();
-        }
-    });
-}
+const frameWindow = new GameFrameWindow(frameMetrics, callback => requestAnimationFrame(callback));
 
 function performanceReport() {
     const timing = frameMetrics.snapshot({ limit: frameMetrics.capacity });
@@ -446,12 +430,12 @@ function performanceReport() {
             latest: renderer?.stats ?? null,
         },
         graphicsRecovery: renderer?.graphicsRecovery() ?? null,
-        multiplayerNetwork: multiplayer?.diagnostics() ?? lastMultiplayerNetwork,
+        multiplayerNetwork: multiplayer?.diagnostics() ?? lobbyEntry.lastNetwork,
         multiplayerSimulationAdapter: multiplayer?.mode ?? null,
         expeditionSimulationAdapter: hosted ? activeExpeditionClient()?.mode ?? null : null,
         presentationBuffer: renderer?.presentation.pacing ?? null,
         headroomFeedback: renderer?.presentation.headroomFeedback ?? null,
-        storage: { policy: 'manual-only', manualSaveRequests, manualSaveCommits },
+        storage: frameWindow.storage,
         timing,
         meaning:
             'FPS/TPS use completed RAF intervals only; for multiplayer TPS counts confirmed ticks visible to this window, see multiplayerNetwork for worker simulation timing. renderedFPS counts successful draw submissions, not GPU completion. sim* stages are inside simulation (not additive with it) and local campaign only. simulation includes gameplay events and demo restart. DOM event callbacks and ResizeObserver work are outside measured stages. No heap-leak verdict.',
@@ -720,7 +704,7 @@ async function saveGame() {
     const button = $('save-button');
     if (button.disabled) return;
     button.disabled = true;
-    manualSaveRequests++;
+    frameWindow.requestSave();
     frameMetrics.count('manualSave');
     try {
         const snapshot = campaign ? await campaignSaveRecord() : null;
@@ -733,7 +717,7 @@ async function saveGame() {
         savedAt = savedCampaign ? storage.data.savedAt : null;
         if (snapshot) outdatedSave = false;
         syncSaveNotice();
-        manualSaveCommits++;
+        frameWindow.commitSave();
         toast(
             snapshot
                 ? tr('원정 기록을 저장했어요.', 'Expedition saved.')
@@ -1155,7 +1139,7 @@ function beginCampaign(next, guideCompleted = false) {
     expeditionRecommendation = null;
     $('toasts').replaceChildren();
     raidView = null;
-    resetPerformanceWindow = true;
+    frameWindow.restart();
     preview?.scenario.dispose();
     preview = null;
     buildReturnView = null;
@@ -4932,7 +4916,7 @@ function syncAudio() {
     syncSettings();
     syncMusic();
 }
-let confirmResolve = null;
+const confirmation = new ConfirmationChoice();
 function confirmAction(title, description) {
     modalOpen = true;
     resetInput();
@@ -4941,20 +4925,17 @@ function confirmAction(title, description) {
     $('confirm-overlay').hidden = false;
     $('confirm-yes').focus();
     updatePause();
-    return new Promise((resolve) => {
-        confirmResolve = resolve;
-    });
+    return confirmation.wait();
 }
 function finishConfirm(value) {
     $('confirm-overlay').hidden = true;
     modalOpen = false;
-    const resolve = confirmResolve;
-    confirmResolve = null;
-    resetInput();
-    updatePause();
-    // Resume the local worker before a confirmed management command is sent.
-    syncLocalExpeditionControl();
-    resolve?.(value);
+    confirmation.finish(value, () => {
+        resetInput();
+        updatePause();
+        // Resume the local worker before a confirmed management command is sent.
+        syncLocalExpeditionControl();
+    });
 }
 function encounterName(fight) {
     if (fight.identity) return compactVillageName(fight);
@@ -5037,7 +5018,7 @@ function updateDefeatCinematic(now) {
         const { x, y, halfWidth, halfHeight } = VillageFrame.shape(base);
         localCollapse = { id: base.id ?? 0, type: 'ic-collapse', x, y, dir: VillageFrame.heading(base),
             radius: halfWidth, halfHeight, durationMs: IC_COLLAPSE.durationMs, ageMs: 0 };
-        if (confirmResolve) finishConfirm(false);
+        if (confirmation.pending) finishConfirm(false);
         if (resourceFocus) closeResourceDetails();
         setMapOpen(false);
         $('toasts').replaceChildren();
@@ -5093,10 +5074,7 @@ function showResult() {
     $('result-overlay').hidden = false;
     $('result-primary').focus();
 }
-let multiplayerAvailability = null;
-let multiplayerEndpoint = null;
-let joinAttempt = 0;
-let joinPending = false;
+const lobbyEntry = new ExpeditionLobbyEntry();
 
 function configureMultiplayerEntry() {
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
@@ -5112,12 +5090,10 @@ function configureMultiplayerEntry() {
         health.pathname = '/health';
         health.search = '';
         health.hash = '';
-        multiplayerEndpoint = endpoint.href;
-        multiplayerAvailability = createMultiplayerAvailability({
+        lobbyEntry.configure(endpoint.href, createMultiplayerAvailability({
             protocol: pinmoriMultiplayer.settings.protocol,
             probe: createHttpMultiplayerProbe({ url: health }),
-        });
-        multiplayerAvailability.subscribe(renderMultiplayerEntry);
+        }), renderMultiplayerEntry);
     } catch {
         // Missing or invalid deployment configuration leaves the entry disabled.
     }
@@ -5130,18 +5106,18 @@ function multiplayerAvailabilityLabel(status) {
     return tr('지금은 멀티플레이에 접속할 수 없어요.', 'Multiplayer is unavailable right now.');
 }
 function renderMultiplayerEntry() {
-    const availability = multiplayerAvailability?.state;
+    const availability = lobbyEntry.availability?.state;
     const button = $('multiplayer-button');
     const notice = $('multiplayer-entry-status');
     if (buildDebug) { button.hidden = notice.hidden = true; return; }
-    button.disabled = !availability?.canJoin || joinPending;
+    button.disabled = !availability?.canJoin || lobbyEntry.pending;
     notice.hidden = !!availability?.canJoin;
     DomValue.setText(notice, notice.hidden ? '' : multiplayerAvailabilityLabel(availability?.status));
 }
 function syncMultiplayerEntry() {
     if (!community && activeScreen === 'main' && !document.hidden && $('multiplayer-lobby').hidden && !debugMode)
-        multiplayerAvailability?.start();
-    else multiplayerAvailability?.stop();
+        lobbyEntry.availability?.start();
+    else lobbyEntry.availability?.stop();
     renderMultiplayerEntry();
 }
 function showMultiplayerJoinStatus(message, retry = false) {
@@ -5159,10 +5135,8 @@ function showMultiplayerJoinStatus(message, retry = false) {
     syncMultiplayerEntry();
 }
 function closeMultiplayer() {
-    ++joinAttempt;
-    joinPending = false;
     const closing=multiplayer;multiplayer=null;
-    if(closing)lastMultiplayerNetwork=closing.diagnostics();
+    lobbyEntry.close(closing);
     closing?.close();
     $('multiplayer-lobby').hidden=true; $('multiplayer-hud').hidden=true; $('home').inert=false;$('world').inert=false;
     modalOpen=false;
@@ -5199,7 +5173,7 @@ function syncMultiplayerReturnOverlay() {
         DomValue.setText(label, progress.percent + '%');
     }
 }
-let lastMultiplayerNetwork=null;
+
 function beginMultiplayer(active) {
     resetDefeatCinematic();
     raidView = null;
@@ -5208,8 +5182,7 @@ function beginMultiplayer(active) {
     state=active.player;
     renderer.invalidatePresentation();renderer.setWorld(state);
     if(first) {
-        lastMultiplayerNetwork=null;
-        joinPending = false;
+        lobbyEntry.admitted();
         buildReturnView=null;inspectedBuildingId=null;resultShown=false;
         paused=false;speed=1;session.pace=1;follow=true;selectedCommand=DEFAULT_COMMAND;
         $('multiplayer-lobby').hidden=true;$('home').inert=false;$('world').inert=false;modalOpen=false;
@@ -5238,16 +5211,15 @@ function multiplayerJoinFailure(error) {
         tr('멀티 서버에 연결하지 못했어요.', 'Could not connect to multiplayer.'), true);
 }
 async function joinMultiplayerUI() {
-    if (joinPending || multiplayer || !multiplayerAvailability || activeScreen !== 'main' || document.hidden) {
+    if (lobbyEntry.pending || multiplayer || !lobbyEntry.availability || activeScreen !== 'main' || document.hidden) {
         if (community) multiplayerJoinFailure();
         return;
     }
-    if (!community && $('multiplayer-lobby').hidden && !multiplayerAvailability.state.canJoin) return;
-    joinPending = true;
-    const attempt = ++joinAttempt;
+    if (!community && $('multiplayer-lobby').hidden && !lobbyEntry.availability.state.canJoin) return;
+    const attempt = lobbyEntry.begin();
     showMultiplayerJoinStatus(tr('서버 확인 후 바로 입장해요.', 'Checking the server, then joining.'));
-    const result = await multiplayerAvailability.check();
-    if (attempt !== joinAttempt) return;
+    const result = await lobbyEntry.availability.check();
+    if (!lobbyEntry.isCurrent(attempt)) return;
     if (document.hidden || activeScreen !== 'main') {
         if (community) return multiplayerJoinFailure();
         closeMultiplayer();
@@ -5255,7 +5227,7 @@ async function joinMultiplayerUI() {
     }
     if (!result.canJoin) {
         if (community) return multiplayerJoinFailure();
-        joinPending = false;
+        lobbyEntry.reject();
         showMultiplayerJoinStatus(multiplayerAvailabilityLabel(result.status), true);
         return;
     }
@@ -5271,17 +5243,17 @@ async function joinMultiplayerUI() {
         let partySeat;
         if (community?.party) {
             party = await openParty({
-                healthUrl: multiplayerEndpoint,
+                healthUrl: lobbyEntry.endpoint,
                 party: community.party,
                 protocol: MULTIPLAYER_PROTOCOL,
                 signal: community.signal,
                 onAbort: multiplayerJoinFailure,
             });
             partySeat = await party.reserve();
-            if (attempt !== joinAttempt || community.signal.aborted) return;
+            if (!lobbyEntry.isCurrent(attempt) || community.signal.aborted) return;
         }
         multiplayer = new ExpeditionClient({
-            url: multiplayerEndpoint,
+            url: lobbyEntry.endpoint,
             partySeat,
             onReplay: ExpeditionMetrics.start({
                 version: CONFIG.version, locale: settings.language,
@@ -5290,7 +5262,7 @@ async function joinMultiplayerUI() {
             profile: multiplayerGuestProfile.get(),
             initiallyHidden: document.hidden,
             onWorld(active) {
-                const joining = joinPending;
+                const joining = lobbyEntry.pending;
                 beginMultiplayer(active);
                 if (!community || !joining) return;
                 if (!party) community.ready();
@@ -5777,7 +5749,7 @@ function createGameLoop() {
     return createLoop({
         session,
         frame: { minHz: 1000 / CONFIG.timing.renderFrameMs },
-        requestFrame: requestGameFrame,
+        requestFrame: callback => frameWindow.request(callback),
         cancelFrame: id => cancelAnimationFrame(id),
         beforeFrame: (timestamp) => {
             const started = performance.now();
@@ -5890,7 +5862,7 @@ async function boot() {
     window.addEventListener('blur', releaseWorldInput);
     window.addEventListener('pagehide', ({ persisted }) => {
         radarForecasts.reset();
-        if (!persisted) { multiplayerAvailability?.close(); multiplayer?.close(); campaignClient?.close(); startingCampaign?.close(); void audio.dispose(); }
+        if (!persisted) { lobbyEntry.availability?.close(); multiplayer?.close(); campaignClient?.close(); startingCampaign?.close(); void audio.dispose(); }
     });
     $('multiplayer-return').addEventListener('cancel', (event) => event.preventDefault());
     document.addEventListener('visibilitychange', () => {
@@ -5979,7 +5951,7 @@ async function boot() {
             multiplayerRegionZones: state?.multiplayer?.region?.zones.length ?? 0,
             multiplayerLocalId: multiplayer?.id ?? null,
             multiplayerTransitioning: multiplayer?.transitioning ?? false,
-            multiplayerNetwork: multiplayer?.diagnostics() ?? lastMultiplayerNetwork,
+            multiplayerNetwork: multiplayer?.diagnostics() ?? lobbyEntry.lastNetwork,
             multiplayerSimulationAdapter: multiplayer?.mode ?? null,
             expeditionSimulationAdapter: state?.expeditionDisplay ? activeExpeditionClient()?.mode ?? null : null,
             presentationBuffer: renderer?.presentation.pacing ?? null,
@@ -6057,7 +6029,7 @@ if (
     void import('@game/pwa')
         .then(({ setupPwa }) => setupPwa({
             tr, notice: toast, warmExpeditionAssets: ExpeditionClient.warmAssets,
-            safeToReload: () => activeScreen === 'main' && !joinPending && !multiplayer && !modalOpen && !campaign && !startingCampaign && navigator.onLine,
+            safeToReload: () => activeScreen === 'main' && !lobbyEntry.pending && !multiplayer && !modalOpen && !campaign && !startingCampaign && navigator.onLine,
         }))
         .catch((error) => console.warn('[Pinmori PWA]', error));
 }
@@ -6070,7 +6042,7 @@ export async function startPinmori(connection) {
         closeMultiplayer();
         startingCampaign?.close();
         campaignClient?.close();
-        multiplayerAvailability?.close();
+        lobbyEntry.availability?.close();
         loop?.stop();
         storage.dispose();
         await audio.dispose();
