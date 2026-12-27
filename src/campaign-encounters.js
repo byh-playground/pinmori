@@ -1,6 +1,6 @@
 import { GIANTS, giantId } from './giants.js';
 import { UNIT_STATS } from './content.js';
-import { unitLevelSize } from './unit-growth.js';
+import { UnitGrowth } from './unit-growth.js';
 
 // A deployed base melee unit contributes one point of fighting power.
 export function fighterPower(definition, maxHp, damageMultiplier) {
@@ -22,7 +22,7 @@ export const GIANT_SCALE = 2.15;
 
 // Boss is an independent role, not another level system.
 export const unitBodyScale = (level, boss = false) =>
-    unitLevelSize(level) * (boss ? GIANT_SCALE : 1);
+    UnitGrowth.size(level) * (boss ? GIANT_SCALE : 1);
 
 const loadouts = Object.fromEntries(Object.entries(GIANTS).map(([id, giant]) => [
     id, Object.freeze([giant.pattern.id]),

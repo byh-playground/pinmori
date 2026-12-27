@@ -1,6 +1,6 @@
 import { CONFIG, stepGame } from './sim.js';
 import { beginBattle, battleResult, observedDeck } from './battle-forecast.js';
-import { validUnitLevel } from './unit-growth.js';
+import { UnitGrowth } from './unit-growth.js';
 
 // Policy decisions cannot consume a worker result based on wall time. One
 // short trial advances one real engine tick per world tick on the active board.
@@ -135,7 +135,7 @@ export function validStudy(study, world, checkLayout) {
             const def = CONFIG.buildings[b.type];
             const group = def.squad ?? def.workers;
             if (group && (!Number.isInteger(b.count) || b.count < 0 || b.count > group.capacity ||
-                (b.count && (!validUnitLevel(b.level) || !(b.hpRatio > 0 && b.hpRatio <= 1))))) return false;
+                (b.count && (!UnitGrowth.isValidLevel(b.level) || !(b.hpRatio > 0 && b.hpRatio <= 1))))) return false;
         }
         checkLayout(deck);
     }

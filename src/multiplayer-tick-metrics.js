@@ -1,40 +1,46 @@
-// Bounded timing samples; sort only for a diagnostic read, never during a game tick.
+// One bounded local clock window per stream. Sorting never mutates samples kept for the next game tick.
 export const TICK_TIMING_WINDOW_SAMPLES = 600;
 const MIN_GATE_SAMPLES = 300;
 export const INPUT_APPLY_P99_BUDGET_MS = 500;
-const roundMs = (value) => Math.round(value * 10) / 10;
 
-export function createTickTimingWindow() {
-    const samples = new Float64Array(TICK_TIMING_WINDOW_SAMPLES);
-    let size = 0;
-    let cursor = 0;
-    return {
-        record(value) {
-            if (!Number.isFinite(value) || value < 0) return;
-            samples[cursor] = value;
-            cursor = (cursor + 1) % samples.length;
-            size = Math.min(size + 1, samples.length);
-        },
-        snapshot(budgetMs) {
-            const ordered = samples.slice(0, size).sort();
-            const percentile = (p) => (size ? ordered[Math.ceil(size * p) - 1] : null);
-            const quantile = (p) => (size ? roundMs(percentile(p)) : null);
+export class TickTimingWindow {
+    #samples = new Float64Array(TICK_TIMING_WINDOW_SAMPLES);
+    #size = 0;
+    #cursor = 0;
+
+    record(value) {
+        if (!Number.isFinite(value) || value < 0) return;
+        this.#samples[this.#cursor] = value;
+        this.#cursor = (this.#cursor + 1) % this.#samples.length;
+        this.#size = Math.min(this.#size + 1, this.#samples.length);
+    }
+
+    static #percentile(ordered, p) {
+        return ordered.length ? ordered[Math.ceil(ordered.length * p) - 1] : null;
+    }
+
+    static #roundedPercentile(ordered, p) {
+        const value = this.#percentile(ordered, p);
+        return value === null ? null : Math.round(value * 10) / 10;
+    }
+
+    snapshot(budgetMs) {
+        const ordered = this.#samples.slice(0, this.#size).sort();
+        const stats = {
+            samples: this.#size,
+            p50Ms: TickTimingWindow.#roundedPercentile(ordered, 0.5),
+            p95Ms: TickTimingWindow.#roundedPercentile(ordered, 0.95),
+            p99Ms: TickTimingWindow.#roundedPercentile(ordered, 0.99),
+            maxMs: TickTimingWindow.#roundedPercentile(ordered, 1),
+        };
+        if (Number.isFinite(budgetMs)) {
             let overBudget = 0;
-            if (Number.isFinite(budgetMs)) {
-                for (const value of ordered) if (value > budgetMs) overBudget++;
-            }
-            return {
-                samples: size,
-                p50Ms: quantile(0.5),
-                p95Ms: quantile(0.95),
-                p99Ms: quantile(0.99),
-                maxMs: quantile(1),
-                ...(Number.isFinite(budgetMs) && {
-                    budgetMs,
-                    overBudget,
-                    withinBudget: size >= MIN_GATE_SAMPLES ? percentile(0.99) <= budgetMs : null,
-                }),
-            };
-        },
-    };
+            for (const value of ordered) if (value > budgetMs) overBudget++;
+            Object.assign(stats, {
+                budgetMs, overBudget,
+                withinBudget: this.#size >= MIN_GATE_SAMPLES ? TickTimingWindow.#percentile(ordered, 0.99) <= budgetMs : null,
+            });
+        }
+        return stats;
+    }
 }

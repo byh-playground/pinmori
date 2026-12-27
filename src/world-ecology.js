@@ -8,7 +8,7 @@ import { siteProfile } from './settlement-profile.js';
 import { assignChallengeSites } from './challenge-targets.js';
 import { GIANTS, GIANT_HABITATS, GIANT_BOARD_LEVEL } from './giants.js';
 import { CAMPAIGN_TERRAIN_GENERATION, ROUTE_SETTLEMENTS, campaignTerrain, distanceToTerrainRect, terrainRectPolygon } from './campaign-terrain.js';
-import { unitLevelPower, unitLevelSize } from './unit-growth.js';
+import { UnitGrowth } from './unit-growth.js';
 
 export const OPEN_WORLD = Object.freeze({
     generationVersion: 3,
@@ -75,7 +75,7 @@ const shuffle = (list, rng) => {
     }
     return list;
 };
-export const worldLoot = (level, base = C.baseLoot) => Math.round(base * unitLevelPower(level));
+export const worldLoot = (level, base = C.baseLoot) => Math.round(base * UnitGrowth.power(level));
 export const zoneAt = (x, y) => clamp(Math.floor(y / C.zoneSize), 0, Z - 1) * Z +
     clamp(Math.floor(x / C.zoneSize), 0, Z - 1);
 export const chunkAt = (x, y) => clamp(Math.floor(y / C.simulationChunk), 0, N - 1) * N +
@@ -428,7 +428,7 @@ function placeHabitats(seed, boardId, { field, start, starter, portals, reserved
     const homes = [];
     const villageHomes = villages.map(v => v.home);
     for (const [index, giant] of species.entries()) {
-        const radius = GIANTS[giant].radius * unitLevelSize(level);
+        const radius = GIANTS[giant].radius * UnitGrowth.size(level);
         const rng = rand(seed, boardId, 601, index);
         let best = null;
         for (const [separation, villageClearance] of [

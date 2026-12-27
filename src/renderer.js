@@ -25,7 +25,7 @@ import { CampaignFrameVisibility, retainVisible, compareWorldEntries, selectNear
 import { occupiesCell } from './grid-patterns.js';
 import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGeometry } from './orbit.js';
 import { DEPOSITS, IC_COLLAPSE, MULTIPLAYER_PLAYER_FACTIONS, PORTAL } from '@game/content';
-import { unitLevelOf, unitLevelSize } from '@game/unit-growth';
+import { UnitGrowth } from '@game/unit-growth';
 import { villageCellSize, villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
 import { createFacePainter, projectedAxes, visibleSides } from './facility-face-probe.js';
 import { unitBodyScale } from './campaign-encounters.js';
@@ -104,7 +104,7 @@ const orderedPart = (unit, order) => unit.chain?.[order.targetPart - 1] ?? unit;
 const phaseProgress = ({ remainingMs, durationMs }) => clamp(1 - remainingMs / durationMs, 0, 1);
 const airborne = (unit) => unit.z > 0 || unit.impact?.vzFP > 0;
 const unitScale = (unit) => (unit.boss ? (BODY_LAYOUTS[giantId(unit)]?.scale ?? 0.86) : CONFIG.units[unit.type].renderScale ?? SPECIAL_ART[unit.type]?.scale ?? BASE_UNIT_ART_SCALE) *
-    unitBodyScale(unitLevelOf(unit), unit.boss);
+    unitBodyScale(UnitGrowth.levelOf(unit), unit.boss);
 const groundThreat = (special) =>
     special?.phase === 'warning' && (special.kind === 'charger' || special.kind === 'fuse');
 const battleUnderlay = (effect) =>
@@ -778,8 +778,8 @@ export class GameRenderer {
                 if (hostile.side !== 1 || hostile.hp <= 0 || (hostile.id !== state.order.targetId &&
                     !hostile.exposedMs && !hostile.bossAction)) continue;
                 const point = orderedPart(hostile, state.order);
-                const p = this.worldToScreen(point.x, point.y, (point.z ?? 0) + 64 * unitBodyScale(unitLevelOf(hostile), hostile.boss));
-                if (inside(p)) markers.push({ id: 'enemy:' + hostile.id, kind: 'enemy-level', ...p, exposed: hostile.exposedMs > 0, skill: hostile.bossAction?.id, type: hostile.type, giant: hostile.boss ? giantId(hostile) : null, level: unitLevelOf(hostile) });
+                const p = this.worldToScreen(point.x, point.y, (point.z ?? 0) + 64 * unitBodyScale(UnitGrowth.levelOf(hostile), hostile.boss));
+                if (inside(p)) markers.push({ id: 'enemy:' + hostile.id, kind: 'enemy-level', ...p, exposed: hostile.exposedMs > 0, skill: hostile.bossAction?.id, type: hostile.type, giant: hostile.boss ? giantId(hostile) : null, level: UnitGrowth.levelOf(hostile) });
             }
         }
         return markers;
@@ -862,7 +862,7 @@ export class GameRenderer {
             }
             const height = model.isCore ? 28 : (model.z ?? 0) + (model.boss ? 0 : 12);
             const p = view.worldToScreenInto(model.x, model.y, height, {});
-            const bodyTop = model.boss || unitLevelOf(model) > 1 ? (SPECIAL_ART[model.type]?.top ?? 46) * unitScale(model) * view.camera.zoom : 0;
+            const bodyTop = model.boss || UnitGrowth.levelOf(model) > 1 ? (SPECIAL_ART[model.type]?.top ?? 46) * unitScale(model) * view.camera.zoom : 0;
             const distance = Math.hypot(p.x - clientX, clamp(clientY, p.y - bodyTop, p.y) - clientY);
             if (distance < Math.max(22, model.radius * view.camera.zoom) && distance < best) {
                 best = distance;
@@ -2796,7 +2796,7 @@ export class GameRenderer {
             : factionColor(unit.factionId ?? 1);
         const ctx = this.ctx;
         const alpha = (unit.side === 0 ? 0.23 : 0.39) * (1 - clearance * 0.52);
-        const radius = unitLevelOf(unit) > 1 || CONFIG.units[unit.type].renderScale ? unit.radius : 9.8;
+        const radius = UnitGrowth.levelOf(unit) > 1 || CONFIG.units[unit.type].renderScale ? unit.radius : 9.8;
         if (this.primitivePaint(color, alpha)) {
             this.submitFilledPrimitive(0, point.x, point.y + 1, radius, radius * PITCH_SIN, this.worldTransform ?? ctx.getTransform());
             ctx.globalAlpha = 1;
@@ -2976,18 +2976,18 @@ export class GameRenderer {
             this.bar(
                 sx,
                 sy - (specialArt?.top ?? 46) * magnitude,
-                18 * unitLevelSize(unitLevelOf(unit)),
+                18 * UnitGrowth.size(UnitGrowth.levelOf(unit)),
                 unit.hp / unit.maxHp,
                 unit.side ? factionColor(unit.factionId ?? 1) : '#93e9b9',
                 2,
                 this.worldTransform,
             );
         }
-        if (!unit.side && !unit.boss && unit.hp > 0 && unitLevelOf(unit) > 1) {
+        if (!unit.side && !unit.boss && unit.hp > 0 && UnitGrowth.levelOf(unit) > 1) {
             // A metallic pip above the health bar stays clear of the weapon and face.
             const y = sy - (specialArt?.top ?? 46) * magnitude - 5;
             const width = 7 * magnitude;
-            const gold = unitLevelOf(unit) > 2 ? '#fff6b9' : '#ffcc50';
+            const gold = UnitGrowth.levelOf(unit) > 2 ? '#fff6b9' : '#ffcc50';
             this.painter.quad(sx - width, y, sx, y - 5, sx + width, y, sx, y + 4, '#23334c');
             this.painter.tri(sx - width + 1, y, sx, y - 4, sx + width - 1, y, gold);
             this.painter.tri(sx - width + 2, y, sx, y + 2, sx + width - 2, y, '#ca7924');
@@ -4158,7 +4158,7 @@ export class GameRenderer {
             if (!presentUnit(unit)) continue;
             const height = unit.z ?? 0;
             const p = project(unit.x, unit.y);
-            const authoredMargin = Math.max((unit.boss ? 90 : 44) * unitBodyScale(unitLevelOf(unit), unit.boss), unit.bossAction ? unit.bossAction.reach + 64 : 0);
+            const authoredMargin = Math.max((unit.boss ? 90 : 44) * unitBodyScale(UnitGrowth.levelOf(unit), unit.boss), unit.bossAction ? unit.bossAction.reach + 64 : 0);
             const margin = CONFIG.units[unit.type].renderScale ? Math.max(authoredMargin, unit.radius * 4.4) : authoredMargin;
             if (!this.visible(p.x, p.y, margin) && !(height > 0 && this.visible(p.x, p.y - height * PITCH_COS, margin))) continue;
             if (inCombat(unit)) this.combatUntilMs = now + QUIET_LOOT_MS;
