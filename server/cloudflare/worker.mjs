@@ -6,7 +6,7 @@ import * as sdk from '../../.qa-gamekit/region-sync.js';
 import { parseGuestProfile } from '../../.qa-gamekit/transport.js';
 import { MultiplayerRelayCore } from '../region-relay-core.mjs';
 import { readMultiplayerHealth } from '../multiplayer-health.mjs';
-import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_CAPACITY, privateExpedition, PINMORI_NETWORK_SETTINGS } from '../../src/multiplayer-protocol.js';
+import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_CAPACITY, ExpeditionProtocol, PINMORI_NETWORK_SETTINGS } from '../../src/multiplayer-protocol.js';
 
 const socketAdmissions=new WeakMap();
 const channelHeader='x-pinmori-channel',ticketHeader='x-pinmori-ticket',resumeHeader='x-pinmori-recovery';
@@ -166,9 +166,9 @@ export default {
         const headers=new Headers(request.headers);
         for(const key of [channelHeader,ticketHeader,resumeHeader])headers.delete(key);
         const party=url.searchParams.get('partyChannel');
-        if(party!==null||privateExpedition(hint)){
+        if(party!==null||ExpeditionProtocol.privateExpedition(hint)){
             const id=party??hint;
-            if(!privateExpedition(id)||(party!==null&&hint!==null)||
+            if(!ExpeditionProtocol.privateExpedition(id)||(party!==null&&hint!==null)||
                 url.searchParams.has('channels')||url.searchParams.has('deployment-check')){
                 return new Response('Invalid private route',{status:400});
             }

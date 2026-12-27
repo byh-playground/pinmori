@@ -24,8 +24,7 @@ import {
     multiplayerRegionReport,
 } from '@game/sim';
 import {
-    privateExpedition,
-    acceptsExpeditionCommand,
+    ExpeditionProtocol,
     MULTIPLAYER_CAPACITY,
     SNAPSHOT_MARKER,
     COMMAND_LIMIT,
@@ -116,7 +115,7 @@ export class MultiplayerSession {
         this.#endpoint = new URL(url);
         if (
             this.#partySeat !== undefined &&
-            (!privateExpedition(this.#partySeat?.channel) ||
+            (!ExpeditionProtocol.privateExpedition(this.#partySeat?.channel) ||
                 typeof this.#partySeat.ticket !== 'string' ||
                 !this.#partySeat.ticket)
         ) {
@@ -337,7 +336,7 @@ export class MultiplayerSession {
             } catch {
                 continue;
             }
-            if (!acceptsExpeditionCommand(data)) continue;
+            if (!ExpeditionProtocol.acceptsExpeditionCommand(data)) continue;
             const action = ReplayEnvelope.command(data, command.playerId);
             if (!action) continue;
             if (command.playerId === this.#localId) {
@@ -1039,7 +1038,7 @@ export class MultiplayerSession {
     }
 
     command(command) {
-        if (!acceptsExpeditionCommand(command)) return false;
+        if (!ExpeditionProtocol.acceptsExpeditionCommand(command)) return false;
         if (!this.#input || this.#closed || this.transitioning) {
             if (command.type === 'move') this.noteMoveBlocked('not-ready');
             return false;

@@ -13,9 +13,6 @@ export const PINMORI_NETWORK_SETTINGS = Object.freeze({
 export const MULTIPLAYER_PROTOCOL = PINMORI_NETWORK_SETTINGS.protocol;
 export const MULTIPLAYER_TICK_MS = 1000 / PINMORI_NETWORK_SETTINGS.tickRate;
 export const MULTIPLAYER_CAPACITY = PINMORI_NETWORK_SETTINGS.capacity;
-export function privateExpedition(channel) {
-    return typeof channel === 'string' && /^private-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(channel);
-}
 export const MULTIPLAYER_LIMITS = PINMORI_NETWORK_SETTINGS.inputLimits;
 export const SNAPSHOT_MARKER = 255;
 export const SNAPSHOT_LIMIT = 32 * 1024 * 1024;
@@ -34,22 +31,31 @@ export const LIVE_JOIN_CAPTURE_MS = 6000;
 
 // Filter submissions and received payloads alike. The simulation still checks
 // ownership, capacity and placement against the state at the command's tick.
-const expeditionCommands = new Set([
-    'move', 'attack', 'recall', 'demolish', 'moveFacility',
-    'expand-village', 'repair', 'portal', 'rebuild', 'village-jump-aim', 'village-jump', 'village-jump-cancel',
-]);
+export class ExpeditionProtocol {
+    static #commands = new Set([
+        'move', 'attack', 'recall', 'demolish', 'moveFacility',
+        'expand-village', 'repair', 'portal', 'rebuild', 'village-jump-aim', 'village-jump', 'village-jump-cancel',
+    ]);
 
-export function acceptsExpeditionCommand(command) {
-    if (command?.type === 'buildRect') {
-        const { col, row, w, h, buildingType } = command;
-        return Number.isSafeInteger(col) && col >= 0 && Number.isSafeInteger(row) && row >= 0 &&
-            FacilityRecipe.types(w, h).includes(buildingType);
+    static privateExpedition(channel) {
+        return typeof channel === 'string' && /^private-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(channel);
     }
-    if (command?.type === 'attack' && command.targetPart != null &&
-        !validPart(command.targetPart)) return false;
-    return expeditionCommands.has(command?.type);
+    static acceptsExpeditionCommand(command) {
+        if (command?.type === 'buildRect') {
+            const { col, row, w, h, buildingType } = command;
+            return Number.isSafeInteger(col) && col >= 0 && Number.isSafeInteger(row) && row >= 0 &&
+                FacilityRecipe.types(w, h).includes(buildingType);
+        }
+        if (command?.type === 'attack' && command.targetPart != null &&
+            !validPart(command.targetPart)) return false;
+        return ExpeditionProtocol.#commands.has(command?.type);
+    }
 }
 
+// Existing protocol API for external/versioned importers. The class owns the
+// actual predicates; the aliases are the same static methods, not copies.
+export const privateExpedition = ExpeditionProtocol.privateExpedition;
+export const acceptsExpeditionCommand = ExpeditionProtocol.acceptsExpeditionCommand;
 
 // Local and relay intents are checked here, not separately in menu/worker code.
 export const EXPEDITION_MANAGEMENT_COMMANDS = new Set([

@@ -11,13 +11,15 @@ export const CHALLENGE_TARGETS = Object.freeze([
     { type: 'vertical', rank: 2, board: 4 },
 ]);
 
-export function assignChallengeSites(byDepth, boardId) {
-    const selected = new Set();
-    for (const {type, rank, board} of CHALLENGE_TARGETS) {
-        if (boardId < board) continue;
-        const site = byDepth.find(({v}) => v.rank === rank && !selected.has(v.id));
-        if (!site) throw new Error('No eligible village for ' + type);
-        site.v.specialty = type;
-        selected.add(site.v.id);
+export class ChallengeSites {
+    static *plan(byDepth, boardId) {
+        const selected = new Set();
+        for (const {type, rank, board} of CHALLENGE_TARGETS) {
+            if (boardId < board) continue;
+            const site = byDepth.find(({v}) => v.rank === rank && !selected.has(v.id));
+            if (!site) throw new Error('No eligible village for ' + type);
+            yield { village: site.v, specialty: type };
+            selected.add(site.v.id);
+        }
     }
 }

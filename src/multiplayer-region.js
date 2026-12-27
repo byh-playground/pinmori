@@ -23,6 +23,20 @@ export class RegionAuthority {
     constructor(world) {
         this.#world = world;
     }
+    receiveTurn(commands, ownsRegion) {
+        const world = this.#world, multiplayer = world.multiplayer;
+        if (!ownsRegion) {
+            const pending = multiplayer.deferredCommands;
+            if (pending.length + commands.length > 4096) throw Error('Region boundary input queue exceeded');
+            commands.forEach((command, index) => pending.push({ tick: world.tick, epoch: multiplayer.region.epoch, index, command }));
+            multiplayer.held = true;
+            return null;
+        }
+        multiplayer.held = false;
+        const ready = [...multiplayer.deferredCommands.map(entry => entry.command), ...commands];
+        multiplayer.deferredCommands = [];
+        return ready;
+    }
     registerInitializedBoard(id) {
         const region = this.#world.multiplayer.region;
         if (region && !region.initializedBoards.includes(id)) region.initializedBoards.push(id);

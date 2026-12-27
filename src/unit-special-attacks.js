@@ -12,6 +12,12 @@ class UnitSpecialAttack {
     #unit; #port;
     constructor(unit, port) { this.#unit = unit; this.#port = port; }
     clearTravel() { delete this.#unit.special; delete this.#unit.fuseQueued; delete this.#unit.fuseEntryLeap; }
+    defeated(contactType) {
+        const unit = this.#unit;
+        if (unit.special?.kind === 'fuse') return;
+        delete unit.special;
+        if (!unit.boss && CONFIG.units[contactType]?.special?.kind === 'fuse') this.queueFuse();
+    }
     queueFuse() { this.#unit.fuseQueued = true; }
     resumeRam() { this.startRam(); delete this.#unit.special.lastX; delete this.#unit.special.lastY; }
     #phase(phase, durationMs) {

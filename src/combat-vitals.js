@@ -1,4 +1,4 @@
-import { CONFIG } from './expedition-config.js';
+import { CONFIG, TIME } from './expedition-config.js';
 import { GIANTS } from './giants.js';
 import { UnitGrowth } from './unit-growth.js';
 import { CombatChallengeTracker } from './challenge-combat.js';
@@ -29,15 +29,20 @@ export class CombatVitals {
         body.hitStopMs = CONFIG.impact.hitStopMs;
         body.hitStopCooldownMs = CONFIG.impact.hitStopCooldownMs;
     }
-    takeHit(state, target, source, contact, amount) {
+    advanceImpact(dt) { this.#body.hitMs = Math.max(0, this.#body.hitMs - dt); }
+    advanceStop(dt) { this.#body.hitStopMs = Math.max(0, this.#body.hitStopMs - dt); }
+    advanceRecovery(dt) {
+        const body = this.#body;
+        if (body.hitStopCooldownMs > 0) body.hitStopCooldownMs = Math.max(0, body.hitStopCooldownMs - dt);
+        if (body.slowRemaining) body.slowRemaining = TIME.advance(body.slowRemaining);
+    }
+    slow(contact, duration) { this.#body.slowRemaining = Math.max(contact.slowRemaining ?? 0, TIME.start(duration)); }
+    takeHit(state, target, source, contact, amount, specials) {
         const body = this.#body;
         body.hp -= amount;
         CombatChallengeTracker.of(state).damage(body, source, contact, amount);
         body.lastHitFaction = source?.factionId ?? source?.side ?? 0;
-        if (body.hp <= 0 && body.special?.kind !== 'fuse') {
-            delete body.special;
-            if (!body.boss && CONFIG.units[target.type]?.special?.kind === 'fuse') body.fuseQueued = true;
-        }
+        if (body.hp <= 0) specials.for(body).defeated(target.type);
         if (target === state.base) state.base.hitMs = 150;
         else body.hitMs = 120;
     }

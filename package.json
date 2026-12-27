@@ -31,7 +31,7 @@
         "smoke:expedition-runtime": "node scripts/expedition-runtime-browser-smoke.mjs",
         "expedition:build": "node scripts/expedition-assets.mjs",
         "expedition:check": "node scripts/verify-community-sdk.mjs && node scripts/expedition-assets.mjs --check",
-        "smoke:expedition-pwa": "node scripts/expedition-pwa-browser-smoke.mjs && node scripts/expedition-pwa-browser-smoke.mjs --cold-solo",
+        "smoke:expedition-pwa": "node scripts/pwa-lifecycle-smoke.mjs && node scripts/expedition-pwa-browser-smoke.mjs && node scripts/expedition-pwa-browser-smoke.mjs --cold-solo",
         "lint:bloom": "node tools/vendor/bloom-lint/run.mjs",
         "check:community": "node scripts/check-coplanar.mjs && node scripts/check-community-actions.mjs",
         "smoke:minimap": "node scripts/minimap-drag-smoke.mjs",
