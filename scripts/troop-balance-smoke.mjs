@@ -21,11 +21,11 @@ registerHooks({
 });
 
 const {
-    applyCommand, capacity, CONFIG, createBattleWorld, createGame, getBuildPreview, getBuildingAtCell,
+    applyCommand, capacity, CONFIG, createBattleWorld, createGame, getRectPreview, getBuildingAtCell,
     isOutdatedCampaignSave, restoreGame, snapshotGame, stepGame,
 } = await import('@game/sim');
 const { hullDistance } = await import('@game/village-footprint');
-const { BARRACKS_SHAPES, barracksType } = await import('@game/barracks');
+const { rectangleCells } = await import('../src/rect-build.js');
 
 const roles = [
     ['barracks', 'melee', 50, 10, 200, 150, 30, 5, 750],
@@ -60,94 +60,79 @@ assert.equal(CONFIG.buildings.coilTurret.weapon.damage, 25);
 assert.equal(CONFIG.buildings.capacitorTurret.weapon.damage, 50);
 assert.equal(CONFIG.buildings.missileTurret.weapon.damage, 25);
 assert.deepEqual([CONFIG.units.worker.hp, CONFIG.units.worker.speed], [75, 100]);
+const { completedChallenges } = await import('./lib/unlocked-fixture.mjs');
 const current = snapshotGame(createGame({ mode: 'campaign', seed: 271828 }));
-assert.equal(current.schema, 25);
-const older = { ...current, schema: 24 };
+assert.equal(current.schema, 26);
+const older = { ...current, schema: 25 };
 assert.ok(isOutdatedCampaignSave(older));
 assert.throws(() => restoreGame(older), /이전 버전/);
-assert.equal(older.schema, 24, 'validating an older campaign does not rewrite the save');
+assert.equal(older.schema, 25, 'validating an older campaign does not rewrite the save');
 
 
-function place(state, col, row, type = 'barracks') {
-    const check = getBuildPreview(state, type, col, row);
+function place(state, col, row, type = 'barracks', w = 1, h = 1) {
+    const check = getRectPreview(state, type, col, row, w, h);
     assert.ok(check.ok, JSON.stringify({ col, row, cap: capacity(state, true), check }));
     const before = state.resources.parts;
-    applyCommand(state, { type: 'build', buildingType: type, col, row });
+    applyCommand(state, { type: 'buildRect', buildingType: type, col, row, w, h });
     assert.equal(before - state.resources.parts, check.cost.parts);
-    return getBuildingAtCell(state, col, row);
+    const hall = getBuildingAtCell(state, col, row);
+    assert.equal(hall.type, type);
+    assert.equal(hall.invested.parts, check.cost.parts);
+    assert.deepEqual(hall.cells, rectangleCells(w, h));
+    return hall;
 }
 
+// An adjacent purchase leaves the first roster intact. Recruitment begins
+// only when the new hall is complete and belongs to that separate building.
 const roster = createGame({ seed: 271828 });
 roster.resources.parts = 10000;
 const newBarracks = place(roster, 0, 0);
 for (let i = 0; i < 40; i++) stepGame(roster);
 const previous = roster.units.filter(u => u.buildingId === newBarracks.id);
 assert.ok(previous.some(u => u.hp > 0 && u.type === 'melee'));
-assert.equal(getBuildPreview(roster, 'barracks', 1, 0).cost.parts, 75);
-roster.projectiles.push({ sourceId: previous[0].id });
 const kills = roster.stats.kills;
-const ranged = place(roster, 1, 0);
-assert.ok(roster.projectiles.every(shot => shot.sourceId !== previous[0].id));
+const ranged = place(roster, 1, 0, 'range', 2, 1);
 assert.equal(roster.stats.kills, kills);
-assert.equal(ranged.id, newBarracks.id);
+assert.notEqual(ranged.id, newBarracks.id);
 assert.equal(ranged.invested.parts, 125);
+assert.deepEqual(roster.units.filter(u => u.buildingId === newBarracks.id), previous);
+assert.ok(!roster.units.some(u => u.buildingId === ranged.id));
+for (let i = 0; i < 40; i++) stepGame(roster);
 const recruited = roster.units.filter(u => u.buildingId === ranged.id);
 assert.equal(recruited.length, 5);
 assert.ok(recruited.every(u => u.type === 'ranged' && previous.every(old => old.id !== u.id)));
 
 const world = createGame({ seed: 271828 });
+completedChallenges(world);
 world.resources.parts = 1000000;
 for (let level = 1; level <= 12; level++) applyCommand(world, { type: 'expand-village', level });
-const slots = [];
-for (let row = 3; row + 2 < world.base.rows; row += 4)
-    for (let col = 0; col + 4 < world.base.cols; col += 6) slots.push({ col, row });
-assert.ok(slots.length >= 10);
-function slotBuild(shape, offset = slots.shift()) {
-    let result;
-    for (const cell of shape) result = place(world, offset.col + cell.col, offset.row + cell.row);
-    return result;
-}
-const shieldSlot = slots.shift();
-const bomberShape = [{ col: 0, row: 0 }, { col: 0, row: 1 },
-    { col: 1, row: 1 }, { col: 0, row: -1 }];
-assert.equal(barracksType(bomberShape.slice(0, 3)), 'shieldHall');
-assert.equal(barracksType(bomberShape), 'bomberHall');
-const shield = slotBuild(bomberShape.slice(0, 3), shieldSlot);
-assert.equal(shield.invested.parts, 200);
 
-// Pending works reserve capacity, so no fast batch can sneak over the gate.
-for (let i = 0; i < 2; i++) slotBuild(BARRACKS_SHAPES.piercerHall);
-for (let i = 0; i < 3; i++) slotBuild(BARRACKS_SHAPES.chargerHall);
-for (let row = 0; row < world.base.rows && capacity(world, true) < 299; row++) {
-    for (let col = 0; col < world.base.cols && capacity(world, true) < 299; col++) {
-        const check = getBuildPreview(world, 'barracks', col, row);
-        // Leave a gap around the fixture so the last cell stays unambiguous.
-        if (Math.abs(col - shieldSlot.col) <= 2 && Math.abs(row - shieldSlot.row) <= 2) continue;
-        if (check.ok && check.chain.buildingId == null) place(world, col, row);
-    }
-}
+// The starting core and barracks reserve 15. Add 5 + 2×3 + 3×1 + 27×10
+// places on the same tick to reach the last legal reservation at 299.
+assert.equal(place(world, 0, 3, 'shieldHall', 3, 1).invested.parts, 200);
+for (const col of [4, 8]) place(world, col, 3, 'piercerHall', 3, 1);
+for (const col of [12, 16, 20]) place(world, col, 3, 'chargerHall', 4, 1);
+for (let col = 0; col < 27; col++) place(world, col, 4);
 assert.equal(capacity(world, true), 299);
-const last = { col: shieldSlot.col, row: shieldSlot.row - 1 };
-const quote = getBuildPreview(world, 'barracks', last.col, last.row);
-assert.deepEqual([quote.previousCapacity, quote.nextCapacity, quote.replacesSquad, quote.cost.parts],
-    [5, 25, true, 400]);
-
-assert.equal(place(world, last.col, last.row).invested.parts, 600);
-assert.equal(capacity(world, true), 319);
+const quote = getRectPreview(world, 'bomberHall', 0, 0, 4, 2);
+assert.ok(quote.ok);
+assert.equal(quote.cost.parts, 600);
+assert.equal(place(world, 0, 0, 'bomberHall', 4, 2).invested.parts, 600);
+assert.equal(capacity(world, true), 324);
 let blocked = 0;
 let socket;
 for (let row = 0; row < world.base.rows; row++) for (let col = 0; col < world.base.cols; col++) {
     if (getBuildingAtCell(world, col, row)) continue;
-    const troop = getBuildPreview(world, 'barracks', col, row);
+    const troop = getRectPreview(world, 'barracks', col, row, 1, 1);
     assert.equal(troop.code, 'capacity');
     blocked++;
-    if (getBuildPreview(world, 'socket', col, row).ok) socket ??= { col, row };
+    if (getRectPreview(world, 'socket', col, row, 1, 1).ok) socket ??= { col, row };
 }
 assert.ok(blocked > 0 && socket);
 place(world, socket.col, socket.row, 'socket');
 const saved = restoreGame(snapshotGame(world));
-assert.equal(capacity(saved, true), 319);
-console.log('Pinmori unit balance: fresh roster %d→%d, reserved %d→%d, quoted/charged 400, %d troop cells blocked and socket allowed',
+assert.equal(capacity(saved, true), 324);
+console.log('Pinmori unit balance: fresh roster %d→%d, reserved %d→%d, quoted/charged 600, %d troop cells blocked and socket allowed',
     previous.length, recruited.length, 299, capacity(saved, true), blocked);
 
 // Confirm the published special range is actually acquired and used by the
@@ -161,7 +146,7 @@ for (const [type, hall, start, lowerRange, damage] of [
     const deck = { cols: 6, rows: 4, buildings: [core] };
     const battle = createBattleWorld({
         a: { ...deck, buildings: [core, { type: hall, col: 0, row: 0,
-            cells: BARRACKS_SHAPES[hall], count: 1 }] },
+            cells: rectangleCells(type === 'piercer' ? 1 : 2, 3), count: 1 }] },
         b: deck,
         distance: 1500,
     });

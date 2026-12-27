@@ -5,6 +5,7 @@ import { SeededPRNG, statelessRandom, UniformGrid, ObstacleField } from './simul
 import { SOLO_ROUTES, STARTER_ROUTE, ENTRY_OFFSET, boardPoint } from './content.js';
 import { BOARD_SIZE, ECOLOGY_ZONE_SIZE } from './multiplayer-grid.js';
 import { settlementProfile } from './settlement-profile.js';
+import { assignChallengeSites, GIANT_LEADERS } from './challenge-targets.js';
 import { CAMPAIGN_TERRAIN_GENERATION, ROUTE_SETTLEMENTS, campaignTerrain, distanceToTerrainRect, terrainRectPolygon } from './campaign-terrain.js';
 import { unitLevelPower } from './unit-growth.js';
 import {
@@ -14,7 +15,7 @@ import {
 export const OPEN_WORLD = Object.freeze({
     generationVersion: 3,
     terrainGenerationVersion: 1,
-    schema: 25,
+    schema: 26,
     boardSize: BOARD_SIZE,
     zoneSize: ECOLOGY_ZONE_SIZE,
     patrolsPerVillage: 0.75,
@@ -131,10 +132,6 @@ function zoneCenter(id) {
     const z = zoneBounds(id);
     return { x: z.x + z.w / 2, y: z.y + z.h / 2 };
 }
-function chunkBounds(id) {
-    const size = C.simulationChunk;
-    return { x: id % N * size, y: Math.floor(id / N) * size, w: size, h: size };
-}
 // The PRNG accepts only positive integer bounds. Quantize the sampling inset,
 // not the physical collision radius or formation spacing.
 function spawnPoint(z, rng, margin) {
@@ -146,46 +143,14 @@ function spawnPoint(z, rng, margin) {
     };
 }
 const away = (p, points, radius) => points.every(q => distance2(p, q) >= radius ** 2);
-const oppositePoint = ({ x, y }) => ({ x: C.boardSize - x, y: C.boardSize - y });
-
-// Assign an ordinary duel slot a fixed chunk before any players explore it.
-// Reserve enough space for the largest formation the slot can generate.
-function duelGroupOrigin(seed, boardId, group, zone, starts, field) {
-    const margin = Math.ceil(Math.sqrt(C.classSize[group.classId][1])) * C.formationSpacing;
-    const rng = rand(seed, boardId, 402, group.id, 1, 0);
-    const safe = (point) => {
-        const chunk = chunkBounds(chunkAt(point.x, point.y));
-        return point.x >= chunk.x + margin && point.x < chunk.x + chunk.w - margin &&
-            point.y >= chunk.y + margin && point.y < chunk.y + chunk.h - margin &&
-            away(point, starts, C.starter.protectedRadius + C.wanderRadius + margin) &&
-            field.pointClear(point.x, point.y, margin);
-    };
-    for (let attempt = 0; attempt < C.attempts; attempt++) {
-        const point = spawnPoint(zone, rng, margin);
-        if (safe(point)) return point;
-    }
-    const across = C.zoneSize / C.simulationChunk;
-    const count = across ** 2;
-    const first = rng.nextInt(count);
-    for (let i = 0; i < count; i++) {
-        const index = (first + i) % count;
-        const point = {
-            x: zone.x + (index % across + 0.5) * C.simulationChunk,
-            y: zone.y + (Math.floor(index / across) + 0.5) * C.simulationChunk,
-        };
-        if (safe(point)) return point;
-    }
-    throw new Error(`No safe duel group origin for board ${boardId}, zone ${zone.id}, group ${group.id}`);
-}
-
 // Starter slots are board-local, seeded and bounded; no camera/player-follow spawning.
-function starterHomes(seed, boardId, start, portals, strongholds, field, otherStart) {
+function starterHomes(seed, boardId, start, portals, strongholds, field) {
     const S = C.starter, rng = rand(seed, boardId, 308);
     const margin = Math.ceil(Math.sqrt(C.classSize[S.classId][1])) * C.formationSpacing;
     const angleOffset = rng.nextInt(360) * Math.PI / 180;
-    const valid = (p, origin) => {
+    const valid = (p) => {
         const z = zoneBounds(zoneAt(p.x, p.y));
-        const distance = Math.sqrt(distance2(p, origin));
+        const distance = Math.sqrt(distance2(p, start));
         return distance >= S.distance[0] + margin / 2 && distance <= S.distance[1] - margin / 2 &&
             p.x >= z.x + margin && p.x <= z.x + z.w - margin &&
             p.y >= z.y + margin && p.y <= z.y + z.h - margin &&
@@ -196,7 +161,7 @@ function starterHomes(seed, boardId, start, portals, strongholds, field, otherSt
     for (const radius of [1500, 1650, 1750, 1400]) for (let i = 0; i < 72; i++) {
         const angle = angleOffset + i * Math.PI / 36;
         const p = { x: Math.round(start.x + DMath.cos(angle) * radius), y: Math.round(start.y + DMath.sin(angle) * radius) };
-        if (valid(p, start) && (!otherStart || valid(oppositePoint(p), otherStart))) candidates.push(p);
+        if (valid(p)) candidates.push(p);
     }
     const homes = [];
     while (homes.length < S.groups) {
@@ -347,35 +312,20 @@ function regionalDepth({ x, y }, portals) {
 
 export function makeBoardDefinition(
     seed, boardId, boards, links, rosters, fixedSites = [], generationVersion = C.generationVersion,
-    { terrain = makeBoardTerrain(seed, boardId, boards, links, fixedSites, generationVersion), openings } = {},
 ) {
-    const { map, route } = terrain;
+    const terrain = makeBoardTerrain(seed, boardId, boards, links, fixedSites, generationVersion);
+    const { map, route, start, portals, ecologyAnchors, strongholds, reserved, noLandmarks } = terrain;
     const { landmarks } = map;
-    const starts = openings?.map(({ x, y }) => ({ x, y }));
-    const [start, otherStart] = starts ?? [terrain.start];
-    const portals = starts ? [] : terrain.portals;
-    const ecologyAnchors = starts ? [] : terrain.ecologyAnchors;
-    const strongholds = starts
-        ? terrain.strongholds.filter((site) => away(site, starts, C.starter.protectedRadius))
-        : terrain.strongholds;
-    const reserved = starts ?? terrain.reserved;
-    const noLandmarks = starts ? [...reserved, ...strongholds] : terrain.noLandmarks;
-    const starter = Boolean(starts) || (generationVersion >= 2 && boardId === 0);
+    const starter = generationVersion >= 2 && boardId === 0;
     const safeZones = new Set(reserved.map(p => zoneAt(p.x, p.y)));
     // A seed-defined connected-looking ordering, with required entry zones first.
     const zoneIds = Array.from({ length: Z * Z }, (_, id) => id);
-    const oppositeZone = (id) => zoneIds.length - 1 - id;
-    if (starts) for (const id of [...safeZones]) safeZones.add(oppositeZone(id));
-    const anchors = starts ?? [zoneCenter([...safeZones][0])];
-    const zoneDistance = zoneIds.map((id) => {
-        const center = zoneCenter(id);
-        return Math.min(...anchors.map((anchor) => distance2(center, anchor)));
-    });
-    const tieKey = (id) => starts ? Math.min(id, oppositeZone(id)) : id;
+    const anchor = zoneCenter([...safeZones][0]);
+    const zoneDistance = zoneIds.map(id => distance2(zoneCenter(id), anchor));
     const order = zoneIds
         .sort((a, b) => Number(safeZones.has(b)) - Number(safeZones.has(a)) ||
             zoneDistance[a] - zoneDistance[b] ||
-            statelessRandom(seed ^ boardId, tieKey(a)) - statelessRandom(seed ^ boardId, tieKey(b)) || a - b);
+            statelessRandom(seed ^ boardId, a) - statelessRandom(seed ^ boardId, b) || a - b);
     const tiers = new Array(Z * Z);
     order.forEach((id, i) => { tiers[id] = Math.floor(i / (Z * Z / C.regionalLevels.length)); });
     const pool = rosters[boardId].filter(type => type !== 'worker' && type !== 'repair');
@@ -391,7 +341,7 @@ export function makeBoardDefinition(
     // Opening patrols also count toward the board budget. Keep ICs the
     // majority of encounter sites even on a completely unobstructed board.
     const villageCount = route ? C.routeVillageCount : C.villageCount;
-    const openingCount = starter ? C.starter.groups * (otherStart ? 2 : 1) : 0;
+    const openingCount = starter ? C.starter.groups : 0;
     const allocation = allocateGroups(passableCells,
         Math.max(0, Math.round(villageCount * C.patrolsPerVillage) - openingCount));
     zones.forEach((z, id) => { z.target = allocation.counts[id]; z.passableCells = passableCells[id]; });
@@ -400,20 +350,10 @@ export function makeBoardDefinition(
     const groups = zones.flatMap(z => Array.from({ length: z.target }, () => ({
         id: slot, zoneId: z.id, classId: classes[slot++],
     })));
-    if (starts) for (const group of groups) {
-        group.originHome = duelGroupOrigin(seed, boardId, group, zones[group.zoneId], starts, field);
-        group.originChunk = chunkAt(group.originHome.x, group.originHome.y);
-    }
-    const addStarterGroup = (home, opening = {}) => groups.push({
-        id: groups.length, zoneId: zoneAt(home.x, home.y), classId: C.starter.classId, starterHome: home, ...opening,
-    });
-    if (starter) for (const home of starterHomes(seed, boardId, start, ecologyAnchors, strongholds, field, otherStart)) {
-        if (otherStart) {
-            // Match the opening armies' size and level while keeping separate spawn slots.
-            const pairId = groups.length;
-            addStarterGroup(home, { starterOrigin: start, pairId });
-            addStarterGroup(oppositePoint(home), { starterOrigin: otherStart, pairId, mirrorFormation: true });
-        } else addStarterGroup(home);
+    if (starter) for (const home of starterHomes(seed, boardId, start, ecologyAnchors, strongholds, field)) {
+        groups.push({
+            id: groups.length, zoneId: zoneAt(home.x, home.y), classId: C.starter.classId, starterHome: home,
+        });
     }
     // Bind authored sites to their actual terrain zones. These are ordinary
     // slots for generation, sleeping, loot and respawning, not extra villages.
@@ -462,6 +402,17 @@ export function makeBoardDefinition(
         v.tier = Math.floor(index * C.depositProfiles.length / villageCount);
         v.rank = v.tier === 0 ? 0 : v.tier === C.depositProfiles.length - 1 ? 2 : 1;
     });
+    // Give a few existing sites a reproducible specialty, never the starter
+    // tier. Respawning a defeated site keeps the target available to late
+    // arrivals. The cost and strength ceilings still belong to its rank.
+    assignChallengeSites(byDepth, boardId);
+
+    // At least one distinct hunt per non-opening campaign board. The
+    // leader comes from the board's own roster; other packs still roll.
+    if (!starter && groups.length) {
+        const leader = GIANT_LEADERS[boardId];
+        if (pool.includes(leader)) groups[statelessRandom(seed, boardId + 410) % groups.length].leader = leader;
+    }
     const tierAt = point => {
         const depth = regionalDepth(point, portals);
         const next = byDepth.find(site => site.depth >= depth);
@@ -472,7 +423,6 @@ export function makeBoardDefinition(
         const profile = C.depositProfiles[tier];
         deposits.push({ id: deposits.length, x: Math.round(p.x), y: Math.round(p.y), clusterId, max: profile.max, perSecond: profile.perSecond });
     }
-    for (const { supply } of openings ?? []) addDeposit(supply, 0);
     const baseVeins = Math.floor(C.clusteredDeposits / villages.length);
     for (const [index, { v }] of byDepth.entries()) {
         const rng = rand(seed, boardId, 306, v.id);
@@ -494,12 +444,11 @@ export function makeBoardDefinition(
     // respawn logic. Keep the same total number of nodes per board.
     const mines = route?.mines ?? [];
     for (const point of mines) addDeposit(point, C.depositProfiles.length - 1);
-    const neutrals = openings ? [] : reserved;
-    for (let i = 0; i < C.freeDeposits - mines.length - (openings?.length ?? 0); i++) {
+    for (let i = 0; i < C.freeDeposits - mines.length; i++) {
         const rng = rand(seed, boardId, 307, i);
         let point;
         for (let attempt = 0; attempt < C.attempts; attempt++) {
-            const anchor = neutrals[i];
+            const anchor = reserved[i];
             let p;
             if (route && starter && anchor === start) {
                 p = STARTER_ROUTE.mine;
@@ -537,10 +486,10 @@ export function makeBoardDefinition(
         boardId, seed: seed >>> 0, generationVersion, starter, start, portals, reserved: protectedSites,
         landing, station: route?.station,
         zones, groups, villages, deposits, allocation, strongholds, ecologyAnchors,
-        map, ...(starts && { starts }),
+        map,
         guardedSites: [...strongholds, ...villages.map(v => v.home)],
     };
-    if (!starts) assignGuardHomes(definition, field);
+    assignGuardHomes(definition, field);
     return definition;
 }
 
@@ -564,7 +513,7 @@ export function fieldGroupRules(def, group, growthForce = group.growthForce) {
     const floor = Math.max(C.elite.boardLevel[def.boardId], C.regionalLevels[z.tier]);
     const mix = growthForce != null ? encounterLevelMix(growthForce, floor) : null;
     const levels = mix ? [mix.lower, mix.upper] : [floor, floor];
-    return { size, levels, mix, pool: z.pool, maxBosses: def.starts || def.starter ? 0 : 1 };
+    return { size, levels, mix, pool: z.pool, maxBosses: def.starter ? 0 : 1 };
 }
 
 // Keep the first hunt clear. Two other squads watch the nearest deposit and
@@ -604,15 +553,16 @@ function mixedLevels(def, group, generation, count, mix, fallbackLevel) {
     return shuffle(Array.from({ length: count }, (_, i) => i < upperCount ? mix.upper : mix.lower), rng);
 }
 function generationTemplate(def, group, generation, growthForce) {
-    const rng = rand(def.seed, def.boardId, 401, def.groups[group.id].pairId ?? group.id, generation);
+    const rng = rand(def.seed, def.boardId, 401, group.id, generation);
     const { size, levels, pool, mix, maxBosses } = fieldGroupRules(def, group, growthForce ?? null);
     const count = int(rng, ...size);
-    const primary = pool[rng.nextInt(pool.length)];
+    const leader = def.groups[group.id].leader;
+    const primary = leader ?? pool[rng.nextInt(pool.length)];
     // A specialist leads with a small escort. Fuse carriers and chargers stay together.
     const escort = pool.includes('shield') ? 'shield' : pool.includes('melee') ? 'melee' : primary;
     const escorts = primary === 'charger' || primary === 'bomber' ? 0 : Math.floor(count / 3);
     const types = Array.from({ length: count }, (_, i) => i < count - escorts ? primary : escort);
-    const bossCount = maxBosses && rng.nextUint32() / 4294967296 < C.elite.bossChance ? 1 : 0;
+    const bossCount = maxBosses && (leader || rng.nextUint32() / 4294967296 < C.elite.bossChance) ? 1 : 0;
     return { levels: mixedLevels(def, group, generation, count, mix, levels[0]), types, bossCount };
 }
 
@@ -654,25 +604,24 @@ function starterFormationPoints(home, count, layout, origin) {
         return point(start + gap + row * escortSpacing, escort % columns, width, escortSpacing);
     });
 }
-function formationPoints(home, count, mirror = false, layout = null, starterOrigin = null) {
+function formationPoints(home, count, layout = null, starterOrigin = null) {
     if (starterOrigin) return starterFormationPoints(home, count, layout, starterOrigin);
     const bossCount = layout?.bossCount ?? 0;
     const escortCount = count - bossCount;
     const escortSpacing = layout?.escortSpacing ?? C.formationSpacing;
     const columns = Math.ceil(Math.sqrt(escortCount)), rows = columns ? Math.ceil(escortCount / columns) : 0;
-    const direction = mirror ? -1 : 1;
     const bossSpacing = layout?.bossSpacing ?? 0;
     // Lead with the bosses. The spacing between rows includes both body sizes.
-    const leadY = home.y - (rows ? (rows * escortSpacing + bossSpacing) / 2 : 0) * direction;
+    const leadY = home.y - (rows ? (rows * escortSpacing + bossSpacing) / 2 : 0);
     return Array.from({ length: count }, (_, i) => {
         if (i < bossCount) return {
-            x: home.x + (i - (bossCount - 1) / 2) * bossSpacing * direction,
+            x: home.x + (i - (bossCount - 1) / 2) * bossSpacing,
             y: leadY,
         };
         const escort = i - bossCount;
         return {
-            x: home.x + (escort % columns - (columns - 1) / 2) * escortSpacing * direction,
-            y: home.y + (Math.floor(escort / columns) - (rows - 1) / 2) * escortSpacing * direction,
+            x: home.x + (escort % columns - (columns - 1) / 2) * escortSpacing,
+            y: home.y + (Math.floor(escort / columns) - (rows - 1) / 2) * escortSpacing,
         };
     });
 }
@@ -684,20 +633,19 @@ function planEncounterGroup(def, group, adapter, near, growthForce) {
     const continuous = growthForce != null;
     const z = def.zones[group.zoneId];
     const slot = def.groups[group.id];
-    const area = slot.originChunk === undefined ? z : chunkBounds(slot.originChunk);
     const layout = fieldFormation(types, bossCount, adapter.radiusOf, levels);
     const margin = Math.ceil(Math.sqrt(types.length)) * layout.escortSpacing + (bossCount ? layout.bossSpacing : 0);
     const rng = rand(def.seed, def.boardId, 402, group.id, generation, group.attempt);
     const { starterHome, originHome } = slot;
     const firstHome = (continuous ? group.home : starterHome) ??
         (group.generation === 0 || group.attempt > 0 ? originHome : null);
-    const starterOrigin = continuous && starterHome ? slot.starterOrigin ?? def.start : null;
+    const starterOrigin = continuous && starterHome ? def.start : null;
     const starterShift = C.starter.separation / 2;
     for (let i = 0; i < (starterHome && !continuous ? 1 : C.attempts); i++) {
         const home = i === 0 && firstHome ? { ...firstHome } : starterHome ? {
             x: starterHome.x + int(rng, -starterShift, starterShift),
             y: starterHome.y + int(rng, -starterShift, starterShift),
-        } : spawnPoint(area, rng, margin);
+        } : spawnPoint(z, rng, margin);
         if (!home) break;
         if (continuous && (!near(home) || !fieldGroupHomeAllowed(def, group, home, true))) continue;
         if (!away(home, starterHome ? def.ecologyAnchors : def.reserved, C.portalClearance + (continuous ? 0 : margin))) continue;
@@ -705,7 +653,7 @@ function planEncounterGroup(def, group, adapter, near, growthForce) {
         // formation, including this forward position, uses the same safety checks.
         const front = adapter.openingPatrol?.id === group.id ? adapter.openingPatrol.point : guard?.point;
         for (let center = front ?? home; center; center = center === home ? null : home) {
-            const points = formationPoints(center, types.length, slot.mirrorFormation, layout, starterOrigin);
+            const points = formationPoints(center, types.length, layout, starterOrigin);
             if (points.every((p, index) => (growthForce == null || near(p)) && fieldSpawnAllowed(def, group, p) &&
                 adapter.canPlace(p, types[index], z, group, index < bossCount, levels[index])))
                 return { generation, home, levels, types, points, bossCount };
@@ -720,15 +668,15 @@ function fieldSpawnAllowed(def, group, p) {
         distance2(def.landing, p) < (C.portalClearance + C.exclusion) ** 2) return false;
     // Camps and villages are hostile to one another. A guard should not start
     // inside the firing line of the very camp it borders.
-    if (!def.starts && group.classId !== C.starter.classId &&
+    if (group.classId !== C.starter.classId &&
         !away(p, def.guardedSites, C.portalClearance)) return false;
     if (!def.starter) return true;
     if (group.classId === C.starter.classId) {
         const [min, max] = C.starter.distance;
-        const d = distance2(p, def.groups[group.id].starterOrigin ?? def.start);
+        const d = distance2(p, def.start);
         return d >= min ** 2 && d <= max ** 2;
     }
-    return away(p, def.starts ?? [def.start], C.starter.protectedRadius + C.wanderRadius);
+    return away(p, [def.start], C.starter.protectedRadius + C.wanderRadius);
 }
 export function fieldGroupHomeAllowed(def, group, home, pressure = group.growthForce != null) {
     if (!home || !Number.isFinite(home.x) || !Number.isFinite(home.y) ||
@@ -742,7 +690,6 @@ export function fieldGroupHomeAllowed(def, group, home, pressure = group.growthF
 function planMember(def, group, member, index, adapter, near, formationPoint) {
     const z = def.zones[group.zoneId];
     const slot = def.groups[group.id];
-    const area = slot.originChunk === undefined ? z : chunkBounds(slot.originChunk);
     const rng = rand(def.seed, def.boardId, 403, group.id, group.generation, index, member.attempt);
     const starter = Boolean(slot.starterHome);
     const spread = starter ? C.formationSpacing * 2 : 400;
@@ -750,8 +697,7 @@ function planMember(def, group, member, index, adapter, near, formationPoint) {
         const p = attempt === 0 ? formationPoint :
             starter || attempt < C.attempts / 2 ? {
                 x: group.home.x + int(rng, -spread, spread), y: group.home.y + int(rng, -spread, spread),
-            } : spawnPoint(area, rng, C.fieldRadius);
-        if (slot.originChunk !== undefined && chunkAt(p.x, p.y) !== slot.originChunk) continue;
+            } : spawnPoint(z, rng, C.fieldRadius);
         if ((!member.boss || near?.(p)) && fieldSpawnAllowed(def, group, p) &&
             adapter.canPlace(p, member.type, z, group, member.boss, member.level)) return p;
     }
@@ -808,15 +754,14 @@ export function serviceFields(def, ecology, nowMs, adapter, eligible = () => tru
     const index = pending(ecology);
     const due = [...index].filter(([id, at]) => at <= nowMs && eligible(ecology.groups[id])).map(([id]) => id).sort((a,b) => a-b);
     let created = 0;
-    const campaign = def.starts ? null : encounter;
     for (const id of due) {
         const group = ecology.groups[id];
         const origin = memberIndex => ({ boardId: def.boardId, zoneId: group.zoneId, groupId: group.id, generation: group.generation, memberIndex });
         if (!group.members.some(occupied)) {
             // Only a fresh generation changes strength. Individual replacements keep their assigned role.
-            const growthForce = campaign && group.home && campaign.near(group.home)
-                ? campaign.force : undefined;
-            const plan = planEncounterGroup(def, group, adapter, campaign?.near, growthForce);
+            const growthForce = encounter && group.home && encounter.near(group.home)
+                ? encounter.force : undefined;
+            const plan = planEncounterGroup(def, group, adapter, encounter?.near, growthForce);
             if (!plan) { group.attempt++; group.dueMs = nowMs + C.retryMs; refreshPending(ecology, group); continue; }
             group.generation = plan.generation;
             group.home = plan.home;
@@ -846,10 +791,10 @@ export function serviceFields(def, ecology, nowMs, adapter, eligible = () => tru
                     const layout = fieldFormation(group.members.map(member => member.type), bossCount, adapter.radiusOf, group.members.map(member => member.level));
                     const slot = def.groups[id];
                     const starterOrigin = group.growthForce != null && slot.starterHome
-                        ? slot.starterOrigin ?? def.start : null;
-                    formation = formationPoints(group.home, group.members.length, slot.mirrorFormation, layout, starterOrigin);
+                        ? def.start : null;
+                    formation = formationPoints(group.home, group.members.length, layout, starterOrigin);
                 }
-                const p = planMember(def, group, m, i, adapter, campaign?.near, formation[i]);
+                const p = planMember(def, group, m, i, adapter, encounter?.near, formation[i]);
                 if (!p) { m.attempt++; m.dueMs = nowMs + C.retryMs; continue; }
                 m.entityId = adapter.create(m.type, p, group.home, m.level, origin(i), m.boss);
                 m.dueMs = 0;
@@ -884,6 +829,7 @@ export function serviceVillages(def, ecology, nowMs, adapter, eligible = () => t
         const site = def.villages[slot.id], z = def.zones[site.zoneId];
         const rng = rand(def.seed, def.boardId, 502, slot.id, slot.sequence, slot.dueMs);
         const profile = settlementProfile(def.boardId, site.rank, site.id, def.seed);
+        if (site.specialty) profile.specialty = site.specialty;
         let p;
         for (let i = 0; i < C.attempts; i++) {
             const point = i === 0 ? site.home : { x: site.home.x + int(rng, -400, 400), y: site.home.y + int(rng, -400, 400) };

@@ -46,25 +46,32 @@ try {
     const socket = (col, row = 0) => ({type:'buildRect',buildingType:'socket',col,row,w:1,h:1});
     const hasFacility = (client, type) => client.player.buildings.some(hall => hall.type === type);
     assert.equal(b.command({ ...socket(0), buildingType:'orbit' }), false);
-    assert.equal(b.command({ ...socket(0), type:'build' }), false);
+    assert.equal(b.command({ ...socket(0), type:'unknown' }), false);
     assert.equal(b.command({ ...socket(0), buildingType:'ram' }), false);
     assert.ok(b.command({ ...socket(0), buildingType:'orbit', w:2 }));
-    await until(()=>hasFacility(b,'orbit')&&a.world.tick===b.world.tick,'Two-cell orbit');
-    assert.equal(hasFacility(a,'orbit'),false);
-    const orbit = b.player.buildings.find(hall=>hall.type==='orbit');
-    const mountId = orbit.id;
-    assert.equal(orbit.invested.parts,100);
+    // A correctly formed but unearned recipe must be rejected by the
+    // authoritative simulation, leaving the same cells free for a legal pair.
+    assert.ok(b.command({ ...socket(0), buildingType:'range', w:2 }));
+    await until(()=>hasFacility(b,'range')&&a.world.tick===b.world.tick,'Two-cell shooting range');
+    assert.equal(hasFacility(b,'orbit'),false);
+    assert.equal(hasFacility(a,'range'),false);
+    const range = b.player.buildings.find(hall=>hall.type==='range');
+    const mountId = range.id;
+    assert.equal(range.invested.parts,125);
     const c=connect();await until(()=>c.connected&&a.world.multiplayer.players.length===3&&clients.every(x=>x.world.tick===a.world.tick),'Third admission');
     assert.equal((await metrics()).checkpointTransfers,2);
     const build={type:'buildRect',buildingType:'range',col:4,row:1,w:1,h:2};
     const hasRange=client=>client.player.buildings.some(x=>x.type==='range');
-    assert.ok(b.command(socket(0,1)));
-    assert.ok(c.command(build));
-    await until(()=>clients.every(x=>x.world.tick===a.world.tick&&x.world.multiplayer.players.length===3)&&hasRange(c)&&hasFacility(b,'socket'),'Barracks and socket commands');
-    assert.equal(b.player.buildings.find(hall=>hall.type==='orbit').id,mountId);
-    assert.equal(hasRange(b),false);
-    assert.equal(hasFacility(a,'socket') || hasFacility(c,'socket'),false);
-    const diode = b.player.buildings.find(hall=>hall.type==='socket');
+    // The shooting range leaves just 25 parts. The new entrant can
+    // afford a barracks and adjacent diode without a nearby deposit.
+    assert.ok(c.command({ ...socket(4,1), buildingType:'barracks' }));
+    assert.ok(c.command(socket(4,2)));
+    await until(()=>clients.every(x=>x.world.tick===a.world.tick&&x.world.multiplayer.players.length===3)&&
+        c.player.buildings.filter(h=>h.type==='barracks').length===2&&hasFacility(c,'socket'),'Barracks and socket commands');
+    assert.equal(b.player.buildings.find(hall=>hall.type==='range').id,mountId);
+    assert.equal(hasRange(c),false);
+    assert.equal(hasFacility(a,'socket') || hasFacility(b,'socket'),false);
+    const diode = c.player.buildings.find(hall=>hall.type==='socket');
     assert.notEqual(diode.id,mountId);
     assert.equal(diode.invested.parts,50);
     assert.equal(diode.cells.length,1);

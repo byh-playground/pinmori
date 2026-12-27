@@ -70,7 +70,7 @@ const [ours, rival] = world.villages;
 const brain = {};
 const contact = { target: rival.base, village: rival, gap: 300, strength: 10 };
 const view = { power: { current: 10 }, allies: [], enemies: [], allowed: () => true, cores: [contact] };
-const observe = () => considerRival(ours, brain, view, true);
+const observe = () => considerRival(ours, brain, view);
 const unfinished = { ...deck('boost').buildings.at(-1), id: 900, col: 7, row: 1, progress: 0.5 };
 rival.buildings.push(unfinished);
 observe();

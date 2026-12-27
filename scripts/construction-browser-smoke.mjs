@@ -62,6 +62,7 @@ try {
             },
             occupied: (c,r)=>!!getBuildingAtCell(state,c,r),
             canBuild: (c,r)=>getRectPreview(state,'barracks',c,r,1,1).ok,
+            quote: ({type,col,row,w,h})=>getRectPreview(state,type,col,row,w,h),
             status: ()=>({parts:state.resources.parts}),
             account: async (cell) => {
                 const save = await campaignClient.snapshot();
@@ -78,6 +79,9 @@ try {
             loadConstructionBudget: ()=>{
                 const fixture=createGame({mode:'campaign',seed:271828});
                 fixture.resources.parts=1000;
+                // Simulate a returning player who has unlocked a ram.
+                // All other challenge-locked recipes must still open a hint.
+                fixture.stats.challenges.unlocked=['ram'];
                 launchCampaign(snapshotGame(fixture));
             },
             loadLowBudget: ()=>{
@@ -116,6 +120,22 @@ try {
                 window.__pinVillage.diagnostics().mode === 'campaign' &&
                 window.__pinVillage.diagnostics().tick >= 15,
         );
+        // Fresh profile. Tracking a goal must not complete it or spend parts.
+        const activate = selector => mobile ? p.locator(selector).tap() : p.locator(selector).click();
+        await activate('#challenge-open');
+        await p.locator('#challenge-dialog').waitFor({ state: 'visible' });
+        assert.equal(await p.locator('#challenge-list [data-challenge]').count(), 26);
+        await activate('[data-challenge-tab="machine"]');
+        assert.equal(await p.locator('#challenge-list [data-challenge]').count(), 13);
+        await activate('[data-challenge="ram"]');
+        assert.match(await p.locator('#challenge-detail').innerText(), /0\s*\/\s*3/);
+        await activate('[data-track="ram"]');
+        await p.locator('#challenge-track').waitFor({ state: 'visible' });
+        await activate('#challenge-track');
+        await activate('[data-track="ram"]');
+        await p.locator('#challenge-track').waitFor({ state: 'hidden' });
+        const opening = await p.evaluate(() => pinPlayTest.account());
+        assert.equal(opening.parts - opening.collected, 150);
         // The ordinary route above verifies the real start; this independent
         // fixture isolates total-price quoting from first-run income pacing.
         await p.evaluate(() => pinPlayTest.loadConstructionBudget());
@@ -176,16 +196,19 @@ try {
         assert.ok(path, mobile ? 'visible pair' : 'visible 2×2 rectangle');
         const [a, b, c] = path;
         const resultType = mobile ? 'range' : 'ram';
-        const expectedInvestment = await p.evaluate(
-            type => window.__pinVillage.config.buildings[type].cost.parts, resultType,
-        );
+        const quote = await p.evaluate(recipe => pinPlayTest.quote(recipe), {
+            type: resultType, col: a.col, row: a.row, w: 2, h: mobile ? 1 : 2,
+        });
+        assert.equal(quote.ok, true, quote.reason);
+        const expectedInvestment = quote.cost.parts;
+        assert.ok(expectedInvestment > 0);
         const choose = type => p.locator('#rect-picker [data-place-type="' + type + '"]');
         const picker = p.locator('#rect-picker');
         const menuTypes = () => picker.locator('[data-place-type]').evaluateAll(
             buttons => buttons.map(button => button.dataset.placeType).sort(),
         );
         async function checkPicker(tab, block, cells, expected) {
-            await p.keyboard.press('Escape');
+            if (await picker.isVisible()) await p.keyboard.press('Escape');
             await picker.waitFor({ state: 'hidden' });
             await p.locator('#facility-mode-' + tab).click();
             await p.waitForFunction(active => document.querySelector('#pattern-list').dataset.block === active, block);
@@ -252,7 +275,14 @@ try {
             await p.mouse.up();
             await choose('repairHall').waitFor({ state: 'visible' });
             assert.deepEqual(await menuTypes(), ['electricHall', 'repairHall']);
+            assert.equal(await choose('repairHall').getAttribute('data-locked'), 'true');
+            await choose('repairHall').click();
+            await p.locator('#challenge-dialog').waitFor({state:'visible'});
+            await p.locator('#challenge-close').click();
+            await p.locator('#challenge-dialog').waitFor({state:'hidden'});
             await checkPicker('utility', 'socket', [a, c], ['coilTurret', 'radar']);
+            assert.equal(await choose('coilTurret').getAttribute('data-locked'), 'true');
+            assert.notEqual(await choose('radar').getAttribute('data-locked'), 'true');
             const left = height => [{col:0,row:0},{col:1,row:height-1}];
             await checkPicker('utility', 'socket', left(3), ['engine']);
             await checkPicker('build', 'barracks', left(3), ['artilleryHall']);
@@ -260,6 +290,8 @@ try {
             await checkPicker('utility', 'socket', left(4), ['magnet']);
             await checkPicker('machine', 'machine', left(4), ['flip', 'saw', 'vertical']);
             await checkPicker('machine', 'machine', [a,c], ['boost', 'ram']);
+            assert.equal(await choose('boost').getAttribute('data-locked'), 'true');
+            assert.notEqual(await choose('ram').getAttribute('data-locked'), 'true');
         }
         await choose(resultType).waitFor({ state: 'visible' });
         assert.deepEqual(await menuTypes(), mobile ? ['range'] : ['boost', 'ram']);

@@ -6,11 +6,8 @@ import { SETTLEMENT_STYLES } from './settlement-profile.js';
 import { recordVillageHit } from './encounters.js';
 
 const worldOf = state => state.world ?? state;
-const silent = new WeakSet();
-export const hasOutput = state => !silent.has(worldOf(state));
-export function suppressOutput(branch) {
-    silent.add(branch);
-}
+import { hasOutput } from './player-events.js';
+export { hasOutput, suppressOutput } from './player-events.js';
 
 // Presentation samples belong to the completed tick, not to gameplay snapshots.
 // An object may finish between two live snapshots; its actual endpoints must survive that tick.

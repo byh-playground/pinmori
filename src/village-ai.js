@@ -4,8 +4,7 @@ import { SETTLEMENT_STYLES } from './settlement-profile.js';
 import { economyCommand } from './settlement-layout.js';
 import { tacticalDecision } from './village-tactics.js';
 
-// Field ICs keep this state on their village. Local duels issue ordinary
-// player commands and keep their opponent's decision state in the controller.
+// Field ICs keep this state on their village across activation and restore.
 export function createBrain(style, seed, limit = Infinity) {
     return { style, seed, limit, turn: 0 };
 }
@@ -20,7 +19,7 @@ export function villageCommands(village, brain, options = {}) {
     return commands;
 }
 
-const intents = new Set(['gather', 'attack', 'recover', 'return', 'patrol', 'center', 'hold']);
+const intents = new Set(['gather', 'attack', 'recover', 'return', 'patrol', 'hold']);
 
 // A saved intention may refer to a depleted node or defeated enemy. Validate
 // the data here and let the next observation decide whether to keep pursuing it.

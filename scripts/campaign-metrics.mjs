@@ -33,6 +33,11 @@ function prepareScene({ scene, seed, worker }) {
         if (getCampaignBoard(state) !== portal.to) throw Error('Portal transfer failed');
     }
     if (paired || scene === 'max' || scene === 'maxMove') {
+        // Compare equally equipped late-game layouts with builds from both
+        // sides of the challenge rollout. Never touch a real player's save.
+        if (state.stats.challenges) {
+            state.stats.challenges.unlocked = ['orbit', 'missileTurret', 'bar', 'ring', 'boost'];
+        }
         state.resources.parts = 180000;
         const targetBuildings = 121;
         for (let level = 1; level < 18; level++) {
@@ -46,23 +51,17 @@ function prepareScene({ scene, seed, worker }) {
         for (let row = 0; row < base.rows && groups < targetBuildings; row += 2) {
             const width = row % 4 === 0 ? 2 : 4;
             for (let col = 0; col + width <= base.cols && groups < targetBuildings; col += width === 2 ? 3 : 4) {
-                const tiles = Array.from({length: width}, (_, i) => col + i);
-                if (!tiles.every(x => benchmarkBuildPreview(state, 'socket', x, row).ok)) continue;
-                if (paired) {
-                    // Reserve a 6×6 strip plus a 2×2 pad without removing any
-                    // facilities. Rehome intersecting groups on the free row.
-                    const displaced = row >= 16 && col + width > 34;
-                    commands.push({
-                        type: 'buildRect',
-                        buildingType: width === 2 ? 'orbit' : 'missileTurret',
-                        col: displaced ? nextFreeColumn : col,
-                        row: displaced ? 19 : row,
-                        w: width, h: 1,
-                    });
-                    if (displaced) nextFreeColumn += width === 2 ? 3 : 4;
-                } else {
-                    for (const x of tiles) commands.push({type: 'build', buildingType: 'socket', col: x, row});
-                }
+                const buildingType = width === 2 ? 'orbit' : 'missileTurret';
+                if (!getRectPreview(state, buildingType, col, row, width, 1).ok) continue;
+                // Reserve the loadout strip without removing existing facilities.
+                const displaced = paired && row >= 16 && col + width > 34;
+                commands.push({
+                    type: 'buildRect', buildingType,
+                    col: displaced ? nextFreeColumn : col,
+                    row: displaced ? 19 : row,
+                    w: width, h: 1,
+                });
+                if (displaced) nextFreeColumn += width === 2 ? 3 : 4;
                 groups++;
             }
         }
@@ -91,7 +90,7 @@ function prepareScene({ scene, seed, worker }) {
     renderer.capture(state, performance.now(), true);
     loop.resetTiming();
     const setup = { tick: state.tick, buildings: state.buildings.length, zoom: renderer.camera.zoom };
-    if (paired) {
+    if (paired || scene === 'max' || scene === 'maxMove') {
         if (state.buildings.some(b => b.progress !== 1)) throw Error('Unfinished benchmark facility');
         setup.heading = base.heading;
         setup.machines = state.buildings.filter(b => CONFIG.buildings[b.type].machine).map(b => b.type).sort();
@@ -146,7 +145,6 @@ async function measure(browser, url, mobile) {
         await page.route((request) => request.origin === url.origin && request.pathname === '/src/main.js', async (route) => {
             const response = await route.fetch();
             const bridge = `
-                import { getBuildPreview as benchmarkBuildPreview } from '@game/sim';
                 window.benchmark = {
                     prepare: ${prepareScene.toString()},
                     reset() { frameMetrics.clear(); return [state.base.x, state.base.y]; },

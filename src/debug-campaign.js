@@ -1,3 +1,4 @@
+import { CHALLENGES } from './challenges.js';
 import { CONFIG, applyCommand, createGame, getVillageExpansion, snapshotGame } from './sim.js';
 
 function integer(value, low, high, field) {
@@ -36,6 +37,7 @@ export function createDebugSave({ seed = CONFIG.seed, parts = 100_000, level = 1
     integer(level, 1, 5, 'level');
     checkedParts(parts);
     const state = createGame({ mode: 'campaign', seed });
+    state.stats.challenges.unlocked = Object.keys(CHALLENGES);
     for (let n = 1; n < level; n++) expand(state, n);
     state.resources.parts = parts;
     return snapshotGame(state);

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { PINMORI_GAMEKIT as GAMEKIT } from './gamekit-release.mjs';
+import { PINMORI_GAMEKIT as GAMEKIT } from '../../src/gamekit-release.js';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const gameKitPin = GAMEKIT.pin;

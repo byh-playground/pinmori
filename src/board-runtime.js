@@ -1,12 +1,8 @@
 // Board storage and runtime selection are independent of the presentation camera.
-// Campaign selects a board record. A duel owns the same arrays directly for its one board.
 import { WORLD_LINKS, WORLD_ROSTERS, STRONGHOLDS } from './content.js';
-import { createDuelLayout } from './duel-rules.js';
-import { ObstacleField } from './simulation-sdk.js';
 import {
     OPEN_WORLD,
     makeBoardDefinition,
-    makeBoardTerrain,
     createEcology,
     activeChunks,
     chunkAt,
@@ -22,23 +18,14 @@ import {
 const processing = new WeakMap();
 const campaignDefinitions = new WeakMap();
 const configByWorld = new WeakMap();
-const duelBoards = new WeakMap();
-const recentDuelBoards = new WeakMap();
-// A recent board also owns its prepared navigation graphs. Retain one between
-// rollback restores without keeping the previous round's graphs after rematch.
-const DUEL_BOARD_CACHE_SIZE = 1;
 const CAMPAIGN_PLAYER_IDS = Object.freeze([0]);
 const localFields = ['units', 'nodes', 'villages', 'projectiles', 'effects', 'combatAlerts', 'aiAcc'];
 const worldOf = (state) => state?.world ?? state;
 export const isOpenCampaign = (state) => Boolean(worldOf(state)?.openWorld);
-export function hasBoardEcology(state) {
-    const root = worldOf(state);
-    return Boolean(root?.openWorld || (root?.mode === 'duel' && root.ecology));
-}
-export const boardPlayerIds = (state) => worldOf(state)?.multiplayer?.players.map(p => p.villageId) ?? worldOf(state)?.duel?.playerIds ?? CAMPAIGN_PLAYER_IDS;
+export const boardPlayerIds = (state) => worldOf(state)?.multiplayer?.players.map(p => p.villageId) ?? CAMPAIGN_PLAYER_IDS;
 export function playerBoardId(state) {
     const root = worldOf(state);
-    return (root.multiplayer && state !== root ? state.boardId : undefined) ?? root.openWorld?.currentBoardId ?? root.duel?.boardId;
+    return (root.multiplayer && state !== root ? state.boardId : undefined) ?? root.openWorld?.currentBoardId;
 }
 export const processingBoardId = (state) => processing.get(worldOf(state)) ?? playerBoardId(state);
 export const onPlayerBoard = (state) => {
@@ -48,7 +35,7 @@ export const onPlayerBoard = (state) => {
 };
 export function boardRecord(state, id = processingBoardId(state)) {
     const root = worldOf(state);
-    return root.mode === 'duel' ? root : root.openWorld.boards[id];
+    return root.openWorld.boards[id];
 }
 export const boardRuntimeKey = (state) => isOpenCampaign(state) ? boardRecord(state) : worldOf(state);
 export function withBoard(state, id, fn) {
@@ -60,7 +47,6 @@ export function withBoard(state, id, fn) {
 export function boardDefinition(state, id = processingBoardId(state)) {
     const root = worldOf(state);
     if (root.expeditionDisplay) return root.boardDefinition(id);
-    if (root.mode === 'duel') return preparedDuelBoard(root).definition;
     let cache = campaignDefinitions.get(root);
     if (!cache) campaignDefinitions.set(root, cache = new Map());
     let definition = cache.get(id);
@@ -72,47 +58,6 @@ export function boardDefinition(state, id = processingBoardId(state)) {
     }
     return definition;
 }
-
-// Rollback creates new authoritative state objects. Definitions and initial placements
-// are immutable inputs, so a restored state can attach the existing static board.
-export function prepareDuelBoard(state, config) {
-    const root = worldOf(state);
-    const id = root.duel.boardId;
-    let cache = recentDuelBoards.get(config);
-    if (!cache) recentDuelBoards.set(config, cache = new Map());
-    const key = root.seed + ':' + id;
-    let board = cache.get(key);
-    if (!board) {
-        const terrain = makeBoardTerrain(root.seed, id, config.boards, WORLD_LINKS, STRONGHOLDS);
-        const { width, height, landmarks } = terrain.map;
-        const field = new ObstacleField({ width, height, fixedPoint: 100, circles: landmarks });
-        const layout = createDuelLayout(root.seed, terrain.map, field);
-        const openings = layout.players.map((p, i) => ({ ...p, supply: layout.startingDeposits[i] }));
-        const definition = makeBoardDefinition(
-            root.seed,
-            id,
-            config.boards,
-            WORLD_LINKS,
-            WORLD_ROSTERS,
-            STRONGHOLDS,
-            OPEN_WORLD.generationVersion,
-            { terrain, openings },
-        );
-        board = { definition, layout };
-    }
-    cache.delete(key);
-    cache.set(key, board);
-    if (cache.size > DUEL_BOARD_CACHE_SIZE) cache.delete(cache.keys().next().value);
-    duelBoards.set(root, board);
-    return board.definition;
-}
-
-function preparedDuelBoard(state) {
-    const board = duelBoards.get(worldOf(state));
-    if (!board) throw new Error('Duel board is not prepared');
-    return board;
-}
-export const duelBoardLayout = (state) => preparedDuelBoard(state).layout;
 
 export function attachCampaignRuntime(state, config, source) {
     // Board definitions and their terrain graphs are immutable simulation inputs.
@@ -147,8 +92,7 @@ export function newBoardRecord(state, id) {
 export function portalsFor(state) {
     // Also works on a borrowed presentation frame, which carries no authoritative runtime.
     const root = worldOf(state);
-    return root.mode === 'duel' ? [] :
-        localPortals(processingBoardId(state), WORLD_LINKS, root.openWorld?.generationVersion);
+    return localPortals(processingBoardId(state), WORLD_LINKS, root.openWorld?.generationVersion);
 }
 // The same authority-independent neighborhood definition serves active simulation
 // and the interpolated presentation. The camera is never an activity source.

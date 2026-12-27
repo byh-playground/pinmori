@@ -1,3 +1,5 @@
+import { challengeState, progress } from './challenges.js';
+import { noteBossContact } from './challenge-combat.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
 import { UNIT_BASE } from './content.js';
 import { horizontal, vertical, clawMount } from './machine-mounts.js';
@@ -243,7 +245,10 @@ function targets(state, rt, hooks, type, origin, visit) {
         const point = contact(target);
         first ??= { x: point.x, y: point.y };
         if (!visit) return first;
-        visit(target, point, first);
+        const blades = pair && !target.isCore
+            ? (gap(target, pair[0]) <= saw.r ? 1 : 0) | (gap(target, pair[1]) <= saw.r ? 2 : 0)
+            : 0;
+        visit(target, point, first, blades);
         visited.push(target);
     }
     return first;
@@ -266,7 +271,7 @@ export function machineDrive(state, rt, hooks, desired, dtMs) {
     const length = DMath.hypot(dx, dy);
     const heading = villageHeading(base);
     if (!length || dx * DMath.cos(heading) + dy * DMath.sin(heading) < length * 0.8) return desired;
-    let speedGain = 0;
+    let speedGain = 0, boosted = false;
     for (const b of state.buildings) {
         if (b.progress < 1 || (b.type !== 'boost' && b.type !== 'wire')) continue;
         const age = phase(state, b, hooks);
@@ -274,6 +279,7 @@ export function machineDrive(state, rt, hooks, desired, dtMs) {
         const mount = machineMount(base, b.type);
         if (b.type === 'boost') {
             speedGain += 125;
+            boosted = true;
             if (age < dtMs) signal(state, hooks, b, mount, base);
         } else {
             targets(state, rt, hooks, b.type, mount, (target, point) => {
@@ -290,6 +296,8 @@ export function machineDrive(state, rt, hooks, desired, dtMs) {
         (speedGain * dtMs) / 1000,
         Math.max(0, DMath.hypot(base.target.x - base.x, base.target.y - base.y) - length),
     );
+    const tracked = boosted && extra > 0 && challengeState(state);
+    if (tracked && !tracked.unlocked.includes('engine')) tracked.memory.boostTick = state.tick;
     return { ...desired, x: desired.x + (dx / length) * extra, y: desired.y + (dy / length) * extra };
 }
 
@@ -329,16 +337,40 @@ export function stepMachines(state, rt, hooks) {
             continue;
         }
         const source = { ...mount, side: base.side, factionId: state.factionId, sourceId: base.villageId };
-        const first = targets(state, rt, hooks, type, mount, (target, point, center) => {
+        const tracked = challengeState(state);
+        let unitsHit = 0, bladeMask = 0;
+        const first = targets(state, rt, hooks, type, mount, (target, point, center, blades) => {
             // Harpooning another village assists our drive; it never hits their core.
             if (type === 'wire' && target.isCore) return;
+            const hp = target.hp;
+            const grounded = !(target.z > 0 || target.impact?.vzFP > 0);
             hooks.damage(state, target, spec.damage, source, {
                 kind: spec.launch ? 'burst' : type === 'ram' ? 'charge' : 'area',
                 speed: spec.speed,
                 impulseAngle: hitAngle(type, mount, point, center),
                 turret: type,
             });
+            if (!tracked || target.hp >= hp) return;
+            if (target.isCore) {
+                if (type === 'ram' && tracked.memory.boostTick === state.tick)
+                    progress(state, 'engine', 1);
+                return;
+            }
+            if (type === 'wire' && target.hp > 0 && !tracked.unlocked.includes('claw')) {
+                target.lastWire = { villageId: state.id, tick: state.tick };
+            }
+            noteBossContact(state, target, type);
+            if (type === 'vertical' && (!grounded || !(target.impact?.vzFP > 0))) return;
+            unitsHit++;
+            bladeMask |= blades;
         });
+        if (unitsHit) {
+            if (type === 'ram') progress(state, 'saw', unitsHit);
+            if (type === 'vertical') progress(state, 'drum', unitsHit);
+            if (type === 'claw') progress(state, 'crusher', unitsHit);
+            // One body spanning both blades still counts as one victim.
+            if (type === 'saw') progress(state, 'bar', bladeMask === 3 && unitsHit >= 2 ? 2 : 1);
+        }
         if (first) signal(state, hooks, building, mount, first, spec.windupMs);
     }
 }

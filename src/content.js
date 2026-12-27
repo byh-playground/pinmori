@@ -1,5 +1,4 @@
 import { BOARD_SIZE } from './multiplayer-grid.js';
-import { BARRACKS_SHAPES } from './barracks.js';
 
 // AI-008: one combat reference scale; role factors are authored here, not scattered in behavior.
 export const UNIT_BASE = Object.freeze({
@@ -46,7 +45,7 @@ function squadBuilding([id, [name, type, color, parts, capacity]]) {
         buildMs: 4000,
         color,
         squad: Object.freeze({ type, capacity }),
-        ...(BARRACKS_SHAPES[id]?.length > 1 && { patternOnly: true }),
+        ...(id !== 'barracks' && { patternOnly: true }),
     });
     return [id, definition];
 }
@@ -175,10 +174,10 @@ export const IC_COLLAPSE = Object.freeze({ burstMs: 300, durationMs: 1050 });
 // owns its own board-local slot, outside the reserved player and guard IDs.
 export const WILD_FACTION = 1;
 export const GUARD_FACTION = 2;
-export const DUEL_GUEST_FACTION = 5;
+const FIRST_GUEST_FACTION = 5;
 export const MULTIPLAYER_MAX_PLAYERS = 8;
 export const MULTIPLAYER_PLAYER_FACTIONS = Object.freeze([
-    0, ...Array.from({ length: MULTIPLAYER_MAX_PLAYERS - 1 }, (_, i) => DUEL_GUEST_FACTION + i),
+    0, ...Array.from({ length: MULTIPLAYER_MAX_PLAYERS - 1 }, (_, i) => FIRST_GUEST_FACTION + i),
 ]);
 const firstVillageFaction = MULTIPLAYER_PLAYER_FACTIONS.at(-1) + 1;
 export const villageFaction = slot => firstVillageFaction + slot;

@@ -30,6 +30,10 @@ function readHUD(player) {
         status: player.status,
         defeatedBy: player.defeatedBy,
         kills: player.stats.kills,
+        challenges: player.stats.challenges && {
+            unlocked: [...player.stats.challenges.unlocked],
+            progress: { ...player.stats.challenges.progress },
+        },
         produced: player.stats.produced,
     };
 }

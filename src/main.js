@@ -1,6 +1,8 @@
+import { installChallengeUI } from './challenge-ui.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
 import { machineSlot, mountOwner } from './machine-slots.js';
 import { installDebugPanel } from './debug-panel.js';
+import { createChallengeProfile } from './challenge-profile.js';
 import { rectangleBetween, rectangleTypes, rectangleSizes } from './rect-build.js';
 import { RectPicker } from './rect-picker.js';
 import { VillageJumpInput } from './village-jump-input.js';
@@ -44,7 +46,7 @@ import {
 } from '@game/sim';
 import { OPEN_WORLD, chunkAt } from '@game/world-ecology';
 import { updateCombatHUD, renderEncounter } from './combat-hud.js';
-import { boardRecord, hasBoardEcology, simulationChunks } from '@game/board-runtime';
+import { boardRecord, isOpenCampaign, simulationChunks } from '@game/board-runtime';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { startExpeditionMetrics } from './expedition-metrics.js';
 import { openExpeditionClient, warmExpeditionAssets } from './expedition-client.js';
@@ -80,7 +82,6 @@ import {
     scoutOrderMatches,
     observedPatrols,
 } from '@game/guide';
-import { BARRACKS_SHAPES } from './barracks.js';
 
 import { createLoop } from '@gamekit/simloop';
 import { ActionState, createDOMInput } from '@gamekit/input';
@@ -90,7 +91,8 @@ import { PresentationEventQueue } from '@gamekit/presentation-events';
 import { createNavigation } from '@gamekit/navigation';
 import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
-import { VERSION as SDK_VERSION } from '@gamekit/rollback';
+import { PINMORI_GAMEKIT } from './gamekit-release.js';
+const SDK_VERSION = PINMORI_GAMEKIT.pin;
 
 // Pinmori entry module. Game-specific rules and art are loaded from source modules.
 for (const element of document.querySelectorAll('[data-product-version]')) {
@@ -570,7 +572,7 @@ const activeExpeditionClient = () => multiplayer ?? campaignClient;
 const multiplayerMode = () => state?.mode === 'multiplayer';
 const expeditionMode = () => state?.mode === 'campaign' || multiplayerMode();
 const usesBoardMinimap = () => Boolean(state?.openWorld);
-const minimapBoardId = () => expeditionMode() ? getCampaignBoard(state) : state.duel?.boardId ?? state.unlockedBoard;
+const minimapBoardId = () => expeditionMode() ? getCampaignBoard(state) : state.unlockedBoard;
 const displayedWorld = () => renderer?.displaySource === state ? renderer.displayState : null;
 function getSalvageApproach(current, node) {
     if (!current.expeditionDisplay) return getLocalSalvageApproach(current, node);
@@ -644,7 +646,7 @@ let lastHUDMs = 0,
     lastFrame = 0,
     resourceDetailsKey = null;
 const pending = [];
-const isBarracks = type => Object.hasOwn(BARRACKS_SHAPES, type);
+const isBarracks = type => Boolean(CONFIG.buildings[type]?.squad);
 const blockOf = type => isBarracks(type) ? 'barracks' : 'socket';
 function validateRecord(record) {
     if (!record || typeof record !== 'object') throw new Error('Invalid save record');
@@ -674,6 +676,12 @@ const defaultSave = () => ({ campaign: null, settings: { ...settings } });
 const playerStore = memoryOnly
     ? memoryAdapter()
     : indexedDbAdapter({ database: 'pin-village-01', store: 'records' });
+// The challenge ledger is independent of the manual campaign slot and
+// its optimistic revision. Test scenes have no access to this ledger.
+const soloProfile = buildDebug || debugMode || showcaseDemo ? null : createChallengeProfile(playerStore, () => {
+    toast(tr('도전 과제를 저장할 수 없어요. 기록을 파일로 내보내세요.',
+        'Cannot store challenges. Export the expedition to keep them.'), true);
+});
 let savedRecordPresent;
 const storage = createSave({
     adapter: {
@@ -733,8 +741,8 @@ function syncSaveNotice() {
                   `Last saved ${new Date(savedAt).toLocaleString('en-US')}`,
               )
             : tr(
-                  '원정은 자동 저장되지 않아요.',
-                  'Expeditions are saved manually.',
+                  '도전 과제 해금은 유지돼요. 원정 진행은 직접 저장하세요.',
+                  'Challenge unlocks persist. Save expedition progress manually.',
               ));
     return message;
 }
@@ -914,14 +922,6 @@ const audio = new AudioPlayer({
                 { kind: 'tone', type: 'sine', hz: 660, end: 740, ms: 140, gain: 0.18, delay: 70 },
             ],
         },
-        evolve: {
-            category: 'reward',
-            priority: 4,
-            layers: [
-                { kind: 'tone', type: 'triangle', hz: 220, end: 460, ms: 150, gain: 0.25 },
-                { kind: 'tone', type: 'sine', hz: 920, end: 880, ms: 125, gain: 0.25, delay: 100 },
-            ],
-        },
         unlock: {
             category: 'reward',
             priority: 5,
@@ -1094,6 +1094,7 @@ function setRoute(route) {
     clearRectangle();
     const wasPlanning = facilityPlanning();
     activeScreen = route.screen;
+    if (state && activeScreen === 'main') challengeUI.sync(state, 'main', settings.language);
     if (activeScreen === 'main' && multiplayer) closeMultiplayer();
     const stage = route.query.get('stage');
     facilityMode = activeScreen !== 'build'
@@ -1251,6 +1252,7 @@ function launchCampaign(save, completed = false, scene = null) {
     const previous = campaignClient;
     const next = openExpeditionClient({
         save,
+        soloProfile,
         initiallyHidden: document.hidden,
         onStatus() {},
         onLanded() {
@@ -1407,6 +1409,11 @@ function handleEvents(current, events = current.events.splice(0)) {
     const audible = activeScreen !== 'main' && !debugMode;
     let bulletin;
     for (const event of events) {
+        if (event.type === 'challenge') {
+            if (audible) audio.play('unlock');
+            challengeUI.celebrate(event.buildingType);
+            continue;
+        }
         if (event.type === 'villageNews') {
             if (newsPriority[event.news.kind] > (newsPriority[bulletin?.kind] ?? 0))
                 bulletin = event.news;
@@ -1425,7 +1432,6 @@ function handleEvents(current, events = current.events.splice(0)) {
                     fieldVictory: 'unlock',
                     portal: 'unlock',
                     moveFacility: 'produce',
-                    transform: 'evolve',
                     rebuild: 'produce',
                 }[event.type] ?? event.type,
                 0.7,
@@ -1467,7 +1473,7 @@ function handleEvents(current, events = current.events.splice(0)) {
                 current.clearedRegions.length + '/' + CONFIG.boards.length, false, true);
             continue;
         }
-        const placed = event.type === 'evolve' || event.type === 'transform' || event.type === 'build';
+        const placed = event.type === 'build';
         if (placed && facilityPlanning()) {
             hoveredCell = null;
             hoverWorld = null;
@@ -1498,8 +1504,6 @@ function handleEvents(current, events = current.events.splice(0)) {
                 'unlock',
                 'portal',
                 'repair',
-                'evolve',
-                'transform',
                 'moveFacility',
                 'rebuild',
             ].includes(event.type)
@@ -1593,9 +1597,6 @@ function eventEnglish(event) {
     if (event.type === 'unlock' && event.worldOpened) return 'Training complete. Explore the world through portals!';
     if (event.type === 'unlock')
         return event.regionCleared ? 'Regional stronghold defeated.' : 'A new circuit is open!';
-    if (event.type === 'evolve') return unitName(event.unitType) + (event.complete ? ' · Complete' : ' · Linked');
-    if (event.type === 'transform')
-        return socketLabel(event.previousType) + ' → ' + socketLabel(event.buildingType);
     if (event.type === 'moveFacility') return 'Facility repositioned.';
     if (event.type === 'rebuild')
         return event.protectionSeconds
@@ -1662,7 +1663,7 @@ function pointCommand(x, y, selectDeck = false) {
     }
 }
 function fieldJumpAllowed(x, y) {
-    return Boolean(activeScreen === 'play' && state?.openWorld && rulesOf(state).villageJump &&
+    return Boolean(activeScreen === 'play' && state && rulesOf(state).villageJump &&
         !resourceFocus && !document.body.classList.contains('map-open') && !scenePaused() &&
         document.elementFromPoint(x, y) === $('world') && VillageJump.ready(state.base, state.elapsedMs));
 }
@@ -2268,6 +2269,7 @@ function updateHUD() {
     if (diagnosticsEnabled) updateDiagnostics(view);
     if (activeScreen === 'main') return;
     syncGuide(state);
+    challengeUI.sync(state, activeScreen, settings.language);
     guide.view = view;
     document.body.classList.toggle('board-map', usesBoardMinimap() && activeScreen === 'play');
     updateMapPortalControls();
@@ -2544,15 +2546,12 @@ function syncGuide(current, completed = false) {
 }
 
 async function campaignSaveRecord() {
-    if (!campaign) {
-        return {
-            campaign: savedCampaign,
-            firstExpeditionGuideComplete: storage.data?.firstExpeditionGuideComplete === true,
-        };
-    }
+    const save = campaign ? await campaignClient.snapshot() : structuredClone(savedCampaign);
     return {
-        campaign: await campaignClient.snapshot(),
-        firstExpeditionGuideComplete: guidesByState.get(campaign)?.step === GUIDE_STEPS.length,
+        campaign: soloProfile ? await soloProfile.includeIn(save) : save,
+        firstExpeditionGuideComplete: campaign
+            ? guidesByState.get(campaign)?.step === GUIDE_STEPS.length
+            : storage.data?.firstExpeditionGuideComplete === true,
     };
 }
 
@@ -3568,7 +3567,7 @@ function buildMinimap(map) {
 }
 // Radar contacts never reveal terrain or affect live visibility.
 function currentRadar() {
-    if (!hasBoardEcology(state) || state.base.hp <= 0) return null;
+    if (!isOpenCampaign(state) || state.base.hp <= 0) return null;
     return state.buildings.find(b => b.type === 'radar' && b.progress >= 1);
 }
 function radarReading(building = currentRadar()) {
@@ -4322,7 +4321,7 @@ function updateMinimap() {
         setAttribute(dot, 'fill', fill);
         setAttribute(dot, 'opacity', opacity);
     };
-    const hostileChunks = !snapshot && hasBoardEcology(state) ? new Map() : null;
+    const hostileChunks = !snapshot && isOpenCampaign(state) ? new Map() : null;
     if (!snapshot) for (const unit of shown.units) {
         if (unit.hp <= 0 || unit.board > state.unlockedBoard) continue;
         if (onlinePlayers?.has(unit.villageId)) {
@@ -4532,6 +4531,25 @@ const SQUAD_ROLES = {
 let facilityLanguage = null;
 let displayedPatterns = null;
 let referenceTab = 'barracks';
+const challengeUI = installChallengeUI({
+    tr, fillPictures,
+    category: () => activeScreen === 'build' ? referenceTab : 'all',
+    describe(type) {
+        const def = CONFIG.buildings[type];
+        return {
+            label: def.squad ? unitName(def.squad.type) : socketLabel(type),
+            art: def.squad ? 'units:' + def.squad.type : 'buildings:' + type,
+            tab: def.squad ? 'barracks' : def.machine ? 'machine' : 'socket',
+        };
+    },
+    hold() {
+        clearRectangle();
+        if (multiplayerMode() || paused || modalOpen) return;
+        togglePause();
+        return () => { if (paused) togglePause(); };
+    },
+});
+
 
 function highlightPatterns(types) {
     for (const item of $('pattern-list').children)
@@ -4573,13 +4591,12 @@ function updatePatternList() {
                 const label = barracks ? unitName(unit) : socketLabel(type);
                 const role = barracks ? tr(...SQUAD_ROLES[unit]) : facilityEffect(type);
                 const roster = barracks ? ' · ×' + def.squad.capacity : '';
-                const caption = icon('parts') + def.cost.parts + (machine ? ' ' + slotLabel(type) : def.unique ? ' ★' : roster);
                 const details = label + ' · ' + w + '×' + h + tr('칸 · 총 부품 ', ' cells · Total parts ') +
-                    def.cost.parts + roster + ' · ' + role;
+                    '{cost}' + roster + ' · ' + role;
                 const picture = barracks ? 'units:' + unit : 'buildings:' + type;
-                return `<li data-pattern="${type}" data-count="${entries.length}" aria-label="${details}" title="${details}">
+                return `<li data-pattern="${type}" data-count="${entries.length}" data-info="${details}">
                     ${index ? '' : patternDiagram(w, h, machine)}<img data-art="${picture}" alt="">
-                    <span>${label}<small>${caption}</small></span>
+                    <span>${label}<small></small></span>
                 </li>`;
             }).join('');
         }).join('');
@@ -4587,16 +4604,39 @@ function updatePatternList() {
     }
     for (const el of list.children) {
         const type = el.dataset.pattern;
-        if (!CONFIG.buildings[type].unique) continue;
-        const owned = state.buildings.some(b => b.type === type);
         const def = CONFIG.buildings[type];
+        const locked = challengeUI.locked(state,type);
+        if (locked) {
+            const meter = challengeUI.meter(type);
+            if (el.dataset.availability === 'locked' && el.dataset.meter === meter) continue;
+            el.dataset.availability = 'locked';
+            el.dataset.meter = meter;
+            el.classList.remove('owned');
+            el.setAttribute('role', 'button');
+            el.setAttribute('aria-haspopup', 'dialog');
+            el.tabIndex = 0;
+            el.querySelector('small').innerHTML = icon('lock') + meter;
+            const name = def.squad ? unitName(def.squad.type) : socketLabel(type);
+            const text = [name, challengeUI.name(type), challengeUI.condition(type), meter].join(' · ');
+            el.title = text;
+            setAttribute(el, 'aria-label', text);
+            continue;
+        }
+        const owned = def.unique && state.buildings.some(b => b.type === type);
         const blocked = !owned && def.machine && mountOwner(state.buildings, type);
         const status = owned ? 'owned' : blocked ? 'busy' : 'free';
-        if (el.dataset.availability === status) continue;
+        const price = def.cost.parts;
+        if (el.dataset.availability === status && Number(el.dataset.price) === price) continue;
         el.dataset.availability = status;
+        el.dataset.price = price;
+        el.removeAttribute('role');
+        el.removeAttribute('aria-haspopup');
+        el.removeAttribute('tabindex');
         el.classList.toggle('owned', owned);
         const note = owned ? tr('보유 1/1', 'Owned') : blocked ? tr('전면 사용 중', 'Front busy') : '';
-        el.querySelector('small').innerHTML = note || icon('parts') + def.cost.parts + (def.machine ? ' ' + slotLabel(type) : ' ★');
+        const role = def.machine ? ' ' + slotLabel(type) : def.unique ? ' ★' : def.squad ? ' · ×' + def.squad.capacity : '';
+        el.querySelector('small').innerHTML = note || icon('parts') + price + role;
+        el.title = el.dataset.info.replace('{cost}', price);
         setAttribute(el, 'aria-label', el.title + (note ? ' · ' + note : ''));
     }
 }
@@ -4985,12 +5025,14 @@ function showRectangle() {
     const items = tabTypes(w, h).map(type => {
         const check = getRectPreview(state, type, col, row, w, h);
         const squad = CONFIG.buildings[type].squad;
-        const price = check.cost.parts + tr(' 부품', ' parts');
+        const locked = challengeUI.locked(state, type);
+        const price = CONFIG.buildings[type].cost.parts + tr(' 부품', ' parts');
         return {
-            type, price, recommended: suggested === type,
+            type, price, locked, recommended: !locked && suggested === type,
+            hint: locked ? challengeUI.condition(type) : '',
             label: squad ? unitName(squad.type) : socketLabel(type),
             art: squad ? 'units:' + squad.type : 'buildings:' + type,
-            reason: check.ok ? '' : check.code === 'parts' ? price + tr(' 필요', ' needed')
+            reason: locked ? tr('도전 과제','Challenge') : check.ok ? '' : check.code === 'parts' ? price + tr(' 필요', ' needed')
                 : check.code === 'mount' ? tr('전면 사용 중', 'Front busy')
                 : check.code === 'unique' ? tr('설치됨', 'Owned')
                 : check.code === 'capacity' ? tr('정원 초과', 'At capacity') : tr('설치 불가', 'Unavailable'),
@@ -5001,10 +5043,11 @@ function showRectangle() {
         box: renderer.buildRectBounds(state, rectBuild), release: releasePoint, fillPictures,
     });
 }
-function confirmRectangle(buildingType) {
+function confirmRectangle(buildingType, inspectedLock = false) {
     if (!rectBuild || !releasePoint || facilityMode !== 'place') return;
     const { col, row, w, h } = rectBuild;
     if (!tabTypes(w, h).includes(buildingType)) return clearRectangle();
+    if (inspectedLock || challengeUI.locked(state, buildingType)) return challengeUI.show(buildingType);
     const check = getRectPreview(state, buildingType, col, row, w, h);
     clearRectangle();
     if (!check.ok) return toast(buildCheckReason({ ...check, chain: { type: buildingType } }), true);
@@ -5691,8 +5734,8 @@ function bindButtons() {
                 !(await confirmAction(
                     tr('이 기록을 불러올까요?', 'Import this expedition?'),
                     tr(
-                        '현재 원정이 가져온 기록으로 바뀝니다. 브라우저에 보관하려면 설정에서 지금 저장을 누르세요.',
-                        'This replaces your current expedition. Select Save now in Settings to keep it in this browser.',
+                        '해금한 도전 과제는 합쳐집니다. 가져온 원정 진행을 보관하려면 설정에서 지금 저장을 누르세요.',
+                        'Challenge unlocks will be combined. Save the imported expedition manually in Settings.',
                     ),
                 ))
             )
@@ -5955,6 +5998,7 @@ async function boot() {
         await storage.load();
         outdatedSave = isOutdatedCampaignSave(storage.data.campaign);
         savedCampaign = outdatedSave ? null : storage.data.campaign;
+        soloProfile?.observeSave(savedCampaign);
         savedAt = outdatedSave ? null : storage.data.savedAt;
         settings = { ...settings, ...storage.data.settings };
     } catch (error) {
@@ -6081,7 +6125,7 @@ async function boot() {
             presentationBuffer: renderer?.presentation.pacing ?? null,
             headroomFeedback: renderer?.presentation.headroomFeedback ?? null,
             facilities: state.buildings.map(b => b.type),
-            freeBuildPair: facilityMode === 'place' ? freeCellPoint('orbit', 2) : null,
+            freeBuildPair: facilityMode === 'place' ? freeCellPoint('range', 2) : null,
             freeBuildCell: placingFacility() ? freeCellPoint(selectedBuilding) : null,
             tick: state.tick,
             saveBlocked: Boolean(saveIssue),
@@ -6161,6 +6205,7 @@ export async function startPinmori(connection) {
     community = connection;
     community?.onDeactivate(async () => {
         await pendingSave;
+        await soloProfile?.flush();
         party?.close();
         closeMultiplayer();
         startingCampaign?.close();

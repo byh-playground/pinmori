@@ -1,3 +1,4 @@
+import { inheritChallenges } from './challenge-profile.js';
 import {
     CONFIG,
     applyCommand,
@@ -20,6 +21,7 @@ export function createLocalExpedition(
         ? restoreGame(init.save)
         : createGame({ mode: 'campaign' });
     if (world.mode !== 'campaign') throw Error('Campaign data only');
+    inheritChallenges(world.stats.challenges, init.soloUnlocks);
     let hidden = Boolean(init.hidden);
     let closed = false;
     let active = false;

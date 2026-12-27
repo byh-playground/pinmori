@@ -10,15 +10,84 @@ export class RectPicker {
         this.panel = panel;
         document.body.append(panel);
         panel.querySelector('button').onclick = cancel;
+        // Browsers can suppress a synthetic click immediately after a canvas
+        // drag. Finish a short tap here and cancel only its compatibility click.
+        let tap;
+        const reset = () => {
+            tap = null;
+        };
+        panel.addEventListener(
+            'touchstart',
+            (event) => {
+                const button = event.target.closest('button');
+                const point = event.touches[0];
+                tap =
+                    button && !button.disabled && event.touches.length === 1
+                        ? {
+                              button,
+                              x: point.clientX,
+                              y: point.clientY,
+                              id: point.identifier,
+                              time: event.timeStamp,
+                          }
+                        : null;
+            },
+            { passive: true },
+        );
+        panel.addEventListener(
+            'touchmove',
+            (event) => {
+                const point = event.touches[0];
+                if (
+                    tap &&
+                    (event.touches.length !== 1 ||
+                        Math.hypot(point.clientX - tap.x, point.clientY - tap.y) > 10)
+                )
+                    reset();
+            },
+            { passive: true },
+        );
+        panel.addEventListener('touchcancel', reset);
+        panel.addEventListener(
+            'touchend',
+            (event) => {
+                const touch = tap;
+                reset();
+                if (!touch || !event.cancelable || event.touches.length || panel.hidden) return;
+                event.preventDefault();
+                const point = event.changedTouches[0];
+                if (
+                    touch.id !== point.identifier ||
+                    event.timeStamp - touch.time > 500 ||
+                    Math.hypot(point.clientX - touch.x, point.clientY - touch.y) > 10
+                )
+                    return;
+                const target = document.elementFromPoint(point.clientX, point.clientY);
+                if (touch.button.contains(target) && !touch.button.disabled) touch.button.click();
+            },
+            { passive: false },
+        );
         panel.onclick = (event) => {
             const button = event.target.closest('[data-place-type]');
-            if (button && !button.disabled) confirm(button.dataset.placeType);
+            if (button && !button.disabled)
+                confirm(button.dataset.placeType, button.dataset.locked === 'true');
         };
     }
 
     close() {
         this.panel.hidden = true;
         this.key = null;
+    }
+
+    updateChoice(button, { label, price, reason, recommended, locked, hint }) {
+        button.disabled = !!reason && !locked;
+        button.classList.toggle('suggested', !!recommended);
+        button.dataset.locked = String(!!locked);
+        if (locked) button.setAttribute('aria-haspopup', 'dialog');
+        else button.removeAttribute('aria-haspopup');
+        button.title = hint || '';
+        button.setAttribute('aria-label', [label, reason || price, hint].filter(Boolean).join(' · '));
+        button.lastElementChild.textContent = reason || price;
     }
 
     show({ title, dismiss, items, box, release, fillPictures }) {
@@ -33,37 +102,28 @@ export class RectPicker {
             const grid = panel.lastElementChild;
             grid.style.setProperty('--cols', Math.min(4, items.length));
             grid.replaceChildren(
-                ...items.map(({ type, art, label, price, reason, recommended }) => {
+                ...items.map((item) => {
+                    const { type, art, label } = item;
                     const button = document.createElement('button');
                     button.type = 'button';
                     button.dataset.placeType = type;
-                    button.disabled = !!reason;
-                    button.classList.toggle('suggested', !!recommended);
-                    button.setAttribute('aria-label', [label, reason || price].filter(Boolean).join(' · '));
                     const picture = document.createElement('img');
                     picture.alt = '';
                     picture.dataset.art = art;
                     const name = document.createElement('b');
                     name.textContent = label;
                     const caption = document.createElement('small');
-                    caption.textContent = reason || price;
                     button.append(picture, name, caption);
+                    this.updateChoice(button, item);
                     return button;
                 }),
             );
             fillPictures();
-        }
-        else {
+        } else {
             // Mining may unlock a purchase between pointerdown and click.
             // Keep each hit target in place while updating affordability.
             this.key = key;
-            items.forEach(({label, price, reason, recommended}, index) => {
-                const button = panel.lastElementChild.children[index];
-                button.disabled = !!reason;
-                button.classList.toggle('suggested', !!recommended);
-                button.setAttribute('aria-label', [label, reason || price].filter(Boolean).join(' · '));
-                button.lastElementChild.textContent = reason || price;
-            });
+            items.forEach((item, index) => this.updateChoice(panel.lastElementChild.children[index], item));
             return;
         }
         panel.hidden = false;

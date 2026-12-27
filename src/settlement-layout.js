@@ -6,10 +6,12 @@ import { CORE_REPAIR_COST, getRectPreview, getVillageExpansion } from './sim.js'
 import { rectangleSizes, rectangleTypes } from './rect-build.js';
 import { equipmentPriorities } from './equipment-policy.js';
 import { machineSlot } from './machine-slots.js';
+import { isUnlocked } from './challenges.js';
 
 const recipes = rectangleSizes.flatMap(([w, h]) =>
     rectangleTypes(w, h).map(type => ({ type, w, h })));
 const ordinary = recipes.filter(({ type }) => !machineSlot(type));
+const byType = new Map(recipes.map(r => [r.type, r]));
 const planning = { attempts: 5, desired: 0.92, closeEnough: 0.99 };
 const firstChoiceBoost = 3;
 const scouting = { weight: 10, minimumBudgetRatio: 1.5 };
@@ -158,7 +160,7 @@ function decision(state, profile, rng, stats, biases, live) {
     let total = 0;
     for (const {type, w, h} of ordinary) {
         const def = config.buildings[type];
-        if (def.unique && counts[type]) continue;
+        if (!isUnlocked(state, type) || (def.unique && counts[type])) continue;
         if (!attackers && (!def.squad || config.units[def.squad.type].heal)) continue;
         const cost = def.cost.parts;
         const remaining = state.resources.parts - cost;
@@ -216,7 +218,8 @@ function machineOrder(state, config, stats, seed, headroom, budget, style, view,
     const occupiedSlots = new Set(state.buildings.map(b => machineSlot(b.type)));
     const choices = machineRecipes.filter(({ type, w, h }) => w * h >= minArea &&
         !occupiedSlots.has(machineSlot(type)) &&
-        config.buildings[type].cost.parts <= budget && stats[type].power <= headroom);
+        isUnlocked(state, type) && config.buildings[type].cost.parts <= budget &&
+        stats[type].power <= headroom);
     if (!choices.length) return null;
     const grid = occupancy(state, config);
     const priorities = equipmentPriorities(state.buildings, config, style, seed, view);
@@ -244,8 +247,22 @@ function assemble(profile, config, rng, stats) {
         w: 2, h: 2, progress: 1, replenishMs: 0, invested: { parts: 0, energy: 0 },
     }];
     const state = { config, status: 'playing', base: { ...profile, hp: 1 }, buildings, resources: { parts: partsBudget, energy: 0 } };
+    // Seed the signature facility through the same placement and quote as
+    // regular construction. A weapon still leaves room for a combat squad.
+    const specialty = byType.get(profile.specialty);
+    const reserve = specialty && !config.buildings[specialty.type].squad ? stats.barracks.power : 0;
+    if (specialty) {
+        const {type, w, h} = specialty;
+        const spot = placement(state, occupancy(state, config), type, w, h, biases.corner);
+        const quote = spot && getRectPreview(state, type, spot.col, spot.row, spot.w, spot.h);
+        if (!quote?.ok || stats[type].power + reserve > profile.targetPower)
+            throw new Error('Invalid village specialty: ' + type);
+        state.resources.parts -= quote.cost.parts;
+        buildings.push({ id: buildings.length, type, col: spot.col, row: spot.row, cells: quote.cells,
+            w: 1, h: 1, progress: 1, invested: quote.cost });
+    }
     // Fixed gate settlements retain their authored defenses.
-    if (profile.rank < 3) {
+    if (profile.rank < 3 && !specialty) {
         // Some late rivals trade troop budget for a heavy mount. They still
         // have to fit the device, pay for a squad, and satisfy the power cap.
         const heavy = partsBudget >= config.buildings.hammer.cost.parts * 1.5 &&
@@ -261,7 +278,8 @@ function assemble(profile, config, rng, stats) {
                 w: 1, h: 1, progress: 1, cells: preview.cells, invested: preview.cost });
         }
     }
-    let bestPower = 0, best;
+    let best = specialty && !reserve ? buildings.slice() : null;
+    let bestPower = best ? stats[specialty.type].power : 0;
     for (let turn = 0; turn < cols * rows; turn++) {
         const move = decision(state, profile, rng, stats, biases);
         if (!move) break;
@@ -323,7 +341,7 @@ function startBuild(brain, command) {
     return command;
 }
 
-export function economyCommand(village, config, brain, { threat, retreat, view, outfitting }) {
+export function economyCommand(village, config, brain, { threat, retreat, view }) {
     const { base, resources, buildings, elapsedMs } = village;
     const damaged = base.hp < base.maxHp;
     const urgent = retreat || base.hp < base.maxHp * economy.repairHealth;
@@ -359,7 +377,7 @@ export function economyCommand(village, config, brain, { threat, retreat, view, 
         // Release the reserve as soon as income dries up or an enemy approaches.
         if (order && saving) {
             trackSavings(brain, resources.parts, elapsedMs);
-            if (elapsedMs - brain.savingSinceMs < economy.incomeTimeoutMs || (opening && outfitting)) return null;
+            if (elapsedMs - brain.savingSinceMs < economy.incomeTimeoutMs) return null;
         }
     }
 
@@ -397,7 +415,7 @@ export function economyCommand(village, config, brain, { threat, retreat, view, 
     clearSavings(brain);
 
     const rng = new SeededPRNG(statelessRandom(brain.seed, brain.turn));
-    const state = { config, buildings, base, resources, status: village.status };
+    const state = { config, buildings, base, resources, status: village.status, stats: village.stats };
     const roaming = village.villageSlot != null && rulesOf(village).roamingVillages;
     const move = decision(state, { style: brain.style, targetPower: brain.limit, roaming }, rng, stats,
         preferences(rng), { threat, canSave, view, energyFloor: village.energyCap * economy.reserveEnergy });

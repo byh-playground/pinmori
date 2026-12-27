@@ -10,19 +10,17 @@ import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering
 import { PresentationRuntime } from '@gamekit/multiplayer';
 import { collectWorldPoses, effectDuration, presentUnit } from './world-pose-source.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
-import { CONFIG, FP, getMovePreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, getRegionalStronghold, duelVisible, campaignVisible, campaignDiscovered } from '@game/sim';
+import { CONFIG, FP, getMovePreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, getRegionalStronghold, campaignVisible, campaignDiscovered } from '@game/sim';
 import { OPEN_WORLD } from '@game/world-ecology';
 import { rulesOf } from './mode-rules.js';
 import { insignia } from './village-identity.js';
 import { powerConnection, getChargingPad, getCircuitLane, getVillagePath, getCombatAlert } from '@game/sim';
 import { hullDistance, hullRayDistance } from '@game/village-footprint';
-import { boardDefinition, hasBoardEcology } from '@game/board-runtime';
+import { boardDefinition, isOpenCampaign } from '@game/board-runtime';
 import { BoardLighting } from './board-lighting.js';
 import { SurfaceDetails, surfaceDetailClearings } from '@game/world-scenery';
-import { duelZone } from '@game/duel-rules';
 import { hasSalvage, presentSalvage } from '@game/salvage';
-import { DuelFrameVisibility, CampaignFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
-import { SOCKET_SHAPES } from './sockets.js';
+import { CampaignFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
 import { occupiesCell } from './grid-patterns.js';
 import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGeometry } from './orbit.js';
 import { DEPOSITS, IC_COLLAPSE, MULTIPLAYER_PLAYER_FACTIONS, PORTAL } from '@game/content';
@@ -73,8 +71,6 @@ const COLLAPSE_FADE_MS = 200;
 const COLLAPSE_DECK_END_MS = IC_COLLAPSE.burstMs + COLLAPSE_FADE_MS;
 const FUSE_WAVE_CELL = CONFIG.units.bomber.special.blastRadius * 0.7;
 const MAX_MAGNET_TRAILS = 8;
-const DUEL_FOG_LIGHT = 0.64;
-const DUEL_ZONE_EDGE_TOLERANCE = 2;
 const initialCenter = { x: 614, y: 835 };
 const danger = '#ff7f8b';
 const sunlight = '#ffda8b';
@@ -273,7 +269,6 @@ export class GameRenderer {
         this.bossWarnings = [];
         this.fuseWaves = new Map();
         this.map = { width: CONFIG.worldWidth, height: CONFIG.boards[0].h };
-        this.duelMode = false;
         this.campaignVisibility = new CampaignFrameVisibility();
         this.mineLabelIds = new Set();
         this.carrierLabelIds = new Set();
@@ -368,7 +363,6 @@ export class GameRenderer {
 
     setWorld(state) {
         this.map = getWorldMap(state);
-        this.duelMode = state.mode === 'duel';
         const multiplayer = state.mode === 'multiplayer';
         if (this.multiplayerMode !== multiplayer) {
             this.multiplayerMode = multiplayer;
@@ -378,11 +372,7 @@ export class GameRenderer {
         }
         this.openCampaign = !!state.openWorld;
         this.showFieldWork = this.openCampaign && rulesOf(state).roamingVillages && !multiplayer;
-        this.openBoard = hasBoardEcology(state) ? this.map.boards[0] : null;
-        if (this.duelMode && this.visibilityMap !== this.map) {
-            this.visibilityMap = this.map;
-            this.frameVisibility = new DuelFrameVisibility(this.map);
-        }
+        this.openBoard = isOpenCampaign(state) ? this.map.boards[0] : null;
         if (this.openBoard && this.sceneryMap !== this.map) {
             this.sceneryMap = this.map;
             this.terrainPresentation = makeTerrainPresentation(this.map, this.viewport.projection);
@@ -402,10 +392,6 @@ export class GameRenderer {
         this.campaignBoard = this.openCampaign || state.mode === 'campaign' ? getCampaignBoard(state) : null;
     }
 
-    localIndex(state) {
-        return state.mode === 'duel' ? state.duel.playerIds.indexOf(state.id ?? 0) : -1;
-    }
-
     onScene(state, point) {
         if (this.openCampaign) return point.boardId == null || point.boardId === this.campaignBoard;
         return state.mode !== 'campaign' || getCampaignBoard(state, point.x) === this.campaignBoard;
@@ -415,7 +401,6 @@ export class GameRenderer {
     // deciding whether a delayed presentation track exists.
     sees(state, point) {
         return this.onScene(state, point) &&
-            (state.mode !== 'duel' || duelVisible(state, this.localIndex(state), point)) &&
             (!this.openCampaign || campaignVisible(state, point));
     }
 
@@ -506,16 +491,10 @@ export class GameRenderer {
         this.displayVillageById.clear();
         const localId = state.id ?? 0;
         const localFaction = state.factionId ?? 0;
-        const opponentId = this.duelMode ? state.duel.playerIds.find((id) => id !== localId) : null;
-        const opponentFaction = this.duelMode
-            ? state.villages.find((v) => v.id === opponentId)?.factionId
-            : null;
         const displayFaction = (id) => {
-            if ((!this.duelMode && !this.multiplayerMode) || id == null) return id;
+            if (!this.multiplayerMode || id == null) return id;
             if (id === localFaction) return 0;
-            if (this.multiplayerMode) return MULTIPLAYER_PLAYER_FACTIONS.includes(id) ? 1 : id;
-            if (id === opponentFaction) return 1;
-            return id === 1 ? 2 : id;
+            return MULTIPLAYER_PLAYER_FACTIONS.includes(id) ? 1 : id;
         };
         frame.forEach((model, id) => {
             // queuePose assigns a distinct leading character to each presentation kind.
@@ -530,12 +509,8 @@ export class GameRenderer {
         });
         // Keep identity/lifetime distinct from fog. Observe and filter with the same
         // interpolated local village and units, once per frame, before color mapping.
-        const visible = (point) => this.duelMode
-            ? this.frameVisibility.sees(point)
-            : this.openCampaign ? this.campaignVisibility.sees(point) : this.onScene(state, point);
+        const visible = (point) => this.openCampaign ? this.campaignVisibility.sees(point) : this.onScene(state, point);
         if (this.openCampaign) this.campaignVisibility.begin(localId,this.villagePoses.get(localId),this.displayUnits);
-        if (this.duelMode)
-            this.frameVisibility.begin(localId, this.villagePoses.get(localId), this.displayUnits);
         for (const items of [this.displayUnits, this.displayNodes, this.displayShots, this.displayEffects])
             retainVisible(items, visible);
         // Uncover the crate and its label as the ruined deck fades. Workers
@@ -547,7 +522,7 @@ export class GameRenderer {
                     !node.coreLoot || node.x !== fx.x || node.y !== fx.y);
             }
         }
-        if (this.duelMode || this.multiplayerMode) for (const items of [this.displayUnits, this.displayShots, this.displayEffects]) {
+        if (this.multiplayerMode) for (const items of [this.displayUnits, this.displayShots, this.displayEffects]) {
             for (let i = 0; i < items.length; i++) {
                 const model = items[i];
                 if (model.factionId == null) continue;
@@ -587,7 +562,7 @@ export class GameRenderer {
             // Copy the local village, not the first village on both peers.
             ...(state.world || state.expeditionDisplay ? state : state.villages?.[0]),
             localVillageId: localId,
-            ...((this.duelMode || this.multiplayerMode) && { factionId: 0 }),
+            ...(this.multiplayerMode && { factionId: 0 }),
             base,
             buildings: local?.buildings ?? [],
             units: this.displayUnits,
@@ -1382,7 +1357,7 @@ export class GameRenderer {
             if (!light) continue;
             const p=project(item.x,item.y);
             if (!this.visible(p.x,p.y,100)) continue;
-            this.ctx.globalAlpha = this.duelMode ? light : light === 1 ? 1 : 0.38;
+            this.ctx.globalAlpha = light === 1 ? 1 : 0.38;
             this.sprite(`surface:${item.asset}`, p.x, p.y, item.scale);
             visibleDetails++;
         }
@@ -1420,7 +1395,6 @@ export class GameRenderer {
     }
 
     boardSurfaceLight(state, point) {
-        if (this.duelMode) return this.frameVisibility.sees(point) ? 1 : DUEL_FOG_LIGHT;
         if (this.campaignVisibility.sees(point)) return 1;
         return campaignDiscovered(state, point.x, point.y) ? 0.5 : 0;
     }
@@ -1494,30 +1468,6 @@ export class GameRenderer {
         this.ring(x,y,r*.73,'#a9e9ff',2.5,true);
         this.ring(x,y,r*.88,'#69e9dc',1.6);
         this.fxGlow('mintGlow',p.x,p.y,62,0.44,0.72);
-    }
-
-    drawDuelZone(elapsedMs) {
-        const { width, height } = this.map;
-        const zone = duelZone(elapsedMs, this.map);
-        const outsideRadius = Math.hypot(width, height);
-        // At the open board's scale the old 64 chords stray visibly from the ring.
-        const halfAngle = Math.acos(1 - DUEL_ZONE_EDGE_TOLERANCE / zone.radius);
-        const segments = Math.max(64, Math.ceil(Math.PI / halfAngle));
-        const at = (r, angle) => [zone.x + Math.cos(angle) * r, zone.y + Math.sin(angle) * r, 0];
-        this.ctx.globalAlpha = 0.32;
-        for (let n = 0; n < segments; n++) {
-            const a = n * TAU / segments, b = (n + 1) * TAU / segments;
-            this.polyWorld([at(zone.radius, a), at(outsideRadius, a), at(outsideRadius, b), at(zone.radius, b)], '#622c80');
-        }
-        // Keep both strokes centered on the authoritative boundary.
-        const stroke = 1 / this.camera.zoom;
-        this.ctx.globalAlpha = 0.78;
-        this.ring(zone.x, zone.y, zone.radius, '#392551', 7 * stroke);
-        this.ctx.globalAlpha = 1;
-        this.ring(zone.x, zone.y, zone.radius, '#dba8ff', 4 * stroke);
-        this.ring(zone.x, zone.y, zone.radius, '#fff2ff', 1.3 * stroke);
-        if (zone.phase === 'warning' && zone.nextRadius !== null)
-            this.ring(zone.x, zone.y, zone.nextRadius, '#ffdf8d', 3 * stroke, true);
     }
 
     drawBridge(bridge, unlocked) {
@@ -1996,6 +1946,30 @@ export class GameRenderer {
             const arrow = (u, v) => ({ x: x + size * (u * dx - v * dy), y: y + size * (u * dy + v * dx) });
             this.fill([arrow(15,0), arrow(-9,-13), arrow(-9,13)], shade);
             this.fill([arrow(10,0), arrow(-6,-8), arrow(-6,8)], color);
+        }
+        // Mark visible targets. The actual landing retests contact after movement.
+        const achievements = this.displaySource.stats?.challenges;
+        if (achievements && !achievements.unlocked.includes('flip')) {
+            const goal = achievements.unlocked.includes('ram') ? 5 : 3;
+            let count = 0;
+            for (const u of state.units) {
+                if (u.side !== 1 || u.hp <= 0 || u.z > 0 || !this.campaignVisibility.sees(u) ||
+                    hullDistance(landing, u) > VILLAGE_JUMP.landingMargin + u.radius) continue;
+                count++;
+                const p = project(u.x, u.y, 42);
+                const arrow = (x,y) => ({x:p.x+x*stroke, y:p.y+y*stroke});
+                this.fill([arrow(-7,-6),arrow(7,-6),arrow(0,3)], '#3b2732');
+                this.fill([arrow(-5,-5),arrow(5,-5),arrow(0,1)], sunlight);
+            }
+            if (count) {
+                const anchor = scale > 1 ? { x: camera.x + dx / scale, y: camera.y + dy / scale } : center;
+                for (let i=0; i<goal; i++) {
+                    const x = anchor.x + (i - (goal-1)/2)*11*stroke;
+                    const y = anchor.y - 21*stroke;
+                    this.painter.circle(x,y,5*stroke,'#122f45');
+                    if (i < count) this.painter.circle(x,y,3.5*stroke,count >= goal ? sunlight : cyan);
+                }
+            }
         }
         const jump = { distance, startedMs: 0 };
         const duration = VillageJump.duration(jump);
@@ -2563,7 +2537,7 @@ export class GameRenderer {
     // can then occlude the circuit, including when the deck is turning.
     drawChainRoof(building, offset, pose, cx, cy, size, deck, scale, opacity) {
         const { cells, type } = building;
-        const pad = Object.hasOwn(SOCKET_SHAPES, type);
+        const pad = !CONFIG.buildings[type].squad;
         const z = deck + 1 + ((pad ? FACILITY_HEIGHTS.socket : FACILITY_HEIGHTS[type]) + 2) * scale;
         const trim = CONFIG.buildings[type].color;
         const accent = '#d3fffc';
@@ -3616,9 +3590,7 @@ export class GameRenderer {
         }
         const fades = 1 - t;
         this.ctx.globalAlpha = fades;
-        if (effect.type === 'transform' || effect.type === 'evolve') {
-            this.drawEvolution(effect, t);
-        } else if (['pierce', 'repair-beam', 'shield-block'].includes(effect.type)) {
+        if (['pierce', 'repair-beam', 'shield-block'].includes(effect.type)) {
             this.drawUnitEffect(effect, t);
         } else if (effect.attackKind) {
             this.drawSpecialEffect(effect, t, p);
@@ -3841,31 +3813,6 @@ export class GameRenderer {
             this.lineWorld(points, '#155768', 9 * (1 - t) + 2);
             this.lineWorld(points, '#94ffce', 5 * (1 - t) + 1);
             this.sprite(ROLE_MARKS.shield, center.x, center.y, 0.64 / this.camera.zoom);
-        }
-    }
-
-    drawEvolution(effect, t) {
-        // The effect follows the evolving group throughout a turn.
-        const village = this.villageFrame(effect.villageId);
-        const building = village?.buildings.find((item) => item.id === effect.buildingId);
-        if (!building) return;
-        const point = getBuildingPosition(village.base, building, this.buildingPoint);
-        const scale = facilityScale(village.base);
-        const roof = TURRET_ART[building.type]?.muzzleHeight ?? FACILITY_HEIGHTS[building.type];
-        const height = this.getDeckHeight(village) + roof * scale;
-        const radius = scale * CELL.width * (this.reducedMotion ? 0.65 : 0.5 + t * 0.6);
-        this.ctx.globalAlpha = 1 - t;
-        const socket = effect.type === 'transform';
-        this.ring(point.x, point.y, radius, socket ? '#a1faff' : '#ffe59f', 3 - 2 * t, false, height);
-        if (this.reducedMotion) return;
-        const size = villageCellSize(village.base);
-        for (const { col, row } of building.cells) {
-            const position = localToWorld(village.base,
-                (building.col + col + .5 - village.base.cols / 2) * size,
-                (building.row + row + .5 - village.base.rows / 2) * size);
-            const pad = socket && (col || row);
-            const tip = project(position.x, position.y, height + (3 + (pad ? FACILITY_HEIGHTS.socket - roof : 0)) * scale);
-            this.fxFlash(socket ? 'mintGlow' : 'glow', tip.x, tip.y - t * size * .3, size * .6 * (1 - t), '#fffde5');
         }
     }
 
@@ -4203,7 +4150,6 @@ export class GameRenderer {
                 this.ctx.globalAlpha = 1;
             }
         }
-        if (this.duelMode) this.drawDuelZone(now);
         else if (this.campaignBoard === null) CONFIG.bridges.forEach((bridge, i) => this.drawBridge(bridge, state.unlockedBoard > i));
         else for (const portal of getWorldPortals(state)) {
             if (this.openCampaign) {
@@ -4288,7 +4234,6 @@ export class GameRenderer {
             const { kind, p, item, pose } = entry;
             if (kind === 'orb') this.drawOrbitBody(entry);
             if (kind === 'scenery') {
-                if (this.duelMode) this.ctx.globalAlpha = this.boardSurfaceLight(state, item);
                 this.sprite(item.asset, p.x, p.y, item.scale);
                 this.ctx.globalAlpha = 1;
             }

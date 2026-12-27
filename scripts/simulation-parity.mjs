@@ -26,6 +26,8 @@ const {
     createBattleWorld,
     restoreGame,
     createMultiplayerWorld,
+    restoreMultiplayer,
+    snapshotMultiplayer,
     getBattleReport,
     getCampaignBoard,
     getCombatAlert,
@@ -34,10 +36,12 @@ const {
     snapshotGame,
     stepGame,
 } = await import('@game/sim');
+const { completedChallenges } = await import('./lib/unlocked-fixture.mjs');
 const { createForecast } = await import('@game/forecast');
 
 // Start with enough parts for a full squad, and damage to repair on the first tick.
 const live = createGame({ seed: 271828 });
+completedChallenges(live);
 live.resources.parts = 2250;
 live.base.hp -= 500;
 
@@ -84,22 +88,10 @@ function compare(label, limit, commands, until) {
     console.log(label, 'PASS at tick', live.tick);
 }
 
-const build = (buildingType, cells) =>
-    cells.map(([col, row]) => ({ type: 'build', buildingType, col, row }));
 const start = [
-    ...build('socket', [
-        [0, 2],
-        [1, 2],
-        [0, 3],
-        [1, 3],
-    ]),
-    ...build('barracks', [
-        [5, 0],
-        [5, 2],
-        [4, 1],
-        [0, 0],
-        [1, 0],
-    ]),
+    { type: 'buildRect', buildingType: 'radar', col: 4, row: 2, w: 2, h: 2 },
+    { type: 'buildRect', buildingType: 'artilleryHall', col: 0, row: 0, w: 2, h: 3 },
+    { type: 'buildRect', buildingType: 'range', col: 4, row: 0, w: 2, h: 1 },
     { type: 'move', x: live.base.x + 500, y: live.base.y },
     { type: 'repair' },
 ];
@@ -175,12 +167,13 @@ assert.deepEqual(gameplay(rebuilt.state), original);
 assert.equal(sibling.state.tick, rebuilt.state.tick + 1);
 console.log('Rebuild and nested fork isolation PASS');
 
-for (const mode of ['duel', 'showcase']) {
+{
+    const mode = 'showcase';
     const source = createGame({ mode, seed: 271828, armySize: 20 });
     for (let i = 0; i < 8; i++) stepGame(source);
     const branch = createForecast(source);
     const input = (_, i) => i === 0
-        ? [{ type: 'move', x: source.base.x + 150, y: source.base.y, playerIndex: 0 }]
+        ? [{ type: 'move', x: source.base.x + 150, y: source.base.y }]
         : [];
     const ticks = branch.advance(24, { commands: input });
     assert.equal(ticks, 24);
@@ -194,7 +187,7 @@ assert.throws(() => createForecast(live.villages[0]), TypeError);
 assert.throws(() => createForecast(createMultiplayerWorld({ seed: 271828, playerId: 'a' })), TypeError);
 
 
-// The short duel is a regular engine world with no outside actors or policy recursion.
+// The short forecast is a regular engine world with no outside actors or policy recursion.
 const { runBattle, observedDeck, scannedDeck } = await import('../src/battle-forecast.js');
 const { stepStudy, considerRival } = await import('../src/tactical-forecast.js');
 const { boardRecord, savedBoardVillages } = await import('@game/board-runtime');
@@ -210,27 +203,27 @@ assert.deepEqual(Object.keys(enemy).sort(), ['buildings', 'cols', 'rows']);
 assert(enemy.buildings.every(b => !('id' in b || 'weapon' in b || 'count' in b)));
 const scenario = { a: own, b: enemy };
 const originalInput = structuredClone(scenario);
-const duel = createBattleWorld(scenario);
-assert.equal(duel.villages.length, 2);
-assert.equal(duel.openWorld, undefined);
-assert(!duel.villages.some(v => v.brain));
+const trialWorld = createBattleWorld(scenario);
+assert.equal(trialWorld.villages.length, 2);
+assert.equal(trialWorld.openWorld, undefined);
+assert(!trialWorld.villages.some(v => v.brain));
 const result = runBattle(scenario);
 assert.deepEqual(result, runBattle(scenario));
 assert.deepEqual(scenario, originalInput);
 assert(result.ticks > 0 && result.ticks <= 150);
-for (let i = 0; i < result.ticks; i++) stepGame(duel);
-assert.deepEqual(duel.villages.map(v => v.base.hp / v.base.maxHp), result.health);
-assert.equal(duel.effects.length + duel.events.length + duel.nodes.length, 0);
+for (let i = 0; i < result.ticks; i++) stepGame(trialWorld);
+assert.deepEqual(trialWorld.villages.map(v => v.base.hp / v.base.maxHp), result.health);
+assert.equal(trialWorld.effects.length + trialWorld.events.length + trialWorld.nodes.length, 0);
 
 // Controlled observations exercise save/restore partway through the AI's trial.
 const view = { power: { current: 10 }, allies: [], enemies: [], allowed: () => true, cores: [] };
 const village = sample.villages[0];
 const brain = home.brain;
-considerRival(home, brain, view, false);
+considerRival(home, brain, view);
 assert(!brain.study);
 view.cores.push({ target: village.base, gap: 700, strength: 10 });
 const observer = Object.create(home, { villages: { value: [home, village] } });
-considerRival(observer, brain, view, false);
+considerRival(observer, brain, view);
 assert(brain.study.scenario.b.buildings.every(b => !b.count));
 for (let i = 0; i < 13; i++) stepStudy(brain, sample.elapsedMs);
 const partial = snapshotGame(sample);
@@ -246,7 +239,7 @@ const broken = savedBoardVillages(partial.openWorld.boards[0]).find(v => v.id ==
 broken.brain.study.cursor = 100000;
 assert.throws(() => restoreGame(partial));
 view.cores = [];
-considerRival(observer, brain, view, false);
+considerRival(observer, brain, view);
 assert(!brain.study);
 console.log('Local battle, fog, input isolation and AI study replay PASS');
 
@@ -660,10 +653,11 @@ await checkVillageHistory();
     roundedDrop(1);
 
     const orbitJump = createGame({ seed });
+    completedChallenges(orbitJump);
     orbitJump.resources.parts = 20000;
-    stepGame(orbitJump, [0, 1].map(col => ({ type: 'build', buildingType: 'socket', col, row: 0 })));
+    stepGame(orbitJump, [{ type: 'buildRect', buildingType: 'orbit', col: 0, row: 0, w: 2, h: 1 }]);
     elapsed(orbitJump, 55);
-    assert(orbitJump.base.orbit?.count, 'orbit fixture is built through real socket commands');
+    assert(orbitJump.base.orbit?.count, 'orbit fixture is built from a two-cell rectangle');
     const orbitTarget = orbitJump.units.find(u => u.factionId !== 0);
     assert(orbitTarget);
     orbitJump.units.splice(0, orbitJump.units.length, orbitTarget);
@@ -694,9 +688,19 @@ await checkVillageHistory();
     const legacy = createGame({ seed });
     stepGame(legacy, [{ type: 'discharge' }]);
     assert(!legacy.base.jump && !legacy.effects.some(e => e.type === 'discharge'));
-    const duel = createGame({ mode: 'duel', seed });
-    stepGame(duel, [jump]);
-    assert.equal(duel.base.jump, undefined, 'network and duel rules unchanged');
+    // A release with no aim is also inert over the shared command path.
+    // A real in-flight checkpoint must replay through the same landing.
+    const joined = createMultiplayerWorld({ seed, playerId: 'pilot' });
+    const own = order => ({ ...order, playerId: 'pilot' });
+    stepGame(joined, [own(jump)]);
+    assert.equal(joined.base.jump, undefined);
+    stepGame(joined, [own(aim(joined)), own(jump)]);
+    assert(joined.base.jump);
+    const replica = restoreMultiplayer(snapshotMultiplayer(joined));
+    elapsed(joined, 24);
+    elapsed(replica, 24);
+    assert(!joined.base.jump);
+    assert.deepEqual(snapshotMultiplayer(joined), snapshotMultiplayer(replica));
     console.log('Village jump charge, cooldown, save, unit impulse and hull rebound PASS');
 }
 

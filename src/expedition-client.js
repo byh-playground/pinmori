@@ -27,6 +27,7 @@ export function openExpeditionClient({
     partySeat,
     profile,
     save,
+    soloProfile,
     initiallyHidden,
     onWorld,
     onStatus,
@@ -78,6 +79,7 @@ export function openExpeditionClient({
                 staged = new ExpeditionReadModel(event);
                 stagedType = event.type;
                 staged.updateView(event.view);
+                if (!url) soloProfile?.observe(staged);
                 break;
             case 'landed':
                 onLanded(event);
@@ -96,8 +98,10 @@ export function openExpeditionClient({
             case 'view': {
                 const target =
                     staged?.sceneRevision === event.revision ? staged : model;
-                if (target?.sceneRevision === event.revision)
+                if (target?.sceneRevision === event.revision) {
                     target.updateView(event.view);
+                    if (!url) soloProfile?.observe(target);
+                }
                 break;
             }
             case 'connection':
@@ -119,17 +123,20 @@ export function openExpeditionClient({
                 break;
         }
     };
-    const ready = createSimulationHost({
-        workerUrl,
-        runtimeModuleUrl,
-        frameBytes: EXPEDITION_POSE_BYTES,
-        init: { endpoint: url, partySeat, profile, save, recordReplay: Boolean(onReplay), hidden: initiallyHidden },
-        onEvent,
-        onError: reject,
-    }).then((active) => {
+    const ready = (async () => {
+        const soloUnlocks = !url && soloProfile ? await soloProfile.read() : undefined;
+        if (closed) return;
+        const active = await createSimulationHost({
+            workerUrl,
+            runtimeModuleUrl,
+            frameBytes: EXPEDITION_POSE_BYTES,
+            init: { endpoint: url, partySeat, profile, save, soloUnlocks, recordReplay: Boolean(onReplay), hidden: initiallyHidden },
+            onEvent,
+            onError: reject,
+        });
         if (closed) return active.close();
         host = active;
-    }, reject);
+    })().catch(reject);
 
     const api = {
         get mode() {
