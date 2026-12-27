@@ -5002,7 +5002,7 @@ function recoilUnit(unit, amount, kind) {
     const mass = StrikePhysics.mass(unit);
     const impulse = StrikePhysics.collisionImpulse(profile.mass * mass, profile.speed, 1, StrikePhysics.strength(amount));
     applyImpulseAlong(unit, unit.dir + Math.PI, impulse * CONFIG.impact.recoilFraction);
-    CombatVitals.for().hitStop();
+    CombatVitals.for(unit).hitStop();
 }
 // Feed momentum into the same terrain and hull sweeps as a landing. A hit
 // cannot cancel a jump, change steering or clamp a faster existing recoil.
@@ -5030,7 +5030,7 @@ function applyStrikeImpact(target, amount, source, contact) {
         const lift = contact.solvedImpulse * CONFIG.impact.launch.liftRatio;
         if (target.ownerUnit) target.motion.impulse(0,0,lift/StrikePhysics.mass(target),CONFIG.impact.launch.maxSpeed);
         else if (lift > 0) unitImpact.body(target).applyImpulse({ x: 0, y: 0, z: lift });
-        CombatVitals.for().hitStop();
+        CombatVitals.for(target).hitStop();
         return strength;
     }
     const kind = contact?.kind ?? 'projectile';
@@ -5063,10 +5063,10 @@ function applyStrikeImpact(target, amount, source, contact) {
     const impulse = contact?.transferred ?? StrikePhysics.collisionImpulse(mass, contact?.speed ?? profile.speed, StrikePhysics.mass(target), strength * falloff * gain);
     if (impulse > 0) {
         applyImpulseAlong(target, angle, impulse, contact?.lift ?? (kind === 'burst' ? 1 : 0));
-        CombatVitals.for().hitStop();
+        CombatVitals.for(target).hitStop();
         if (contact?.recoil && !source.isCore && Object.hasOwn(CONFIG.units, source.type)) {
             applyImpulseAlong(source, angle + Math.PI, impulse * CONFIG.impact.recoilFraction);
-            CombatVitals.for().hitStop();
+            CombatVitals.for(source).hitStop();
         }
     }
     return strength;
