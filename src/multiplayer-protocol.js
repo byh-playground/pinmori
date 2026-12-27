@@ -1,8 +1,9 @@
+import { validPart } from './body-layout.js';
 import { rectangleTypes } from './rect-build.js';
 
 // Game control and state-transfer envelope; command sequencing is GameKit's responsibility.
 export const PINMORI_NETWORK_SETTINGS = Object.freeze({
-    protocol:'pinmori-expedition-35',
+    protocol:'pinmori-expedition-36',
     tickRate:10,
     topology:'star-command',
     profile:'interpolated',
@@ -44,6 +45,8 @@ export function acceptsExpeditionCommand(command) {
         return Number.isSafeInteger(col) && col >= 0 && Number.isSafeInteger(row) && row >= 0 &&
             rectangleTypes(w, h).includes(buildingType);
     }
+    if (command?.type === 'attack' && command.targetPart != null &&
+        !validPart(command.targetPart)) return false;
     return expeditionCommands.has(command?.type);
 }
 

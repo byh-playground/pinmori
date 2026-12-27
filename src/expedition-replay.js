@@ -13,7 +13,7 @@ export function checkpointHash(text) {
 }
 
 const fields = new Map([
-    ['move', ['x', 'y']], ['attack', ['x', 'y', 'targetId']], ['recall', []],
+    ['move', ['x', 'y']], ['attack', ['x', 'y', 'targetId', 'targetPart']], ['recall', []],
     ['buildRect', ['buildingType', 'col', 'row', 'w', 'h']],
     ['moveFacility', ['buildingId', 'col', 'row']], ['demolish', ['buildingId']],
     ['expand-village', ['level']], ['repair', []], ['portal', ['to']], ['rebuild', []],
@@ -27,7 +27,7 @@ export function gameCommand(data, playerId) {
     const command = { type: data.type, playerId };
     for (const k of keys) {
         const value = data[k];
-        if (k === 'targetId' && value == null) continue;
+        if ((k === 'targetId' || k === 'targetPart') && value == null) continue;
         if (k === 'buildingType' ? typeof value !== 'string' || !/^[a-zA-Z0-9_-]{1,48}$/.test(value)
             : !Number.isFinite(value)) return null;
         command[k] = value;

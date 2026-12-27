@@ -5,9 +5,11 @@ const MAX_FRAME_BYTES = 2 * 1024 * 1024;
 export { MAX_FRAME_BYTES as EXPEDITION_POSE_BYTES };
 
 const HEADER_BYTES = 48;
-const VERSION = 2;
+const VERSION = 3;
 const TYPE_FIELDS = worldPoseTypes.map((type) =>
-    Object.keys(type.renderSchema).map((path) => path.split('.')),
+    // Numeric segments denote array indices. Preserve the shape of the
+    // source for both worker and main-thread PresentationRuntime captures.
+    Object.keys(type.renderSchema).map(path => path.split('.').map(k => /^\d+$/.test(k) ? Number(k) : k)),
 );
 const TEXT = new TextEncoder();
 const DECODE = new TextDecoder();
@@ -110,7 +112,8 @@ class PoseBuffer {
             if (value === undefined) continue;
             let target = source;
             const leaf = path.length - 1;
-            for (let i = 0; i < leaf; i++) target = target[path[i]] ??= {};
+            for (let i = 0; i < leaf; i++)
+                target = target[path[i]] ??= typeof path[i + 1] === 'number' ? [] : {};
             target[path[leaf]] = value;
         }
         return source;

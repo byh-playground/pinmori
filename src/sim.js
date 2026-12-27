@@ -24,6 +24,8 @@ import {
 } from './simulation-output.js';
 export { getBattleReport, getPresentationEnds, lastDefeatedDesign } from './simulation-output.js';
 import { createBrain, validBrain, villageCommands } from './village-ai.js';
+import { validPart } from './body-layout.js';
+import { initArticulation, chainSpec, contactBodies, closestBody, prepareLink, finishLink, linkImpulse, coupleChain, validChain } from './articulated-body.js';
 import { CAMPAIGN_TERRAIN_GENERATION } from './campaign-terrain.js';
 import {
     SQUAD_BUILDINGS,
@@ -66,7 +68,7 @@ import {
 import {
     SeededPRNG, tickTime, statelessRandom, UniformGrid,
     ObstacleField, SurfaceMotion, MotionResult, pointSegmentDistance,
-    ContactSolver, ContactEvent, ACTIVE, DYNAMIC, PAIRS, VERTICAL, SEPARATE, SOFT, SOLID,
+    ContactSolver, ContactEvent, ACTIVE, DYNAMIC, PAIRS, VERTICAL, SEPARATE, PASS, SOFT, SOLID,
     PathGrid, RouteFinder, UNREACHED,
 } from './simulation-sdk.js';
 import { terrainNavigation } from './terrain-navigation.js';
@@ -204,7 +206,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.71.0',
+    version: '0.72.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -469,7 +471,7 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const MULTIPLAYER_FORMAT = 35;
+export const MULTIPLAYER_FORMAT = 36;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -1577,6 +1579,10 @@ function boardSpawnAdapter(state, definition) {
                 level, spawnOrigin, loot: worldLoot(level, def.loot ?? OPEN_WORLD.baseLoot),
                 ...(boss && { boss: true }),
             });
+            if (boss) initArticulation(unit, (p,r,prior) =>
+                rt.field.pointClear(p.x,p.y,r) &&
+                rt.field.segmentClear(prior.x,prior.y,p.x,p.y,r,null,true,0) &&
+                villages.every(v => hullDistance(v.base,p) >= r));
             // Real ID and HP exist even when the spawn is outside the active area.
             if (!simulationChunksForSpawn.has(chunkAt(unit.x, unit.y))) {
                 record.units.pop();
@@ -2210,12 +2216,23 @@ function runtime(state) {
     // An impulse body has the same relation to every other body, so one
     // extra solver group suffices regardless of how many villages exist.
     const impulseGroup = villageFaction(isOpenCampaign(state) ? boardDefinition(state).villages.length : 1);
-    const groups = impulseGroup + 1;
-    solver.setRelations(groups, Uint8Array.from({ length: groups * groups }, (_, index) => {
-        const a = Math.floor(index / groups), b = index % groups;
-        return a === impulseGroup || b === impulseGroup || factionsHostile(a, b) ? SOLID : SOFT;
-    }));
+    // Sections within one body overlap at the hinge. Each separate body
+    // still collides with every other one through GameKit.
+    let relationCount = 0;
+    const setBodyGroups = count => {
+        const groups = impulseGroup + 1 + count;
+        if (relationCount === groups) return;
+        solver.setRelations(groups, Uint8Array.from({length:groups*groups},(_,index)=>{
+            const a=Math.floor(index/groups), b=index%groups;
+            if(a>impulseGroup || b>impulseGroup) return a===b ? PASS : SOLID;
+            return a===impulseGroup || b===impulseGroup || factionsHostile(a,b) ? SOLID : SOFT;
+        }));
+        relationCount=groups;
+    };
+    setBodyGroups(0);
     rt = {
+        setBodyGroups,
+        bodyGroups:new WeakMap(),
         unlockedBoard: state.unlockedBoard,
         impulseGroup,
         unitFactions: new Set(),
@@ -2246,6 +2263,9 @@ function runtime(state) {
         live: [],
         liveIndices: [],
         bossUnits: [],
+        articulated: [],
+        bodyIndices: new WeakMap(),
+        links: [],
         deadImpacts: [],
         landings: new Map(),
         landedThisTick: new Set(),
@@ -3209,6 +3229,7 @@ export function applyCommand(state, command) {
                 x,
                 y,
                 targetId: command.targetId ?? null,
+                ...(command.targetId != null && validPart(command.targetPart) && {targetPart:command.targetPart}),
             };
         }
         state.recallRemaining = 0;
@@ -3370,7 +3391,15 @@ function queryHostileUnits(rt, source, x, y, radius) {
         rt.enemyBuckets.set(faction, group);
     }
     if (group === null) rt.nearby.length = 0;
-    else rt.spatial.queryCircle(x, y, radius, rt.nearby, group);
+    else {
+        rt.spatial.queryCircle(x, y, radius, rt.nearby, group);
+        for (const root of rt.articulated) {
+            if (!hostile(source,root)) continue;
+            const index = rt.bodyIndices.get(root);
+            if (!rt.nearby.includes(index) && root.chain.some(p => (p.x-x)**2+(p.y-y)**2 <= radius*radius))
+                rt.nearby.push(index);
+        }
+    }
 }
 function buildSpatial(state, rt) {
     rt.spatial.clear();
@@ -3378,6 +3407,7 @@ function buildSpatial(state, rt) {
     rt.live.length = 0;
     rt.liveIndices.length = 0;
     rt.bossUnits.length = 0;
+    rt.articulated.length = rt.links.length = 0;
     rt.deadImpacts.length = 0;
     rt.playerCombat.length = 0;
     rt.unitFactions.clear();
@@ -3399,7 +3429,15 @@ function buildSpatial(state, rt) {
         rt.idMap.set(unit.id, unit);
         rt.live.push(unit);
         rt.liveIndices.push(i);
-        if (unit.boss) rt.bossUnits.push(unit);
+        if (unit.boss) {
+            rt.bossUnits.push(unit);
+            if (initArticulation(unit)) {
+                rt.articulated.push(unit);
+                rt.bodyGroups.set(unit,rt.impulseGroup+rt.articulated.length);
+                rt.bodyIndices.set(unit,i);
+                rt.links.push(...contactBodies(unit).slice(1));
+            }
+        }
         if (unit.villageId != null && CONFIG.units[unit.type].damage > 0) {
             rt.playerCombat.push(unit);
         }
@@ -3414,7 +3452,7 @@ function nearestEnemy(state, rt, unit, radius, camp, leash = camp?.leashRadius) 
     let target = null;
     let best = radius * radius;
     for (const index of rt.nearby) {
-        const other = state.units[index];
+        const other = closestBody(state.units[index],unit);
         if (!hostile(unit, other) || other.hp <= 0 || (camp && DISTANCE(other, camp) > leash))
             continue;
         const dx = other.x - unit.x;
@@ -3466,7 +3504,7 @@ function scanEscort(state, rt) {
     let nearest = null, distance = Infinity, nearby = 0, count = 0, power = 0;
     queryHostileUnits(rt, base, base.x, base.y, radius);
     for (const index of rt.nearby) {
-        const unit = state.units[index];
+        const unit = closestBody(state.units[index],base);
         if (unit.hp <= 0 || !hostile(base, unit)) continue;
         const gap = DISTANCE(base, unit);
         if (gap > radius || !campaignVisible(state, unit)) continue;
@@ -3557,14 +3595,16 @@ function landVillageJump(state, rt, base, nowMs) {
     base.jumpReadyMs = nowMs + VILLAGE_JUMP.recoveryMs;
     const radius = VILLAGE_JUMP.landingMargin;
     let enemiesLaunched = 0;
-    for (const unit of rt.live) {
+    for (const root of rt.live) {
+        const unit = root.chain ? contactBodies(root).reduce((a,b) =>
+            isAirborne(b) || !isAirborne(a) && hullDistance(base,a)-a.radius <= hullDistance(base,b)-b.radius ? a : b) : root;
         const gap = hullDistance(base, unit);
         if (unit.hp <= 0 || isAirborne(unit) || gap > radius + unit.radius) continue;
         const edge = hullExterior(base, unit);
         if (!rt.field.segmentClear(edge.x, edge.y, unit.x, unit.y, 0, null, true, 0)) continue;
         applyStrikeImpact(unit, CONFIG.impact.referenceDamage * Math.max(0.25, 1 - gap / (radius + unit.radius)),
             base, { kind: 'burst' });
-        if (hostile(base, unit) && isAirborne(unit)) enemiesLaunched++;
+        if (hostile(base, unit) && (unit.link ? unit.link.vz > 0 : isAirborne(unit))) enemiesLaunched++;
     }
     const { halfWidth, halfHeight } = villageShape(base);
     effect(state, 'village-landing', base.x, base.y, {
@@ -3587,7 +3627,8 @@ function playerTarget(state, rt, unit) {
     let target = null;
     let best = Infinity;
     for (const index of rt.nearby) {
-        const candidate = units[index];
+        const actor = units[index];
+        const candidate = closestBody(actor,unit,actor.id===explicit ? state.order.targetPart : undefined);
         if (candidate.hp <= 0 || !hostile(unit, candidate)) continue;
         const dx = x - candidate.x;
         const dy = y - candidate.y;
@@ -3723,7 +3764,7 @@ function campAlert(state, rt, campId, camp) {
             best = distance;
         }
     };
-    for (const index of rt.nearby) consider(state.units[index]);
+    for (const index of rt.nearby) consider(closestBody(state.units[index],camp));
     for (const village of state.villages) consider(village.base);
     return target;
 }
@@ -3757,7 +3798,7 @@ function opponentTarget(state, rt, unit, response, groupTarget) {
     const units = state.units;
     queryHostileUnits(rt, unit, x, y, scan);
     for (const index of rt.nearby) {
-        const target = units[index];
+        const target = closestBody(units[index],unit);
         if (target.hp <= 0 || !hostile(unit, target)) continue;
         const dx = target.x - x;
         const dy = target.y - y;
@@ -4312,7 +4353,8 @@ function formationStep(state, rt, unit, goal, baseDesired, speed, dtMs) {
     return { x: unit.x + (dx / distance) * stride, y: unit.y + (dy / distance) * stride };
 }
 function combatTarget(state, rt, unit) {
-    const target = rt.idMap.get(unit.targetId);
+    const order = unit.villageId != null ? villageOf(state,unit).order : null;
+    const target = closestBody(rt.idMap.get(unit.targetId),unit,order && order.targetId === unit.targetId ? order.targetPart : undefined);
     if (!target || target.hp <= 0 || !sameCombatBoard(worldOf(state), unit, target)) return null;
     if (unit.villageId == null && !withinCombatArea(state, unit, target, combatResponse(state, rt, unit)))
         return null;
@@ -4342,7 +4384,7 @@ function rangedRetreat(state, rt, unit, target, reach) {
 }
 
 function attackObjective(state, rt) {
-    const target = rt.idMap.get(state.order.targetId);
+    const target = closestBody(rt.idMap.get(state.order.targetId),state.base,state.order.targetPart);
     if (isOpenCampaign(state) && playerOwned(state) && target && !campaignVisible(state,target)) return state.order;
     return target?.hp > 0 ? target : state.order;
 }
@@ -4937,7 +4979,7 @@ function clearsVillageHeight(hull, unit) {
         z > hull.liftMax + VillageJump.deckHeight(hull.base);
 }
 
-function limitVillagePush(state, bases, motions, rt, bodies) {
+function limitVillagePush(state, bases, motions, rt, bodies, active) {
     for (const v of bases) portalFor(v)?.yielding.clear();
     for (let j = 0; j < bases.length; j++) {
         const portal = portalFor(bases[j]);
@@ -4945,8 +4987,8 @@ function limitVillagePush(state, bases, motions, rt, bodies) {
         let next = motions[j];
         const travel = hullTravelDistance(base, next);
         if (travel < 1 / FP) continue;
-        for (let i = 0; i < rt.live.length; i++) {
-            const unit = rt.live[i],
+        for (let i = 0; i < active.length; i++) {
+            const unit = active[i],
                 endpoint = { x: bodies.x[i] / FP, y: bodies.y[i] / FP };
             if (clearsVillageHeight(rt.movementHulls[j], unit)) continue;
             const reach = unit.radius + DISTANCE(unit, endpoint) + travel;
@@ -5102,7 +5144,8 @@ function moveBodies(state, rt, dtMs) {
     rt.contactVelocity ??= new WeakMap();
     prepareFormationLayouts(state, rt);
     const live = rt.live;
-    const movers = rt.deadImpacts.length ? live.concat(rt.deadImpacts) : live;
+    const active = rt.links.length ? live.concat(rt.links) : live;
+    const movers = rt.deadImpacts.length ? active.concat(rt.deadImpacts) : active;
     const captureEndpoints = hasOutput(state);
     rt.landings.clear();
     rt.landedThisTick.clear();
@@ -5158,15 +5201,17 @@ function moveBodies(state, rt, dtMs) {
         liftMin: Math.min(VillageJump.lift(base, state.elapsedMs - dtMs), VillageJump.lift(base, state.elapsedMs)),
         liftMax: Math.max(VillageJump.lift(base, state.elapsedMs - dtMs), VillageJump.lift(base, state.elapsedMs)),
     }));
+    rt.setBodyGroups(rt.articulated.length);
     const bodies = rt.solver.begin(movers.length, dtMs / 1000);
     const decay = DMath.pow(0.5, dtMs / CONFIG.impact.halfLifeMs);
     const airDecay = ActorMotion.airFactor(dtMs, CONFIG.impact.launch.airDrag);
-    const hasImpulse = live.some((unit) => unit.impact);
+    const hasImpulse = rt.links.length || live.some((unit) => unit.impact);
     for (let i = 0; i < movers.length; i++) {
         const unit = movers[i];
-        const dead = i >= live.length;
+        const dead = i >= active.length;
+        if (unit.ownerUnit) prepareLink(unit,dtMs/1000,CONFIG.impact.launch.gravity,FP);
         const inFlight = isAirborne(unit);
-        if (inFlight) {
+        if (inFlight && !unit.ownerUnit) {
             const { z, impact } = unit;
             const vzFP = impact.vzFP;
             if (captureEndpoints && awaitingFuseBurst(unit)) rt.fuseFlightStarts.set(unit.id, { ...unit, impact: { ...impact } });
@@ -5177,7 +5222,7 @@ function moveBodies(state, rt, dtMs) {
             }
         }
         let desired = unit;
-        if (!dead && !inFlight) {
+        if (!dead && !inFlight && !unit.ownerUnit) {
             const owner = villageOf(state, unit);
             desired = desiredUnitMotion(owner, rt, unit, motions[bases.indexOf(owner)] ?? motions[0], dtMs);
         }
@@ -5200,10 +5245,12 @@ function moveBodies(state, rt, dtMs) {
         bodies.ry[i] = impact?.remainderY ?? 0;
         bodies.radius[i] = unit.radius;
         bodies.mass[i] = impactMass(unit);
-        bodies.key[i] = unit.id;
+        bodies.key[i] = unit.ownerUnit ? -i-1 : unit.id;
         // A voluntary takeoff keeps the ordinary faction contact policy. Ally recruits
         // share a muzzle, while terrain and hostile bodies remain physically solid.
-        bodies.group[i] = impact && !unit.deployment && !rt.ramDrivers[i] ? rt.impulseGroup : unit.factionId;
+        bodies.group[i] = !dead && (unit.ownerUnit || unit.chain)
+            ? rt.bodyGroups.get(unit.ownerUnit ?? unit)
+            : impact && !unit.deployment && !rt.ramDrivers[i] ? rt.impulseGroup : unit.factionId;
         bodies.softCap[i] = 100;
         // The existing spatial/contact solver handles both hostile contacts and friendly impulse transfers.
         // Do not turn peaceful formation movement into solid-body combat.
@@ -5218,7 +5265,7 @@ function moveBodies(state, rt, dtMs) {
         if (!solveRamContact(state, rt, movers, rt.contact)) rt.solver.resolve(rt.contact);
     rt.solver.end();
     rt.solver.separate();
-    limitVillagePush(state, bases, motions, rt, bodies);
+    limitVillagePush(state, bases, motions, rt, bodies, active);
     const hullTravel = bases.map(({ base }, i) => hullTravelDistance(base, motions[i]));
     for (let i = 0; i < movers.length; i++) {
         const unit = movers[i];
@@ -5236,7 +5283,21 @@ function moveBodies(state, rt, dtMs) {
                 Math.abs(unit.y - base.y) > halfHeight + bound ||
                 hullDistance(base, unit) > bound
             ) continue;
-            endpoint = unitHullContact(rt, base, next, unit, endpoint, bodies, i);
+            const free = endpoint;
+            endpoint = unitHullContact(rt, base, next, unit, free, bodies, i);
+            if ((unit.chain || unit.ownerUnit) && endpoint !== free && hullTravel[j] > 0) {
+                // A moving deck transfers its swept displacement to this
+                // section. The positional cleanup below adds no second kick.
+                const nx=endpoint.x-free.x, ny=endpoint.y-free.y;
+                const len=DMath.hypot(nx,ny);
+                const drive=((next.x-base.x)*nx+(next.y-base.y)*ny)/(len||1);
+                if (len>1/FP && drive>0) {
+                    const gain=Math.min(drive,len)*1000*FP/(len*dtMs);
+                    bodies.ivx[i]+=Math.round(nx*gain);
+                    bodies.ivy[i]+=Math.round(ny*gain);
+                    bodies.flags[i]|=DYNAMIC;
+                }
+            }
             reach = unit.radius + DISTANCE(unit, endpoint);
         }
         const x = Math.round(endpoint.x * FP) / FP;
@@ -5245,6 +5306,10 @@ function moveBodies(state, rt, dtMs) {
         recordVelocity(rt, unit, endpoint, dtMs);
         unit.x = x;
         unit.y = y;
+        if (unit.ownerUnit) {
+            finishLink(unit,bodies,i,dtMs,FP);
+            continue;
+        }
         if (rt.ramDrivers[i]) finishRamHullContact(rt, unit, i, endpoint);
         if (bodies.flags[i] & DYNAMIC) {
             const lifted = rt.ramLift.has(i);
@@ -5253,6 +5318,27 @@ function moveBodies(state, rt, dtMs) {
             const friction = lifted ? airDecay : rt.ramDrivers[i] ? 1 : decay;
             unitImpact.storeSolvedVelocity(unit, bodies, i, friction, airDecay, cap);
         }
+    }
+    const finalHulls = rt.articulated.length ? bases.map(({base},i)=>({...base,...motions[i]})) : null;
+    for (const head of rt.articulated) {
+        coupleChain(head,chainSpec(head),dtMs/1000,(part,goal)=>{
+            rt.surface.advance(part.x,part.y,goal.x,goal.y,part.radius,null,false,rt.motion);
+            let dst={x:rt.motion.x,y:rt.motion.y};
+            for (let j=0;j<bases.length;j++) {
+                if (clearsVillageHeight(rt.movementHulls[j],part)) continue;
+                const at=finalHulls[j];
+                if (hullDistance(at,part)>part.radius+DISTANCE(part,dst)) continue;
+                dst=unitHullContact(rt,at,at,part,dst);
+            }
+            const v=rt.contactVelocity.get(part);
+            v.x+=(dst.x-part.x)*1000/dtMs;
+            v.y+=(dst.y-part.y)*1000/dtMs;
+            return dst;
+        },(x,y)=>{
+            const mass=impactMass(head);
+            unitImpact.applyImpulse(head,{x:x*mass,y:y*mass});
+        });
+        rt.spatial.move(rt.bodyIndices.get(head),head.x,head.y);
     }
     for (let i = 0; i < bases.length; i++) {
         const v=bases[i],base=v.base,next=motions[i];
@@ -5314,15 +5400,16 @@ function damage(state, target, amount, source, contact = null) {
     if (actual > 0) recordStrike(state, target, source, actual, incoming - amount, contact?.turret);
     if (actual > 0) recordCombatAlert(state, target, source);
     const impactStrength = actual > 0 ? applyStrikeImpact(target, amount, source, contact) : 0;
-    target.hp -= actual;
-    noteDamage(state, target, source, contact, actual);
-    target.lastHitFaction = source?.factionId ?? source?.side ?? 0;
-    if (target.hp <= 0 && target.special?.kind !== 'fuse') {
-        delete target.special;
-        if (CONFIG.units[target.type]?.special?.kind === 'fuse') target.fuseQueued = true;
+    const owner = target.ownerUnit ?? target;
+    owner.hp -= actual;
+    noteDamage(state, owner, source, contact, actual);
+    owner.lastHitFaction = source?.factionId ?? source?.side ?? 0;
+    if (owner.hp <= 0 && owner.special?.kind !== 'fuse') {
+        delete owner.special;
+        if (CONFIG.units[target.type]?.special?.kind === 'fuse') owner.fuseQueued = true;
     }
     if (target === state.base) state.base.hitMs = 150;
-    else target.hitMs = 120;
+    else owner.hitMs = 120;
     const hitX = source?.originX ?? source?.x;
     const hitY = source?.originY ?? source?.y;
     const heavyHit = ['charge', 'burst', 'area', 'pierce'].includes(contact?.kind);
@@ -5365,6 +5452,7 @@ function launchProjectile(state, source, target, amount, profile, details = {}) 
         ageMs: 0,
         durationMs: profile.durationMs,
         ...details,
+        ...(details.targetId !== null && (target.ownerUnit || target.chain) && {targetLink:target.linkIndex ?? 0}),
     });
     recordShooter(world, source, state.projectiles.at(-1));
 }
@@ -5393,6 +5481,41 @@ function fire(state, unit, target) {
     else damage(state, target, attackDamage, unit, { kind: 'melee', recoil: true });
 }
 
+// Spatial buckets store one entry per unit. A tail can be inside a weapon's
+// reach with the head entirely outside the query. Enumerate these bodies
+// separately; one strike or volley can still credit only one unit per ID.
+function visitWeaponBodies(state, rt, visit, origin, accepts) {
+    for (const index of rt.nearby) {
+        const unit = state.units[index];
+        if (!unit.chain) visit(unit);
+    }
+    for (const head of rt.articulated) {
+        if (head.hp <= 0) continue;
+        // A shape that overlaps several links strikes the nearest valid one.
+        // A ranking query instead needs to compare all bodies individually.
+        let nearest, contact, best = Infinity;
+        for (const part of contactBodies(head)) {
+            if (!accepts) {
+                visit(part);
+                continue;
+            }
+            const gap = DISTANCE(origin, part) - part.radius;
+            const hit = gap < best && accepts(part);
+            if (hit) {
+                contact = hit;
+                nearest = part;
+                best = gap;
+            }
+        }
+        if (nearest) visit(nearest, contact);
+    }
+}
+
+function trackedShotTarget(rt, shot) {
+    const unit = rt.idMap.get(shot.targetId);
+    return unit?.chain && shot.targetLink != null ? contactBodies(unit)[shot.targetLink] : unit;
+}
+
 // Use the same visibility, terrain and hostility tests for ordinary fire and
 // delayed effects. Only the ranking policy differs between the four sockets.
 function turretEnemy(state, rt, origin, range, minRange = 0, visited = null, attacker = state, mode, splash = 0, accept = null) {
@@ -5400,10 +5523,9 @@ function turretEnemy(state, rt, origin, range, minRange = 0, visited = null, att
     let picked = null, bestRank = Infinity, bestDistance = Infinity;
     const cluster = splash > 0 ? [] : null;
     function consider(enemy) {
-        if (!hostile(attacker, enemy) || enemy.hp <= 0 || visited?.includes(enemy)) return;
-        if (accept && !accept(enemy)) return;
+        if (!hostile(attacker, enemy) || enemy.hp <= 0 || visited?.some(other => other.id === enemy.id)) return;
         const distance = enemy.isCore ? hullDistance(enemy, origin) : DISTANCE(origin, enemy);
-        if (distance < minRange || distance > range) return;
+        if (distance < minRange || distance > range || (accept && !accept(enemy))) return;
         let rank = mode === 'diode' ? enemy.hp : 0;
         if (cluster && !enemy.isCore) {
             // Evaluate density only on a ready volley. Do not overwrite rt.nearby
@@ -5411,8 +5533,12 @@ function turretEnemy(state, rt, origin, range, minRange = 0, visited = null, att
             rt.spatial.queryCircle(enemy.x, enemy.y, splash, cluster, -1);
             for (const index of cluster) {
                 const member = state.units[index];
-                if (member.hp > 0 && hostile(attacker, member) &&
+                if (!member.chain && member.hp > 0 && hostile(attacker, member) &&
                     DISTANCE(enemy, member) <= splash) rank--;
+            }
+            for (const head of rt.articulated) {
+                if (head.hp > 0 && hostile(attacker, head) &&
+                    contactBodies(head).some(part => DISTANCE(enemy, part) <= splash)) rank--;
             }
         }
         if (rank > bestRank || (rank === bestRank &&
@@ -5422,7 +5548,7 @@ function turretEnemy(state, rt, origin, range, minRange = 0, visited = null, att
         bestRank = rank;
         bestDistance = distance;
     }
-    for (const index of rt.nearby) consider(state.units[index]);
+    visitWeaponBodies(state, rt, consider);
     for (const village of state.villages) consider(village.base);
     return picked;
 }
@@ -5436,7 +5562,7 @@ function chainTurretShot(state, rt, origin, first, weapon, details) {
     for (let hop = 0; target && hop <= weapon.chainJumps; hop++) {
         if (!target.isCore) enemiesHit++;
         damage(state, target, hit, origin, { kind: 'electric', origin: source, turret: details.turret });
-        if (!target.isCore && target.hp > 0) target.slowRemaining = TIME.start(weapon.slowMs);
+        if (!target.isCore && target.hp > 0) (target.ownerUnit ?? target).slowRemaining = TIME.start(weapon.slowMs);
         effect(state, 'turret-arc', source.x, source.y, {
             ...details,
             tx: target.x,
@@ -5571,7 +5697,7 @@ function orbitThreat(state, rt, weapon) {
         nearest = gap;
         threat = enemy;
     }
-    for (const index of rt.nearby) consider(state.units[index]);
+    visitWeaponBodies(state, rt, consider);
     for (const village of state.villages) consider(village.base);
     return threat;
 }
@@ -5638,8 +5764,10 @@ function stepOrbit(state, rt, buildings, powered, threat) {
             + Math.max(fromRing.radius, toRing.radius) * advance * 2 * Math.PI;
         const source = { ...b, factionId: state.factionId, side: base.side, sourceId: ownerId(state),
             buildingId: buildings[device].id, turret: 'orbit' };
-        function touch(enemy) {
+        function touches(enemy) {
             if (enemy.hp <= 0 || !hostile(state, enemy)) return;
+            if (!enemy.isCore && (Math.abs(enemy.x - b.x) > reach + radius + enemy.radius ||
+                Math.abs(enemy.y - b.y) > reach + radius + enemy.radius)) return;
             const latched = old?.includes(enemy.id);
             if (!powered[device] && !latched) return;
             const [low, high] = orbitHeightBand(enemy, state.elapsedMs, radius);
@@ -5649,10 +5777,15 @@ function stepOrbit(state, rt, buildings, powered, threat) {
             const to = dz === 0 ? 1 : clamp(((dz > 0 ? high : low) - previousLift) / dz, 0, 1);
             if (orbitGap(base, enemy, weapon.range) > weapon.range ||
                 !orbitArcTouches(enemy, fromRing, toRing, startPhase, advance, from, to, radius, sweepStart, sweepEnd)) return;
+            return { low, high, to };
+        }
+        function touch(enemy, contact = touches(enemy)) {
+            if (!contact) return;
+            const { low, high, to } = contact;
             // A swept-only contact must not remain latched once it has passed.
             const gap = enemy.isCore ? hullDistance(enemy, b) : DISTANCE(enemy, b) - enemy.radius;
             if (gap <= radius && lift >= low && lift <= high) contacts[i].push(enemy.id);
-            if (latched) return;
+            if (old?.includes(enemy.id)) return;
             const radial = DMath.atan2(b.y - base.y, b.x - base.x);
             const before = enemy.hp;
             mechanicalHit(state, rt, enemy, source, {
@@ -5667,7 +5800,7 @@ function stepOrbit(state, rt, buildings, powered, threat) {
             });
         }
         queryHostileUnits(rt, state, b.x, b.y, radius + actorRadiusLimit(state) + reach);
-        for (const index of rt.nearby) touch(state.units[index]);
+        visitWeaponBodies(state, rt, touch, b, touches);
         for (const village of state.villages) touch(village.base);
     }
 }
@@ -5739,6 +5872,7 @@ function projectileImpact(state, rt, shot, target) {
 }
 
 function hitStopUnit(unit) {
+    unit=unit.ownerUnit ?? unit;
     if (unit.isCore || !Object.hasOwn(CONFIG.units, unit.type) || unit.hitStopCooldownMs > 0) return;
     unit.hitStopMs = CONFIG.impact.hitStopMs;
     unit.hitStopCooldownMs = CONFIG.impact.hitStopCooldownMs;
@@ -5809,7 +5943,8 @@ function applyStrikeImpact(target, amount, source, contact) {
         // The lifted body receives only the new vertical component here.
         if (target.isCore) return strength;
         const lift = contact.solvedImpulse * CONFIG.impact.launch.liftRatio;
-        if (lift > 0) unitImpact.applyImpulse(target, { x: 0, y: 0, z: lift });
+        if (target.ownerUnit) linkImpulse(target,0,0,lift/impactMass(target),CONFIG.impact.launch.maxSpeed);
+        else if (lift > 0) unitImpact.applyImpulse(target, { x: 0, y: 0, z: lift });
         hitStopUnit(target);
         return strength;
     }
@@ -5854,6 +5989,11 @@ function applyStrikeImpact(target, amount, source, contact) {
 
 function applyImpulseAlong(unit, angle, impulse, lift = 0) {
     const { maxSpeed, liftRatio } = CONFIG.impact.launch;
+    if (unit.ownerUnit) {
+        const v = impulse/impactMass(unit);
+        linkImpulse(unit,DMath.cos(angle)*v,DMath.sin(angle)*v,Math.min(v,maxSpeed)*liftRatio*lift,maxSpeed);
+        return;
+    }
     unitImpact.applyImpulse(unit, {
         x: DMath.cos(angle) * impulse,
         y: DMath.sin(angle) * impulse,
@@ -5904,7 +6044,7 @@ function giantContact(state, rt, source, target, origin, pattern) {
         impulseAngle: angle, lift: pattern.lift,
     }, source);
     if (pattern.slowMs && !target.isCore && target.hp > 0 && target.hp < hp)
-        target.slowRemaining = Math.max(target.slowRemaining ?? 0, TIME.start(pattern.slowMs));
+        (target.ownerUnit ?? target).slowRemaining = Math.max(target.slowRemaining ?? 0, TIME.start(pattern.slowMs));
 }
 
 function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
@@ -5916,11 +6056,11 @@ function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
     const shape = createBossStrikeShape(pattern);
     const impulseAngle = shape?.shape === 'line' ? shape.angle : undefined;
     queryHostileUnits(rt, source, origin.x, origin.y, (shape?.broadRadius ?? radius) + actorRadiusLimit(state));
-    for (const index of rt.nearby) {
-        const target = state.units[index];
-        if (!target || target.hp <= 0 || !hostile(source, target)) continue;
+    const touches = target => target.hp > 0 && hostile(source, target) &&
+        blastCanHit(rt, origin, target, radius, blastHeightGap(origin, target), shape);
+    visitWeaponBodies(state, rt, (target, hit = touches(target)) => {
+        if (!hit) return;
         const heightGap = blastHeightGap(origin, target);
-        if (!blastCanHit(rt, origin, target, radius, heightGap, shape)) continue;
         unitsHit++;
         if (fuse && CONFIG.units[target.type].special?.kind === 'fuse' && !target.special)
             target.fuseQueued = true;
@@ -5929,7 +6069,7 @@ function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
             kind: launch ? 'burst' : 'area', origin, radius, speed: impulse, heightGap,
             impulseAngle,
         });
-    }
+    }, origin, touches);
     if (source.turret === 'capacitorTurret' && unitsHit) {
         const owner = state.villages.find(v => v.factionId === source.factionId);
         if (owner) checkVolley(owner, 'artilleryHall', unitsHit);
@@ -6120,19 +6260,15 @@ function releaseSpecial(state, rt, unit, profile) {
             rt.nearby,
             -1,
         );
-        const targets = [
-            ...rt.nearby.map((i) => state.units[i]),
-            ...state.villages.map((v) => v.base),
-        ]
-            .filter(
-                (t) =>
-                    hostile(unit, t) &&
-                    t.hp > 0 &&
-                    distanceToAttackSegment(t, unit.x, unit.y, targetX, targetY) <=
-                        profile.width / 2 &&
-                    rt.field.segmentClear(unit.x, unit.y, t.x, t.y, 0, null, true, 0),
-            )
-            .sort((a, b) => DISTANCE(a, unit) - DISTANCE(b, unit) || a.id - b.id);
+        const targets = [];
+        const touches = t => hostile(unit, t) && t.hp > 0 &&
+            distanceToAttackSegment(t, unit.x, unit.y, targetX, targetY) <= profile.width / 2 &&
+            rt.field.segmentClear(unit.x, unit.y, t.x, t.y, 0, null, true, 0);
+        visitWeaponBodies(state, rt, (t, hit = touches(t)) => {
+            if (hit) targets.push(t);
+        }, unit, touches);
+        for (const village of state.villages) if (touches(village.base)) targets.push(village.base);
+        targets.sort((a, b) => DISTANCE(a, unit) - DISTANCE(b, unit) || a.id - b.id);
         for (const t of targets.slice(0, profile.penetrations))
             damage(
                 state,
@@ -6244,7 +6380,7 @@ function bossPatternTarget(state, rt, unit, range) {
         nearest = target;
         distance = gap;
     };
-    for (const index of rt.nearby) consider(state.units[index]);
+    visitWeaponBodies(state, rt, consider);
     for (const village of state.villages) consider(village.base);
     return nearest?.isCore ? hullExterior(nearest, unit) : nearest;
 }
@@ -6310,7 +6446,7 @@ function advanceLob(state, rt, shell) {
 }
 
 function swarmTarget(state, rt, shot, weapon) {
-    const current = rt.idMap.get(shot.targetId);
+    const current = trackedShotTarget(rt, shot);
     if (current && current.hp > 0 && hostile(shot, current)) return current;
     const owner = state.villages.find(v => v.id === shot.sourceId);
     if (!owner) return null;
@@ -6346,6 +6482,8 @@ function advanceSwarm(state, rt, shot, weapon, dtMs) {
     }
     const target = swarmTarget(state, rt, shot, weapon);
     shot.targetId = target?.id ?? null;
+    if (target?.ownerUnit || target?.chain) shot.targetLink = target.linkIndex ?? 0;
+    else delete shot.targetLink;
     if (target) {
         const aim = target.isCore ? hullExterior(target, shot) : target;
         shot.tx = aim.x;
@@ -6421,7 +6559,7 @@ function updateCombat(state, rt, dtMs) {
                 const report = battleReportForFaction(state, unit.factionId ?? unit.side);
                 const recovered = Math.min(t.maxHp - t.hp, healing);
                 if (report) report.healed += recovered;
-                t.hp = Math.min(t.maxHp, t.hp + healing);
+                (t.ownerUnit ?? t).hp = Math.min(t.maxHp, t.hp + healing);
                 unit.fireAcc = TIME.spend(unit.fireAcc, def.attackIntervalMs);
                 unit.attackMs = 180;
                 effect(state, 'repair-beam', unit.x, unit.y, {
@@ -6476,7 +6614,7 @@ function updateCombat(state, rt, dtMs) {
         }
         const x = projectile.x, y = projectile.y, tx = projectile.tx, ty = projectile.ty, ageMs = projectile.ageMs;
         projectile.ageMs += dtMs;
-        const target = rt.idMap.get(projectile.targetId);
+        const target = trackedShotTarget(rt, projectile);
         if (target && target.hp > 0) {
             const aim = target.isCore ? hullExterior(target, projectile) : target;
             projectile.tx = aim.x;
@@ -7021,7 +7159,7 @@ function assertRemaining(value, name, maxMs, minimum = 0) {
 function validLeveledUnit(unit) {
     return Object.hasOwn(CONFIG.units, unit.type) &&
         validUnitLevel(unit.level) &&
-        unit.radius === CONFIG.units[unit.type].radius * unitBodyScale(unit.level, unit.boss);
+        unit.radius === (chainSpec(unit)?.radius ?? CONFIG.units[unit.type].radius * unitBodyScale(unit.level, unit.boss));
 }
 function validateUnitAltitude(unit) {
     const z = unit.z === undefined ? 0 : unit.z;
@@ -7383,6 +7521,7 @@ function validateVillageMotion({ base, order }, player) {
         assertFinite(base.jumpReadyMs, 'base.jumpReadyMs', 0, Number.MAX_SAFE_INTEGER);
     if (base.turnBlockedMs !== undefined)
         assertFinite(base.turnBlockedMs, 'base.turnBlockedMs', 0, VILLAGE_TURN_STALL_MS);
+    if (order.targetPart != null && !validPart(order.targetPart)) throw Error('잘못된 공격 마디입니다.');
     if (base.target?.march !== undefined && (base.target.march !== true || order.type !== 'attack'))
         throw new Error('저장된 행군 명령이 잘못되었습니다.');
     const plan = base.turnRecovery;
@@ -7466,6 +7605,7 @@ function validateSquads(villages, units, shots, board, world, partialBoard = fal
     }
     // A turret dismantled after firing must not retain the old type's projectiles.
     for (const shot of shots) {
+        if (shot.targetLink != null && !validPart(shot.targetLink)) throw Error('잘못된 표적 마디입니다.');
         if (!validBoardFaction(shot.factionId, board))
             throw new Error('저장된 발사체 소속이 잘못되었습니다.');
         if (shot.turret === undefined) {
@@ -7484,6 +7624,7 @@ function validateSquads(villages, units, shots, board, world, partialBoard = fal
     }
     let deposits;
     for (const unit of units) {
+        if (!validChain(unit,chainSpec(unit),OPEN_WORLD.boardSize,OPEN_WORLD.boardSize)) throw Error('잘못된 연결 몸체입니다.');
         if (!validCombatMarks(unit,world.tick)) throw new Error('도전 과제 전투 기록이 잘못되었습니다.');
         if (!validBoardFaction(unit.factionId, board) || unit.side !== (unit.factionId === 0 ? 0 : 1))
             throw new Error('저장된 유닛 소속이 잘못되었습니다.');
@@ -7608,9 +7749,10 @@ function validateSnapshot(snapshot) {
             unit.boss !== true || !snapshot.openWorld || unit.villageId !== null || unit.factionId !== WILD_FACTION ||
             !CAMPAIGN_BOSS.types.includes(unit.type) ||
             (unit.type === 'worker' && (unit.nodeId != null || unit.carry !== 0)) ||
-            unit.radius !== CONFIG.units[unit.type].radius * unitBodyScale(unitLevelOf(unit), true) ||
+
             !validBossPatterns(unit, bossPatternsFor(unit), TIME, maxX, maxY)
         )) throw new Error('저장된 대형 보스가 잘못되었습니다.');
+        if (!validChain(unit,chainSpec(unit),maxX,maxY)) throw Error('잘못된 연결 몸체입니다.');
         if (!validLeveledUnit(unit)) throw new Error('저장된 유닛 레벨이 잘못되었습니다.');
         validateEnemyAction(unit, snapshot.nextId, maxX, maxY);
         if (
@@ -7672,6 +7814,7 @@ function validateSnapshot(snapshot) {
         assertFinite(snapshot.stats[key], `stats.${key}`, 0, 1000000000);
     const lob = CONFIG.units.artillery.special;
     for (const projectile of snapshot.projectiles) {
+        if (projectile.targetLink != null && !validPart(projectile.targetLink)) throw Error('잘못된 표적 마디입니다.');
         for (const key of [
             'x',
             'y',

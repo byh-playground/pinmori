@@ -78,6 +78,7 @@ export function readExpeditionView(player) {
             x: player.order.x,
             y: player.order.y,
             targetId: player.order.targetId,
+            ...(player.order.targetPart != null && { targetPart: player.order.targetPart }),
         },
         openedRegions: player.openedRegions,
         clearedRegions: player.clearedRegions,

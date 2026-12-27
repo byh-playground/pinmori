@@ -40,7 +40,7 @@ export function createGiantMotion(id) {
             pivot:skin(skinId,6),
         };
         if (crawling) {
-            const links = state.map((link,i)=>chipPose({...link,size:link.taper*input.scale},i===0,queue));
+            const links = state.map(link=>chipPose({...link,size:link.taper*input.scale},link.part===0,queue));
             const head = links[0];
             links.sort((a,b)=>a.depth-b.depth);
             return { id, sprite:head.sprite, head, links, joints };
@@ -59,24 +59,6 @@ export function createGiantMotion(id) {
     return { id, pose };
 }
 
-function pad(r,p,width) {
-    const alpha = r.ctx.globalAlpha;
-    r.ctx.globalAlpha = alpha*.88;
-    r.sprite('shadow',p.x,p.y,width/60,width/85);
-    r.ctx.globalAlpha = alpha;
-}
-export function giantShadow(r,pose) {
-    const { rig, magnitude }=pose;
-    if (rig.links) {
-        for (const {link} of rig.links) {
-            const ground = project(link.x,link.y);
-            pad(r,ground,link.size*24);
-            for(const leg of link.legs) if(leg.end.z < link.size) pad(r,pt(leg.end),link.size*5);
-        }
-    }
-    if (rig.legs) for (const {end,hand} of rig.legs)
-        if(end.z<3*magnitude) pad(r,project(end.x,end.y),magnitude*(hand?18:9));
-}
 function strut(r,a,b,width,sprite) {
     const length = Math.hypot(a.x-b.x,a.y-b.y);
     const angle = Math.atan2(a.x-b.x,b.y-a.y);
@@ -118,7 +100,10 @@ export function drawRig(r,pose,drawBody) {
         }
         for (const seg of rig.links) {
             const {link, sprite, x, y, scale, angle}=seg;
-            r.sprite(sprite,x,y-(seg.head ? scale*6 : 0),scale,scale,false,angle);
+            // The head tile includes antennae above the casing. Pivot on
+            // the casing so its physical centre stays on the head marker.
+            const offset = seg.head ? scale * 4.5 : 0;
+            r.sprite(sprite, x + Math.sin(angle) * offset, y - Math.cos(angle) * offset, scale, scale, false, angle);
             if (r.ctx.forceColor === null && r.ctx.filter === 'none')
                 r.reflectFlash(seg,link.z,r.spriteQuad);
         }
