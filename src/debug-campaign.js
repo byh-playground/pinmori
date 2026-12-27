@@ -1,3 +1,4 @@
+import {VillageWallet} from './village-economy.js';
 import { CHALLENGES } from './challenges.js';
 import { GIANTS, GIANT_HABITATS, giantId } from './giants.js';
 import { BoardPopulation, CampaignBoards } from './board-runtime.js';
@@ -17,7 +18,7 @@ function expand(state, level) {
     const { base } = state;
     const { x, y } = base;
     // Pay only for this setup step, separately from the requested wallet.
-    state.resources.parts = getVillageExpansion(state).cost.parts;
+    VillageWallet.for(state.resources).setParts(getVillageExpansion(state).cost.parts);
     let plan = getVillageExpansion(state);
     for (let radius = 40; plan.code === 'space' && radius <= 480; radius += 40) {
         for (let i = 0; i < 8 && plan.code === 'space'; i++) {
@@ -41,7 +42,7 @@ export function createDebugSave({ seed = CONFIG.seed, parts = 100_000, level = 1
     const state = createGame({ mode: 'campaign', seed });
     state.stats.challenges.unlocked = Object.keys(CHALLENGES);
     for (let n = 1; n < level; n++) expand(state, n);
-    state.resources.parts = parts;
+    VillageWallet.for(state.resources).setParts(parts);
     return snapshotGame(state);
 }
 
@@ -51,7 +52,7 @@ export function withDebugParts(save, parts) {
     const copy = structuredClone(save);
     const board = copy.openWorld.boards[copy.openWorld.currentBoardId];
     const player = board.villages.find((village) => village.id === 0);
-    player.resources.parts = parts;
+    VillageWallet.for(player.resources).setParts(parts);
     return copy;
 }
 
@@ -86,7 +87,7 @@ export function giantEncounter(id) {
             map.landmarks.some(p=>Math.hypot(x-p.x,y-p.y)<p.r+gap)) continue;
         relocate({x,y});
         state.stats.challenges.unlocked = Object.keys(CHALLENGES);
-        state.resources.parts = 100000;
+        VillageWallet.for(state.resources).setParts(100000);
         stepGame(state,[{type:'recall'}]);
         if (!state.units.includes(boss)) throw Error('Giant did not wake');
         return { save:snapshotGame(state), paused:true, build:false, follow:false,

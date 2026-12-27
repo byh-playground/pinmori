@@ -1,3 +1,6 @@
+import { VillageWallet, VillageEconomy } from './village-economy.js';
+import { BoardRuntimeRegistry } from './board-physics.js';
+import { HullNavigationAtlas } from './hull-navigation.js';
 import { emitPlayerEvent } from './player-events.js';
 import { createChallenges, isUnlocked, progress, validChallenges, validCombatMarks } from './challenges.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
@@ -53,12 +56,11 @@ import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, boardZones, regionZone, zonesA
 import { analyzeRegion, entityRegion, ownsRegion, stampRegionBoard, projectRegionSnapshot, composeRegionSnapshots, extractAbandonedShards, REGION_ID_STRIDE } from './multiplayer-region.js';
 import { UNIT_LEVEL, UnitGrowth } from './unit-growth.js';
 import {
-    SeededPRNG, tickTime, statelessRandom, UniformGrid,
-    ObstacleField, SurfaceMotion, MotionResult, pointSegmentDistance,
-    ContactSolver, ContactEvent, ACTIVE, DYNAMIC, PAIRS, VERTICAL, SEPARATE, PASS, SOFT, SOLID,
-    PathGrid, RouteFinder, UNREACHED,
+    SeededPRNG, tickTime, statelessRandom,
+    pointSegmentDistance,
+    ACTIVE, DYNAMIC, PAIRS, VERTICAL, SEPARATE,
+    UNREACHED,
 } from './simulation-sdk.js';
-import { TerrainNavigation } from './terrain-navigation.js';
 import { UnitImpactModel } from './unit-impact.js';
 import { RADAR_LIMITS, inScanRange, sampleRadar, surveyedDeposits } from './radar.js';
 import { rectangleTypes, rectangleCells, fitsRectangle } from './rect-build.js';
@@ -75,7 +77,7 @@ import { bossStrikeTouches, createBossStrikeShape } from './boss-pattern-geometr
 
 // Game policy and tuning are local. Shared geometry, timing and spatial algorithms are GameKit.
 import {
-    VillageFrame, VillageHull, VillageRoute, VILLAGE_CELL, VillageTerrain,
+    VillageFrame, VillageHull, VillageRoute, VILLAGE_CELL,
 } from './village-footprint.js';
 export { VILLAGE_CELL };
 
@@ -172,7 +174,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.74.8',
+    version: '0.74.9',
     villageSpeed: 60,
     units: {
         worker: {
@@ -498,8 +500,6 @@ export const SALVAGE = {
     crewSpacing: 27,
     crewReach: 55,
 };
-const RUNTIMES = new WeakMap();
-const ENERGY_SPENDING = new WeakMap();
 const DISTANCE = (a, b) => DMath.hypot(a.x - b.x, a.y - b.y);
 const clamp = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
 export function getBuildingPosition(base, building, output = {}) {
@@ -598,9 +598,9 @@ export function getVillageExpansion(state) {
     const enlarged = { ...base, ...next };
     if (!validVillageGrid(enlarged, CampaignBoards.isOpen(state)))
         return { ...result, code: 'limit' };
-    if (!costAvailable(state, cost)) return { ...result, code: 'parts' };
-    const rt = runtime(state);
-    const { terrain } = villageNavigation(rt, base);
+    if (!VillageWallet.affordable(state.resources, cost)) return { ...result, code: 'parts' };
+    const rt = boardRuntimes.for(state);
+    const { terrain } = rt.villageNavigation.for(base);
     const villages = CampaignBoards.isOpen(state) ? BoardPopulation.villages(CampaignBoards.record(state)) : state.villages;
     if (!terrain.poseClear(enlarged) ||
         villages.some((v) => v.id !== ownerId(state) && v.base.hp > 0 && VillageHull.separation(enlarged, v.base)))
@@ -616,7 +616,7 @@ function expandVillage(state, expectedLevel) {
             : '마을 확장 조건이 변경되었습니다. 다시 확인하세요.');
         return;
     }
-    spend(state, plan.cost);
+    villageEconomy.spend(state, plan.cost);
     // Grow one column on each side. Alternate the new row between the two sides
     // to keep existing facilities near their old world positions and the core centered.
     for (const building of state.buildings) {
@@ -629,7 +629,7 @@ function expandVillage(state, expectedLevel) {
     state.base.stage = Math.min(plan.level, VILLAGE_GROWTH.coreHpGains.length);
     Object.assign(state.base, { cols: plan.nextCols, rows: plan.nextRows, route: null });
     state.base.radius = VillageFrame.shape(state.base).halfWidth;
-    recoverVillagePosition(state, runtime(state));
+    recoverVillagePosition(state, boardRuntimes.for(state));
     effect(state, 'ring', state.base.x, state.base.y, {
         radius: VillageFrame.shape(state.base).halfWidth, durationMs: 1200,
     });
@@ -665,30 +665,10 @@ const unitCounts = (state) => {
     return counts;
 };
 const nextId = (state) => ++worldOf(state).nextId;
-const costAvailable = (state, cost) =>
-    state.resources.parts >= cost.parts && state.resources.energy >= cost.energy;
-const spend = (state, cost, category) => {
-    state.resources.parts -= cost.parts;
-    state.resources.energy -= cost.energy;
-    if (cost.energy && category) recordPower(state, category, cost.energy);
-};
-function recordPower(state, category, value) {
-    if (!hasOutput(state)) return;
-    // UI telemetry uses a fixed set of one-second totals and is reconstructed after loading.
-    const { energySampleMs, energyWindowMs } = CONFIG.economy;
-    const second = Math.floor(state.elapsedMs / energySampleMs);
-    const owner = state.villages.find((v) => v.id === ownerId(state));
-    let samples = ENERGY_SPENDING.get(owner);
-    if (!samples) {
-        samples = Array(energyWindowMs / energySampleMs).fill(null);
-        ENERGY_SPENDING.set(owner, samples);
-    }
-    const index = second % samples.length;
-    if (samples[index]?.second !== second)
-        samples[index] = { second, repair: 0, turret: 0, orbit: 0, engine: 0, magnet: 0, radar: 0, generation: 0 };
-    samples[index][category] += value;
-}
-
+const villageEconomy=new VillageEconomy(CONFIG.economy,{
+ hasOutput, writeOwner:state=>state.villages.find(v=>v.id===ownerId(state)),
+ readOwner:state=>state.world?state:primaryPlayer(state)
+});
 const VILLAGE_FIELDS = [
     'base',
     'resources',
@@ -809,7 +789,7 @@ function makeSettlement(state, site, profile) {
         v.regionZone = slotId == null ? regionZone(board, x, y)
             : CampaignBoards.record(state).ecology.villageSlots[slotId].regionZone;
     for (const key of VILLAGE_FIELDS) v[key] = fresh[key];
-    v.resources.parts = 0;
+    VillageWallet.for(v.resources).setParts(0);
     Object.assign(v.base, { x, y, hp, maxHp: hp, stage, cols, rows, compactGrid, dir: Math.PI });
     Object.assign(v.order, { x, y });
     attachVillage(state, v);
@@ -822,7 +802,7 @@ function makeSettlement(state, site, profile) {
     }
     syncStorage(v);
     state.villages.push(v);
-    recoverVillagePosition(v, runtime(state));
+    recoverVillagePosition(v, boardRuntimes.for(state));
     return v;
 }
 
@@ -851,7 +831,7 @@ function canPlaceBirth(state, x, y, radius) {
 }
 
 function birthPosition(state, type) {
-    const rt = runtime(state),
+    const rt = boardRuntimes.for(state),
         base = state.base,
         radius = CONFIG.units[type].radius;
     const start = (worldOf(state).nextId % (2 ** 32)) * FOLLOW.goldenAngle;
@@ -897,7 +877,7 @@ export function getSquadStatus(state, buildingId) {
 function squadLaunchPlan(state, building, type) {
     const { base } = state;
     if (base.jump) return null;
-    const rt = runtime(state), radius = CONFIG.units[type].radius;
+    const rt = boardRuntimes.for(state), radius = CONFIG.units[type].radius;
     const origin = getBuildingPosition(base, building);
     const { halfWidth, halfHeight } = VillageFrame.shape(base);
     const size = VillageFrame.cellSize(base);
@@ -992,7 +972,7 @@ function replenishSquads(state, dtMs) {
 
 function syncStorage(state) {
     state.energyCap = energyCapacity(powerSources(state));
-    state.resources.energy = Math.min(state.energyCap, state.resources.energy);
+    VillageWallet.for(state.resources).capEnergy(state.energyCap);
 }
 
 // A dismantled mount no longer owns a valid firing profile.
@@ -1003,7 +983,7 @@ function clearTurret(state, id) {
         const ecology = CampaignBoards.record(state).ecology;
         ecology.dormantProjectiles = ecology.dormantProjectiles.filter(shot => shot.buildingId !== id);
     }
-    const rt = RUNTIMES.get(CampaignBoards.runtimeKey(world));
+    const rt = boardRuntimes.peek(CampaignBoards.runtimeKey(world));
     rt?.turretTargets.delete(id);
     rt?.firedTurrets.delete(id);
 }
@@ -1122,8 +1102,7 @@ function rebuild(state) {
     const start = definition ? plan?.base : { x: 400, y: 850 };
     if (!start) { event(state, 'warning', '재건할 안전 지점이 없습니다.'); return; }
     resetFieldLife(state);
-    state.resources.parts = Math.floor(state.resources.parts * 0.75);
-    state.resources.energy = Math.min(state.energyCap, Math.floor(state.resources.energy * 0.75));
+    VillageWallet.for(state.resources).retain(0.75,state.energyCap);
     for (const unit of state.units)
         if (owned(state, unit) && unit.type === 'worker') dropWorkerCargo(state, unit);
     state.units = state.units.filter((u) => !owned(state, u));
@@ -1211,7 +1190,7 @@ function advanceDistantVillages(state) {
         v.villageSlot != null && v.villageSlot % stride === state.tick % stride &&
         ownsDormantTurn(state, v, units, OPEN_WORLD.simulationChunk));
     if (!batch.length) return;
-    const rt = runtime(state);
+    const rt = boardRuntimes.for(state);
     const live = record.units, villages = record.villages, sleeping = ec.dormantVillages;
     for (const entry of batch) {
         const v = entry.village;
@@ -1250,7 +1229,7 @@ function moveDistantVillage(state, rt, v, ticks) {
     if (v.order.type === 'attack') planAttackAdvance(v, rt);
     const dt = ticks * TIME.stepMs;
     const desired = baseGoal(v, rt, dt);
-    const terrain = villageNavigation(rt, base).terrain;
+    const terrain = rt.villageNavigation.for(base).terrain;
     const motion = { x: base.x, y: base.y, heading: VillageFrame.heading(base) };
     if (desired.x !== base.x || desired.y !== base.y || desired.turnTo != null) {
         const heading = VillageFrame.turnHeading(motion.heading, desired.turnTo ?? base.dir, dt);
@@ -1265,7 +1244,7 @@ function moveDistantVillage(state, rt, v, ticks) {
     const dx = motion.x - base.x, dy = motion.y - base.y;
     base.moving = !!(dx || dy);
     if (base.moving && base.overclock)
-        spend(v, { parts: 0, energy: base.overclock * CONFIG.buildings.engine.energyPerSecond * dt / 1000 }, 'engine');
+        villageEconomy.spend(v, { parts: 0, energy: base.overclock * CONFIG.buildings.engine.energyPerSecond * dt / 1000 }, 'engine');
     if (base.target && !base.moving && motion.heading === VillageFrame.heading(base)) {
         if (!beginVillageTurnRecovery(v, rt)) stopBlockedVillage(v);
     }
@@ -1307,9 +1286,9 @@ function settlementPolicy(v, allowJump = false) {
     const canChooseJump = allowJump && v.villageSlot != null && rulesOf(v).villageJump &&
         CampaignBoards.isOpen(world) && (getCampaignBoard(v) !== 0 || starterChallenge);
     const options = canChooseJump ? {
-        finishShotClear: (origin, target, range) => canStrike(runtime(v), origin, target, range),
+        finishShotClear: (origin, target, range) => canStrike(boardRuntimes.for(v), origin, target, range),
         jumpAllowed: (landing) => {
-            const terrain = villageNavigation(runtime(v), v.base).terrain;
+            const terrain = boardRuntimes.for(v).villageNavigation.for(v.base).terrain;
             const facing = { ...v.base, heading: landing.heading };
             const out = { x: v.base.x, y: v.base.y, heading: VillageFrame.heading(v.base) };
             terrain.advancePose(v.base, facing, out);
@@ -1334,18 +1313,6 @@ function discoverVillages(state) {
         if (v.style && viewers.some(viewer => CampaignBoards.isOpen(state) ? CampaignNeighborhood.visible(viewer,v.base) : DISTANCE(viewer.base,v.base)<850)) v.discovered=true;
 }
 
-function recentRates(state) {
-    const rates = { repair: 0, turret: 0, orbit: 0, engine: 0, magnet: 0, radar: 0, generation: 0 };
-    const samples = ENERGY_SPENDING.get(state.world ? state : primaryPlayer(state)) ?? [];
-    const { energySampleMs, energyWindowMs } = CONFIG.economy;
-    const second = Math.floor(state.elapsedMs / energySampleMs);
-    for (const sample of samples)
-        if (sample && second - sample.second < samples.length)
-            for (const key of Object.keys(rates))
-                rates[key] += (sample[key] * 1000) / energyWindowMs;
-    rates.net = rates.generation - rates.repair - rates.turret - rates.orbit - rates.engine - rates.magnet - rates.radar;
-    return rates;
-}
 // A linked shape changes the role only. It never multiplies stats by its footprint.
 function unitMaxHp(type, rank) {
     return CONFIG.units[type].hp * UnitGrowth.power(rank);
@@ -1517,7 +1484,7 @@ function refillDeposits(state, chunks = null) {
     }
 }
 function boardSpawnAdapter(state, definition) {
-    const record = CampaignBoards.record(state), rt = runtime(state);
+    const record = CampaignBoards.record(state), rt = boardRuntimes.for(state);
     let grid;
     const near = [];
     const index = () => grid ??= EcologyGrid.placement(record.units);
@@ -1574,7 +1541,7 @@ function boardSpawnAdapter(state, definition) {
                     point.y >= zone.y + radius && point.y <= zone.y + zone.h - radius &&
                     (profile.opening ? definition.portals : definition.reserved)
                         .every(p => DISTANCE(p, point) >= OPEN_WORLD.portalClearance + radius) &&
-                    safe(point, radius) && villageNavigation(rt, shape).terrain.poseClear(shape) &&
+                    safe(point, radius) && rt.villageNavigation.for(shape).terrain.poseClear(shape) &&
                     villages.every(v => !VillageHull.separation(v.base, shape)) &&
                     nearby(point, radius + actorRadiusLimit(state)).every(u => VillageHull.distance(shape, u) >= u.radius);
             },
@@ -1746,12 +1713,12 @@ function deployBattleDeck(v, deck, x, y, heading) {
             radius = Math.max(radius, unit.radius);
         }
     }
-    v.resources.parts = 0;
+    VillageWallet.for(v.resources).setParts(0);
     syncStorage(v);
-    v.resources.energy = clamp(deck.energy ?? v.energyCap, 0, v.energyCap);
+    VillageWallet.for(v.resources).setEnergy(clamp(deck.energy ?? v.energyCap, 0, v.energyCap));
     // A fresh encounter starts in the same formation used by a normal rally.
     const layout = buildRallySlots(v, roster, VillageFrame.shape(v.base), radius, FOLLOW);
-    runtime(v).formationLayouts.set(v.base, layout);
+    boardRuntimes.for(v).formationLayouts.set(v.base, layout);
     for (const unit of roster) {
         const offset = layout.offsets.get(unit.id);
         VillageFrame.toWorld(v.base, offset.x, offset.y, unit);
@@ -1876,7 +1843,7 @@ export function createMultiplayerWorld({ seed = CONFIG.seed, playerId, idBase = 
     for(const record of world.openWorld.boards)if(record)stampRegionBoard(world,record,CampaignBoards.definition(world,record.boardId));
     attachPlayerFields(world);
     // The first board was prepared with the smaller single-player faction grid.
-    for (const board of world.openWorld.boards) if (board) RUNTIMES.delete(board);
+    for (const board of world.openWorld.boards) if (board) boardRuntimes.invalidate(board);
     return world;
 }
 // A fully abandoned entry area can start independently, without copying or
@@ -2106,202 +2073,14 @@ export function recoverAbandonedMultiplayerRegions(world,zones,epoch,initialized
     return composeMultiplayerRegions([snapshotMultiplayer(world),cold]);
 }
 
-function polygon(x, y, w, h) {
-    return {
-        points: [
-            { x, y },
-            { x: x + w, y },
-            { x: x + w, y: y + h },
-            { x, y: y + h },
-        ],
-    };
-}
-function runtime(state) {
-    if (state.expeditionDisplay) throw Error('Expedition display cannot construct a simulation runtime');
-    const world = worldOf(state);
-    if (world.multiplayer && state !== world && CampaignBoards.processingBoard(state) !== CampaignBoards.processingBoard(world))
-        return CampaignBoards.for(world).withBoard(CampaignBoards.processingBoard(state), () => runtime(world));
-    state = world;
-    const key = CampaignBoards.runtimeKey(state);
-    let rt = RUNTIMES.get(key);
-    if (rt && rt.unlockedBoard === state.unlockedBoard) return rt;
-    const map = getWorldMap(state);
-    const blockedRects = [...(map.terrainWalls ?? [])];
-    for (const bridge of map.bridges) {
-        if (rulesOf(state).expedition || bridge.id >= state.unlockedBoard)
-            blockedRects.push({ x: bridge.x, y: 0, w: bridge.w, h: map.height });
-        else
-            blockedRects.push(
-                { x: bridge.x, y: 0, w: bridge.w, h: bridge.y },
-                { x: bridge.x, y: bridge.y + bridge.h, w: bridge.w, h: map.height - bridge.y - bridge.h },
-            );
-    }
-    const field = new ObstacleField({
-        width: map.width,
-        height: map.height,
-        fixedPoint: FP,
-        polygons: blockedRects.map(({ x, y, w, h }) => polygon(x, y, w, h)),
-        circles: map.landmarks,
-    });
-    const surface = new SurfaceMotion(field);
-    // Open-board terrain is stable even when a checkpoint replaces the world object.
-    const staticBoard = map.width === OPEN_WORLD.boardSize &&
-        map.height === OPEN_WORLD.boardSize && !map.bridges.length;
-    const solver = new ContactSolver({
-        surface,
-        fixedPoint: FP,
-        remainderScale: IMPACT_REMAINDER_SCALE,
-        pairBudget: 128,
-        maxZeroTimeRepeats: 32,
-        restitution: CONFIG.impact.restitution,
-        // Both modes use the same sparse contact grid on a campaign-sized board.
-        cellSize: map.width === OPEN_WORLD.boardSize ? 128 : 64,
-    });
-    // Ordinary friendly movement stays soft. A body already carrying an impulse is
-    // solid against every faction, so it can transfer momentum to its own ranks.
-    // An impulse body has the same relation to every other body, so one
-    // extra solver group suffices regardless of how many villages exist.
-    const impulseGroup = villageFaction(CampaignBoards.isOpen(state) ? CampaignBoards.definition(state).villages.length : 1);
-    // Sections within one body overlap at the hinge. Each separate body
-    // still collides with every other one through GameKit.
-    let relationCount = 0;
-    const setBodyGroups = count => {
-        const groups = impulseGroup + 1 + count;
-        if (relationCount === groups) return;
-        solver.setRelations(groups, Uint8Array.from({length:groups*groups},(_,index)=>{
-            const a=Math.floor(index/groups), b=index%groups;
-            if(a>impulseGroup || b>impulseGroup) return a===b ? PASS : SOLID;
-            return a===impulseGroup || b===impulseGroup || factionsHostile(a,b) ? SOLID : SOFT;
-        }));
-        relationCount=groups;
-    };
-    setBodyGroups(0);
-    rt = {
-        setBodyGroups,
-        bodyGroups:new WeakMap(),
-        unlockedBoard: state.unlockedBoard,
-        impulseGroup,
-        unitFactions: new Set(),
-        woundedFactions: new Set(),
-        enemyBuckets: new Map(),
-        map,
-        field,
-        blockedRects,
-        villageNavigation: new Map(),
-        surface,
-        solver,
-        contact: new ContactEvent(),
-        motion: new MotionResult(),
-        spatial: new UniformGrid({
-            cellSize: 80,
-            width: map.width,
-            height: map.height,
-            outside: 'clamp',
-            groups: 2,
-            track: 'index',
-        }),
-        navigation: TerrainNavigation.forMap(map, field, NAVIGATION, staticBoard),
-        nearby: [],
-        path: [],
-        connectors: [],
-        formationPositions: new WeakMap(),
-        formationLayouts: new WeakMap(),
-        live: [],
-        liveIndices: [],
-        bossUnits: [],
-        articulated: [],
-        bodyIndices: new WeakMap(),
-        links: [],
-        deadImpacts: [],
-        landings: new Map(),
-        landedThisTick: new Set(),
-        fuseFlightStarts: new Map(),
-        ramDrivers: [],
-        ramContacts: [],
-        ramHullContacts: [],
-        ramLift: new Set(),
-        playerCombat: [],
-        idMap: new Map(),
-        flowKeys: new Map(),
-        campAlerts: new Map(),
-        campGuards: new Map(CAMPS.map(([id]) => [id, []])),
-        turretTargets: new Map(),
-        turretMount: { x: 0, y: 0 },
-        firedTurrets: new Set(),
-        combatLocks: new Map(),
-    };
-    RUNTIMES.set(key, rt);
-    return rt;
-}
-
-const routeAxis = (base, goal) => Math.abs(goal.x-base.x) >= Math.abs(goal.y-base.y) ? 'x' : 'y';
-function createVillageNavigation(rt, base, blockers = [], axis = 'x') {
-    const { map } = rt;
-    const terrain = new VillageTerrain({
-        width: map.width,
-        height: map.height,
-        fixedPoint: FP,
-        base,
-        blockedRects: [...rt.blockedRects, ...blockers],
-        landmarks: map.landmarks,
-        axis,
-    });
-    return { terrain, map, stage: gridStage(base), axis, grid: null, finder: null };
-}
-function villageNavigation(rt, base, axis = 'x') {
-    const key = (base.compactGrid ? 'compact:' : '') + gridStage(base) + ':' + axis;
-    let nav = rt.villageNavigation.get(key);
-    if (!nav) nav = createVillageNavigation(rt, base, [], axis);
-    else rt.villageNavigation.delete(key);
-    rt.villageNavigation.set(key, nav);
-    // At most three neutral hull sizes plus two player sizes, three axes each.
-    while (rt.villageNavigation.size > 15)
-        rt.villageNavigation.delete(rt.villageNavigation.keys().next().value);
-    return nav;
-}
-function prepareVillageRoute(nav) {
-    if (nav.finder) return;
-    const { terrain, map } = nav;
-    nav.grid = new PathGrid({
-        width: map.width,
-        height: map.height,
-        cellSize: NAVIGATION.cellSize,
-        passable: (x, y) => terrain.pointClear(x, y),
-        passableEdge: (x, y, tx, ty) => terrain.segmentClear(x, y, tx, ty),
-    });
-    nav.finder = new RouteFinder(nav.grid);
-}
-function villageConnector(nav, point) {
-    const { grid, terrain } = nav;
-    const cells = grid.openCellsWithin(point.x, point.y, Math.SQRT2 * NAVIGATION.cellSize, 0);
-    let best = -1,
-        distance = Infinity;
-    for (const cell of cells) {
-        const x = grid.centerX(cell),
-            y = grid.centerY(cell);
-        const d = DMath.hypot(point.x - x, point.y - y);
-        if (d < distance && terrain.segmentClear(point.x, point.y, x, y)) {
-            best = cell;
-            distance = d;
-        }
-    }
-    return best;
-}
-function villageRoute(nav, base, goal) {
-    prepareVillageRoute(nav);
-    const start = villageConnector(nav, base),
-        end = villageConnector(nav, goal);
-    const cells = start < 0 || end < 0 ? null : nav.finder.find(start, [end]);
-    if (!cells) return null;
-    const clear = (x, y, tx, ty) => nav.terrain.segmentClear(x, y, tx, ty);
-    return { cells: nav.finder.waypoints(cells, clear), index: 0, stage: gridStage(base), axis: nav.axis };
-}
+// Rebuilt only when the authoritative board or unlocked geometry changes. Input/render snapshots cannot construct this.
+const boardRuntimes = new BoardRuntimeRegistry({isExpedition:state=>rulesOf(state).expedition,mapOf:getWorldMap, fixedPoint:FP, remainderScale:IMPACT_REMAINDER_SCALE, restitution:CONFIG.impact.restitution, navigation:NAVIGATION, stageOf:gridStage,camps:CAMPS});
 function recoverVillagePosition(state, rt) {
     const base = state.base;
-    const { terrain } = villageNavigation(rt, base);
+    const { terrain } = rt.villageNavigation.for(base);
     if (!terrain.poseClear(base)) {
         // Recover only after an actual rotated-hull overlap (load or expansion).
-        const wide = villageNavigation(rt, base, 'wide').terrain;
+        const wide = rt.villageNavigation.for(base, 'wide').terrain;
         wide.recover(base.x, base.y, rt.motion);
         if (terrain.poseClear({ ...base, x: rt.motion.x, y: rt.motion.y })) {
             base.x = rt.motion.x; base.y = rt.motion.y;
@@ -2424,9 +2203,9 @@ export function getVillagePath(state) {
         }
     const route = base.route;
     if (route && route.stage === gridStage(base)) {
-        const rt = RUNTIMES.get(CampaignBoards.runtimeKey(worldOf(state)));
+        const rt = boardRuntimes.peek(CampaignBoards.runtimeKey(worldOf(state)));
         const key = (base.compactGrid ? 'compact:' : '') + route.stage + ':' + (route.axis ?? 'x');
-        const grid = portalFor(state)?.nav.grid ?? rt?.villageNavigation.get(key)?.grid;
+        const grid = portalFor(state)?.nav.grid ?? rt?.villageNavigation.peek(key)?.grid;
         if (grid) {
             for (let i = route.index; i < route.cells.length; ++i) {
                 if (points.length >= ESCORT.pathPreview) return points;
@@ -2490,7 +2269,7 @@ function positionFromAnchor(rt, anchor, x, y, radius, minDistance) {
 }
 // Pick a nearby place to turn even if a click lands just inside the obstacle.
 function villageApproach(rt, base, x, y) {
-    const { terrain } = villageNavigation(rt, base, 'wide');
+    const { terrain } = rt.villageNavigation.for(base, 'wide');
     if (terrain.pointClear(x, y)) return { x, y };
     terrain.recover(x, y, rt.motion);
     const point = { x: rt.motion.x, y: rt.motion.y };
@@ -2517,9 +2296,9 @@ function commandDestination(state, { type, x, y }) {
                     : '이곳은 아직 열리지 않았습니다.',
         };
 
-    const rt = runtime(state);
+    const rt = boardRuntimes.for(state);
     if (type !== 'move') return rt.field.pointClear(x, y, 12) ? { x, y } : invalid;
-    const { terrain } = villageNavigation(rt, state.base);
+    const { terrain } = rt.villageNavigation.for(state.base);
     if (bridge) {
         const inset = VillageFrame.shape(state.base).halfHeight + NAVIGATION.bridgeClearance;
         const safeX = Math.round(x * FP) / FP;
@@ -2730,7 +2509,7 @@ export function getRectPreview(state, buildingType, col, row, w, h) {
     if (mounted) return { ...result, code: 'mount', mounted: mounted.type, reason: '전면에 이미 다른 기계가 있습니다.' };
     if (def.squad && capacity(state, true) >= MAX_VILLAGE_UNITS)
         return { ...result, code: 'capacity', reason: '병력 정원 초과' };
-    if (!costAvailable(state, result.cost))
+    if (!VillageWallet.affordable(state.resources, result.cost))
         return { ...result, code: 'parts', reason: '부품 부족' };
     const cells = rectangleCells(w, h);
     const linked = powerLink(state, { col, row, type: buildingType, cells });
@@ -2819,7 +2598,7 @@ function setBaseDestination(base, target = null, route = null) {
     }
 }
 function portalRoute(state, portal) {
-    const rt = runtime(state);
+    const rt = boardRuntimes.for(state);
     const blockers = (CampaignBoards.isOpen(state) ? BoardPopulation.villages(CampaignBoards.record(state)) : state.villages)
          .filter((v) => v.id !== ownerId(state) && v.base.hp > 0 && boardAt(state, v.base.x) === portal.from &&
             !VillageHull.separation(state.base, v.base))
@@ -2828,15 +2607,15 @@ function portalRoute(state, portal) {
             return { x: x - halfWidth, y: y - halfHeight, w: halfWidth * 2, h: halfHeight * 2 };
         });
     const navigation = (axis) => blockers.length
-        ? createVillageNavigation(rt, state.base, blockers, axis)
-        : villageNavigation(rt, state.base, axis);
+        ? rt.villageNavigation.create(state.base, blockers, axis)
+        : rt.villageNavigation.for(state.base, axis);
     let nav = navigation('wide');
     if (!nav.terrain.pointClear(state.base.x, state.base.y))
-        nav = navigation(routeAxis(state.base, portal));
+        nav = navigation(HullNavigationAtlas.axis(state.base, portal));
     for (const approach of portalPositions(portal, PORTAL.radius)) {
         if (boardAt(state, approach.x) !== portal.from || !nav.terrain.pointClear(approach.x, approach.y)) continue;
         const direct = nav.terrain.segmentClear(state.base.x, state.base.y, approach.x, approach.y);
-        const route = direct ? null : villageRoute(nav, state.base, approach);
+        const route = direct ? null : nav.route(state.base, approach);
         if (direct || route) {
             const { stage, cols, rows, compactGrid } = state.base;
             const navSpec = { blockers, axis: nav.axis, base: { stage, cols, rows, compactGrid } };
@@ -2849,7 +2628,7 @@ function attachPortalTravel(state, data) {
     const { base, blockers, axis } = data.navSpec;
     const world = worldOf(state);
     const nav = CampaignBoards.for(world).withBoard(state.boardId ?? getCampaignBoard(state), () =>
-        createVillageNavigation(runtime(world), base, blockers, axis),
+        boardRuntimes.for(world).villageNavigation.create(base, blockers, axis),
     );
     PORTAL_TRAVEL.set(portalKey(state), { ...data, nav, yielding: new Set(data.yielding) });
 }
@@ -2908,9 +2687,9 @@ function portalPositions(origin, maxRadius) {
 // Use a bounded local placement search around the entry, not a sort of millions of board cells.
 function planLocalArrival(state, exit, army, movingBase = state.base, movingOwner = 0,
     landingClear = () => true, landingPoints = portalPositions(exit, PORTAL.exitSearchRadius)) {
-    const rt = runtime(state), ec = CampaignBoards.record(state).ecology;
+    const rt = boardRuntimes.for(state), ec = CampaignBoards.record(state).ecology;
     const villages = BoardPopulation.villages(CampaignBoards.record(state)).filter(v => v.id !== movingOwner && v.base.hp > 0);
-    const terrain = villageNavigation(rt, movingBase).terrain;
+    const terrain = rt.villageNavigation.for(movingBase).terrain;
     const shape = VillageFrame.shape(movingBase), radius = DMath.hypot(shape.halfWidth, shape.halfHeight);
     const grid = EcologyGrid.placement(state.units.filter(u => u.villageId !== movingOwner));
     const nearby = [];
@@ -2976,11 +2755,11 @@ function portalPlacement(state, portal, army) {
             return null;
         });
     }
-    const rt = runtime(state);
+    const rt = boardRuntimes.for(state);
     const board = CONFIG.boards[portal.to];
     const enemies = state.units.filter((u) => !owned(state, u) && u.hp > 0 && boardAt(state, u.x) === portal.to);
     const villages = state.villages.filter((v) => v.id !== 0 && v.base.hp > 0 && boardAt(state, v.base.x) === portal.to);
-    const terrain = villageNavigation(rt, state.base).terrain;
+    const terrain = rt.villageNavigation.for(state.base).terrain;
     const exits = portalPositions(portal.exit, PORTAL.exitSearchRadius);
     const base = exits.map((exit) => ({ ...state.base, ...exit })).find((point) =>
         boardAt(state, point.x) === portal.to &&
@@ -3119,7 +2898,7 @@ function relocatePortalArmy(state, army, plan) {
     setBaseDestination(state.base);
     state.order = { type: 'follow', x: state.base.x, y: state.base.y, targetId: null };
     state.recallRemaining = 0;
-    if (!CampaignBoards.isOpen(state)) RUNTIMES.delete(state);
+    if (!CampaignBoards.isOpen(state)) boardRuntimes.invalidate(state);
 }
 
 export function applyCommand(state, command) {
@@ -3211,7 +2990,7 @@ export function applyCommand(state, command) {
             event(state, 'warning', preview.reason, { code: preview.code });
             return;
         }
-        spend(state, preview.cost);
+        villageEconomy.spend(state, preview.cost);
         const building = makeBuilding(state, buildingType, col, row, false);
         building.cells = preview.cells;
         state.buildings.push(building);
@@ -3234,8 +3013,7 @@ export function applyCommand(state, command) {
         if (type === 'orbit') refreshOrbitSlots(state);
         if (type === 'engine') delete state.base.overclock;
         if (CONFIG.buildings[type].storageCapacity) syncStorage(state);
-        state.resources.parts += refund.parts;
-        state.resources.energy = Math.min(state.energyCap, state.resources.energy + refund.energy);
+        VillageWallet.for(state.resources).refund(refund,state.energyCap);
         event(state, 'demolish', CONFIG.buildings[type].name + ' 철거 · 부품 +' + refund.parts, {
             buildingId: id,
             buildingType: type,
@@ -3247,11 +3025,11 @@ export function applyCommand(state, command) {
             return;
         }
         const cost = CORE_REPAIR_COST;
-        if (!costAvailable(state, cost)) {
+        if (!VillageWallet.affordable(state.resources, cost)) {
             event(state, 'warning', `긴급 수리 비용: 부품 ${cost.parts} · 전류 ${cost.energy}`, { code: 'repair-cost' });
             return;
         }
-        spend(state, cost, 'repair');
+        villageEconomy.spend(state, cost, 'repair');
         state.base.hp = Math.min(state.base.maxHp, state.base.hp + CORE_REPAIR_HP);
         noteRepair(state);
         event(state, 'repair', '코어 수리 완료');
@@ -3284,11 +3062,9 @@ function updateEconomy(state, tick = state.tick) {
     state.powerAcc = TIME.every(state.powerAcc, TIMING.powerIntervalMs, () => {
         const power = powerSources(state);
         state.energyCap = energyCapacity(power);
-        const previous = state.resources.energy;
-        state.resources.energy = Math.min(state.energyCap, previous + power.powerPerSecond);
-        const credited = state.resources.energy - previous;
+        const credited=VillageWallet.for(state.resources).addEnergy(power.powerPerSecond,state.energyCap);
         if (credited > 0) {
-            recordPower(state, 'generation', credited);
+            villageEconomy.record(state, 'generation', credited);
             effect(state, 'energy', state.base.x, state.base.y, {
                 value: credited,
                 durationMs: 1000,
@@ -3306,7 +3082,7 @@ function updateEconomy(state, tick = state.tick) {
         const { scanIntervalMs, energyPerScan } = CONFIG.buildings.radar;
         radar.nextScanTick = state.tick + Math.round(scanIntervalMs / TIME.stepMs);
         if (state.resources.energy >= energyPerScan) {
-            spend(state, { parts: 0, energy: energyPerScan }, 'radar');
+            villageEconomy.spend(state, { parts: 0, energy: energyPerScan }, 'radar');
             radar.scan = { ...sampleRadar(state), boardId: CampaignBoards.processingBoard(state), tick: state.tick };
             if (rulesOf(state).roamingVillages && playerOwned(state))
                 noteVillageScan(state, radar.scan, event);
@@ -3661,7 +3437,7 @@ function recordCombatAlert(state, target, source) {
     let sourceId = source.sourceId ?? ((source.isCore || Object.hasOwn(CONFIG.units, source.type)) ? source.id : null);
     if (sourceId == null && source.buildingId != null)
         sourceId = world.villages.find((v) => v.buildings.some((b) => b.id === source.buildingId))?.id ?? null;
-    const attacker = sourceId == null ? null : RUNTIMES.get(CampaignBoards.runtimeKey(world))?.idMap.get(sourceId);
+    const attacker = sourceId == null ? null : boardRuntimes.peek(CampaignBoards.runtimeKey(world))?.idMap.get(sourceId);
     const point = attacker ?? {
         x: source.originX ?? source.x,
         y: source.originY ?? source.y,
@@ -3905,7 +3681,7 @@ export function salvageStagingPoint(base, node) {
 
 export function getSalvageApproach(state, node) {
     if (node.force !== 1) return null;
-    const rt = runtime(state);
+    const rt = boardRuntimes.for(state);
     const pickup = siteAccess(state, rt, node);
     if (pickup && state.units.some((unit) =>
         owned(state, unit) && unit.type === 'worker' && unit.hp > 0 &&
@@ -3926,7 +3702,7 @@ function poweredMagnet(state) {
 function transferParts(state, magnet, source, amount) {
     const { energyPerPickup, effectMs } = CONFIG.buildings.magnet;
     const destination = getBuildingPosition(state.base, magnet);
-    spend(state, { parts: 0, energy: energyPerPickup }, 'magnet');
+    villageEconomy.spend(state, { parts: 0, energy: energyPerPickup }, 'magnet');
     noteDelivery(state, source);
     depositParts(state, amount, false);
     effect(state, 'magnet', source.x, source.y, {
@@ -4042,7 +3818,7 @@ function assignWorkers(state, rt) {
     }
 }
 function depositParts(state, amount, cooperative) {
-    state.resources.parts += amount;
+    VillageWallet.for(state.resources).addParts(amount);
     state.stats.partsCollected += amount;
     const { x, y } = state.base;
     event(state, 'deposit', (cooperative ? '협동 운반 완료! ' : '') + '부품 +' + amount, {
@@ -4501,7 +4277,7 @@ function planAttackAdvance(state, rt) {
     const fraction = maxAdvance / front;
     let x = base.x + (leader.x - base.x) * fraction;
     let y = base.y + (leader.y - base.y) * fraction;
-    const nav = villageNavigation(rt, base, routeAxis(base,{x,y}));
+    const nav = rt.villageNavigation.for(base, HullNavigationAtlas.axis(base,{x,y}));
     if (!nav.terrain.pointClear(x, y)) {
         nav.terrain.recover(x, y, rt.motion);
         const advance = progress(rt.motion.x, rt.motion.y);
@@ -4517,7 +4293,7 @@ function planAttackAdvance(state, rt) {
     if (canKeepTarget && (base.turnBlockedMs || base.route ||
         DISTANCE(target, base.target) < ATTACK_ADVANCE.startMargin)) return;
     if (nav.terrain.segmentClear(base.x, base.y, x, y)) return setBaseDestination(base, target);
-    const route = villageRoute(nav, base, target);
+    const route = nav.route(base, target);
     if (route) setBaseDestination(base, target, route);
 }
 
@@ -4541,7 +4317,7 @@ function beginVillageTurnRecovery(state, rt) {
     const used = base.turnRecovery?.used ?? 0;
     if (used >= MAX_TURN_RECOVERIES) return false;
     const others = state.villages.filter((v) => v.base !== base).map((v) => v.base);
-    const steps = VillageRoute.turnRecovery(base, base.target, villageNavigation(rt, base).terrain, others, FP);
+    const steps = VillageRoute.turnRecovery(base, base.target, rt.villageNavigation.for(base).terrain, others, FP);
     if (!steps) return false;
     base.route = null;
     base.turnRecovery = { steps, index: 0, used: used + 1 };
@@ -4615,17 +4391,17 @@ function baseGoal(state, rt, dtMs) {
     let goal = base.target;
     const portal = portalFor(state);
     let nav = portal?.nav.stage === gridStage(base) ? portal.nav :
-        villageNavigation(rt, base, base.route?.axis ?? (rulesOf(state).expedition ? 'wide' : routeAxis(base, goal)));
+        rt.villageNavigation.for(base, base.route?.axis ?? (rulesOf(state).expedition ? 'wide' : HullNavigationAtlas.axis(base, goal)));
     if (nav.axis === 'wide' && !portal && !base.route &&
         (!nav.terrain.pointClear(base.x, base.y) || !nav.terrain.pointClear(goal.x, goal.y)))
-        nav = villageNavigation(rt, base, routeAxis(base, goal));
+        nav = rt.villageNavigation.for(base, HullNavigationAtlas.axis(base, goal));
     const clear = (x, y, tx, ty) => nav.terrain.segmentClear(x, y, tx, ty);
     if (!clear(base.x, base.y, goal.x, goal.y)) {
         if (!base.route || base.route.stage !== gridStage(base) || (base.route.axis ?? 'x') !== nav.axis) {
-            base.route = villageRoute(nav, base, goal);
+            base.route = nav.route(base, goal);
             if (!base.route && !portal && nav.axis !== 'wide') {
-                nav = villageNavigation(rt,base,nav.axis === 'x' ? 'y' : 'x');
-                base.route = villageRoute(nav,base,goal);
+                nav = rt.villageNavigation.for(base,nav.axis === 'x' ? 'y' : 'x');
+                base.route = nav.route(base,goal);
             }
             if (!base.route) {
                 if (beginVillageTurnRecovery(state, rt)) return turnRecoveryStep(base, dtMs);
@@ -4634,7 +4410,7 @@ function baseGoal(state, rt, dtMs) {
                 return { x: base.x, y: base.y };
             }
         }
-        prepareVillageRoute(nav);
+        nav.prepare();
         base.route.index = nav.finder.advance(
             base.route.cells,
             base.route.index,
@@ -4848,7 +4624,7 @@ function airContactRemainder(rt, body, pose, impulse, sign, ms) {
     const x = pose.x + (body.vx + impulse.x * ratio) * ms / 1000;
     const y = pose.y + (body.vy + impulse.y * ratio) * ms / 1000;
     const out = { ...pose };
-    villageNavigation(rt, body.base).terrain.advancePose({ ...body.base, ...pose }, { ...pose, x, y }, out);
+    rt.villageNavigation.for(body.base).terrain.advancePose({ ...body.base, ...pose }, { ...pose, x, y }, out);
     return out;
 }
 
@@ -4895,7 +4671,7 @@ function separateVillagePositions(bases, motions, rt, dtMs, nowMs) {
             for(const k of [first,first===i?j:i]){
                 const sign=k===i?1:-1,base=bases[k].base;
                 const at=motions[k], next={...at,x:at.x+sign*overlap.x,y:at.y+sign*overlap.y};
-                if(villageNavigation(rt,base).terrain.poseClear({...base,...next})){motions[k]=next;break;}
+                if(rt.villageNavigation.for(base).terrain.poseClear({...base,...next})){motions[k]=next;break;}
             }
             continue;
         }
@@ -5139,7 +4915,7 @@ function moveBodies(state, rt, dtMs) {
         decayVillageMomentum(base, dtMs);
         const drive = machineDrive(v, rt, machineHooks, baseGoal(v, rt, dtMs), dtMs);
         const desired = villageMomentum(base, drive, dtMs, state.elapsedMs);
-        const terrain = villageNavigation(rt, base).terrain;
+        const terrain = rt.villageNavigation.for(base).terrain;
         const moving = desired.x !== base.x || desired.y !== base.y;
         let motion = { x:base.x,y:base.y,heading:VillageFrame.heading(base) };
         if (moving || desired.turnTo != null) {
@@ -5158,7 +4934,7 @@ function moveBodies(state, rt, dtMs) {
             continue;
         }
         const energy = base.overclock * CONFIG.buildings.engine.energyPerSecond * dtMs / 1000;
-        spend(village, { parts: 0, energy }, 'engine');
+        villageEconomy.spend(village, { parts: 0, energy }, 'engine');
     }
     rt.movementHulls = bases.map(({ base }) => ({
         base, ...VillageFrame.bounds(base),
@@ -5317,7 +5093,7 @@ function moveBodies(state, rt, dtMs) {
                     const rerouting = !!base.turnRecovery?.steps;
                     const route = rerouting || base.route?.axis === 'wide'
                         ? null
-                        : villageRoute(villageNavigation(rt, base, 'wide'), base, base.target);
+                        : rt.villageNavigation.for(base, 'wide').route(base, base.target);
                     if (route) base.route = route;
                     else if (!beginVillageTurnRecovery(v, rt)) stopBlockedVillage(v);
                 }
@@ -5432,7 +5208,7 @@ function fire(state, unit, target) {
         const v = villageOf(state, unit);
         chainTurretShot(
             v,
-            runtime(v),
+            boardRuntimes.for(v),
             unit,
             target,
             {
@@ -5674,8 +5450,8 @@ function energizeOrbit(state, rt, building, weapon, threat) {
     rt.turretTargets.set(building.id, threat.id);
     if (TIME.done(gun.fireAcc)) {
         const cost = { parts: 0, energy: turretEnergy(state, building, weapon) };
-        if (!costAvailable(state, cost)) return false;
-        spend(state, cost, 'orbit');
+        if (!VillageWallet.affordable(state.resources, cost)) return false;
+        villageEconomy.spend(state, cost, 'orbit');
         gun.fireAcc = TIME.start(weapon.intervalMs);
     }
     rt.firedTurrets.add(building.id);
@@ -5793,14 +5569,14 @@ function updateTurrets(state, rt) {
         gun.fireAcc = TIME.charge(gun.fireAcc, weapon.intervalMs);
         const ready = TIME.charged(gun.fireAcc, weapon.intervalMs);
         const cost = { parts: 0, energy: turretEnergy(state, building, weapon) };
-        const firing = ready && costAvailable(state, cost);
+        const firing = ready && VillageWallet.affordable(state.resources, cost);
         const target = turretEnemy(state, rt, mount, weapon.range, weapon.minRange, null, state,
             weapon.kind, firing && weapon.kind === 'lob' ? weapon.splashRadius : 0);
         if (!target) continue;
         rt.turretTargets.set(building.id, target.id);
         gun.dir = DMath.atan2(target.y - mount.y, target.x - mount.x);
         if (!firing) continue;
-        spend(state, cost, 'turret');
+        villageEconomy.spend(state, cost, 'turret');
         gun.fireAcc = TIME.spend(gun.fireAcc, weapon.intervalMs);
         rt.firedTurrets.add(building.id);
         fireTurret(state, rt, building, mount, target, weapon);
@@ -6543,7 +6319,7 @@ function updateCombat(state, rt, dtMs) {
                 TIME.charged(unit.fireAcc, def.attackIntervalMs) &&
                 canStrike(rt, unit, t, def.range + (t.isCore ? 0 : t.radius) + unit.radius)
             ) {
-                if (v) spend(v, { parts: 0, energy: def.heal.energy }, 'repair');
+                if (v) villageEconomy.spend(v, { parts: 0, energy: def.heal.energy }, 'repair');
                 const healing = def.heal.amount * UnitGrowth.power(UnitGrowth.levelOf(unit));
                 const report = battleReports.forFaction(state, unit.factionId ?? unit.side);
                 const recovered = Math.min(t.maxHp - t.hp, healing);
@@ -6932,7 +6708,7 @@ const boardSystems = Object.entries({
         }
     },
     simSpatial(frame) {
-        frame.rt = runtime(frame.state);
+        frame.rt = boardRuntimes.for(frame.state);
         buildSpatial(frame.state, frame.rt);
     },
     simAI({ state, rt, rules }) {
@@ -6981,7 +6757,7 @@ function turretTarget(runtime, building) {
 }
 
 function turretPowerDemand(state) {
-    const rt = RUNTIMES.get(CampaignBoards.runtimeKey(state));
+    const rt = boardRuntimes.peek(CampaignBoards.runtimeKey(state));
     let turretCount = 0;
     let turretCapacityPerSecond = 0;
     let turretDemandPerSecond = 0;
@@ -7009,7 +6785,7 @@ export function getTurretStatus(state, buildingId) {
     const energyPerSecond = (weapon.energy * 1000) / weapon.intervalMs;
     const result = { weapon, position, energyPerSecond };
     if (building.progress < 1) return { ...result, code: 'building', reason: '건설 중' };
-    const rt = RUNTIMES.get(CampaignBoards.runtimeKey(state));
+    const rt = boardRuntimes.peek(CampaignBoards.runtimeKey(state));
     if (weapon.kind === 'orbit') {
         if (state.base.orbit?.enemyNearby && building.weapon.fireAcc > 0)
             return { ...result, code: 'active', reason: '고속 회전 중' };
@@ -7049,7 +6825,7 @@ export function getView(state) {
         if (assembledCrew(node, workerMap)) partsInTransit += node.parts;
     }
     const engineDemandPerSecond = (state.base.overclock ?? 0) * CONFIG.buildings.engine.energyPerSecond;
-    const recent = recentRates(state);
+    const recent = villageEconomy.rates(state);
     const turrets = turretPowerDemand(state);
     const economy = {
         ...powerSources(state),
