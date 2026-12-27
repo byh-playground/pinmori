@@ -22,7 +22,7 @@ import { CampaignBoards } from '@game/board-runtime';
 import { BoardLighting } from './board-lighting.js';
 import { SurfaceDetails, surfaceDetailClearings } from '@game/world-scenery';
 import { hasSalvage, presentSalvage } from '@game/salvage';
-import { CampaignFrameVisibility, retainVisible, compareWorldEntries, selectNearestMarkers } from '@game/scene-presentation';
+import { CampaignFrameVisibility, SceneEntries, NearestMarkerSelection } from '@game/scene-presentation';
 import { occupiesCell } from './grid-patterns.js';
 import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGeometry } from './orbit.js';
 import { DEPOSITS, IC_COLLAPSE, MULTIPLAYER_PLAYER_FACTIONS, PORTAL } from '@game/content';
@@ -279,8 +279,8 @@ export class GameRenderer {
         this.fuseWaves = new Map();
         this.map = { width: CONFIG.worldWidth, height: CONFIG.boards[0].h };
         this.campaignVisibility = new CampaignFrameVisibility();
-        this.mineLabelIds = new Set();
-        this.carrierLabelIds = new Set();
+        this.mineLabelIds = new NearestMarkerSelection();
+        this.carrierLabelIds = new NearestMarkerSelection();
         this.projectedPoint = {};
         this.buildingPoint = {};
         this.boardFloorGeometry = null;
@@ -524,13 +524,13 @@ export class GameRenderer {
         const visible = (point) => this.openCampaign ? this.campaignVisibility.sees(point) : this.onScene(state, point);
         if (this.openCampaign) this.campaignVisibility.begin(localId,this.villagePoses.get(localId),this.displayUnits);
         for (const items of [this.displayUnits, this.displayNodes, this.displayShots, this.displayEffects])
-            retainVisible(items, visible);
+            SceneEntries.retain(items, visible);
         // Uncover the crate and its label as the ruined deck fades. Workers
         // and magnets can already claim it on the authoritative board.
         if (!this.reducedMotion) {
             for (const fx of this.displayEffects) {
                 if (fx.type !== 'ic-collapse' || fx.ageMs >= COLLAPSE_DECK_END_MS) continue;
-                retainVisible(this.displayNodes, node =>
+                SceneEntries.retain(this.displayNodes, node =>
                     !node.coreLoot || node.x !== fx.x || node.y !== fx.y);
             }
         }
@@ -731,7 +731,7 @@ export class GameRenderer {
                 distanceSquared: dx * dx + dy * dy });
         }
         const limit = this.resourceFocus === 'parts' ? 10 : 4;
-        for (const { node, x, y } of selectNearestMarkers(visibleMines, limit, this.mineLabelIds))
+        for (const { node, x, y } of this.mineLabelIds.select(visibleMines, limit))
             markers.push({ id: `parts:${node.id}`, kind: 'parts', x, y, amount: node.parts });
         const visibleCarriers = [];
         for (const unit of this.displayCarriers) {
@@ -743,7 +743,7 @@ export class GameRenderer {
                     distanceSquared: (unit.x - shown.base.x) ** 2 + (unit.y - shown.base.y) ** 2 });
         }
         const carryLimit = this.resourceFocus === 'parts' ? 8 : 2;
-        for (const { unit, x, y } of selectNearestMarkers(visibleCarriers, carryLimit, this.carrierLabelIds))
+        for (const { unit, x, y } of this.carrierLabelIds.select(visibleCarriers, carryLimit))
             markers.push({ id: `carry:${unit.id}`, kind: 'carry', x, y, amount: unit.carry });
         const deck = this.getDeckHeight(shown);
         for (const building of shown.buildings) {
@@ -4281,7 +4281,7 @@ export class GameRenderer {
         }
         this.queueOrbitBodies(state, list);
         this.orderAroundVillages(list, state);
-        list.sort(compareWorldEntries);
+        list.sort(SceneEntries.compare);
         for (const entry of list) {
             const { kind, p, item, pose } = entry;
             if (kind === 'orb') this.drawOrbitBody(entry);
