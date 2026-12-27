@@ -1,6 +1,7 @@
+import { FactionRelations } from './content.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
 import {
-    CONFIG, SALVAGE, hostile, battleReports, getCampaignBoard, getChargingPad, getRegionalStronghold, getWorldPortals, villageLoot,
+    CONFIG, SALVAGE, battleReports, getCampaignBoard, getChargingPad, getRegionalStronghold, getWorldPortals, villageLoot,
 } from '@game/sim';
 import { ExpeditionValuation } from './expedition-value.js';
 import { CombatPower } from './combat-power.js';
@@ -8,7 +9,7 @@ import { CampaignBoards, CampaignNeighborhood } from '@game/board-runtime';
 import { EcologyGrid, OPEN_WORLD } from '@game/world-ecology';
 import { STARTER_ROUTE } from '@game/content';
 import { rulesOf } from './mode-rules.js';
-import { threatSignals, inScanRange } from './radar.js';
+import { RadarSurvey } from './radar.js';
 
 const contacts = new WeakMap();
 const surveyedDesigns = new WeakMap();
@@ -129,7 +130,7 @@ export function battleTarget(state) {
     const order = state.order.type === 'attack' ? state.order : null;
     let target, best = Infinity;
     for (const v of state.villages) {
-        if (!v.style || !hostile(state.base, v.base) || v.base.hp <= 0 || !chunks.has(EcologyGrid.chunk(v.base.x, v.base.y))) continue;
+        if (!v.style || !FactionRelations.opponents(state.base, v.base) || v.base.hp <= 0 || !chunks.has(EcologyGrid.chunk(v.base.x, v.base.y))) continue;
         const alert = (state.world ?? state).combatAlerts?.['village:' + v.id];
         const engaged = alert?.factionId === state.base.factionId && alert.expiresMs > state.elapsedMs;
         const gap = distance(state.base, v.base);
@@ -162,7 +163,7 @@ export function exploration(state) {
     const owner = state.id ?? 0;
     const chunks = CampaignNeighborhood.playerNeighborhood(state.base, state.units, owner);
     const visible = point => chunks.has(EcologyGrid.chunk(point.x, point.y));
-    const known = point => visible(point) || (reading && inScanRange(reading, point));
+    const known = point => visible(point) || (reading && RadarSurvey.contains(reading, point));
     const gate = getRegionalStronghold(state);
     const pad = getChargingPad(state);
     const definition = CampaignBoards.definition(state);
@@ -192,7 +193,7 @@ export function exploration(state) {
     for (const signal of reading?.threats ?? []) {
         if (!visible(signal)) threats.set(threatKey(signal), signal);
     }
-    for (const signal of threatSignals(state, state.units, visible)) {
+    for (const signal of RadarSurvey.signals(state, state.units, visible)) {
         threats.set(threatKey(signal), signal);
     }
     const power = CombatPower.ofVillage(state, state.units.filter(u => u.villageId === owner && u.hp > 0));

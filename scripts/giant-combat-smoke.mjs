@@ -5,7 +5,7 @@ const { TIME, CONFIG, createBattleWorld, createGame, stepGame, snapshotGame, res
     getWorldPortals, getCampaignBoard } = await import('@game/sim');
 const { GIANTS, giantId } = await import('../src/giants.js');
 const { bossPatternsFor } = await import('../src/campaign-encounters.js');
-const { validBossPatterns, bossPatternSpec, stepBossPatterns } = await import('../src/boss-patterns.js');
+const { BossPattern, BossActionCycle } = await import('../src/boss-patterns.js');
 const {BoardPopulation, CampaignBoards} = await import('../src/board-runtime.js');
 const { ForecastBranch } = await import('../src/forecast.js');
 
@@ -42,7 +42,7 @@ for (let seed = 1; seed <= 24 && found.size < ids.length; seed++) {
         // A frozen habitat giant's warning must survive a full campaign round-trip.
         const board = campaign.openWorld.boards[1];
         const boss = BoardPopulation.units(board).find(u => u.boss);
-        stepBossPatterns(boss, bossPatternsFor(boss), TIME, {
+        BossActionCycle.of(boss).step( bossPatternsFor(boss), TIME, {
             grounded: true, targetInReach: () => ({ x: boss.x + 1, y: boss.y }),
         });
         assert.equal(boss.bossAction.id, GIANTS[giantId(boss)].pattern.id);
@@ -73,18 +73,18 @@ for (const id of ids) {
     Object.assign(target, { x: 2400, y: 1150, hitStopMs: 5000, hp: 10000, maxHp: 10000 });
     boss.hitStopMs = 5000;
     const patterns = bossPatternsFor(boss);
-    assert.equal(bossPatternSpec(patterns[0]), pattern);
+    assert.equal(BossPattern.spec(patterns[0]), pattern);
     stepGame(game);
     assert.equal(boss.bossAction?.id, pattern.id);
-    assert(validBossPatterns(boss, patterns, TIME));
-    assert(!validBossPatterns({ ...boss, bossAction: { ...boss.bossAction, id: 'unknown' } }, patterns, TIME));
+    assert(BossPattern.valid(boss, patterns, TIME));
+    assert(!BossPattern.valid({ ...boss, bossAction: { ...boss.bossAction, id: 'unknown' } }, patterns, TIME));
     const escaped = new ForecastBranch(game);
     const [runner, missed] = escaped.state.units;
     runner.y += 450;
     for (let n = 0; n < 32 && missed.bossAction; n++) escaped.step();
     assert.equal(runner.hp, runner.maxHp);
     assert.equal(missed.exposedMs, 2400, pattern.id + ' did not leave an opening');
-    assert(validBossPatterns(missed, patterns, TIME));
+    assert(BossPattern.valid(missed, patterns, TIME));
     for (let n = 0; n < 24; n++) escaped.step();
     assert.equal(missed.exposedMs, undefined);
     const forecast = new ForecastBranch(game);
@@ -97,7 +97,7 @@ for (const id of ids) {
     assert(!boss.bossAction);
     assert(boss.bossCooldowns[pattern.id]);
     assert.equal(boss.exposedMs, undefined);
-    assert(validBossPatterns(boss, patterns, TIME));
+    assert(BossPattern.valid(boss, patterns, TIME));
     assert(target.hp < target.maxHp && target.impact, pattern.id + ' missing impact');
     assert.equal(target.hp, forecast.state.units[0].hp);
     assert.deepEqual(target.impact, forecast.state.units[0].impact);

@@ -19,11 +19,11 @@ registerHooks({
     },
 });
 const { applyCommand, createBattleWorld, stepGame } = await import('../src/sim.js');
-const { rectangleCells, rectangleSizes, rectangleTypes, machinePlans } = await import('../src/rect-build.js');
+const { rectangleSizes, machinePlans, GridRectangle, FacilityRecipe } = await import('../src/rect-build.js');
 const options = new Map();
 for (const [w, h] of rectangleSizes)
-    for (const type of rectangleTypes(w, h))
-        options.set(type, { type, col: 0, row: 0, cells: rectangleCells(w, h) });
+    for (const type of FacilityRecipe.types(w, h))
+        options.set(type, { type, col: 0, row: 0, cells: GridRectangle.cells(w, h) });
 
 function deck(squad, item) {
     const buildings = [

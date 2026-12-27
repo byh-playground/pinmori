@@ -228,7 +228,7 @@ console.log('Local battle, fog, input isolation and AI study replay PASS');
 
 // Observe an idle start without giving the player a radar or moving its army.
 // Independent ownership must also hold above the old 32-bit faction boundary.
-const { hostile } = await import('@game/sim');
+const { FactionRelations } = await import('@game/content');
 const idle = createGame({ seed: 271828 });
 const record = CampaignBoards.record(idle);
 const settlements = BoardPopulation.villages(record).filter(v => v.villageSlot != null);
@@ -236,11 +236,11 @@ const guard = BoardPopulation.villages(record).find(v => v.stronghold);
 assert.equal(settlements.length, 33); // 32 route villages plus the weak opening village
 assert.equal(new Set(settlements.map(v => v.factionId)).size, settlements.length);
 for (const v of settlements) {
-    assert(!hostile(v, guard) && !hostile(guard, v));
-    assert(hostile(v, idle.base) && hostile(idle.base, v));
-    for (const other of settlements) assert.equal(hostile(v, other), v !== other);
+    assert(!FactionRelations.opponents(v, guard) && !FactionRelations.opponents(guard, v));
+    assert(FactionRelations.opponents(v, idle.base) && FactionRelations.opponents(idle.base, v));
+    for (const other of settlements) assert.equal(FactionRelations.opponents(v, other), v !== other);
 }
-assert(hostile(guard, idle.base));
+assert(FactionRelations.opponents(guard, idle.base));
 const positions = new Map(settlements.map(v => [v.id, { x: v.base.x, y: v.base.y }]));
 // Villages may choose a nearby deposit first. Observe a full minute rather
 // than requiring a raid on the exact frame of the first resource pickup.
@@ -302,9 +302,9 @@ async function checkVillageHistory() {
     // A village's identity follows its lifetime, never its current configuration.
     // These observations isolate news formatting from ordinary combat decisions.
     const { VillageIdentity } = await import('../src/village-identity.js');
-    const { noteVillageScan, villageNews, newsText, noteVillageDefeat, noteRival } = await import('../src/village-news.js');
-    const { villageFaction } = await import('@game/content');
-    const { sampleRadar } = await import('@game/radar');
+    const { VillageIntelligence, VillageNewsText } = await import('../src/village-news.js');
+    const { FactionRelations } = await import('@game/content');
+    const { RadarSurvey } = await import('@game/radar');
     const story = createGame({ seed: 271828 });
     const field = CampaignBoards.record(story);
     const villages = BoardPopulation.villages(field).filter(v => v.identity);
@@ -319,7 +319,7 @@ async function checkVillageHistory() {
     assert.equal(new Set(badges).size, villages.length);
     const [champ, rival] = villages;
     const notify = () => {};
-    const reading = sampleRadar(story);
+    const reading = RadarSurvey.snapshot(story);
     const contact = reading.villages.find(v => v.identity);
     assert(contact);
     const actual = villages.find(v => v.id === contact.id);
@@ -338,19 +338,19 @@ async function checkVillageHistory() {
             identity: { ...v.identity },
         })),
     });
-    field.combatAlerts['village:' + champ.id] = { factionId: villageFaction(rival.villageSlot) };
-    noteVillageScan(story, scanOf(champ), notify);
-    assert(!villageNews(story).some(item => item.kind === 'battle'));
-    noteVillageScan(story, scanOf(champ, rival), notify);
-    noteVillageScan(story, scanOf(champ, rival), notify);
-    assert.equal(villageNews(story).filter(item => item.kind === 'battle').length, 1);
+    field.combatAlerts['village:' + champ.id] = { factionId: FactionRelations.village(rival.villageSlot) };
+    VillageIntelligence.of(story).scan(scanOf(champ), notify);
+    assert(!VillageIntelligence.feed(story).some(item => item.kind === 'battle'));
+    VillageIntelligence.of(story).scan(scanOf(champ, rival), notify);
+    VillageIntelligence.of(story).scan(scanOf(champ, rival), notify);
+    assert.equal(VillageIntelligence.feed(story).filter(item => item.kind === 'battle').length, 1);
     delete field.combatAlerts['village:' + champ.id];
-    noteVillageScan(story, scanOf(), notify);
-    assert(!villageNews(story).some(item => item.kind === 'lost'));
+    VillageIntelligence.of(story).scan(scanOf(), notify);
+    assert(!VillageIntelligence.feed(story).some(item => item.kind === 'lost'));
 
     // The loss counts once, and a third-party victory never grants revenge.
     story.base.lastHitFaction = rival.factionId;
-    noteRival(story, notify);
+    VillageIntelligence.of(story).loss(notify);
     assert.equal(story.defeatedBy.rivalry, 1);
     assert.equal(rival.identity.wins, 0);
     const lost = snapshotGame(story);
@@ -361,23 +361,23 @@ async function checkVillageHistory() {
     assert.equal(enemy.identity.rivalry, 1);
     assert.notEqual(enemy.identity, retry.defeatedBy);
     rival.base.lastHitFaction = champ.factionId;
-    noteVillageDefeat(story, rival, notify);
+    VillageIntelligence.of(story).defeat(rival, notify);
     assert.equal(champ.identity.wins, 1);
-    assert(!villageNews(story).some(item => item.kind === 'revenge'));
+    assert(!VillageIntelligence.feed(story).some(item => item.kind === 'revenge'));
     // No unseen result before observation. A recovered crate leaves no evidence.
-    assert(!villageNews(story).some(item => item.kind === 'lost'));
+    assert(!VillageIntelligence.feed(story).some(item => item.kind === 'lost'));
     const evidence = { x: story.base.x, y: story.base.y, fallenId: rival.id, coreLoot: true, parts: 250 };
     field.nodes.push(evidence);
-    noteVillageScan(story, scanOf(), notify);
-    noteVillageScan(story, scanOf(), notify);
-    assert.equal(villageNews(story).filter(item => item.kind === 'lost').length, 1);
-    assert.equal(villageNews(story)[0].subject.code, rival.identity.code);
+    VillageIntelligence.of(story).scan(scanOf(), notify);
+    VillageIntelligence.of(story).scan(scanOf(), notify);
+    assert.equal(VillageIntelligence.feed(story).filter(item => item.kind === 'lost').length, 1);
+    assert.equal(VillageIntelligence.feed(story)[0].subject.code, rival.identity.code);
     field.nodes.pop();
     enemy.base.lastHitFaction = retry.base.factionId;
-    noteVillageDefeat(retry, enemy, notify);
-    assert.equal(villageNews(retry)[0].kind, 'revenge');
-    assert(newsText(villageNews(retry)[0]).includes(enemy.name));
-    assert(newsText(villageNews(retry)[0], 'en').includes(VillageIdentity.nameOf(enemy.identity, 'en')));
+    VillageIntelligence.of(retry).defeat(enemy, notify);
+    assert.equal(VillageIntelligence.feed(retry)[0].kind, 'revenge');
+    assert(VillageNewsText.format(VillageIntelligence.feed(retry)[0]).includes(enemy.name));
+    assert(VillageNewsText.format(VillageIntelligence.feed(retry)[0], 'en').includes(VillageIdentity.nameOf(enemy.identity, 'en')));
     const next = VillageIdentity.create(story.seed, 0, rival.villageSlot, 1);
     assert.notEqual(VillageIdentity.nameOf(next), rival.name);
     assert.equal(next.wins + next.rivalry + next.stage, 0);
@@ -389,7 +389,7 @@ async function checkVillageHistory() {
     const restored = restoreGame(oldSave);
     const oldICs = BoardPopulation.villages(CampaignBoards.record(restored)).filter(v => v.villageSlot != null);
     assert(oldICs.every(v => v.identity && !v.identity.wins && !v.identity.rivalry));
-    assert.equal(villageNews(restored).length, 0);
+    assert.equal(VillageIntelligence.feed(restored).length, 0);
     console.log('Names, emblems, radar history, rival attribution and respawn PASS');
 }
 await checkVillageHistory();

@@ -25,7 +25,7 @@ const {
     isOutdatedCampaignSave, restoreGame, snapshotGame, stepGame,
 } = await import('@game/sim');
 const { VillageHull } = await import('@game/village-footprint');
-const { rectangleCells } = await import('../src/rect-build.js');
+const { GridRectangle } = await import('../src/rect-build.js');
 
 const roles = [
     ['barracks', 'melee', 50, 10, 200, 150, 30, 5, 750],
@@ -78,7 +78,7 @@ function place(state, col, row, type = 'barracks', w = 1, h = 1) {
     const hall = getBuildingAtCell(state, col, row);
     assert.equal(hall.type, type);
     assert.equal(hall.invested.parts, check.cost.parts);
-    assert.deepEqual(hall.cells, rectangleCells(w, h));
+    assert.deepEqual(hall.cells, GridRectangle.cells(w, h));
     return hall;
 }
 
@@ -146,7 +146,7 @@ for (const [type, hall, start, lowerRange, damage] of [
     const deck = { cols: 6, rows: 4, buildings: [core] };
     const battle = createBattleWorld({
         a: { ...deck, buildings: [core, { type: hall, col: 0, row: 0,
-            cells: rectangleCells(type === 'piercer' ? 1 : 2, 3), count: 1 }] },
+            cells: GridRectangle.cells(type === 'piercer' ? 1 : 2, 3), count: 1 }] },
         b: deck,
         distance: 1500,
     });

@@ -14,13 +14,13 @@ const {CONFIG,createGame,createMultiplayerWorld,joinMultiplayer,leaveMultiplayer
 const { acceptsExpeditionCommand: accepts, EXPEDITION_MANAGEMENT_COMMANDS } = await import('../src/multiplayer-protocol.js');
 const { RegionGrid } = await import('../src/multiplayer-grid.js');
 const { completedChallenges } = await import('./lib/unlocked-fixture.mjs');
-const { CHALLENGES, isUnlocked } = await import('../src/challenges.js');
+const { CHALLENGES, ChallengeLedger } = await import('../src/challenges.js');
 const checkOpening = village => {
     assert.deepEqual(village.stats.challenges.unlocked, []);
     assert.equal(Object.keys(CHALLENGES).length, 26);
-    for (const type of Object.keys(CHALLENGES)) assert.equal(isUnlocked(village,type),false,type);
+    for (const type of Object.keys(CHALLENGES)) assert.equal(ChallengeLedger.unlocked(village,type),false,type);
     for (const type of ['core','barracks','range','socket','generator','radar'])
-        assert.equal(isUnlocked(village,type),true,type);
+        assert.equal(ChallengeLedger.unlocked(village,type),true,type);
 };
 const squads = player => player.buildings.filter(hall => hall.cells && CONFIG.buildings[hall.type].squad);
 const world=createMultiplayerWorld({seed:271828,playerId:'a'});

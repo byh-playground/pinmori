@@ -3,15 +3,15 @@ import './lib/game-imports.mjs';
 
 const { CONFIG, FP, createBattleWorld, restoreGame, snapshotGame, stepGame, TIME } = await import('@game/sim');
 const { ForecastBranch } = await import('@game/forecast');
-const { rectangleCells } = await import('@game/rect-build');
+const { GridRectangle } = await import('@game/rect-build');
 const { VillageFrame, VillageHull } = await import('@game/village-footprint');
-const { chainSpec, contactBodies, initArticulation } = await import('../src/articulated-body.js');
+const { ArticulatedBody } = await import('../src/articulated-body.js');
 const { giantEncounter } = await import('../src/debug-campaign.js');
 const { GIANTS, giantId } = await import('../src/giants.js');
 
 const bossOf = world => world.units.find(u => u.boss && giantId(u) === 5);
 const bodyState = u => [u.x, u.y, u.z, u.hp, u.impact, u.chain];
-const stride = chainSpec({ type: 'charger', boss: true, giant: 5, level: 1 }).spacing;
+const stride = ArticulatedBody.spec({ type: 'charger', boss: true, giant: 5, level: 1 }).spacing;
 const move = v => [{ type: 'move', x: v.base.x + 450, y: v.base.y }];
 const stop = [{ type: 'recall' }];
 
@@ -20,7 +20,7 @@ const stop = [{ type: 'recall' }];
 function encounter(index, { gap = 56, ram = true, angle = -Math.PI / 2 } = {}) {
     const core = { type: 'core', col: 2, row: 1, count: 0 };
     const a = { cols: 6, rows: 4, buildings: [core] };
-    if (ram) a.buildings.push({ type: 'ram', col: 0, row: 0, cells: rectangleCells(2, 2) });
+    if (ram) a.buildings.push({ type: 'ram', col: 0, row: 0, cells: GridRectangle.cells(2, 2) });
     const b = { cols: 6, rows: 4, buildings: [core,
         { type: 'barracks', col: 0, row: 0, count: 1 }] };
     const world = createBattleWorld({ a, b, distance: 1100 });
@@ -32,7 +32,7 @@ function encounter(index, { gap = 56, ram = true, angle = -Math.PI / 2 } = {}) {
     Object.assign(boss, { type: 'charger', boss: true, giant: 5, x, y, homeX: x, homeY: y, dir: angle,
         hp, maxHp: hp, radius: GIANTS[5].radius,
         hitStopMs: 2000, hitStopCooldownMs: 2000, specialCooldown: TIME.start(2000) });
-    initArticulation(boss);
+    ArticulatedBody.of(boss).initialize();
     assert.equal(boss.chain.length, 6);
     boss.chain.forEach((link, i) => Object.assign(link, {
         x: x - dx * (i + 1), y: y - dy * (i + 1), z: 0, dir: angle, vx: 0, vy: 0, vz: 0,
@@ -46,7 +46,7 @@ assert.equal(miss.boss.hp, miss.boss.maxHp, 'ram cannot hit empty space');
 
 function strike(index) {
     const { world, boss, x } = encounter(index);
-    assert.equal(contactBodies(boss).length, 7);
+    assert.equal(ArticulatedBody.contacts(boss).length, 7);
     if (index === 6)
         assert(VillageHull.distance(world.base, boss) > CONFIG.buildings.ram.machine.reach,
             'the head must be out of reach during a tail strike');
@@ -129,7 +129,7 @@ for (let index = 0; index <= 6; index++) strike(index);
     const before = boss.chain.at(-1).x;
     stepGame(world, move(world));
     for (let i = 0; i < 5; i++) stepGame(world);
-    const tail = contactBodies(boss).at(-1);
+    const tail = ArticulatedBody.contacts(boss).at(-1);
     assert(tail.x > before, 'bare hull passes through the tail');
     assert(VillageHull.distance(world.base, tail) >= tail.radius - 0.1, 'tail left embedded in moving deck');
 }
