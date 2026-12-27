@@ -103,7 +103,7 @@ export const CONFIG = new CampaignContent({
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.74.17',
+    version: '0.74.18',
     villageSpeed: 60,
     units: {
         worker: {

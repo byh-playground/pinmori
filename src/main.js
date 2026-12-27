@@ -77,7 +77,8 @@ import { GUIDE_STEPS, ExpeditionGuide } from '@game/guide';
 
 import { createLoop } from '@gamekit/simloop';
 import { ActionState, createDOMInput } from '@gamekit/input';
-import { createSave, indexedDbAdapter, memoryAdapter, SaveError } from '@gamekit/save';
+import { indexedDbAdapter, memoryAdapter } from '@gamekit/save';
+import { CampaignSlot } from './campaign-slot.js';
 import { AudioPlayer } from '@gamekit/audio';
 import { ExpeditionCueTrack } from './expedition-cues.js';
 import { createNavigation } from '@gamekit/navigation';
@@ -462,7 +463,6 @@ async function copyPerformanceReport() {
 }
 let state,
     campaign = null,
-    savedCampaign = null,
     renderer,
     loop,
     preview;
@@ -540,41 +540,13 @@ const minimap = {
 };
 const HUD_INTERVAL_MS = CONFIG.timing.hudIntervalMs;
 const SVG_NS = 'http://www.w3.org/2000/svg';
-let saveIssue = null;
 // Incompatible records are removed only after confirmation.
-let outdatedSave = false;
-let savedAt = null;
 let lastHUDMs = 0,
     lastFrame = 0,
     resourceDetailsKey = null;
 const pending = [];
 const isBarracks = type => Boolean(CONFIG.buildings[type]?.squad);
 const blockOf = type => isBarracks(type) ? 'barracks' : 'socket';
-function validateRecord(record) {
-    if (!record || typeof record !== 'object') throw new Error('Invalid save record');
-    if (record.savedAt != null && (!Number.isFinite(record.savedAt) || record.savedAt < 0))
-        throw new Error('Invalid save timestamp');
-    // 이전 형식의 원정은 읽지 않고 새 원정을 안내한다. 설정은 그대로 쓴다.
-    if (record.campaign !== null && !isOutdatedCampaignSave(record.campaign)) {
-        const restored = restoreGame(record.campaign);
-        if (restored.mode !== 'campaign') throw new Error('Campaign data only');
-    }
-    if (
-        !record.settings ||
-        !['ko', 'en'].includes(record.settings.language) ||
-        !Number.isFinite(record.settings.volume) ||
-        record.settings.volume < 0 ||
-        record.settings.volume > 100 ||
-        (record.settings.musicVolume !== undefined &&
-            (!Number.isFinite(record.settings.musicVolume) ||
-                record.settings.musicVolume < 0 ||
-                record.settings.musicVolume > 100)) ||
-        typeof record.settings.muted !== 'boolean'
-    )
-        throw new Error('Invalid settings');
-}
-const SAVE_SCHEMA = 1;
-const defaultSave = () => ({ campaign: null, settings: { ...settings } });
 const playerStore = memoryOnly
     ? memoryAdapter()
     : indexedDbAdapter({ database: 'pin-village-01', store: 'records' });
@@ -584,63 +556,38 @@ const soloProfile = buildDebug || debugMode || showcaseDemo ? null : new Challen
     toast(tr('도전 과제를 저장할 수 없어요. 기록을 파일로 내보내세요.',
         'Cannot store challenges. Export the expedition to keep them.'), true);
 });
-let savedRecordPresent;
-const storage = createSave({
-    adapter: {
-        ...playerStore,
-        async transact(key, operation) {
-            let persisted;
-            const record = await playerStore.transact(key, (stored) => {
-                const present = stored !== undefined;
-                if (savedRecordPresent !== undefined && savedRecordPresent !== present)
-                    throw new SaveError('conflict', 'saved record changed elsewhere');
-                // A fresh read uses a virtual record. The first explicit update writes it atomically.
-                const current = present
-                    ? stored
-                    : { ...defaultSave(), schema: SAVE_SCHEMA, revision: 0 };
-                const transaction = operation(current);
-                persisted = present || transaction.write;
-                return transaction;
-            });
-            savedRecordPresent = persisted;
-            return record;
-        },
-    },
-    key: 'player',
-    version: SAVE_SCHEMA,
-    create: defaultSave,
-    validate: validateRecord,
-});
+const slot = new CampaignSlot(playerStore, () => settings);
+const storage = slot.store;
 function outdatedCampaignMessage() {
     return tr(OUTDATED_SAVE, 'Saves from an earlier version cannot be continued. Start a new expedition.');
 }
 function syncSaveNotice() {
     let message = '';
-    if (saveIssue === 'conflict')
+    if (slot.issue === 'conflict')
         message = tr(
             '다른 탭에서 기록이 바뀌었어요. 새로고침해 최신 기록을 불러오세요.',
             'Progress changed in another tab. Reload to use the latest save.',
         );
-    else if (saveIssue === 'unreadable')
+    else if (slot.issue === 'unreadable')
         message = tr(
             '기존 기록을 읽을 수 없어 보존해 두었어요. 현재 원정은 설정에서 내보낼 수 있습니다.',
             'Your unreadable save was preserved. You can export your current expedition in Settings.',
         );
-    else if (saveIssue)
+    else if (slot.issue)
         message = tr(
             '저장할 수 없어요. 설정에서 원정 기록을 내보낼 수 있습니다.',
             'Saving is unavailable. You can export your expedition in Settings.',
         );
-    else if (outdatedSave)
+    else if (slot.outdated)
         message = outdatedCampaignMessage();
     $('save-notice').hidden = !message;
     $('save-notice').textContent = message;
     $('storage-note').textContent =
         message ||
-        (savedAt
+        (slot.savedAt
             ? tr(
-                  `마지막 저장 ${new Date(savedAt).toLocaleString('ko-KR')}`,
-                  `Last saved ${new Date(savedAt).toLocaleString('en-US')}`,
+                  `마지막 저장 ${new Date(slot.savedAt).toLocaleString('ko-KR')}`,
+                  `Last saved ${new Date(slot.savedAt).toLocaleString('en-US')}`,
               )
             : tr(
                   '도전 과제 해금은 유지돼요. 원정 진행은 직접 저장하세요.',
@@ -649,7 +596,7 @@ function syncSaveNotice() {
     return message;
 }
 function saveError(error) {
-    saveIssue = error?.code || error?.kind || 'storage';
+    slot.noteFailure(error);
     const message = syncSaveNotice();
     if (window.__pinVillageReady) toast(message, true);
 }
@@ -667,15 +614,7 @@ async function askToRemoveOutdatedCampaign() {
     yes.textContent = previous;
     if (!remove) return false;
     try {
-        await storage.update(draft => {
-            if (!isOutdatedCampaignSave(draft.campaign)) throw new SaveError('conflict', 'record changed');
-            draft.campaign = null;
-            delete draft.savedAt;
-            delete draft.firstExpeditionGuideComplete;
-        });
-        savedAt = null;
-        savedCampaign = null;
-        outdatedSave = false;
+        await slot.removeOutdated();
         syncSaveNotice();
         syncContinueButton();
         return true;
@@ -685,11 +624,11 @@ async function askToRemoveOutdatedCampaign() {
     }
 }
 async function saveGame() {
-    if (saveIssue) {
+    if (slot.issue) {
         toast(syncSaveNotice(), true);
         return;
     }
-    if (outdatedSave && !(await askToRemoveOutdatedCampaign())) return;
+    if (slot.outdated && !(await askToRemoveOutdatedCampaign())) return;
     const button = $('save-button');
     if (button.disabled) return;
     button.disabled = true;
@@ -698,13 +637,7 @@ async function saveGame() {
     try {
         const snapshot = campaign ? await campaignSaveRecord() : null;
         const currentSettings = { ...settings };
-        await storage.update((draft) => {
-            if (snapshot) Object.assign(draft, snapshot, { savedAt: Date.now() });
-            draft.settings = currentSettings;
-        });
-        savedCampaign = isOutdatedCampaignSave(storage.data.campaign) ? null : storage.data.campaign;
-        savedAt = savedCampaign ? storage.data.savedAt : null;
-        if (snapshot) outdatedSave = false;
+        await slot.write(snapshot, currentSettings);
         syncSaveNotice();
         frameWindow.commitSave();
         toast(
@@ -1210,7 +1143,7 @@ function launchCampaign(save, completed = false, scene = null) {
 async function startNew() {
     await audio.unlock();
     if (startingCampaign) return;
-    if (campaign || savedCampaign) {
+    if (campaign || slot.campaign) {
         const okay = await confirmAction(
             tr('새 원정을 시작할까요?', 'Start a new expedition?'),
             tr(
@@ -1227,20 +1160,20 @@ function resumeCampaign() {
     if (buildDebug && !campaignClient) return;
     if (campaignClient?.player) beginCampaign(campaignClient.player);
     else if (!startingCampaign)
-        launchCampaign(savedCampaign, storage.data?.firstExpeditionGuideComplete);
+        launchCampaign(slot.campaign, storage.data?.firstExpeditionGuideComplete);
 }
 async function continueGame() {
     await audio.unlock();
-    if (!campaign && !savedCampaign) return startNew();
+    if (!campaign && !slot.campaign) return startNew();
     if (campaignClient?.player) {
         resumeCampaign();
         navigate('play');
     } else if (!startingCampaign) {
-        launchCampaign(savedCampaign, storage.data?.firstExpeditionGuideComplete);
+        launchCampaign(slot.campaign, storage.data?.firstExpeditionGuideComplete);
     }
 }
 function syncContinueButton() {
-    const exists = Boolean(campaign || savedCampaign);
+    const exists = Boolean(campaign || slot.campaign);
     $('continue-button').hidden = !exists;
     $('start-button').className = exists ? 'secondary' : 'primary';
     $('multiplayer-button').className = exists ? 'secondary' : 'primary';
@@ -2347,7 +2280,7 @@ function syncGuide(current, completed = false) {
 }
 
 async function campaignSaveRecord() {
-    const save = campaign ? await campaignClient.snapshot() : structuredClone(savedCampaign);
+    const save = campaign ? await campaignClient.snapshot() : structuredClone(slot.campaign);
     return {
         campaign: soloProfile ? await soloProfile.includeIn(save) : save,
         firstExpeditionGuideComplete: campaign
@@ -5486,7 +5419,7 @@ function bindButtons() {
     $('confirm-no').onclick = () => finishConfirm(false);
     $('confirm-yes').onclick = () => finishConfirm(true);
     $('export-button').onclick = async () => {
-        const source = campaign || savedCampaign;
+        const source = campaign || slot.campaign;
         if (!source) {
             toast(tr('아직 저장할 원정이 없어요.', 'There is no expedition to export.'), true);
             return;
@@ -5750,18 +5683,18 @@ async function leaveCommunity() {
 async function enterCommunity() {
     if (community.signal.aborted) return;
     if (community.action === 'expedition') return joinMultiplayerUI();
-    if (outdatedSave) {
+    if (slot.outdated) {
         community.ready();
         if (!(await askToRemoveOutdatedCampaign()) || community.action === 'continue')
             return community.requestReturn();
     }
-    if (community.action === 'continue' && !savedCampaign) {
-        community.fail(outdatedSave ? outdatedCampaignMessage() :
+    if (community.action === 'continue' && !slot.campaign) {
+        community.fail(slot.outdated ? outdatedCampaignMessage() :
             tr('이어 할 저장 기록이 없어요. 새 원정 장판으로 시작하세요.',
                 'No expedition saved. Use the New expedition pad.'));
         return;
     }
-    if (community.action === 'new' && savedCampaign) {
+    if (community.action === 'new' && slot.campaign) {
         community.ready();
         if (!(await confirmAction(
             tr('새 원정을 시작할까요?', 'Start a new expedition?'),
@@ -5769,7 +5702,7 @@ async function enterCommunity() {
                 'Your existing record is kept until you manually save in Settings.'),
         ))) return community.requestReturn();
     }
-    launchCampaign(community.action === 'continue' ? savedCampaign : null,
+    launchCampaign(community.action === 'continue' ? slot.campaign : null,
         community.action === 'continue' && storage.data?.firstExpeditionGuideComplete);
 }
 
@@ -5786,11 +5719,8 @@ function frameShowcase() {
 async function boot() {
     GameIcons.hydrate();
     try {
-        await storage.load();
-        outdatedSave = isOutdatedCampaignSave(storage.data.campaign);
-        savedCampaign = outdatedSave ? null : storage.data.campaign;
-        soloProfile?.observeSave(savedCampaign);
-        savedAt = outdatedSave ? null : storage.data.savedAt;
+        await slot.load();
+        soloProfile?.observeSave(slot.campaign);
         settings = { ...settings, ...storage.data.settings };
     } catch (error) {
         saveError(error);
@@ -5809,7 +5739,7 @@ async function boot() {
         document.body.inert = true;
         frameShowcase();
     } else bindButtons();
-    if (outdatedSave) syncSaveNotice();
+    if (slot.outdated) syncSaveNotice();
     window.addEventListener('resize', () => {
         renderer.resize();
         if (showcaseDemo) frameShowcase();
@@ -5891,7 +5821,7 @@ async function boot() {
             syncMultiplayerEntry();
         }
         if (community) await enterCommunity();
-        else if (outdatedSave) await askToRemoveOutdatedCampaign();
+        else if (slot.outdated) await askToRemoveOutdatedCampaign();
     }
     // Read-only diagnostics; gameplay remains controlled through the actual UI/command path.
     window.__pinVillage = {
@@ -5920,7 +5850,7 @@ async function boot() {
             freeBuildPair: facilityMode === 'place' ? freeCellPoint('range', 2) : null,
             freeBuildCell: placingFacility() ? freeCellPoint(selectedBuilding) : null,
             tick: state.tick,
-            saveBlocked: Boolean(saveIssue),
+            saveBlocked: Boolean(slot.issue),
             showcasePaused,
         }),
         performance: performanceReport,
