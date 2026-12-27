@@ -1,3 +1,4 @@
+import { rectangleTypes } from './rect-build.js';
 import { CONFIG } from './sim.js';
 import { SETTLEMENT_STYLES } from './settlement-profile.js';
 import { economyCommand } from './settlement-layout.js';
@@ -29,11 +30,11 @@ export function validBrain(brain, base) {
     if (!brain || !Object.hasOwn(SETTLEMENT_STYLES, brain.style) ||
         !natural(brain.seed) || !natural(brain.turn) || !(brain.limit > 0 && Number.isFinite(brain.limit)))
         return false;
-    const { tactics, plan, lastCell, savingLevel, pressureRaid } = brain;
+    const { tactics, plan, savingLevel, pressureRaid } = brain;
     if (pressureRaid !== undefined && (!natural(pressureRaid?.targetId) || !natural(pressureRaid.untilMs))) return false;
-    if (plan !== undefined && (!cell(plan) || plan.type !== 'build' ||
-        !['socket', 'barracks'].includes(plan.buildingType))) return false;
-    if (lastCell !== undefined && !cell(lastCell)) return false;
+    if (plan !== undefined && (!cell(plan) || plan.type !== 'buildRect' ||
+        !rectangleTypes(plan.w, plan.h).includes(plan.buildingType) ||
+        plan.col + plan.w > base.cols || plan.row + plan.h > base.rows)) return false;
     if (savingLevel !== undefined && (!natural(savingLevel) || plan !== undefined)) return false;
     for (const n of [brain.savingParts, brain.savingSinceMs, brain.repairAtMs, brain.finishJumpTargetId])
         if (n !== undefined && !natural(n)) return false;

@@ -22,6 +22,29 @@ function withinBudget({ a, b }) {
     return actors <= maxActors;
 }
 
+// A 3.6 s trial cannot reliably bring two decks from the radar forecast's
+// 750-unit opening to melee range. Test a frontal encounter instead, using
+// the engine's safe minimum separation. Keep the ordinary ranged trial intact.
+export function beginStudyBattle(scenario) {
+    const melee = [scenario.a, scenario.b].some(deck =>
+        deck.buildings.some(b => CONFIG.buildings[b.type].machine && b.type !== 'boost' && b.type !== 'wire'));
+    return beginBattle(melee ? { ...scenario, distance: 0 } : scenario);
+}
+
+// Only visible completed installations influence the key. Do not poll
+// private reserves, production queues or individual health between trials.
+function loadout(village) {
+    let key = village.base.cols + 'x' + village.base.rows;
+    for (const b of village.buildings) {
+        if (b.progress !== 1) continue;
+        key += '/' + b.type + ':' + b.col + ',' + b.row;
+        // The same anchor can hold a horizontal or vertical footprint.
+        const corner = b.cells?.at(-1);
+        if (corner) key += ':' + corner.col + ',' + corner.row;
+    }
+    return key;
+}
+
 export function stepStudy(brain, now) {
     const study = brain?.study;
     if (!study) return;
@@ -32,7 +55,7 @@ export function stepStudy(brain, now) {
     if (!study.scenario) return;
     let trial = trials.get(study);
     if (!trial) {
-        trial = beginBattle(study.scenario);
+        trial = beginStudyBattle(study.scenario);
         trials.set(study, trial);
     }
     study.cursor++;
@@ -66,7 +89,9 @@ export function considerRival(v, brain, view, localDuel) {
     const current = brain.study;
     if (current) {
         const contact = view.cores.find(c => c.target.id === current.targetId);
-        if (contact && view.allowed(contact.target) && current.expires > v.elapsedMs) {
+        const seen = contact && view.allowed(contact.target) && current.expires > v.elapsedMs &&
+            v.villages.find(other => other.id === current.targetId);
+        if (seen && current.loadout === loadout(v) + '|' + loadout(seen)) {
             if (current.verdict === 'unfavorable') contact.caution = true;
             return;
         }
@@ -84,7 +109,10 @@ export function considerRival(v, brain, view, localDuel) {
     const other = v.villages.find(enemy => enemy.id === rival.target.id);
     const scenario = { a: observedDeck(v, view.allies, true), b: observedDeck(other, view.enemies) };
     if (!withinBudget(scenario)) return;
-    brain.study = { targetId: other.id, expires: v.elapsedMs + lifetimeMs, cursor: 0, scenario };
+    brain.study = {
+        targetId: other.id, expires: v.elapsedMs + lifetimeMs, cursor: 0, scenario,
+        loadout: loadout(v) + '|' + loadout(other),
+    };
 }
 
 export function validStudy(study, world, checkLayout) {
@@ -93,6 +121,7 @@ export function validStudy(study, world, checkLayout) {
         !Number.isSafeInteger(study.cursor) || study.cursor < 0 || study.cursor > horizon ||
         !Number.isSafeInteger(study.expires) || study.expires < 0 ||
         study.expires > world.elapsedMs + lifetimeMs) return false;
+    if (typeof study.loadout !== 'string' || !study.loadout.length || study.loadout.length > 65536) return false;
     if (study.scenario === undefined)
         return ['favorable','uncertain','unfavorable'].includes(study.verdict);
     if (study.cursor >= horizon || study.verdict !== undefined || !study.scenario ||

@@ -1,4 +1,5 @@
-import { CONFIG, createBattleWorld, stepGame } from './sim.js';
+import { CONFIG, applyCommand, createBattleWorld, stepGame } from './sim.js';
+import { machineApproach } from './machine-tactics.js';
 import { combatPower } from './combat-power.js';
 
 export const BATTLE_HORIZON_MS = 15000;
@@ -50,9 +51,25 @@ function strength(world, v) {
     return combatPower(v, world.units.filter(u => u.villageId === v.id)).current;
 }
 
+// Reuse the same approach policy as a real village. Every unit deployed
+// into this empty arena came from the observation, so no fog or economy
+// information from the original board is needed to choose an opening.
+function approach(village, rival) {
+    if (!village.buildings.some(b => CONFIG.buildings[b.type].machine)) return;
+    const point = machineApproach(village, {
+        cores: [{ target: rival.base, village: rival }],
+        enemies: village.units.filter(u => u.villageId === rival.id),
+        allowed: () => true,
+        sees: () => true,
+    }, rival.base);
+    if (point) applyCommand(village, { type: 'move', x: point.x, y: point.y });
+}
+
 export function beginBattle(scenario) {
     const world = createBattleWorld(scenario);
     const [a,b] = world.villages;
+    approach(a, b);
+    approach(b, a);
     return { world, initial: [strength(world, a), strength(world, b)] };
 }
 

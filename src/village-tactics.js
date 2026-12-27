@@ -1,3 +1,4 @@
+import { machineApproach } from './machine-tactics.js';
 import { considerRival } from './tactical-forecast.js';
 import { statelessRandom } from './simulation-sdk.js';
 import { CONFIG, SALVAGE, hasFacility, hostile } from './sim.js';
@@ -102,7 +103,8 @@ function observations(v, options) {
 }
 
 function chooseRival(v, view, traits, options, remembered, rush, harvestValue) {
-    if (!view.allies.some(u => CONFIG.units[u.type].damage || CONFIG.units[u.type].special)) return null;
+    if (!view.allies.some(u => CONFIG.units[u.type].damage || CONFIG.units[u.type].special) &&
+        !v.buildings.some(b => b.progress >= 1 && CONFIG.buildings[b.type].machine?.damage > 0)) return null;
     const reach = rush ? TACTICS.raidDistance : TACTICS.pursuit * traits.aggression;
     let best = null, bestScore = harvestValue;
     for (const contact of view.rivals) {
@@ -191,14 +193,14 @@ export function tacticalDecision(v, brain, options = {}) {
     if (options.duel || rulesOf(v).fieldStudy) considerRival(v, brain, view, options.duel);
     const threat = !!view.closest;
     const activeRaid = hasFacility(v, 'orbit') && hasFacility(v, 'engine');
-    const respond = (intent, point, targetId, command, duration = TACTICS.commitmentMs) => {
+    const respond = (intent, point, targetId, command, duration = TACTICS.commitmentMs, tolerance = TACTICS.movementTolerance) => {
         const same = committed && prior.intent === intent && prior.targetId === targetId;
-        if (same && command && command.type !== 'village-jump-aim' && distance(point, prior) < TACTICS.movementTolerance) command = null;
+        if (same && command && command.type !== 'village-jump-aim' && distance(point, prior) < tolerance) command = null;
         brain.tactics = {
             intent, targetId, x: point.x, y: point.y,
             untilMs: same ? prior.untilMs : now + duration,
         };
-        return { command, threat, retreat: intent === 'recover' || intent === 'return' };
+        return { command, threat, view, outfitting: options.outfitting && !options.atRisk, retreat: intent === 'recover' || intent === 'return' };
     };
     const move = (intent, point, id = null, duration) => {
         const alreadyThere = distance(v.base, point) <= TACTICS.movementTolerance;
@@ -213,7 +215,44 @@ export function tacticalDecision(v, brain, options = {}) {
         const command = options.advanceToCenter();
         return respond('center', command?.type === 'move' ? command : v.base, null, command, 0);
     };
+    const gather = node => {
+        const range = distance(v.base, node);
+        if (range <= SALVAGE.searchRadius * 0.75) {
+            // A recall drops cargo. Stop on the spot and let workers deliver.
+            const stop = v.order.type === 'attack' || (v.base.target && distance(v.base, v.base.target) > TACTICS.movementTolerance);
+            return respond('gather', v.base, node.id, stop
+                ? { type: 'move', x: v.base.x, y: v.base.y } : null);
+        }
+        const ratio = 1 - SALVAGE.searchRadius / (2 * range);
+        const point = {
+            x: v.base.x + (node.x - v.base.x) * ratio,
+            y: v.base.y + (node.y - v.base.y) * ratio,
+        };
+        if (view.allowed(point)) return move('gather', point, node.id ?? null);
+    };
+    const closeToTarget = target => {
+        const approach = machineApproach(v, view, target);
+        if (approach) {
+            // Small adjustments matter for a blade, but do not replace an
+            // in-progress route every time a soldier takes a single step.
+            const tolerance = 18;
+            const onCourse = v.base.target && distance(v.base.target, approach) < tolerance;
+            return respond('attack', approach, target.id,
+                onCourse ? null : { type: 'move', x: approach.x, y: approach.y },
+                TACTICS.commitmentMs, v.base.target ? tolerance : 0);
+        }
+    };
     if (options.atRisk) return center();
+    if (options.outfitting && !threat && options.transit && options.center) {
+        const remaining = distance(v.base, options.center);
+        view.sites = v.nodes.filter(n => n.parts > 0 && view.sees(n) && view.allowed(n) &&
+            distance(n, options.center) <= remaining + SALVAGE.searchRadius / 2 && hasSalvage(n));
+        const stop = harvest(v, view, prior?.targetId, options, traits);
+        if (stop) {
+            const gathering = gather(stop);
+            if (gathering) return gathering;
+        }
+    }
     if (options.transit && !view.cores.some(c => c.target.id === options.opponentId) &&
         !view.enemies.some(u => u.villageId === options.opponentId)) return center();
     if (!view.roaming && v.home && distance(v.base, v.home) > TACTICS.homeLimit) return move('return', v.home);
@@ -240,7 +279,7 @@ export function tacticalDecision(v, brain, options = {}) {
         const { targetId, untilMs } = brain.pressureRaid;
         const target = now < untilMs && view.cores.find(c => c.target.id === targetId)?.target;
         if (target && view.allowed(target))
-            return respond('attack', target, targetId,
+            return closeToTarget(target) ?? respond('attack', target, targetId,
                 v.order.type === 'attack' && v.order.targetId === targetId ? null
                     : { type: 'attack', x: target.x, y: target.y, targetId });
         delete brain.pressureRaid;
@@ -275,6 +314,8 @@ export function tacticalDecision(v, brain, options = {}) {
                 return respond('attack', target, target.id, jump);
             }
         }
+        const closing = closeToTarget(target);
+        if (closing) return closing;
         if (activeRaid && target.isCore) {
             const point = hullExterior(target, v.base, v.base.radius + TACTICS.safetyGap);
             if (view.allowed(point)) return move('attack', point, target.id);
@@ -289,19 +330,8 @@ export function tacticalDecision(v, brain, options = {}) {
         return respond('hold', v.base, null, { type: 'recall' });
     const node = securing ? haul : harvest(v, view, remembered, options, traits);
     if (node && (view.roaming || !activeRaid || node.coreLoot || !v.home)) {
-        const range = distance(v.base, node);
-        if (range <= SALVAGE.searchRadius * 0.75) {
-            // A recall drops cargo. Stop on the spot and let workers deliver.
-            const stop = v.order.type === 'attack' || (v.base.target && distance(v.base, v.base.target) > TACTICS.movementTolerance);
-            return respond('gather', v.base, node.id, stop
-                ? { type: 'move', x: v.base.x, y: v.base.y } : null);
-        }
-        const ratio = 1 - SALVAGE.searchRadius / (2 * range);
-        const point = {
-            x: v.base.x + (node.x - v.base.x) * ratio,
-            y: v.base.y + (node.y - v.base.y) * ratio,
-        };
-        if (view.allowed(point)) return move('gather', point, node.id ?? null);
+        const gathering = gather(node);
+        if (gathering) return gathering;
     }
     if (options.duel) return center();
     if (prior?.intent === 'patrol' && committed) return move('patrol', prior);
