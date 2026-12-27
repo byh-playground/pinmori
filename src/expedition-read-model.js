@@ -48,7 +48,7 @@ export class ExpeditionReadModel {
         this.sourceRevision = -1;
         this.openWorld.boards[scene.board] = {
             villages: [],
-            ecology: { discovered: [], dormantVillages: [] },
+            ecology: { discovered: [], habitats: [], villageSlots: [], dormantVillages: [] },
         };
     }
 

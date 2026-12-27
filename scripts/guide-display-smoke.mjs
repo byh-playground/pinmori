@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import './lib/game-imports.mjs';
+
+// Regression: the guide runs on the expedition display model, whose board
+// definition is the static design shipped by the runtime. huntDone used to
+// read design.villages, which the design did not carry, so advancing the
+// guide after the first jump threw and stopped the game.
+const { createGame } = await import('@game/sim');
+const { boardDefinition, boardRecord } = await import('@game/board-runtime');
+const { ExpeditionReadModel } = await import('@game/expedition-read-model');
+const { createGuide, advanceGuide, openingVillage, GUIDE_STEPS } = await import('@game/guide');
+
+const live = createGame({ seed: 271828 });
+const def = boardDefinition(live, 0);
+const site = def.villages.find(v => v.opening);
+assert(site, 'opening village site exists');
+const record = boardRecord(live, 0);
+const slot = record.ecology.villageSlots[site.id];
+assert(slot.entityId != null, 'opening village spawned');
+
+const display = new ExpeditionReadModel({
+    seed: live.seed,
+    villageId: 0,
+    mode: 'campaign',
+    generationVersion: live.openWorld.generationVersion,
+    revision: 1,
+    board: 0,
+    focus: { x: live.base.x, y: live.base.y, compactGrid: live.base.compactGrid },
+    design: {
+        map: def.map, start: def.start, starts: def.starts, portals: def.portals,
+        strongholds: def.strongholds, deposits: def.deposits, jumpTarget: def.jumpTarget,
+        guardedSites: def.guardedSites, station: def.station,
+        villages: def.villages.map(({ id, zoneId, home, rank, tier, opening }) =>
+            ({ id, zoneId, home, rank, tier, ...(opening && { opening: true }) })),
+        habitats: def.habitats.map(({ id, zoneId, giant, level, home }) =>
+            ({ id, zoneId, giant, level, home })),
+    },
+});
+display.openWorld.boards[0].ecology = {
+    discovered: [],
+    habitats: record.ecology.habitats.map(({ generation, giant, entityId }) => ({ generation, giant, entityId })),
+    villageSlots: record.ecology.villageSlots.map(({ sequence, entityId }) => ({ sequence, entityId })),
+    dormantVillages: [],
+};
+display.openWorld.boards[0].villages = [{
+    id: slot.entityId,
+    base: { x: site.home.x, y: site.home.y, hp: 900 },
+    buildings: [],
+    discovered: true,
+}];
+display.buildings = [{ type: 'barracks', invested: { parts: 100 }, cells: [{ col: 0, row: 0 }, { col: 1, row: 0 }] }];
+display.resources = { parts: 0, energy: 0 };
+display.openedRegions = [0];
+
+const target = openingVillage(display);
+assert.equal(target?.id, slot.entityId, 'opening village resolves on display model');
+
+const guide = createGuide();
+guide.jumped = true;
+assert.equal(GUIDE_STEPS[advanceGuide(guide, display)]?.id, 'hunt', 'guide reaches hunt without throwing');
+
+// Defeat the opening village: slot entity clears, hunt completes.
+display.openWorld.boards[0].ecology.villageSlots[site.id] = { sequence: 1, entityId: null };
+display.openWorld.boards[0].villages = [];
+assert.equal(openingVillage(display), null);
+assert.notEqual(GUIDE_STEPS[advanceGuide(guide, display)]?.id, 'hunt', 'hunt completes after opening village falls');
+
+console.log('guide display-model regression PASS');
