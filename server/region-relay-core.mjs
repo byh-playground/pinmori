@@ -1,4 +1,4 @@
-import { createTickTimingWindow } from '../src/multiplayer-tick-metrics.js';
+import { TickTimingWindow } from '../src/multiplayer-tick-metrics.js';
 import { createRelayDiagnostics } from './multiplayer-diagnostics.mjs';
 import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_TICK_MS, MULTIPLAYER_CAPACITY, MULTIPLAYER_LIMITS, SNAPSHOT_MARKER, SNAPSHOT_LIMIT, COMMAND_LIMIT, REGION_REPORT_INTERVAL, MULTIPLAYER_RECOVERY_GRACE_MS, LIVE_JOIN_TAIL_TICKS, LIVE_JOIN_TAIL_PACKETS, LIVE_JOIN_TAIL_BYTES, LIVE_JOIN_WINDOW_MS, LIVE_JOIN_CAPTURE_MS } from '../src/multiplayer-protocol.js';
 import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, boardZones, validZones, planRegionPartitions } from '../src/multiplayer-grid.js';
@@ -450,7 +450,7 @@ export function createMultiplayerRelayCore({sdk, parseGuestProfile, clock: relay
                 try{peers.get(id)?.socket?.close(1012,'Input transport unavailable');}catch{}
             }});
             g={group,wireGroup:group,host,relay,dispatcher,zones,zoneSet:new Set(zones),report:null,reportTick:t.tick,
-                streamSeal:null,streamCounts:new Map(),publishAt:null,publishTiming:createTickTimingWindow(),
+                streamSeal:null,streamCounts:new Map(),publishAt:null,publishTiming:new TickTimingWindow(),
                 journal:createRegionBatchJournal({group,maxTicks:LIVE_JOIN_TAIL_TICKS,maxPackets:LIVE_JOIN_TAIL_PACKETS,maxBytes:LIVE_JOIN_TAIL_BYTES}),
                 observer:null,activation:null,departure:null,admissions:[],lastMembershipTick:t.tick,donorCooldown:new Map(),inputLinks:new Map()};
             groups.set(group.id,g);

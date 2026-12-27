@@ -1,7 +1,7 @@
 import { deterministicMath as DMath } from './simulation-sdk.js';
 import { CONFIG } from './sim.js';
 import { UNIT_BASE } from './content.js';
-import { unitLevelOf, unitLevelPower } from './unit-growth.js';
+import { UnitGrowth } from './unit-growth.js';
 import { GIANTS } from './giants.js';
 
 // This estimate compares deployed forces. It never feeds the spawn pressure
@@ -94,7 +94,7 @@ export function combatPower(village, units) {
         const role = squads.get(unit.type);
         if (!role || unit.hp <= 0) continue;
         role.currentCount++;
-        role.effective += unitLevelPower(unitLevelOf(unit)) * Math.sqrt(unit.hp / unit.maxHp);
+        role.effective += UnitGrowth.power(UnitGrowth.levelOf(unit)) * Math.sqrt(unit.hp / unit.maxHp);
     }
     const roster = [...squads.values()].sort(
         (a, b) => b.value * b.count - a.value * a.count || b.count - a.count,
@@ -117,7 +117,7 @@ export function combatPower(village, units) {
 // Display estimate for a giant habitat, in the same melee-equivalent units
 // as village power. Species HP already encodes how long it survives focus.
 export function giantPower(giant, level = 1) {
-    return GIANTS[giant].hp / 120 * unitLevelPower(level);
+    return GIANTS[giant].hp / 120 * UnitGrowth.power(level);
 }
 
 export function riskBand(own, enemy) {

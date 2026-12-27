@@ -8,7 +8,7 @@ import { privateExpedition, acceptsExpeditionCommand, MULTIPLAYER_CAPACITY, SNAP
 import { parseGuestProfile, formatGuestDisplayTag } from '@gamekit/transport';
 import { encodeRegionCheckpoint, decodeRegionCheckpoint } from './multiplayer-checkpoint.js';
 
-import { createMultiplayerDiagnostics } from './multiplayer-diagnostics.js';
+import { MultiplayerDiagnostics } from './multiplayer-diagnostics.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder();
@@ -38,7 +38,7 @@ export function connectMultiplayer({url,partySeat,profile,controller=pinmoriMult
     let socket=null,resumeKey=null,relayChannel=null,recovering=false;
     let hidden=Boolean(initiallyHidden);
     const { protocol, tickMs, diagnostics: diagnosticSettings }=controller.settings;
-    const diagnostics=createMultiplayerDiagnostics(undefined,{tickMs,serverFreshMs:diagnosticSettings.serverFreshMs});
+    const diagnostics=new MultiplayerDiagnostics(undefined,{tickMs,serverFreshMs:diagnosticSettings.serverFreshMs});
     let probeTimer=null;
     const status=value=>{diagnostics.status(value);onStatus(value);};
     function stopProbes(){

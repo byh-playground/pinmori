@@ -8,7 +8,7 @@ import { boardRecord, playerNeighborhood } from './board-runtime.js';
 import { chunkAt } from './world-ecology.js';
 import { hullDistance, hullExterior } from './village-footprint.js';
 import { escapeJump, finishJump } from './village-jump-policy.js';
-import { unitLevelPower } from './unit-growth.js';
+import { UnitGrowth } from './unit-growth.js';
 import { combatPower } from './combat-power.js';
 import { fighterPower } from './campaign-encounters.js';
 import { rulesOf } from './mode-rules.js';
@@ -56,7 +56,7 @@ function observations(v) {
         enemies.push(unit);
         const gap = hullDistance(v.base, unit);
         if (gap > TACTICS.dangerRange || unit.type === 'worker') continue;
-        nearbyForce += fighterPower(CONFIG.units[unit.type], unit.hp, unitLevelPower(unit.level));
+        nearbyForce += fighterPower(CONFIG.units[unit.type], unit.hp, UnitGrowth.power(unit.level));
         if (!closest || gap < closest.gap) closest = { target: unit, gap };
     }
     const cores = [], fortifications = [];

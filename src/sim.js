@@ -58,13 +58,7 @@ import { hasSalvage, presentSalvage } from './salvage.js';
 import { rulesOf } from './mode-rules.js';
 import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, boardZones, regionZone, zonesAround } from './multiplayer-grid.js';
 import { analyzeRegion, entityRegion, ownsRegion, stampRegionBoard, projectRegionSnapshot, composeRegionSnapshots, extractAbandonedShards, REGION_ID_STRIDE } from './multiplayer-region.js';
-import {
-    UNIT_LEVEL,
-    unitLevelOf,
-    unitLevelPower,
-    unitLevelSize,
-    validUnitLevel,
-} from './unit-growth.js';
+import { UNIT_LEVEL, UnitGrowth } from './unit-growth.js';
 import {
     SeededPRNG, tickTime, statelessRandom, UniformGrid,
     ObstacleField, SurfaceMotion, MotionResult, pointSegmentDistance,
@@ -466,7 +460,7 @@ const CAMPS = Object.entries(CONFIG.camps);
 const MAX_ACTOR_RADIUS = Math.max(...Object.values(CONFIG.units).map((unit) => unit.radius)) * UNIT_LEVEL.maxSize;
 const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
     MAX_ACTOR_RADIUS,
-    ...Object.values(GIANTS).map((giant) => giant.radius * unitLevelSize(UNIT_LEVEL.maxLevel)),
+    ...Object.values(GIANTS).map((giant) => giant.radius * UnitGrowth.size(UNIT_LEVEL.maxLevel)),
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
@@ -1381,10 +1375,10 @@ function recentRates(state) {
 }
 // A linked shape changes the role only. It never multiplies stats by its footprint.
 function unitMaxHp(type, rank) {
-    return CONFIG.units[type].hp * unitLevelPower(rank);
+    return CONFIG.units[type].hp * UnitGrowth.power(rank);
 }
 function unitDamageMultiplier(unit) {
-    return unitLevelPower(unitLevelOf(unit));
+    return UnitGrowth.power(UnitGrowth.levelOf(unit));
 }
 function unitRange(unit) {
     return CONFIG.units[unit.type].range;
@@ -1427,7 +1421,7 @@ function addUnit(state, type, side, x, y, extra = {}) {
     const factionId = resident ? (state.factionId ?? 0) : WILD_FACTION;
     const rank = extra.level ?? 1;
     const species = extra.boss ? GIANTS[extra.giant] : null;
-    const maxHp = species ? species.hp * unitLevelPower(rank) : unitMaxHp(type, rank);
+    const maxHp = species ? species.hp * UnitGrowth.power(rank) : unitMaxHp(type, rank);
     const unit = {
         id: nextId(state),
         ...entityRegion(worldOf(state), resident ? (state.world ? state : primaryPlayer(state)) : null, {boardId:processingBoardId(state),x,y},extra.spawnOrigin),
@@ -1442,7 +1436,7 @@ function addUnit(state, type, side, x, y, extra = {}) {
         z: 0,
         hp: maxHp,
         maxHp,
-        radius: species ? species.radius * unitLevelSize(rank) : def.radius * unitBodyScale(rank),
+        radius: species ? species.radius * UnitGrowth.size(rank) : def.radius * unitBodyScale(rank),
         dir: side === 0 ? 0 : Math.PI,
         action: 'idle',
         hitMs: 0,
@@ -1565,7 +1559,7 @@ function boardSpawnAdapter(state, definition) {
         index().queryCircle(point.x, point.y, radius, near);
         return [...near, ...sleepingNear(record.ecology, point, radius)];
     };
-    const habitatRadius = (site) => GIANTS[site.giant].radius * unitLevelSize(site.level);
+    const habitatRadius = (site) => GIANTS[site.giant].radius * UnitGrowth.size(site.level);
     return {
         habitat: {
             canPlace(point, site) {
@@ -5878,7 +5872,7 @@ function hitStopUnit(unit) {
 
 function impactMass(unit) {
     const mass = unit?.boss ? GIANTS[unit.giant].mass : CONFIG.units[unit?.type]?.mass ?? 1;
-    return mass * unitLevelSize(unitLevelOf(unit ?? {})) ** 2;
+    return mass * UnitGrowth.size(UnitGrowth.levelOf(unit ?? {})) ** 2;
 }
 function impactStrength(amount) {
     const config = CONFIG.impact;
@@ -6577,7 +6571,7 @@ function updateCombat(state, rt, dtMs) {
                 canStrike(rt, unit, t, def.range + (t.isCore ? 0 : t.radius) + unit.radius)
             ) {
                 if (v) spend(v, { parts: 0, energy: def.heal.energy }, 'repair');
-                const healing = def.heal.amount * unitLevelPower(unitLevelOf(unit));
+                const healing = def.heal.amount * UnitGrowth.power(UnitGrowth.levelOf(unit));
                 const report = battleReportForFaction(state, unit.factionId ?? unit.side);
                 const recovered = Math.min(t.maxHp - t.hp, healing);
                 if (report) report.healed += recovered;
@@ -6695,7 +6689,7 @@ function pruneSalvage(state) {
 
 function dropUnitLoot(state, unit) {
     const baseLoot = CONFIG.units[unit.type].loot ?? OPEN_WORLD.baseLoot;
-    const level = unitLevelOf(unit);
+    const level = UnitGrowth.levelOf(unit);
     addNode(state, unit.x, unit.y, unit.loot ?? (isOpenCampaign(state) ? worldLoot(level, baseLoot) : baseLoot));
 }
 
@@ -7177,10 +7171,10 @@ function assertRemaining(value, name, maxMs, minimum = 0) {
 }
 
 function validLeveledUnit(unit) {
-    if (!Object.hasOwn(CONFIG.units, unit.type) || !validUnitLevel(unit.level)) return false;
+    if (!Object.hasOwn(CONFIG.units, unit.type) || !UnitGrowth.isValidLevel(unit.level)) return false;
     if (unit.boss) return GIANTS[unit.giant]?.role === unit.type &&
-        unit.radius === (chainSpec(unit)?.radius ?? GIANTS[unit.giant].radius * unitLevelSize(unit.level)) &&
-        unit.maxHp === GIANTS[unit.giant].hp * unitLevelPower(unit.level);
+        unit.radius === (chainSpec(unit)?.radius ?? GIANTS[unit.giant].radius * UnitGrowth.size(unit.level)) &&
+        unit.maxHp === GIANTS[unit.giant].hp * UnitGrowth.power(unit.level);
     return unit.giant === undefined &&
         unit.radius === CONFIG.units[unit.type].radius * unitBodyScale(unit.level);
 }
