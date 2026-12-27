@@ -1,6 +1,5 @@
 import { CONFIG, restoreGame } from './sim.js';
 import { GIANTS } from './giants.js';
-import { GIANT_ATLAS_URL } from './art.js';
 import { createDebugSave, giantEncounter, withDebugParts } from './debug-campaign.js';
 
 const format = 'pinmori-debug-1';
@@ -50,7 +49,7 @@ export function installDebugPanel(api, params) {
         button.dataset.giant = id;
         button.innerHTML = '<small>' + id.padStart(2,'0') + '</small><i></i><b>' + giant.name + '</b><span>' + giant.skill + '</span>';
         const sprite = button.querySelector('i');
-        sprite.style.backgroundImage = 'url("' + GIANT_ATLAS_URL + '")';
+        sprite.style.backgroundImage = 'url("' + api.giantPreview + '")';
         sprite.style.backgroundPositionY = (100 * row / (entries.length-1)) + '%';
         gallery.append(button);
     }

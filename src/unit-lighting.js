@@ -5,19 +5,23 @@ import { Pbr2DRenderer } from '@gamekit/rendering';
 const VERTEX = `#version 300 es
 in vec2 corner;
 in vec4 rect;
+in vec2 sampleShift;
+flat out vec2 shift;
 uniform vec2 origin;
 uniform vec2 atlas;
 void main(){
+    shift = sampleShift;
     vec2 pixel = origin + rect.xy + corner * rect.zw;
     gl_Position = vec4(pixel * 2.0 / atlas - 1.0, 0.0, 1.0);
 }`;
 const FRAGMENT = `#version 300 es
 precision highp float;
 uniform sampler2D lit;
+flat in vec2 shift;
 uniform vec2 origin;
 out vec4 color;
 void main(){
-    ivec2 p = ivec2(gl_FragCoord.xy - origin);
+    ivec2 p = ivec2(gl_FragCoord.xy - origin + shift);
     vec4 sampleColor = texelFetch(lit,p,0);
     if (sampleColor.a < .001) { color=vec4(0.0); return; }
     vec3 rgb = sampleColor.rgb / sampleColor.a;
@@ -96,7 +100,7 @@ function packMaps(textures, frames) {
 }
 
 export class UnitLighting {
-    constructor(device, textures, sprites, density) {
+    constructor(device, textures, sprites, density, { normalStrength = 1.55, width = textures.albedo.width, tile = 0 } = {}) {
         this.device = device;
 
         const frames = Object.entries(sprites).map(([key, sprite]) => ({
@@ -106,17 +110,21 @@ export class UnitLighting {
         }));
         frames.sort((a, b) => b.frame[3] - a.frame[3]);
         const packed = packMaps(textures, frames);
-        const { width, height } = packed.albedo;
-        const capacity = frames.length * 2;
+        const { width: mapWidth, height } = packed.albedo;
+        // Giant poses occupy a large atlas but only a handful are usually
+        // visible. Resolve batches into permanent sprite positions so cached
+        // UVs never move, even if a frame needs more than one batch.
+        this.tile = tile;
+        const capacity = this.capacity = tile ? 32 : frames.length * 2;
         this.pbr = new Pbr2DRenderer(device, {
-            atlas: { width: width + 2, height: height + 2, layers: 2 },
+            atlas: { width: mapWidth + 2, height: height + 2, layers: 2 },
             maxLights: 3,
             maxInstances: capacity,
             materialCapacity: 1,
         });
         const material = this.pbr.createMaterial({
             textures: packed,
-            factors: { normalStrength: 1.55, emissiveIntensity: 1.55 },
+            factors: { normalStrength, emissiveIntensity: 1.55 },
         });
         this.poses = new Map();
         this.serial = 0;
@@ -144,11 +152,13 @@ export class UnitLighting {
         }
         const rows = y + rowHeight;
         const region = device.textureAtlas.allocate(width, rows);
+        const tw = tile ? 8 * tile : width;
+        const th = tile ? 4 * tile : rows;
         for (const pair of this.poses.values())
             for (const entry of pair) entry.sprite.region = region;
         this.layer = device.createTextureLayerTarget(region.atlas.texture, region.layer);
         this.drawOptions = {
-            projection: [2 / width, 0, 0, 0, 2 / rows, 0, -1, -1, 1],
+            projection: [2 / tw, 0, 0, 0, 2 / th, 0, -1, -1, 1],
             ambient: [0.28, 0.33, 0.43],
             lights: [
                 {
@@ -172,16 +182,17 @@ export class UnitLighting {
             ],
         };
         this.instances = [];
-        this.rects = new Float32Array(capacity * 4);
+        this.rects = new Float32Array(capacity * 6);
         this.resolve = {
             pipeline: device.createPipeline({
                 vertex: VERTEX,
                 fragment: FRAGMENT,
                 stride: 8,
-                instanceStride: 16,
+                instanceStride: 24,
                 attributes: [
                     { name: 'corner', size: 2, offset: 0 },
                     { name: 'rect', size: 4, offset: 0, source: 'instance' },
+                    { name: 'sampleShift', size: 2, offset: 16, source: 'instance' },
                 ],
                 uniforms: { origin: '2f', atlas: '2f', lit: '1i' },
             }),
@@ -197,7 +208,7 @@ export class UnitLighting {
                 lit: 0,
             },
         };
-        this.prepareTarget(width, rows);
+        this.prepareTarget(tw, th);
         device.uploadVertices(this.resolve.buffer, QUAD);
     }
 
@@ -225,7 +236,22 @@ export class UnitLighting {
     queue(key, flip) {
         const pose = this.poses.get(key)[Number(flip)];
         if (pose.serial !== this.serial) {
-            this.rects.set(pose.sprite.source, 4 * this.instances.length);
+            if (this.instances.length * 6 === this.rects.length) {
+                const larger = new Float32Array(this.rects.length * 2);
+                larger.set(this.rects);
+                this.rects = larger;
+            }
+            const i = this.instances.length;
+            const source = pose.sprite.source;
+            this.rects.set(source, i * 6);
+            if (this.tile) {
+                const col = (i % 8) * this.tile;
+                const row = Math.floor((i % this.capacity) / 8) * this.tile;
+                pose.instance.matrix[4] = col + (flip ? source[2] : 0);
+                pose.instance.matrix[5] = row;
+                this.rects[i * 6 + 4] = col - source[0];
+                this.rects[i * 6 + 5] = row - source[1];
+            }
             this.instances.push(pose.instance);
             pose.serial = this.serial;
         }
@@ -233,12 +259,21 @@ export class UnitLighting {
     }
 
     draw(timeMs, reducedMotion) {
-        const { device, target, layer, resolve, instances } = this;
+        const { instances, capacity } = this;
         if (!instances.length) return;
         // The soft rim follows the same presentation clock as the animations.
         this.drawOptions.lights[2].direction[0] = reducedMotion
             ? 0.24
             : 0.24 + 0.26 * Math.sin(timeMs / 1500);
+        if (instances.length <= capacity) this.drawBatch(instances, 0);
+        else for (let i = 0; i < instances.length; i += capacity)
+            this.drawBatch(instances.slice(i, i + capacity), i);
+        instances.length = 0;
+        this.serial++;
+    }
+
+    drawBatch(instances, start) {
+        const { device, target, layer, resolve } = this;
         device.bindRenderTarget(target);
         try {
             device.clear({ color: [0, 0, 0, 0] });
@@ -251,13 +286,11 @@ export class UnitLighting {
             resolve.instances = instances.length;
             device.uploadVertices(
                 resolve.instanceBuffer,
-                this.rects.subarray(0, instances.length * 4),
+                this.rects.subarray(start * 6, (start + instances.length) * 6),
             );
             device.draw(resolve);
         } finally {
             device.unbindRenderTarget(layer);
         }
-        instances.length = 0;
-        this.serial++;
     }
 }

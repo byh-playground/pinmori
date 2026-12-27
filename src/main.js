@@ -6007,7 +6007,7 @@ async function boot() {
         saveError(error);
     }
     storage.onExternalChange(() => saveError({ code: 'conflict' }));
-    renderer = new GameRenderer($('world'));
+    renderer = new GameRenderer($('world'), buildDebug);
     await renderer.ready;
     syncAudio();
     syncContinueButton();
@@ -6086,6 +6086,7 @@ async function boot() {
         if (buildDebug && !community) {
             settings.guideOff = true;
             debugPanel = installDebugPanel({
+                giantPreview: renderer.art.giantPreview,
                 available: () => !!campaignClient && !startingCampaign && state?.status === 'playing' &&
                     !modalOpen && !multiplayer && ['play', 'build'].includes(activeScreen),
                 paused: () => paused,

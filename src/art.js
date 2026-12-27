@@ -1,3 +1,4 @@
+import { loadPbrMaps } from '@gamekit/rendering';
 import { GIANTS } from './giants.js';
 import { machineIcons } from './machine-icons.js';
 import { COMBAT_GLYPHS } from './combat-labels.js';
@@ -1157,15 +1158,21 @@ function unitPortrait(type, cell, part) {
     ctx.translate(pad - cell[0] * scale, pad - cell[1] * scale);
     ctx.scale(scale, scale);
     drawUnitPose(ctx, type, frame.motion, frame.ms, part);
-    const { albedo, normal, ormh, emissive } = unitMaterials(canvas, [frame], canvas.height, part, scale);
+    const maps = unitMaterials(canvas, [frame], canvas.height, part, scale);
+    lightPortrait(maps, 1.55);
+    ctx.putImageData(maps.albedo, 0, 0);
+    return trimmed(canvas);
+}
+
+function lightPortrait({ albedo, normal, ormh, emissive }, strength) {
     const px = albedo.data;
     // The upper-left key lights the enamel, and the cool rim catches exposed
     // metal. The ink is rough enough to stay dark even on a steep bevel.
     const sun = [1, 0.88, 0.72], sky = [0.37, 0.67, 1];
     for (let i = 0; i < px.length; i += 4) {
         if (!px[i + 3]) continue;
-        const nx = (normal.data[i] - 128) * 1.55;
-        const ny = (normal.data[i + 1] - 128) * 1.55;
+        const nx = (normal.data[i] - 128) * strength;
+        const ny = (normal.data[i + 1] - 128) * strength;
         const nz = normal.data[i + 2] - 128;
         const norm = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
         const key = Math.max(0, (-0.51 * nx + 0.55 * ny + 0.66 * nz) / norm);
@@ -1181,8 +1188,7 @@ function unitPortrait(type, cell, part) {
                 115 * sheen * sun[c] + 0.25 * emissive.data[i + c];
         }
     }
-    ctx.putImageData(albedo, 0, 0);
-    return trimmed(canvas);
+
 }
 
 export async function menuPictures() {
@@ -1217,29 +1223,65 @@ export async function menuPictures() {
     return { units, buildings };
 }
 
-// Eight motion poses plus windup and strike, retained for WebGL restoration.
-export const GIANT_ATLAS_URL = new URL('../assets/giants.webp', import.meta.url).href;
-async function createGiantFrames(device) {
-    const image = await decoded(GIANT_ATLAS_URL);
-    const ids = Object.keys(GIANTS);
-    const side = image.width / 10;
-    if (side * ids.length !== image.height) throw Error('Invalid giant atlas');
-    const region = device.textureAtlas.allocate(image.width, image.height);
-    device.textureAtlas.upload(region, image);
-    return Object.fromEntries(ids.map((id, row) => [id, Array.from({ length: 10 }, (_, frame) => ({
-        region, left: -30, top: -49, w: 60, h: 60, source: [frame * side, row * side, side, side],
-    }))]));
+// The game and debug portraits read the same lossless geometry maps.
+// ORMH alpha is height, so it must not pass through a premultiplied canvas.
+const giantMaps = {
+    albedo: new URL('../assets/giants-albedo.png', import.meta.url).href,
+    normal: new URL('../assets/giants-normal.png', import.meta.url).href,
+    ormh: new URL('../assets/giants-ormh.png', import.meta.url).href,
+    emissive: new URL('../assets/giants-emissive.png', import.meta.url).href,
+};
+const GIANT_NORMAL = 0.82;
+function giantPortraits(textures, side) {
+    // The selection grid only needs the idle and impact columns.
+    const { width, height } = textures.albedo;
+    const strip = {};
+    for (const [name, map] of Object.entries(textures)) {
+        const pixels = new ImageData(2 * side, height);
+        for (let y = 0; y < height; y++) {
+            const a = y * width * 4, b = a + 9 * side * 4;
+            pixels.data.set(map.data.subarray(a, a + side * 4), y * side * 8);
+            pixels.data.set(map.data.subarray(b, b + side * 4), y * side * 8 + side * 4);
+        }
+        strip[name] = pixels;
+    }
+    lightPortrait(strip, GIANT_NORMAL);
+    const canvas = document.createElement('canvas');
+    canvas.width = 2 * side;
+    canvas.height = height;
+    canvas.getContext('2d').putImageData(strip.albedo, 0, 0);
+    return canvas.toDataURL();
 }
 
-export async function createArt(device) {
+function createGiantFrames(device, textures, debug) {
+    const ids = Object.keys(GIANTS);
+    const side = textures.albedo.width / 10;
+    if (side * ids.length !== textures.albedo.height) throw Error('Invalid giant atlas');
+    const frames = {};
+    for (const [row, id] of ids.entries()) {
+        for (let i = 0; i < 10; i++) {
+            frames[id + ':' + i] = {
+                left: -30, top: -49, w: 60, h: 60, source: [i * side, row * side, side, side],
+            };
+        }
+    }
+    return {
+        giantLighting: new UnitLighting(device, textures, frames, side / 60, {
+            normalStrength: GIANT_NORMAL, width: 1656, tile: side,
+        }),
+        giantPreview: debug ? giantPortraits(textures, side) : null,
+    };
+}
+
+export async function createArt(device, debug) {
     // The small showcase boards now share the campaign material atlases.
-    const [sheet, unitLighting] = await Promise.all([
+    const [sheet, unitLighting, giants] = await Promise.all([
         createSpriteSheet(device),
         createUnitFrames(device),
+        loadPbrMaps(giantMaps),
     ]);
     const facilityFaces = await createFacilityFaces(device);
-    const giantFrames = await createGiantFrames(device);
-    return { ...sheet, unitLighting, facilityFaces, giantFrames };
+    return { ...sheet, unitLighting, facilityFaces, ...createGiantFrames(device, giants.textures, debug) };
 }
 
 // The common facility authoring primitives are the single art source for menu and world.

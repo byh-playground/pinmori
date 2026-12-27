@@ -229,7 +229,7 @@ function idPhase(id) {
 }
 
 export class GameRenderer {
-    constructor(canvas) {
+    constructor(canvas, debug = false) {
         this.canvas = canvas;
         let contextError = '';
         canvas.addEventListener('webglcontextcreationerror', (event) => {
@@ -330,8 +330,9 @@ export class GameRenderer {
             if (this.device.state !== 'ready') return;
             this.lighting.resize(canvas.width, canvas.height);
             this.art?.unitLighting.restore();
+            this.art?.giantLighting.restore();
         });
-        this.ready = createArt(this.device).then((art) => {
+        this.ready = createArt(this.device, debug).then((art) => {
             this.art = art;
             this.paintFacility = createFacePainter(this.ctx, art.facilityFaces, project,
                 (corner, u, v, color) => this.fillFacilityFace(corner, u, v, color));
@@ -997,7 +998,7 @@ export class GameRenderer {
         const height = Math.max(0, item.z ?? 0);
         const scale = magnitude * squash;
         const sy = magnitude / squash;
-        matrix[0] = item.boss && !pose.flip ? -scale : scale;
+        matrix[0] = scale;
         matrix[1] = 0;
         matrix[2] = -0.42 * sy;
         matrix[3] = -0.28 * sy;
@@ -2822,7 +2823,8 @@ export class GameRenderer {
             const action = unit.bossAction;
             const motion = this.reducedMotion ? 0 : Math.floor(now / (walking ? 85 : 140) + phase) % 8;
             const frame = action || windup ? 8 : attack || charging ? 9 : motion;
-            sprite = this.art.giantFrames[giantId(unit)][frame];
+            // The 3D models face left in the source atlas. Mirror before shading.
+            sprite = this.art.giantLighting.queue(giantId(unit) + ':' + frame, !flip);
         } else {
             const asset = this.unitFrame(unit, walking || charging, attack, hit, now + phase * 97, flying);
             sprite = this.art.unitLighting.queue(asset, flip);
@@ -2889,7 +2891,7 @@ export class GameRenderer {
         const specialArt = SPECIAL_ART[unit.type];
         if (!unit.z) this.drawUnitGroundMarks(unit, point, 0, specialArt, magnitude);
         if (unit.hp <= 0) this.ctx.globalAlpha = 0.58;
-        this.sprite(sprite, sx, sy, magnitude * squash, magnitude / squash, unit.boss && !flip, tilt);
+        this.sprite(sprite, sx, sy, magnitude * squash, magnitude / squash, false, tilt);
         if (this.ctx.forceColor === null && this.ctx.filter === 'none')
             this.reflectFlash(point, unit.z ?? 0, this.spriteQuad);
         if (hit && unit.hp > 0 && !this.reducedMotion)
@@ -4146,6 +4148,7 @@ export class GameRenderer {
         // Quiet the carrying and delivery overlays without changing ground loot.
         this.quietLoot = now < this.combatUntilMs && this.resourceFocus !== 'parts' && !this.planning;
         this.art.unitLighting.draw(now, this.reducedMotion);
+        this.art.giantLighting.draw(now, this.reducedMotion);
         if (this.openBoard) this.drawBoardFloor(state);
         else this.drawShowcaseFloor(state);
         if (this.openCampaign) this.drawCircuitLane(state, now);

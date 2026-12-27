@@ -161,7 +161,7 @@
 #debug-workbench .giant-lineup i {
     width:clamp(75px, calc(24dvh - 92px),152px);
     aspect-ratio:1;
-    background-size:1000% 1600%;
+    background-size:200% 1600%;
     filter:drop-shadow(0 4px 3px #04272090);
     pointer-events:none;
 }
