@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import { machineSlot, mountOwner } from './machine-slots.js';
 import { COMBAT_LABELS } from './combat-labels.js';
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
@@ -203,7 +204,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.65.1',
+    version: '0.66.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -469,7 +470,7 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
 export const DUEL_FORMAT = 24;
-export const MULTIPLAYER_FORMAT = 29;
+export const MULTIPLAYER_FORMAT = 30;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -532,7 +533,7 @@ export const SALVAGE = {
 };
 const RUNTIMES = new WeakMap();
 const ENERGY_SPENDING = new WeakMap();
-const DISTANCE = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const DISTANCE = (a, b) => DMath.hypot(a.x - b.x, a.y - b.y);
 const clamp = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
 export function getBuildingPosition(base, building, output = {}) {
     const cell = villageCellSize(base);
@@ -603,7 +604,7 @@ function validVillageGrid(base, large) {
     if (!Number.isSafeInteger(level) || level < 1 || base.rows !== villageGrid(level).rows)
         return false;
     const shape = villageShape(base);
-    return Math.hypot(shape.halfWidth, shape.halfHeight) <= gridRadiusLimit(large);
+    return DMath.hypot(shape.halfWidth, shape.halfHeight) <= gridRadiusLimit(large);
 }
 
 export function getVillageExpansion(state) {
@@ -867,8 +868,8 @@ const populationOf = (counts) => Object.values(counts).reduce((sum, count) => su
 
 function canPlaceBirth(state, x, y, radius) {
     return !state.units.some(u => u.hp > 0 && (
-        Math.hypot(u.x - x, u.y - y) < u.radius + radius ||
-        (u.deployment && Math.hypot(u.deployment.landX - x, u.deployment.landY - y) < u.radius + radius)
+        DMath.hypot(u.x - x, u.y - y) < u.radius + radius ||
+        (u.deployment && DMath.hypot(u.deployment.landX - x, u.deployment.landY - y) < u.radius + radius)
     )) &&
         !state.villages.some(v => hullDistance(v.base, { x, y }) < radius) &&
         (!hasBoardEcology(state) || (
@@ -886,11 +887,11 @@ function birthPosition(state, type) {
     // Widen the search in crowded villages. A blocked exit never consumes a reinforcement.
     for (let k = 0; k < 192; k++) {
         const angle = start + k * FOLLOW.goldenAngle;
-        const extent = hullExtent(base, Math.cos(angle), Math.sin(angle));
+        const extent = hullExtent(base, DMath.cos(angle), DMath.sin(angle));
         const distance = extent + Math.max(SPAWN_PADDING, radius + 1) +
             Math.floor(k / 24) * (radius * 2 + 4);
-        if (!positionFromAnchor(rt, base, base.x + Math.cos(angle) * distance,
-            base.y + Math.sin(angle) * distance, radius, extent + radius + 1 / FP)) continue;
+        if (!positionFromAnchor(rt, base, base.x + DMath.cos(angle) * distance,
+            base.y + DMath.sin(angle) * distance, radius, extent + radius + 1 / FP)) continue;
         const { x, y } = rt.motion;
         if (canPlaceBirth(state, x, y, radius)) return { x, y };
     }
@@ -931,14 +932,14 @@ function squadLaunchPlan(state, building, type) {
     const size = villageCellSize(base);
     const heading = villageHeading(base);
     const local = worldToLocal(base, origin.x, origin.y);
-    const aim = Math.hypot(local.x, local.y) >= size / 3 ? Math.atan2(local.y, local.x) :
+    const aim = DMath.hypot(local.x, local.y) >= size / 3 ? DMath.atan2(local.y, local.x) :
         halfWidth < halfHeight ? 0 : Math.PI / 2;
     const z = Math.round((VillageJump.deckHeight(base) +
         squadRoofHeight(CONFIG.buildings[building.type].patternOnly) * size / VILLAGE_CELL.width + 1) * FP) / FP;
     for (let ring = 0; ring < 7; ring++) {
         for (let lane = 0; lane < 9; lane++) {
             const offset = Math.ceil(lane / 2) * Math.PI / 10 * (lane % 2 ? 1 : -1);
-            const angle = aim + offset, ux = Math.cos(angle), uy = Math.sin(angle);
+            const angle = aim + offset, ux = DMath.cos(angle), uy = DMath.sin(angle);
             const pad = radius + 2;
             const edgeX = Math.abs(ux) < 1e-7 ? Infinity :
                 (Math.sign(ux) * (halfWidth + pad) - local.x) / ux;
@@ -946,8 +947,8 @@ function squadLaunchPlan(state, building, type) {
                 (Math.sign(uy) * (halfHeight + pad) - local.y) / uy;
             const distance = Math.min(edgeX, edgeY) + 23 + ring * (radius * 2 + 7);
             const dir = heading + angle;
-            const landX = rt.surface.round(origin.x + Math.cos(dir) * distance);
-            const landY = rt.surface.round(origin.y + Math.sin(dir) * distance);
+            const landX = rt.surface.round(origin.x + DMath.cos(dir) * distance);
+            const landY = rt.surface.round(origin.y + DMath.sin(dir) * distance);
             if (!rt.field.segmentClear(origin.x, origin.y, landX, landY, radius, null, true, 0) ||
                 !canPlaceBirth(state, landX, landY, radius) ||
                 state.villages.some(v => v.base !== base &&
@@ -1105,8 +1106,8 @@ function planMultiplayerRebuild(state, definition, army) {
         for (let i = 0; i < 8; i++) {
             const angle = i * Math.PI / 4;
             candidates.push({
-                x: Math.round(start.x + Math.cos(angle) * ring * OPEN_WORLD.simulationChunk),
-                y: Math.round(start.y + Math.sin(angle) * ring * OPEN_WORLD.simulationChunk),
+                x: Math.round(start.x + DMath.cos(angle) * ring * OPEN_WORLD.simulationChunk),
+                y: Math.round(start.y + DMath.sin(angle) * ring * OPEN_WORLD.simulationChunk),
             });
         }
     }
@@ -1147,7 +1148,7 @@ function soloRebuildPositions(state, definition) {
     const radius = OPEN_WORLD.starter.protectedRadius;
     const extent = (base) => {
         const shape = villageShape(base);
-        return Math.hypot(shape.halfWidth, shape.halfHeight);
+        return DMath.hypot(shape.halfWidth, shape.halfHeight);
     };
     const deck = extent(state.base);
     const threats = [];
@@ -1378,7 +1379,7 @@ function settlementPolicy(v, allowJump = false) {
             terrain.advancePose(v.base, facing, out);
             if (Math.abs(headingDelta(out.heading, landing.heading)) > 0.01) return false;
             terrain.advancePose(facing, landing, out);
-            return Math.hypot(landing.x - out.x, landing.y - out.y) < 1;
+            return DMath.hypot(landing.x - out.x, landing.y - out.y) < 1;
         },
     } : undefined;
     for (const command of villageCommands(v, v.brain, options)) {
@@ -1541,8 +1542,8 @@ function camp(state, rng, x, y, count, loot) {
             state,
             type,
             1,
-            x + Math.cos(angle) * radius,
-            y + Math.sin(angle) * radius,
+            x + DMath.cos(angle) * radius,
+            y + DMath.sin(angle) * radius,
             { board: Math.floor(x / 2100), ...(loot !== undefined && { loot }) },
         );
         unit.homeX = unit.x;
@@ -1566,7 +1567,7 @@ function visitCampPosts(camp, visit) {
 const CAMP_POST_REACH = new Map(
     CAMPS.map(([, camp]) => {
         let extent = 0;
-        visitCampPosts(camp, (_, x, y) => (extent = Math.max(extent, Math.hypot(x, y))));
+        visitCampPosts(camp, (_, x, y) => (extent = Math.max(extent, DMath.hypot(x, y))));
         return [camp, extent];
     }),
 );
@@ -1626,7 +1627,7 @@ function boardSpawnAdapter(state, definition) {
         village: {
             canPlace(point, profile, zone) {
                 const shape = { ...point, stage: profile.stage, cols: profile.cols, rows: profile.rows, compactGrid: profile.compactGrid };
-                const half = villageShape(shape), radius = Math.hypot(half.halfWidth, half.halfHeight);
+                const half = villageShape(shape), radius = DMath.hypot(half.halfWidth, half.halfHeight);
                 return point.x >= zone.x + radius && point.x <= zone.x + zone.w - radius &&
                     point.y >= zone.y + radius && point.y <= zone.y + zone.h - radius &&
                     definition.reserved.every(p => DISTANCE(p, point) >= OPEN_WORLD.portalClearance + radius) &&
@@ -2013,8 +2014,8 @@ export function joinMultiplayer(world, playerId, assignedFaction = undefined, { 
         const candidates=[start];
         for(let ring=1;ring<=3;ring++)for(let i=0;i<8;i++){
             const angle=i*Math.PI/4;
-            candidates.push({x:Math.round(start.x+Math.cos(angle)*ring*OPEN_WORLD.simulationChunk),
-                y:Math.round(start.y+Math.sin(angle)*ring*OPEN_WORLD.simulationChunk)});
+            candidates.push({x:Math.round(start.x+DMath.cos(angle)*ring*OPEN_WORLD.simulationChunk),
+                y:Math.round(start.y+DMath.sin(angle)*ring*OPEN_WORLD.simulationChunk)});
         }
         let plan=null;
         const entryRadius = live
@@ -2098,8 +2099,8 @@ function multiplayerSnapshotData(world) {
 export function snapshotMultiplayer(world) {
     return JSON.parse(serializeMultiplayerCheckpoint(world));
 }
-export function serializeMultiplayerCheckpoint(world) {
-    return JSON.stringify(multiplayerSnapshotData(world));
+export function serializeMultiplayerCheckpoint(world, replacer) {
+    return JSON.stringify(multiplayerSnapshotData(world), replacer);
 }
 export function restoreMultiplayer(snapshot) {
     const {state:world,travels} = JSON.parse(JSON.stringify(snapshot));
@@ -2515,7 +2516,7 @@ function villageConnector(nav, point) {
     for (const cell of cells) {
         const x = grid.centerX(cell),
             y = grid.centerY(cell);
-        const d = Math.hypot(point.x - x, point.y - y);
+        const d = DMath.hypot(point.x - x, point.y - y);
         if (d < distance && terrain.segmentClear(point.x, point.y, x, y)) {
             best = cell;
             distance = d;
@@ -2771,16 +2772,16 @@ function commandDestination(state, { type, x, y }) {
         if (point) return point;
     }
     const destination = { ...state.base, x, y };
-    const facing = Math.atan2(y-state.base.y,x-state.base.x);
+    const facing = DMath.atan2(y-state.base.y,x-state.base.x);
     return terrain.poseClear(destination) || terrain.poseClear({ ...destination, heading:facing }) ? { x, y } : invalid;
 }
 function directStep(unit, gx, gy, speed, dtMs, settleDistance = 1) {
     const dx = gx - unit.x;
     const dy = gy - unit.y;
-    const distance = Math.hypot(dx, dy);
+    const distance = DMath.hypot(dx, dy);
     if (distance < settleDistance) return { x: unit.x, y: unit.y };
     const stride = Math.min(distance, (speed * dtMs) / 1000);
-    unit.dir = Math.atan2(dy, dx);
+    unit.dir = DMath.atan2(dy, dx);
     return { x: unit.x + (dx / distance) * stride, y: unit.y + (dy / distance) * stride };
 }
 function visibleConnector(rt, graph, x, y, radius, gridRadius, component = -1) {
@@ -3162,8 +3163,8 @@ function portalPositions(origin, maxRadius) {
         for (let index = 0; index < 16; index++) {
             const angle = index * Math.PI / 8;
             points.push({
-                x: Math.round(origin.x + radius * Math.cos(angle)),
-                y: Math.round(origin.y + radius * Math.sin(angle)),
+                x: Math.round(origin.x + radius * DMath.cos(angle)),
+                y: Math.round(origin.y + radius * DMath.sin(angle)),
             });
         }
     return points;
@@ -3176,7 +3177,7 @@ function planLocalArrival(state, exit, army, movingBase = state.base, movingOwne
     const rt = runtime(state), ec = boardRecord(state).ecology;
     const villages = savedBoardVillages(boardRecord(state)).filter(v => v.id !== movingOwner && v.base.hp > 0);
     const terrain = villageNavigation(rt, movingBase).terrain;
-    const shape = villageShape(movingBase), radius = Math.hypot(shape.halfWidth, shape.halfHeight);
+    const shape = villageShape(movingBase), radius = DMath.hypot(shape.halfWidth, shape.halfHeight);
     const grid = createPlacementIndex(state.units.filter(u => u.villageId !== movingOwner), ec);
     const nearby = [];
     const reach = radius + actorRadiusLimit(state);
@@ -3788,7 +3789,7 @@ function beginVillageJump(state, heldMs, startedMs = state.elapsedMs) {
     delete base.overclock;
     state.recallRemaining = 0;
     base.dir = heading;
-    base.jump = { startedMs, distance, vx: speed * Math.cos(heading), vy: speed * Math.sin(heading) };
+    base.jump = { startedMs, distance, vx: speed * DMath.cos(heading), vy: speed * DMath.sin(heading) };
 }
 
 function landVillageJump(state, rt, base, nowMs) {
@@ -3797,7 +3798,7 @@ function landVillageJump(state, rt, base, nowMs) {
     if (nowMs < end) return;
     delete base.jump;
     if (bounced) {
-        const factor = ActorMotion.airFactor(TIME.stepMs) ** Math.floor((end - startedMs) / TIME.stepMs);
+        const factor = DMath.pow(ActorMotion.airFactor(TIME.stepMs), Math.floor((end - startedMs) / TIME.stepMs));
         base.recoil = { vx: vx * factor, vy: vy * factor };
     }
     base.jumpReadyMs = nowMs + VILLAGE_JUMP.recoveryMs;
@@ -3812,7 +3813,7 @@ function landVillageJump(state, rt, base, nowMs) {
     }
     const { halfWidth, halfHeight } = villageShape(base);
     effect(state, 'village-landing', base.x, base.y, {
-        durationMs: 350, side: base.side, radius: Math.hypot(halfWidth, halfHeight) + radius,
+        durationMs: 350, side: base.side, radius: DMath.hypot(halfWidth, halfHeight) + radius,
     });
     event(state, 'hit', '', { x: base.x, y: base.y });
     const landed = state.villages.find(v => v.base === base && playerOwned(v));
@@ -3841,7 +3842,7 @@ function playerTarget(state, rt, unit) {
         const lowerGap = lowerDistance - radius - candidate.radius;
         const lowerScore = (lowerGap <= reach ? 0 : scanRadius * 2) + (lowerGap - preference);
         if (lowerScore > best) continue;
-        const distance = Math.hypot(dx, dy);
+        const distance = DMath.hypot(dx, dy);
         if (distance > scanRadius) continue;
         const gap = distance - radius - candidate.radius;
         const grade = gap <= reach ? 0 : 1;
@@ -3897,7 +3898,7 @@ function combatAnchor(state, unit) {
     return CONFIG.camps[unit.campId] ?? { x: unit.homeX, y: unit.homeY };
 }
 function responseLeash(post) {
-    const maxMountReach = Math.hypot(9 * VILLAGE_CELL.width, 5 * VILLAGE_CELL.height) / 2;
+    const maxMountReach = DMath.hypot(9 * VILLAGE_CELL.width, 5 * VILLAGE_CELL.height) / 2;
     return MAX_TURRET_RANGE + maxMountReach + (CAMP_POST_REACH.get(post) ?? 0) + COMBAT_AI.pursuitMargin;
 }
 function recordCombatAlert(state, target, source) {
@@ -3960,7 +3961,7 @@ function campAlert(state, rt, campId, camp) {
         if (candidate.hp <= 0 || !hostile(guard, candidate) || !sameCombatBoard(state, guard, candidate)) return;
         const distance = DISTANCE(candidate, camp);
         if (distance > camp.leashRadius || distance > best) return;
-        if (distance > radius && !guards.some((u) => Math.hypot(u.homeX - candidate.x, u.homeY - candidate.y) <= camp.guardScanRadius)) return;
+        if (distance > radius && !guards.some((u) => DMath.hypot(u.homeX - candidate.x, u.homeY - candidate.y) <= camp.guardScanRadius)) return;
         if (distance < best || !target || candidate.id < target.id) {
             target = candidate;
             best = distance;
@@ -4010,7 +4011,7 @@ function opponentTarget(state, rt, unit, response, groupTarget) {
         const preference = target.id === targetId ? COMBAT_AI.targetStickiness : 0;
         const lowerScore = lowerDistance + (lowerDistance <= targetReach ? 0 : scan) - preference;
         if (lowerScore > best) continue;
-        const distance = Math.hypot(dx, dy);
+        const distance = DMath.hypot(dx, dy);
         if (distance > scan) continue;
         const rangePenalty = distance <= targetReach ? 0 : scan;
         const directScore = distance + rangePenalty - preference;
@@ -4122,8 +4123,8 @@ function approachAroundVillages(state, rt, unit, goal) {
 function crewPosition(node, index) {
     const angle = (index / node.force) * Math.PI * 2;
     return {
-        x: node.x + Math.cos(angle) * SALVAGE.crewSpacing,
-        y: node.y + Math.sin(angle) * SALVAGE.crewSpacing,
+        x: node.x + DMath.cos(angle) * SALVAGE.crewSpacing,
+        y: node.y + DMath.sin(angle) * SALVAGE.crewSpacing,
         anchor: node,
     };
 }
@@ -4155,8 +4156,8 @@ function siteAccess(state, rt, node, base = state.base) {
 // Terrain and path acceptance remain authoritative in commandDestination.
 export function salvageStagingPoint(base, node) {
     const radius = Math.min(SALVAGE.villageRadius, SALVAGE.searchRadius) / 2;
-    const heading = Math.atan2(base.y - node.y, base.x - node.x);
-    return { x: node.x + radius * Math.cos(heading), y: node.y + radius * Math.sin(heading) };
+    const heading = DMath.atan2(base.y - node.y, base.x - node.x);
+    return { x: node.x + radius * DMath.cos(heading), y: node.y + radius * DMath.sin(heading) };
 }
 
 export function getSalvageApproach(state, node) {
@@ -4535,7 +4536,7 @@ function formationStep(state, rt, unit, goal, baseDesired, speed, dtMs) {
     const leaderY = clamp(baseDesired.y + goal.offsetY, edge, map.height - edge) - goal.y;
     const errorX = goal.x - unit.x;
     const errorY = goal.y - unit.y;
-    const moving = Math.hypot(leaderX, leaderY) > 1 / FP;
+    const moving = DMath.hypot(leaderX, leaderY) > 1 / FP;
     if (!moving && formationArrived(state, rt, unit, goal, state.base.moving)) {
         unit.action = 'idle';
         return { x: unit.x, y: unit.y };
@@ -4543,11 +4544,11 @@ function formationStep(state, rt, unit, goal, baseDesired, speed, dtMs) {
     const response = Math.min(1, dtMs / FOLLOW.arrivalMs);
     const dx = leaderX + errorX * response;
     const dy = leaderY + errorY * response;
-    const distance = Math.hypot(dx, dy);
+    const distance = DMath.hypot(dx, dy);
     const stride = Math.min(distance, (speed * dtMs) / 1000);
     if (distance < 1 / FP) return { x: unit.x, y: unit.y };
     unit.action = unit.action === 'return' ? 'return' : 'walk';
-    unit.dir = Math.atan2(dy, dx);
+    unit.dir = DMath.atan2(dy, dx);
     return { x: unit.x + (dx / distance) * stride, y: unit.y + (dy / distance) * stride };
 }
 function combatTarget(state, rt, unit) {
@@ -4565,12 +4566,12 @@ function rangedRetreat(state, rt, unit, target, reach) {
         (def.special?.minRange ?? 0) + COMBAT_AI.retreatMargin);
     const gap = target.isCore ? hullDistance(target, unit) : DISTANCE(unit, target);
     if (gap >= minimum) return null;
-    const away = Math.atan2(unit.y - target.y, unit.x - target.x);
+    const away = DMath.atan2(unit.y - target.y, unit.x - target.x);
     const response = combatResponse(state, rt, unit);
     for (const offset of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2]) {
         const goal = {
-            x: unit.x + Math.cos(away + offset) * COMBAT_AI.retreatStep,
-            y: unit.y + Math.sin(away + offset) * COMBAT_AI.retreatStep,
+            x: unit.x + DMath.cos(away + offset) * COMBAT_AI.retreatStep,
+            y: unit.y + DMath.sin(away + offset) * COMBAT_AI.retreatStep,
         };
         if (!withinCombatArea(state, unit, goal, response) || DISTANCE(goal, target) <= DISTANCE(unit, target)) continue;
         if (!rt.field.segmentClear(unit.x, unit.y, goal.x, goal.y, unit.radius, null, true, 0)) continue;
@@ -4607,7 +4608,7 @@ function combatGoal(state, rt, unit) {
         const targetRadius = target.isCore ? 0 : target.radius;
         const reach = unitRange(unit) + unit.radius + targetRadius;
         const longRange = ['artillery', 'piercer'].includes(def.special?.kind) ? def.special.range : 0;
-        unit.dir = Math.atan2(target.y - unit.y, target.x - unit.x);
+        unit.dir = DMath.atan2(target.y - unit.y, target.x - unit.x);
         const retreat = rangedRetreat(state, rt, unit, target, reach);
         if (retreat) {
             unit.action = 'walk';
@@ -4620,12 +4621,12 @@ function combatGoal(state, rt, unit) {
         unit.action = 'walk';
         if (def.range > 50) return target;
         if (target.isCore) return hullExterior(target, unit, unit.radius + 1);
-        const angle = Math.atan2(unit.y - target.y, unit.x - target.x);
+        const angle = DMath.atan2(unit.y - target.y, unit.x - target.x);
         // Tangential access around a large target keeps rear soldiers flowing into contact.
         const spread = ((unit.id % 7) - 3) * 0.08;
         return {
-            x: target.x + Math.cos(angle + spread) * (targetRadius + unit.radius + 1),
-            y: target.y + Math.sin(angle + spread) * (targetRadius + unit.radius + 1),
+            x: target.x + DMath.cos(angle + spread) * (targetRadius + unit.radius + 1),
+            y: target.y + DMath.sin(angle + spread) * (targetRadius + unit.radius + 1),
             anchor: target,
         };
     }
@@ -4647,8 +4648,8 @@ function combatGoal(state, rt, unit) {
             const rng=new SeededPRNG(statelessRandom(state.seed, (unit.id+Math.floor(state.elapsedMs/OPEN_WORLD.wanderMs))>>>0));
             const zone=boardDefinition(state).zones[unit.spawnOrigin.zoneId];
             const angle=rng.nextUint32()/4294967296*Math.PI*2;
-            const p={x:Math.round(clamp(home.x+Math.cos(angle)*OPEN_WORLD.wanderRadius,zone.x+unit.radius,zone.x+zone.w-unit.radius)),
-                y:Math.round(clamp(home.y+Math.sin(angle)*OPEN_WORLD.wanderRadius,zone.y+unit.radius,zone.y+zone.h-unit.radius))};
+            const p={x:Math.round(clamp(home.x+DMath.cos(angle)*OPEN_WORLD.wanderRadius,zone.x+unit.radius,zone.x+zone.w-unit.radius)),
+                y:Math.round(clamp(home.y+DMath.sin(angle)*OPEN_WORLD.wanderRadius,zone.y+unit.radius,zone.y+zone.h-unit.radius))};
             if(rt.field.pointClear(p.x,p.y,unit.radius)) unit.roamTarget=p;
             unit.nextWanderMs=state.elapsedMs+OPEN_WORLD.wanderMs;
         }
@@ -4669,11 +4670,11 @@ function combatGoal(state, rt, unit) {
         let goal = attackObjective(state, rt);
         const offset = def.frontOffset;
         if (offset != null) {
-            const heading = Math.atan2(goal.y - state.base.y, goal.x - state.base.x);
-            const lateral = Math.sin(unit.formationSlot * FOLLOW.goldenAngle) * Math.abs(offset);
+            const heading = DMath.atan2(goal.y - state.base.y, goal.x - state.base.x);
+            const lateral = DMath.sin(unit.formationSlot * FOLLOW.goldenAngle) * Math.abs(offset);
             goal = {
-                x: goal.x + Math.cos(heading) * offset - Math.sin(heading) * lateral,
-                y: goal.y + Math.sin(heading) * offset + Math.cos(heading) * lateral,
+                x: goal.x + DMath.cos(heading) * offset - DMath.sin(heading) * lateral,
+                y: goal.y + DMath.sin(heading) * offset + DMath.cos(heading) * lateral,
                 anchor: goal,
             };
             if (
@@ -4839,8 +4840,8 @@ function baseGoal(state, rt, dtMs) {
     if (base.jumpAim) {
         delete base.overclock;
         const dx = base.jumpAim.x - base.x, dy = base.jumpAim.y - base.y;
-        return { x: base.x, y: base.y, turnTo: Math.hypot(dx, dy) < 1 / FP
-            ? villageHeading(base) : Math.atan2(dy, dx) };
+        return { x: base.x, y: base.y, turnTo: DMath.hypot(dx, dy) < 1 / FP
+            ? villageHeading(base) : DMath.atan2(dy, dx) };
     }
     if (!base.target || portalFor(state)?.held) return { x: base.x, y: base.y };
     if (attacking && !rt.playerCombat.some((u) => owned(state, u))) {
@@ -4851,7 +4852,7 @@ function baseGoal(state, rt, dtMs) {
     if (recovery) return recovery;
     const remaining = DISTANCE(base, base.target);
     if (remaining < BASE_ARRIVAL_DISTANCE) {
-        if (remaining > 1 / FP) base.dir = Math.atan2(base.target.y - base.y, base.target.x - base.x);
+        if (remaining > 1 / FP) base.dir = DMath.atan2(base.target.y - base.y, base.target.x - base.x);
         if ((wasMoving || remaining > 1 / FP) &&
             Math.abs(headingDelta(villageHeading(base), base.dir)) > 1e-5)
             return { x: base.x, y: base.y, turnTo: base.dir };
@@ -4900,7 +4901,7 @@ function baseGoal(state, rt, dtMs) {
     const engine = CONFIG.buildings.engine;
     let boost = 0;
     if (hasFacility(state, 'engine')) {
-        const turn = Math.abs(headingDelta(villageHeading(base), Math.atan2(goal.y - base.y, goal.x - base.x)));
+        const turn = Math.abs(headingDelta(villageHeading(base), DMath.atan2(goal.y - base.y, goal.x - base.x)));
         const ramp = dtMs / engine.rampMs;
         const previous = Math.round((base.overclock ?? 0) / ramp);
         const steps = turn > Math.PI / 3 ? previous - 4 : previous + 1;
@@ -4917,7 +4918,7 @@ function baseGoal(state, rt, dtMs) {
 }
 function staggered(unit) {
     const impact = unit.impact;
-    return !!impact && Math.hypot(impact.vxFP, impact.vyFP) >= CONFIG.impact.staggerSpeed * FP;
+    return !!impact && DMath.hypot(impact.vxFP, impact.vyFP) >= CONFIG.impact.staggerSpeed * FP;
 }
 function sharesBodyHeight(a, b) {
     const za = a.z ?? 0, zb = b.z ?? 0;
@@ -4998,7 +4999,7 @@ function exchangeVillageMomentum(a, b, na, nb, dtMs, contact) {
     if (!a.recoil && !b.recoil) return;
     const x = contact?.x ?? a.x - b.x;
     const y = contact?.y ?? a.y - b.y;
-    const length = Math.hypot(x, y);
+    const length = DMath.hypot(x, y);
     if (length < (contact ? 1e-9 : 1 / FP)) return;
     const nx = x / length, ny = y / length;
     const avx = (na.x - a.x) * 1000 / dtMs, avy = (na.y - a.y) * 1000 / dtMs;
@@ -5017,10 +5018,10 @@ function exchangeVillageMomentum(a, b, na, nb, dtMs, contact) {
 
 function decayVillageMomentum(base, dtMs) {
     if (!base.recoil) return;
-    const k = 2 ** (-dtMs / VILLAGE_JUMP.momentumHalfLifeMs);
+    const k = DMath.pow(2, -dtMs / VILLAGE_JUMP.momentumHalfLifeMs);
     base.recoil.vx *= k;
     base.recoil.vy *= k;
-    if (Math.hypot(base.recoil.vx, base.recoil.vy) < 1) delete base.recoil;
+    if (DMath.hypot(base.recoil.vx, base.recoil.vy) < 1) delete base.recoil;
 }
 
 function airVillageBody(base, next, dtMs, nowMs, contactMs) {
@@ -5052,7 +5053,7 @@ function airContactImpulse(a, b, n, ms, dtMs) {
     // On the lid, sliding friction transfers lateral momentum in both bodies.
     // Its impulse cannot exceed the available normal force.
     const tx = vx + closing * n.x, ty = vy + closing * n.y, tz = vz + closing * n.z;
-    const slip = Math.hypot(tx, ty, tz);
+    const slip = DMath.hypot(tx, ty, tz);
     const inverseTangent = slip ? ((tx * tx + ty * ty) * inverseXY + tz * tz * inverseZ) / (slip * slip) : 0;
     const friction = inverseTangent ? Math.min(push * (resting ? 0.006 : 0.22) * up, slip / inverseTangent) / slip : 0;
     return { x: n.x * push - tx * friction, y: n.y * push - ty * friction, z: n.z * push - tz * friction, resting };
@@ -5061,7 +5062,7 @@ function airContactImpulse(a, b, n, ms, dtMs) {
 function applyAirContact(body, impulse, sign, n, nowMs, contactMs, anchor, againstGround) {
     const { base, jump, inverseMass, displacement } = body;
     const ratio = sign * inverseMass;
-    if (displacement > 0 && (jump || Math.hypot(impulse.x, impulse.y) > 1e-6)) {
+    if (displacement > 0 && (jump || DMath.hypot(impulse.x, impulse.y) > 1e-6)) {
         const motion = jump ?? (base.recoil ??= {});
         motion.vx = Math.round((body.vx + impulse.x * ratio) * FP / displacement) / FP;
         motion.vy = Math.round((body.vy + impulse.y * ratio) * FP / displacement) / FP;
@@ -5220,7 +5221,7 @@ function boundRamByHull(rt, bases, motions, unit, i, dtMs) {
         if (hullDistance(base, unit) > reach) continue;
         hullUnitMotion(base, next, unit, end, unit.radius, rt.motion);
         const { x, y, nx, ny } = rt.motion;
-        if (Math.hypot(x - end.x, y - end.y) < 1 / FP) continue;
+        if (DMath.hypot(x - end.x, y - end.y) < 1 / FP) continue;
         end = { x, y };
         const closing = -(vx * nx + vy * ny);
         if (closing > 0) {
@@ -5284,7 +5285,7 @@ function solveRamContact(state, rt, movers, ev) {
 
 function finishRamHullContact(rt, unit, index, endpoint) {
     const contact = rt.ramHullContacts[index];
-    if (!contact || Math.hypot(endpoint.x - contact.x, endpoint.y - contact.y) > 2 / FP) return;
+    if (!contact || DMath.hypot(endpoint.x - contact.x, endpoint.y - contact.y) > 2 / FP) return;
     const { base, nx, ny, closing } = contact;
     const bodies = rt.solver.bodies;
     const inward = bodies.ivx[index] * nx + bodies.ivy[index] * ny;
@@ -5301,7 +5302,7 @@ function flushRamContacts(state, rt) {
     for (const { source, target, x, y, nx, ny, impulse } of rt.ramContacts) {
         if (target.hp <= 0) continue;
         const profile = CONFIG.units.charger.special;
-        const dir = Math.atan2(ny, nx);
+        const dir = DMath.atan2(ny, nx);
         damage(state, target, profile.damage * unitDamageMultiplier(source), source, {
             kind: 'charge',
             origin: { x, y },
@@ -5378,7 +5379,7 @@ function moveBodies(state, rt, dtMs) {
         liftMax: Math.max(VillageJump.lift(base, state.elapsedMs - dtMs), VillageJump.lift(base, state.elapsedMs)),
     }));
     const bodies = rt.solver.begin(movers.length, dtMs / 1000);
-    const decay = Math.pow(0.5, dtMs / CONFIG.impact.halfLifeMs);
+    const decay = DMath.pow(0.5, dtMs / CONFIG.impact.halfLifeMs);
     const airDecay = ActorMotion.airFactor(dtMs, CONFIG.impact.launch.airDrag);
     const hasImpulse = live.some((unit) => unit.impact);
     for (let i = 0; i < movers.length; i++) {
@@ -5509,7 +5510,7 @@ function damage(state, target, amount, source, contact = null) {
     if (
         target.type === 'shield' &&
         source &&
-        Math.cos(Math.atan2(hitOrigin.y - target.y, hitOrigin.x - target.x) - target.dir) > 0
+        DMath.cos(DMath.atan2(hitOrigin.y - target.y, hitOrigin.x - target.x) - target.dir) > 0
     ) {
         amount *= 0.5;
         effect(state, 'shield-block', target.x, target.y, {
@@ -5536,7 +5537,7 @@ function damage(state, target, amount, source, contact = null) {
     const heavyHit = ['charge', 'burst', 'area', 'pierce'].includes(contact?.kind);
     effect(state, 'hit', target.x, target.y, {
         ...(coreHit && Number.isFinite(hitX) && Number.isFinite(hitY) && {
-            dir: Math.atan2(hitY - target.y, hitX - target.x),
+            dir: DMath.atan2(hitY - target.y, hitX - target.x),
         }),
         z: target.z ?? 0,
         side: source?.side || 0,
@@ -5581,7 +5582,7 @@ function fire(state, unit, target) {
     const def = CONFIG.units[unit.type];
     const attackDamage = def.damage * unitDamageMultiplier(unit);
     unit.attackMs = 180;
-    unit.dir = Math.atan2(target.y - unit.y, target.x - unit.x);
+    unit.dir = DMath.atan2(target.y - unit.y, target.x - unit.x);
     if (def.range > 50) recoilUnit(unit, attackDamage, 'projectile');
     if (unit.type === 'electric') {
         const v = villageOf(state, unit);
@@ -5765,7 +5766,7 @@ function orbitHeightBand(enemy, nowMs, radius) {
 function orbitThreat(state, rt, weapon) {
     const { base } = state;
     const { halfWidth, halfHeight } = villageShape(base);
-    const radius = Math.hypot(halfWidth, halfHeight) + weapon.range + actorRadiusLimit(state);
+    const radius = DMath.hypot(halfWidth, halfHeight) + weapon.range + actorRadiusLimit(state);
     queryHostileUnits(rt, state, base.x, base.y, radius);
     let threat = null, nearest = weapon.range;
     const lift = VillageJump.lift(base, state.elapsedMs);
@@ -5900,7 +5901,7 @@ function updateTurrets(state, rt) {
             weapon.kind, firing && weapon.kind === 'lob' ? weapon.splashRadius : 0);
         if (!target) continue;
         rt.turretTargets.set(building.id, target.id);
-        gun.dir = Math.atan2(target.y - mount.y, target.x - mount.x);
+        gun.dir = DMath.atan2(target.y - mount.y, target.x - mount.x);
         if (!firing) continue;
         spend(state, cost, 'turret');
         gun.fireAcc = TIME.spend(gun.fireAcc, weapon.intervalMs);
@@ -5980,16 +5981,16 @@ function applyStrikeImpact(target, amount, source, contact) {
     const profile = CONFIG.impact.profiles[kind];
     const origin = contact?.origin ?? source;
     let dx = target.x - origin.x, dy = target.y - origin.y;
-    const distance = Math.hypot(dx, dy);
+    const distance = DMath.hypot(dx, dy);
     // Centered area hits use the approach direction, otherwise a stable per-ID direction.
     if (distance < 1 / FP) {
         dx = target.x - (source.originX ?? source.x);
         dy = target.y - (source.originY ?? source.y);
     }
-    const angle = contact?.impulseAngle ?? (Math.hypot(dx, dy) < 1 / FP
+    const angle = contact?.impulseAngle ?? (DMath.hypot(dx, dy) < 1 / FP
         ? (target.id * FOLLOW.goldenAngle) % (Math.PI * 2)
-        : Math.atan2(dy, dx));
-    const impactDistance = contact?.heightGap ? Math.hypot(distance, contact.heightGap) : distance;
+        : DMath.atan2(dy, dx));
+    const impactDistance = contact?.heightGap ? DMath.hypot(distance, contact.heightGap) : distance;
     const falloff = contact?.radius
         ? Math.max(CONFIG.impact.edgeStrength, 1 - impactDistance / (contact.radius + target.radius))
         : 1;
@@ -6010,8 +6011,8 @@ function applyStrikeImpact(target, amount, source, contact) {
 function applyImpulseAlong(unit, angle, impulse, launch = false) {
     const { maxSpeed, liftRatio } = CONFIG.impact.launch;
     unitImpact.applyImpulse(unit, {
-        x: Math.cos(angle) * impulse,
-        y: Math.sin(angle) * impulse,
+        x: DMath.cos(angle) * impulse,
+        y: DMath.sin(angle) * impulse,
         z: launch ? Math.min(impulse, impactMass(unit) * maxSpeed) * liftRatio : 0,
     });
 }
@@ -6080,7 +6081,7 @@ function specialPhase(unit, phase, durationMs) {
 
 function chargeRunEnd(state, rt, unit, angle, distance) {
     const { x, y, radius } = unit;
-    const dx = Math.cos(angle) * distance, dy = Math.sin(angle) * distance;
+    const dx = DMath.cos(angle) * distance, dy = DMath.sin(angle) * distance;
     const hit = rt.motion.contact;
     let end = rt.surface.cast(x, y, dx, dy, radius, null, hit) ? clamp(hit.t, 0, 1) : 1;
     // The warning ends at the first contact along the launch direction. The
@@ -6121,8 +6122,8 @@ function startRamMotion(unit) {
     const speed = chargeSpeed();
     const mass = impactMass(unit);
     unitImpact.applyImpulse(unit, {
-        x: mass * (Math.cos(attack.angle) * speed - (unit.impact?.vxFP ?? 0) / FP),
-        y: mass * (Math.sin(attack.angle) * speed - (unit.impact?.vyFP ?? 0) / FP),
+        x: mass * (DMath.cos(attack.angle) * speed - (unit.impact?.vxFP ?? 0) / FP),
+        y: mass * (DMath.sin(attack.angle) * speed - (unit.impact?.vyFP ?? 0) / FP),
     }, speed);
     attack.motorStarted = true;
     unit.action = 'attack';
@@ -6135,7 +6136,7 @@ function leapScanReach(unit, profile) {
 function beginFuseEntryLeap(state, rt, unit, profile, target) {
     const distance = target.isCore ? hullDistance(target, unit) : DISTANCE(unit, target);
     const point = target.isCore ? hullExterior(target, unit) : target;
-    const direction = Math.atan2(point.y - unit.y, point.x - unit.x);
+    const direction = DMath.atan2(point.y - unit.y, point.x - unit.x);
     // Aim beside the current target, not through its body; reserve a full
     // radius along terrain/hulls before handing the launch to unit physics.
     const clearance = unit.radius + (target.isCore ? 0 : target.radius);
@@ -6150,14 +6151,14 @@ function beginFuseEntryLeap(state, rt, unit, profile, target) {
 }
 
 function beginSpecial(state, rt, unit, profile, target) {
-    const angle = target ? Math.atan2(target.y - unit.y, target.x - unit.x) : unit.dir;
+    const angle = target ? DMath.atan2(target.y - unit.y, target.x - unit.x) : unit.dir;
     let targetX = target?.x ?? unit.x;
     let targetY = target?.y ?? unit.y;
     if (profile.kind === 'charger') {
         const end = chargeRunEnd(state, rt, unit, angle, profile.distance);
         targetX = end.x;
         targetY = end.y;
-        if (Math.hypot(targetX - unit.x, targetY - unit.y) < 1) return false;
+        if (DMath.hypot(targetX - unit.x, targetY - unit.y) < 1) return false;
     }
     const tellMs = unit.fuseEntryLeap ? profile.leap.tellMs
         : unit.fuseQueued ? profile.chainTellMs : profile.tellMs;
@@ -6175,8 +6176,8 @@ function beginSpecial(state, rt, unit, profile, target) {
         rt.surface.advance(
             unit.x,
             unit.y,
-            unit.x + Math.cos(angle) * profile.range,
-            unit.y + Math.sin(angle) * profile.range,
+            unit.x + DMath.cos(angle) * profile.range,
+            unit.y + DMath.sin(angle) * profile.range,
             0,
             null,
             false,
@@ -6215,7 +6216,7 @@ function releaseSpecial(state, rt, unit, profile) {
     }
     if (profile.kind === 'charger') {
         updateChargeLane(state, rt, unit, profile);
-        if (Math.hypot(attack.targetX - unit.x, attack.targetY - unit.y) < 1) {
+        if (DMath.hypot(attack.targetX - unit.x, attack.targetY - unit.y) < 1) {
             specialPhase(unit, 'recover', profile.recoverMs);
             return;
         }
@@ -6470,7 +6471,7 @@ function advanceSwarm(state, rt, shot, weapon, dtMs) {
     }
     // Eased downward sweep. Decay the remaining height with the fraction
     // still to travel so a target switch never teleports the sprite.
-    const distance = Math.hypot(shot.tx - shot.x, shot.ty - shot.y);
+    const distance = DMath.hypot(shot.tx - shot.x, shot.ty - shot.y);
     const stride = (shot.speed * dtMs) / 1000;
     const step = Math.min(1, stride / Math.max(distance, shot.z, 1 / FP));
     shot.x += (shot.tx - shot.x) * step;
@@ -6594,7 +6595,7 @@ function updateCombat(state, rt, dtMs) {
             projectile.tx = aim.x;
             projectile.ty = aim.y;
         }
-        const distance = Math.hypot(projectile.tx - projectile.x, projectile.ty - projectile.y);
+        const distance = DMath.hypot(projectile.tx - projectile.x, projectile.ty - projectile.y);
         const travel = (projectile.speed * dtMs) / 1000;
         const hit = distance <= travel + (target?.isCore ? 0 : target?.radius || 0) + 3;
         if (!hit) {

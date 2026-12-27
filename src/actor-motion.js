@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 // Shared gravity and air friction for physical actors. Heights are world units.
 export class ActorMotion {
     static gravity = 1000;
@@ -25,7 +26,7 @@ export class ActorMotion {
     static airTravel(ms, stepMs) {
         const steps = Math.floor(ms / stepMs);
         const factor = this.airFactor(stepMs);
-        const factorN = factor ** steps;
+        const factorN = DMath.pow(factor, steps);
         return (stepMs * (1 - factorN) / (1 - factor) + (ms - steps * stepMs) * factorN) / 1000;
     }
 }

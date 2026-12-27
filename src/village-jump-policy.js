@@ -1,14 +1,15 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import { CONFIG, getBuildingPosition } from './sim.js';
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
 import { headingDelta, hullDistance, hullSeparation, villageHeading } from './village-footprint.js';
 
 const SAFETY_GAP = 55;
 const SUPPORT_RADIUS = 300;
-const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const distance = (a, b) => DMath.hypot(a.x - b.x, a.y - b.y);
 const combat = u => u.hp > 0 && u.type !== 'worker';
 const gun = b => b.progress >= 1 && CONFIG.buildings[b.type].weapon;
 const poseAt = (base, heading, stride) => ({
-    ...base, x: base.x + Math.cos(heading) * stride, y: base.y + Math.sin(heading) * stride, heading,
+    ...base, x: base.x + DMath.cos(heading) * stride, y: base.y + DMath.sin(heading) * stride, heading,
 });
 
 export function clearance(pose, view) {
@@ -61,7 +62,7 @@ export function escapeJump(v, view, options, destination) {
     const initial = clearance(v.base, view);
     const range = distance(v.base, destination);
     if (initial > 0 || range <= SAFETY_GAP) return null;
-    const heading = Math.atan2(destination.y - v.base.y, destination.x - v.base.x);
+    const heading = DMath.atan2(destination.y - v.base.y, destination.x - v.base.x);
     return candidate(v, view, options, heading, 850, (landing, time, stride) => {
         if (stride > range || clearance(landing, view) < SAFETY_GAP) return false;
         const shelter = (v.home && distance(landing, v.home) + SAFETY_GAP < distance(v.base, v.home)) ||
@@ -93,7 +94,7 @@ export function finishJump(v, view, options, target) {
             hullDistance(target, getBuildingPosition(v.base, b)) > weapon.range;
     });
     if (!finishers.length) return null;
-    return candidate(v, view, options, Math.atan2(awayY, awayX), 950, (landing, time) => {
+    return candidate(v, view, options, DMath.atan2(awayY, awayX), 950, (landing, time) => {
         if (clearance(landing, view) < SAFETY_GAP ||
             view.enemies.some(u => combat(u) && hullDistance(landing, u) <= SUPPORT_RADIUS) ||
             !view.allies.some(u => combat(u) && hullDistance(landing, u) <= SUPPORT_RADIUS)) return false;

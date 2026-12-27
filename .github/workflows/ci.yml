@@ -61,3 +61,5 @@ jobs:
           npm run prepare:relay
           npm run expedition:check
           npm run test:simulation
+      - name: Verify recorded expedition in the game-owned player
+        run: PINMORI_CHROMIUM_PATH="$(command -v google-chrome)" npm run smoke:replay

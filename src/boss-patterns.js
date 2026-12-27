@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 // Pattern state advances independently of a unit's native attack state.
 export const BOSS_PATTERN_EFFECT = 'boss-pattern-impact';
 
@@ -46,7 +47,7 @@ function startAction(unit, id, pattern, target, time) {
         const dx = target.x - unit.x;
         const dy = target.y - unit.y;
         const facing = unit.dir ?? 0;
-        const angle = dx || dy ? Math.atan2(dy, dx) : Math.atan2(Math.sin(facing), Math.cos(facing));
+        const angle = dx || dy ? DMath.atan2(dy, dx) : DMath.atan2(DMath.sin(facing), DMath.cos(facing));
         return { ...action, x: unit.x, y: unit.y, angle };
     }
     return action;

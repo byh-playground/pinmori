@@ -14,7 +14,7 @@ const PUMP_MS = 1000 / 60;
 
 export function createSimulationRuntime(
     io,
-    { endpoint, partySeat, profile, save, hidden: initiallyHidden = false },
+    { endpoint, partySeat, profile, save, recordReplay, hidden: initiallyHidden = false },
 ) {
     let hidden = Boolean(initiallyHidden);
     let closed = false;
@@ -54,6 +54,7 @@ export function createSimulationRuntime(
               partySeat,
               profile,
               initiallyHidden: hidden,
+              onReplay: recordReplay ? event => io.emit(event) : null,
               ...callbacks,
           })
         : createLocalExpedition({ hidden, save }, callbacks);
@@ -240,6 +241,10 @@ export function createSimulationRuntime(
     function command(message) {
         if (closed) return;
         switch (message.type) {
+            case 'end-expedition':
+                close();
+                io.emit({ type: 'expedition-ended' });
+                break;
             case 'input':
                 net.command(message.command);
                 break;

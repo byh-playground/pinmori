@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 // Presentation only: never emits a command or reads unrevealed map state.
 export class ExpeditionGoal {
     static challenge(candidates, origin, strength, current, locked = false) {
@@ -6,7 +7,7 @@ export class ExpeditionGoal {
         if (current && (locked || strength < Math.max(current.strength * 1.25,
             (current.selectedStrength ?? 0) * 1.10))) return current;
         if (!(strength > 0)) return current;
-        const distance = point => Math.hypot(origin.x - point.x, origin.y - point.y);
+        const distance = point => DMath.hypot(origin.x - point.x, origin.y - point.y);
         const next = candidates.reduce((best, point) => {
             if (!(point.strength > strength) || point.strength > strength * 1.20) return best;
             if (!best || point.strength < best.strength ||

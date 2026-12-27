@@ -23,7 +23,7 @@ async function verified(file, sha256) {
     return bytes;
 }
 
-const files = new Set(['game-server.js', 'game-server-cloudflare.js', 'simulation-host.js', 'simulation-host-worker.js']);
+const files = new Set(['kinematics.js', 'replay.js', 'replay-build.mjs', 'game-server.js', 'game-server-cloudflare.js', 'simulation-host.js', 'simulation-host-worker.js']);
 for (const [key, url] of Object.entries(imports)) {
     if (!key.startsWith('@gamekit/')) continue;
     const file = key.slice('@gamekit/'.length) + '.js';

@@ -35,3 +35,4 @@ const graph = {
 await buildPwaRelease(graph);
 await buildPwaRelease({ ...graph, check: true });
 await verifyBrowserRelease(options);
+await import('./replay-build.mjs');
