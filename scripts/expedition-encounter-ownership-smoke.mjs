@@ -13,7 +13,7 @@ registerHooks({
         return next(spec, context);
     },
 });
-const { ownedRemoteEncounters, validEncounter } = await import('../src/remote-encounter.js');
+const { BoardEncounterLeases } = await import('../src/remote-encounter.js');
 const { RegionSnapshot } = await import('../src/multiplayer-region.js');
 
 const blank = () => ({
@@ -44,14 +44,14 @@ add(board, 11, 0, 980);
 add(board, 12, 1, 5100);
 add(board, 13, 1, 5300);
 const run = (board, now, zones, canStep = () => true) =>
-    ownedRemoteEncounters(board, new Set(), now, {
+    BoardEncounterLeases.for(board).choose(new Set(), now, {
         ownerOf: (village) => village.regionZone,
         canOwn: (zone) => zones.includes(zone),
         canStep,
     });
 assert.deepEqual(run(board, 100, [0, 1]), [10, 11, 12, 13]);
-assert.equal(validEncounter(board.ecology, 100, 0), true);
-assert.equal(validEncounter(board.ecology, 100, 1), false);
+assert.equal(BoardEncounterLeases.valid(board.ecology, 100, 0), true);
+assert.equal(BoardEncounterLeases.valid(board.ecology, 100, 1), false);
 const initial = structuredClone(board.ecology.encountersByOwner);
 const snap = {
     state: {

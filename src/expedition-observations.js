@@ -17,7 +17,7 @@ import {
     getVillagePath,
 } from '@game/sim';
 import { CampaignNeighborhood } from '@game/board-runtime';
-import { battleTarget, exploration } from './exploration.js';
+import { ExplorationContacts } from './exploration.js';
 import { VillageIntelligence } from './village-news.js';
 
 export class ExpeditionObservation {
@@ -93,10 +93,10 @@ export class ExpeditionObservation {
             route: getVillagePath(player),
             portalTravel: getPortalTravel(player),
             stronghold: getRegionalStronghold(player),
-            exploration: exploration(player),
+            exploration: ExplorationContacts.observe(player),
             combatAlert: getCombatAlert(player),
             battleReport: battleReports.read(player),
-            battleTarget: battleTarget(player),
+            battleTarget: ExplorationContacts.target(player),
             villageNews: VillageIntelligence.feed(player),
             circuitLane: getCircuitLane(player),
             chargingPad: getChargingPad(player),

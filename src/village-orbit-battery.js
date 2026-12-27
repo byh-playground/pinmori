@@ -5,7 +5,7 @@ import { VillageFrame, VillageHull } from './village-footprint.js';
 import { VillageWallet } from './village-economy.js';
 import { CombatChallengeTracker } from './challenge-combat.js';
 import { VillageJump } from './village-jump.js';
-import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGap, orbitGeometry, orbitTargetClearance } from './orbit.js';
+import { ORBIT_CLEARANCE_Z, OrbitMotion, OrbitGeometry } from './orbit.js';
 
 export class VillageOrbitBattery {
     #state; #port;
@@ -52,7 +52,7 @@ export class VillageOrbitBattery {
             if (enemy.hp <= 0 || !FactionRelations.opponents(state, enemy)) return;
             const [low, high] = VillageOrbitBattery.heightBand(enemy, state.elapsedMs, weapon.orbRadius);
             if (lift < low || lift > high) return;
-            const gap = orbitGap(base, enemy, nearest);
+            const gap = OrbitGeometry.gap(base, enemy, nearest);
             if (gap > nearest || (gap === nearest && threat && enemy.id > threat.id)) return;
             nearest = gap;
             threat = enemy;
@@ -102,7 +102,7 @@ export class VillageOrbitBattery {
         const previous = base.orbit;
         const start = previous?.phase ?? 0;
         const previousClearance = previous?.clearance ?? weapon.idleClearance;
-        const target = fast ? clamp(orbitTargetClearance(base, threat), weapon.orbRadius, weapon.range)
+        const target = fast ? clamp(OrbitGeometry.targetClearance(base, threat), weapon.orbRadius, weapon.range)
             : weapon.idleClearance;
         const { phase, advance, clearance, speed, radialVelocity } =
             OrbitMotion.advance(base, previous, weapon, fast, target, TIME.stepMs);
@@ -116,7 +116,7 @@ export class VillageOrbitBattery {
         const fromBase = previousPose ?? base;
         const fromRing = { x: fromBase.x, y: fromBase.y, radius: OrbitMotion.radius(fromBase, previousClearance) };
         const toRing = { x: base.x, y: base.y, radius: OrbitMotion.radius(base, clearance) };
-        const after = orbitGeometry(base, clearance, phase, count, rt.orbitAfter ??= []);
+        const after = OrbitGeometry.points(base, clearance, phase, count, rt.orbitAfter ??= []);
         const sweepStart = {}, sweepEnd = {};
         for (let i = 0; i < count; i++) {
             const device = i % buildings.length;
@@ -140,7 +140,7 @@ export class VillageOrbitBattery {
                 if (Math.max(lift, previousLift) < low || Math.min(lift, previousLift) > high) return;
                 const from = dz === 0 ? 0 : clamp(((dz > 0 ? low : high) - previousLift) / dz, 0, 1);
                 const to = dz === 0 ? 1 : clamp(((dz > 0 ? high : low) - previousLift) / dz, 0, 1);
-                if (orbitGap(base, enemy, weapon.range) > weapon.range ||
+                if (OrbitGeometry.gap(base, enemy, weapon.range) > weapon.range ||
                     !this.arcTouches(enemy, fromRing, toRing, startPhase, advance, from, to, radius, sweepStart, sweepEnd)) return;
                 return { low, high, to };
             };

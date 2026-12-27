@@ -89,9 +89,9 @@ assert.notEqual(GUIDE_STEPS[guide.advance(display)]?.id, 'hunt', 'hunt completes
 
 // Map landmarks: habitats and the gate stronghold are always on the map,
 // even with no radar built and nothing scouted yet.
-const { exploration } = await import('@game/exploration');
+const { ExplorationContacts } = await import('@game/exploration');
 assert(!live.buildings.some((b) => b.type === 'radar'), 'no radar at start');
-const view = exploration(live);
+const view = ExplorationContacts.observe(live);
 const bosses = view.threats.filter((t) => t.boss);
 assert.equal(bosses.length, 4, 'four habitat landmarks without radar');
 assert.deepEqual(bosses.map((t) => t.habitat).sort(), [0, 1, 2, 3]);
@@ -100,3 +100,18 @@ assert(view.stronghold, 'gate stronghold landmark without scouting');
 assert(Number.isFinite(view.stronghold.x) && Number.isFinite(view.stronghold.y));
 
 console.log('guide display-model regression PASS');
+
+const { FieldObjectives } = await import('../src/field-objectives.js');
+const field = new FieldObjectives({ state: () => live, sees: () => false });
+const other = new FieldObjectives({ state: () => live, sees: () => false });
+field.track(live, 'deposit', { x: 3, y: 5 });
+field.aimDeposit({ x: 8, y: 13 });
+field.issue({ type: 'move', x: 8, y: 13 });
+assert.equal(field.tracked.kind, 'deposit');
+assert.equal(other.tracked, null);
+field.issue({ type: 'move', x: 8, y: 14 });
+assert.equal(field.tracked, null);
+assert.equal(field.noteScout({ boardId: 0, tick: 5 }, { x: 0, y: 1 }), true);
+assert.equal(field.noteScout({ boardId: 0, tick: 15 }, { x: 1, y: 0 }), false);
+assert.equal(field.noteScout({ boardId: 0, tick: 16 }, { x: 1, y: 0 }), true);
+assert.equal(field.noteScout({ boardId: 1, tick: 16 }, { x: 1, y: 0 }), true);

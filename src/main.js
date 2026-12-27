@@ -1,3 +1,5 @@
+import { FieldObjectives } from './field-objectives.js';
+import { PlayerSettings } from './player-settings.js';
 import { WorldLabelView, HudPulseView } from './world-label-view.js';
 import { MinimapView } from './minimap-view.js';
 import { PreviewCommands, PreviewSession } from './preview-session.js';
@@ -53,9 +55,9 @@ import {
     getPortalTravel,
 } from '@game/sim';
 import { OPEN_WORLD, EcologyGrid } from '@game/world-ecology';
-import { updateCombatHUD, renderEncounter } from './combat-hud.js';
+import { CombatHud } from './combat-hud.js';
 import { CampaignBoards, CampaignNeighborhood } from '@game/board-runtime';
-import { hasSalvage, presentSalvage } from '@game/salvage';
+import { SalvageSite } from '@game/salvage';
 import { ExpeditionMetrics } from './expedition-metrics.js';
 import { ExpeditionClient } from './expedition-client.js';
 import { openParty } from './community/community.generated.js';
@@ -69,7 +71,7 @@ import { GameRenderer } from '@game/renderer';
 import { MinimapSpace } from '@game/minimap-projection';
 import { menuPictures } from '@game/art';
 import { rulesOf } from './mode-rules.js';
-import { exploration, battleTarget, mapObjective } from './exploration.js';
+import { ExplorationContacts } from './exploration.js';
 import { fieldSights, edgeSights } from './field-sights.js';
 import { ExpeditionGoal } from './expedition-goal.js';
 import { RadarForecastController } from './radar-forecast.js';
@@ -156,16 +158,10 @@ const EN = {
     cancel: 'Cancel',
     confirm: 'Confirm',
 };
+const combatHud = new CombatHud(document);
 const radarForecasts = new RadarForecastController();
 const gameLocale = new GameLocaleView(EN);
-let settings = {
-    volume: 45,
-    musicVolume: 30,
-    muted: false,
-    language: 'ko',
-    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
-    guideOff: false,
-};
+const settings = new PlayerSettings(matchMedia('(prefers-reduced-motion: reduce)').matches);
 const englishNames = {
     worker: 'Worker',
     melee: 'Melee',
@@ -544,7 +540,7 @@ const soloProfile = buildDebug || debugMode || showcaseDemo ? null : new Challen
     toast(tr('도전 과제를 저장할 수 없어요. 기록을 파일로 내보내세요.',
         'Cannot store challenges. Export the expedition to keep them.'), true);
 });
-const slot = new CampaignSlot(playerStore, () => settings);
+const slot = new CampaignSlot(playerStore, () => settings.snapshot());
 const storage = slot.store;
 function outdatedCampaignMessage() {
     return tr(OUTDATED_SAVE, 'Saves from an earlier version cannot be continued. Start a new expedition.');
@@ -624,7 +620,7 @@ async function saveGame() {
     frameMetrics.count('manualSave');
     try {
         const snapshot = campaign ? await campaignSaveRecord() : null;
-        const currentSettings = { ...settings };
+        const currentSettings = settings.snapshot();
         await slot.write(snapshot, currentSettings);
         syncSaveNotice();
         frameWindow.commitSave();
@@ -1033,13 +1029,11 @@ function beginPreview(playable = false, size = 100) {
     updateCommandBar();
     updateHUD();
 }
-let trackedObjective = null;
-let expeditionRecommendation = null;
+const fieldObjectives = new FieldObjectives({ state: () => state, sees, movingToGoal });
 function beginCampaign(next, guideCompleted = false) {
     resetDefeatCinematic();
     syncGuide(next, guideCompleted);
-    trackedObjective = null;
-    expeditionRecommendation = null;
+    fieldObjectives.reset();
     $('toasts').replaceChildren();
     raidView = null;
     frameWindow.restart();
@@ -1173,8 +1167,7 @@ function issue(command) {
             inspectedSite = null;
             follow = true;
         }
-        if (trackedObjective?.kind === 'deposit' && (command.type !== 'move' ||
-            command.x !== trackedObjective.moveX || command.y !== trackedObjective.moveY)) trackedObjective = null;
+        fieldObjectives.issue(command);
     }
     if (guideState === state && !settings.guideOff && !scenePaused()) guide.noteHuntOrder(state, command);
     if (state.expeditionDisplay) {
@@ -1249,8 +1242,7 @@ function handleEvents(current, events = current.events.splice(0)) {
             follow = true;
             hoverWorld = null;
             if (event.type === 'portal' && !current.multiplayer) {
-                trackedObjective = null;
-                expeditionRecommendation = null;
+                fieldObjectives.reset();
                 $('toasts').replaceChildren();
                 const name = boardName(CONFIG.boards[event.board]);
                 toast(tr(`${name} 도착`, `Arrived in ${name}`), false, true);
@@ -1384,7 +1376,7 @@ function pointCommand(x, y, selectDeck = false) {
     if (selectDeck && selectedCommand === 'attack' && openConstructionCell(x, y)) return;
     const point = renderer.screenToWorld(x, y);
     hoverWorld = point;
-    const portal = exploration(state).portals.find((p) => DMath.hypot(point.x - p.x, point.y - p.y) <= PORTAL.radius);
+    const portal = ExplorationContacts.observe(state).portals.find((p) => DMath.hypot(point.x - p.x, point.y - p.y) <= PORTAL.radius);
     if (portal) {
         issue({ type: 'portal', to: portal.to });
         follow = true;
@@ -1646,137 +1638,31 @@ function gateReward(target) {
         ? tr(`부품 ${target.loot} 드롭`, `Drops ${target.loot} parts`)
         : tr('지역 목표', 'Regional goal');
 }
-function observedChallenges(view) {
-    const rivals = view.villages.filter(point => !point.fighting && !point.interception);
-    if (view.stronghold?.power && !view.stronghold.cleared && !view.stronghold.interception)
-        rivals.push({ ...view.stronghold, kind: 'gate' });
-    return rivals.map(point => ({
-        ...point, kind: point.kind ?? 'village', strength: point.power.full,
-    }));
-}
 
-function refreshChallenge(target, view, observed) {
-    if (!target) return null;
-    const contact = observed.find(point => point.kind === target.kind && point.id === target.id);
-    if (contact) {
-        Object.assign(target, { x: contact.x, y: contact.y });
-        target.strength = Math.max(target.strength, contact.strength);
-    }
-    if (!target.order && ExpeditionGuide.scoutOrderMatches(state, target)) target.order = { x: state.order.x, y: state.order.y };
-    const atLastPosition = sees(target);
-    if (target.kind === 'gate') return state.clearedRegions.includes(view.boardId) ? null : target;
-    if (view.lastVictory?.id === target.id || (atLastPosition && !view.villages.some(point => point.id === target.id)))
-        return null;
-    return target;
-}
 
-function clearGroundPoint(map, point, gap) {
-    const { x, y } = point;
-    return x > gap && y > gap && x < map.width - gap && y < map.height - gap &&
-        !map.terrainWalls?.some(wall => x > wall.x - gap && x < wall.x + wall.w + gap &&
-            y > wall.y - gap && y < wall.y + wall.h + gap) &&
-        !map.landmarks.some(rock => DMath.hypot(rock.x - x, rock.y - y) < rock.r + gap);
-}
 
-function reconPoint(view, rejected) {
-    const map = getWorldMap(state);
-    const { width, height } = map;
-    const gap = Math.max(VillageFrame.farthestDistance(state.base, state.base) + 16, 160);
-    const { activeRadius, simulationChunk } = OPEN_WORLD;
-    const dangers = [...view.villages, view.stronghold].filter(enemy => enemy && !enemy.cleared &&
-        enemy.power && enemy.power.full > view.power.troops * 1.2);
-    const safe = point => clearGroundPoint(map, point, gap) &&
-        !rejected.has(EcologyGrid.chunk(point.x, point.y)) &&
-        !dangers.some(enemy => DMath.hypot(enemy.x - point.x, enemy.y - point.y) < simulationChunk);
-    const unknown = point => !view.chunks.has(EcologyGrid.chunk(point.x, point.y)) && safe(point);
-    // Choose the nearest unmapped lane rather than sending the player to a random compass heading.
-    let best = null, nearest = Infinity;
-    for (let y = simulationChunk / 2; y < height; y += simulationChunk) {
-        for (let x = simulationChunk / 2; x < width; x += simulationChunk) {
-            const distance = DMath.hypot(x - state.base.x, y - state.base.y);
-            if (distance < activeRadius || distance >= nearest ||
-                CampaignNeighborhood.discovered(state, x, y) || !unknown({ x, y })) continue;
-            best = { x, y };
-            nearest = distance;
-        }
-    }
-    return best;
-}
 
-function recommendationVisit(view) {
-    if (!expeditionRecommendation || expeditionRecommendation.board !== view.boardId)
-        expeditionRecommendation = { board: view.boardId, target: null, recon: null, rejected: new Set(), lastScoutSearch: null, view: null };
-    return expeditionRecommendation;
-}
 
-function scoutingDestination(view, visit) {
-    if (visit.recon) {
-        const point = visit.recon;
-        const busy = movingToGoal({ kind: 'scout', point }) || state.base.jump;
-        const settling = point.issued != null && view.tick <= point.issued + 10;
-        if (!busy && !settling) {
-            if (sees(point)) visit.recon = null;
-            else if (point.issued != null && !state.base.target) {
-                visit.rejected.add(EcologyGrid.chunk(point.x, point.y));
-                visit.recon = null;
-            }
-        }
-    }
-    const search = `${EcologyGrid.chunk(state.base.x, state.base.y)}:${view.chunks.size}:${view.reading?.tick}:${visit.rejected.size}`;
-    if (!visit.recon && search !== visit.lastScoutSearch) {
-        visit.lastScoutSearch = search;
-        visit.recon = reconPoint(view, visit.rejected);
-    }
-    return visit.recon;
-}
 
 function sendScout(view, point) {
     if (scenePaused())
         return toast(tr('원정을 계속한 뒤 이동하세요.', 'Resume before moving.'), true);
     if (state.base.jump || getPortalTravel(state) || view.power.troops <= 0) return;
-    const visit = recommendationVisit(view);
-    if (visit.recon?.issued != null && view.tick <= visit.recon.issued + 10) return;
-    visit.recon = { ...point, issued: view.tick };
+    if (!fieldObjectives.noteScout(view, point)) return;
     goToFieldPoint('move', point);
 }
 
-function recommendationFor(view) {
-    const visit = recommendationVisit(view);
-    if (visit.view === view) return visit.goal;
-    const observed = observedChallenges(view);
-    const current = refreshChallenge(visit.target, view, observed);
-    const combat = getCombatAlert(state);
-    const choice = ExpeditionGoal.challenge(observed, state.base, view.power.troops, current,
-        Boolean(current?.order || combat?.count));
-    visit.view = view;
-    visit.target = choice === current ? current : { ...choice, order: null, selectedStrength: view.power.troops };
-    if (choice) {
-        visit.lastScoutSearch = null;
-        visit.recon = null;
-        return visit.goal = { kind: 'fight', point: visit.target };
-    }
-    if (!(view.power.troops > 0)) return visit.goal = { kind: 'reinforce' };
-    const point = scoutingDestination(view, visit);
-    if (point) return visit.goal = { kind: 'scout', point };
-    // If we have no more unscouted ground, a safe regional gate still opens the next board.
-    const gate = observed.find(point => point.kind === 'gate' && point.strength <= view.power.troops);
-    if (gate) {
-        visit.target = { ...gate, routeGate: true, order: null, selectedStrength: view.power.troops };
-        return visit.goal = { kind: 'fight', point: visit.target };
-    }
-    return visit.goal = { kind: 'explore' };
-}
 
-function expeditionGoal(view = exploration(state)) {
+function expeditionGoal(view = ExplorationContacts.observe(state)) {
     const ready = settings.guideOff || guide.step >= GUIDE_STEPS.length;
     const travel = getPortalTravel(state);
-    return ExpeditionGoal.resolve(view, state.openedRegions, trackedObjective, travel,
-        ready && !travel ? recommendationFor(view) : undefined, state.clearedRegions.includes(view.boardId));
+    return ExpeditionGoal.resolve(view, state.openedRegions, fieldObjectives.tracked, travel,
+        ready && !travel ? fieldObjectives.recommend(view) : undefined, state.clearedRegions.includes(view.boardId));
 }
 
 function trackExpeditionGoal(kind, point) {
     if (!state.openWorld || !rulesOf(state).localRadar) return;
-    trackedObjective = { kind, boardId: getCampaignBoard(state), to: point.to, x: point.x, y: point.y };
+    fieldObjectives.track(state, kind, point);
 }
 
 const joinStatus = (...items) => items.filter(Boolean).join(' · ');
@@ -1797,13 +1683,13 @@ function movingToGoal(goal) {
     if (kind === 'scout') return Boolean(state.base.target && order.type === 'follow' &&
         order.x === point.x && order.y === point.y);
     if (kind === 'gate') return order.type === 'attack' && order.x === point.x && order.y === point.y;
-    const track = trackedObjective;
+    const track = fieldObjectives.tracked;
     return kind === 'deposit' && track?.kind === 'deposit' && track.x === point.x && track.y === point.y &&
         Boolean(state.base.target && order.type === 'follow' && order.x === track.moveX && order.y === track.moveY);
 }
 
 function expeditionGoalContent() {
-    const view = exploration(state);
+    const view = ExplorationContacts.observe(state);
     const goal = expeditionGoal(view);
     const moving = movingToGoal(goal);
     const action = goal.kind === 'fight' && !(view.power.troops > 0) ? null : ExpeditionGoal.action(goal, moving);
@@ -1863,7 +1749,7 @@ function useExpeditionGoal(presented, action) {
     if (current.kind === 'portal') return travelToPortal(current.point.to);
     if (current.kind === 'fight') {
         if (scenePaused()) return toast(tr('원정을 계속한 뒤 진격하세요.', 'Resume first to advance.'), true);
-        if (exploration(state).power.troops <= 0) return toast(tr('병력이 충원되는 중이에요.', 'Waiting for reinforcements.'), true);
+        if (ExplorationContacts.observe(state).power.troops <= 0) return toast(tr('병력이 충원되는 중이에요.', 'Waiting for reinforcements.'), true);
         const { point } = current;
         point.order = { x: point.x, y: point.y };
         selectCommand('attack');
@@ -1872,7 +1758,7 @@ function useExpeditionGoal(presented, action) {
         watchBattle(point);
         return;
     }
-    if (current.kind === 'scout') return sendScout(exploration(state), current.point);
+    if (current.kind === 'scout') return sendScout(ExplorationContacts.observe(state), current.point);
     if (current.kind === 'gate') return advanceOnGate();
     if (current.kind === 'deposit') return moveToDeposit(current.point);
 }
@@ -1887,7 +1773,7 @@ function updateBattleView() {
     const playing = activeScreen === 'play' && rulesOf(state).localRadar &&
         state.openWorld && state.status === 'playing';
     if (!follow) raidView = null;
-    const target = playing && battleTarget(state);
+    const target = playing && ExplorationContacts.target(state);
     hud.hidden = !target || document.body.classList.contains('map-open') || Boolean(resourceFocus);
     if (!hud.hidden) {
         const name = encounterName(target);
@@ -1983,8 +1869,8 @@ function updateHUD() {
     DomValue.setText($('map-region'), boardName(CONFIG.boards[board]));
     updateVillageStatus();
     updateBattleView();
-    const incoming = state.openWorld && rulesOf(state).localRadar && exploration(state).incoming;
-    updateCombatHUD(state, activeScreen === 'play' && !document.body.classList.contains('map-open'),
+    const incoming = state.openWorld && rulesOf(state).localRadar && ExplorationContacts.observe(state).incoming;
+    combatHud.update(state, activeScreen === 'play' && !document.body.classList.contains('map-open'),
         issue, tr, worldDirection, scenePaused(), encounterName, incoming);
     if (planning.active) updateFacilityPlanning();
     else if (activeScreen === 'build') updateFacilityBrowser();
@@ -2046,7 +1932,7 @@ function updateCombatPower(power) {
 }
 
 function updateResourceUI(view) {
-    const power = state.openWorld && rulesOf(state).localRadar ? exploration(state).power : null;
+    const power = state.openWorld && rulesOf(state).localRadar ? ExplorationContacts.observe(state).power : null;
     updateCombatPower(power);
     const economy = view.economy;
     const full = state.resources.energy >= state.energyCap;
@@ -2077,7 +1963,7 @@ function updateResourceUI(view) {
     if (resourceDetailsKey !== key) {
         resourceDetailsKey = key;
         buildResourceDetails(resourceFocus);
-        if (recent) renderEncounter($('resource-body'), recent, tr, encounterName, battleSource, villageRecord);
+        if (recent) combatHud.renderEncounter($('resource-body'), recent, tr, encounterName, battleSource, villageRecord);
     }
     if (resourceFocus === 'combat') {
         if (!power) return closeResourceDetails();
@@ -2202,7 +2088,7 @@ function buildResourceDetails(kind) {
 function nearbySalvage() {
     const board = usesBoardMinimap() ? null : getWorldMap(state).boards[state.unlockedBoard];
     return state.nodes
-        .filter((node) => hasSalvage(node) && (!board || node.x <= board.x + board.w) && sees(node))
+        .filter((node) => SalvageSite.harvestable(node) && (!board || node.x <= board.x + board.w) && sees(node))
         .sort(
             (a, b) =>
                 DMath.hypot(a.x - state.base.x, a.y - state.base.y) -
@@ -2445,7 +2331,7 @@ function scoutFightContent() {
         detail: tr('레이더로 찾은 적을 확인할 차례예요', 'See what the radar has found'),
         target: '#close-growth',
     };
-    const view = guide.scoutView ?? exploration(state);
+    const view = guide.scoutView ?? ExplorationContacts.observe(state);
     if (!view.reading) return {
         title: tr('레이더 탐지 대기', 'Waiting for radar'),
         detail: tr(`탐지에 전류 ${CONFIG.buildings.radar.energyPerScan} 필요`,
@@ -2470,7 +2356,7 @@ function scoutSearchContent(view) {
     if (!(view.power.troops > 0)) return {
         title: tr('병력 충원 중', 'Replenishing squads'),
     };
-    const point = scoutingDestination(view, recommendationVisit(view));
+    const point = fieldObjectives.scout(view);
     if (!point) return {
         title: tr('주변에 싸울 만한 적이 없어요', 'No suitable enemies nearby'),
         detail: tr('미니맵에서 다음 구역을 살펴보세요', 'Check the map for another area'),
@@ -2487,10 +2373,10 @@ function scoutSearchContent(view) {
 
 function advanceScoutSearch(presented) {
     if (activeScreen !== 'play' || settings.guideOff || GUIDE_STEPS[guide.step]?.id !== 'scout-fight') return;
-    const view = exploration(state);
+    const view = ExplorationContacts.observe(state);
     if (!view.reading || guide.scoutRecommendation(state, view) ||
         !(view.power.troops > 0) || getPortalTravel(state)) return renderGuide();
-    const point = scoutingDestination(view, recommendationVisit(view));
+    const point = fieldObjectives.scout(view);
     if (point !== presented || movingToGoal({ kind: 'scout', point })) return renderGuide();
     sendScout(view, point);
 }
@@ -2498,7 +2384,7 @@ function advanceScoutSearch(presented) {
 function advanceScoutFight(presented) {
     if (scenePaused()) return toast(tr('원정을 계속한 뒤 진격하세요.', 'Resume first to advance.'), true);
     if (GUIDE_STEPS[guide.step]?.id !== 'scout-fight' || settings.guideOff) return;
-    const view = exploration(state);
+    const view = ExplorationContacts.observe(state);
     const target = guide.scoutRecommendation(state, view);
     if (!target || target !== presented) return renderGuide();
     if (view.power.troops <= 0) return toast(tr('병영에서 충원 중이에요.', 'Waiting for reinforcements.'), true);
@@ -2778,7 +2664,7 @@ function renderGuide() {
     const active = state.openWorld && state.status === 'playing' && expedition &&
         (activeScreen === 'play' || activeScreen === 'build') && !modalOpen && !resourceFocus;
     const wasScoutFight = GUIDE_STEPS[guide.step]?.id === 'scout-fight';
-    if (active && expedition && !settings.guideOff && wasScoutFight) guide.observeScout(exploration(state));
+    if (active && expedition && !settings.guideOff && wasScoutFight) guide.observeScout(ExplorationContacts.observe(state));
     const step = active && expedition && !settings.guideOff ? guide.advance(state) : GUIDE_STEPS.length;
     const id = GUIDE_STEPS[step]?.id;
     const open = document.body.classList.contains('map-open');
@@ -2875,7 +2761,7 @@ function strongholdLabel(target) {
     return tr(target.name, boardName(CONFIG.boards[target.boardId]) + ' stronghold');
 }
 function updateStrongholdControls() {
-    const target = state && exploration(state).stronghold;
+    const target = state && ExplorationContacts.observe(state).stronghold;
     const button = $('map-stronghold');
     const campaignPlay = activeScreen === 'play' && Boolean(target);
     button.hidden = !campaignPlay;
@@ -2910,7 +2796,7 @@ function updateStrongholdControls() {
     DomValue.setAttribute(button, 'data-cleared', target.cleared);
 }
 function advanceOnGate() {
-    const target = exploration(state).stronghold;
+    const target = ExplorationContacts.observe(state).stronghold;
     if (!target || target.cleared || !rulesOf(state).localRadar) return;
     advanceOnVillage(target, sees(target));
 }
@@ -2924,7 +2810,7 @@ function advanceOnVillage(target, visible) {
     watchBattle(target);
 }
 function previewStronghold() {
-    const target = exploration(state).stronghold;
+    const target = ExplorationContacts.observe(state).stronghold;
     if (!target) return;
     if (!target.cleared) trackExpeditionGoal('gate', target);
     if (target.layout) {
@@ -2944,7 +2830,7 @@ function previewStronghold() {
     updateMinimapPose(displayedWorld(), true);
 }
 function previewMapPortal(to) {
-    const portal = exploration(state).portals.find((p) => p.to === to);
+    const portal = ExplorationContacts.observe(state).portals.find((p) => p.to === to);
     if (!portal) return;
     minimap.choosePortal(to);
     if (!portal.locked) trackExpeditionGoal('portal', portal);
@@ -2955,7 +2841,7 @@ function previewMapPortal(to) {
     updateMapPortalControls();
 }
 function travelToPortal(to) {
-    if (!state?.openWorld || !exploration(state).portals.some((p) => p.to === to && !p.locked)) return;
+    if (!state?.openWorld || !ExplorationContacts.observe(state).portals.some((p) => p.to === to && !p.locked)) return;
     if (scenePaused()) {
         toast(tr('원정을 계속한 뒤 이동하세요.', 'Resume the expedition before travelling.'), true);
         return;
@@ -2968,7 +2854,7 @@ function travelToPortal(to) {
 function updateMapPortalControls() {
     if (!state?.openWorld || activeScreen !== 'play' || !renderer ||
         !document.body.classList.contains('map-open')) return;
-    const { portals, lastVictory } = exploration(state);
+    const { portals, lastVictory } = ExplorationContacts.observe(state);
     const archive = $('last-victory');
     const layout = $('victory-layout');
     archive.hidden = !lastVictory;
@@ -3187,7 +3073,7 @@ function renderLayout(panel, point) {
         inspect.type = 'button';
         inspect.textContent = tr('전장에서 보기', 'View on field');
         inspect.onclick = () => {
-            const { stronghold, villages } = exploration(state);
+            const { stronghold, villages } = ExplorationContacts.observe(state);
             const current = stronghold?.id === point.id ? stronghold : villages.find(v => v.id === point.id);
             if (!current?.visible) return;
             setMapOpen(false);
@@ -3396,9 +3282,9 @@ function showBoardNews(radar, snapshot) {
 function forecastObjective(radar, snapshot, stale) {
     if (stale || !snapshot.reading || state.status !== 'playing') {
         radarForecasts.prune([]);
-        return mapObjective(state, snapshot, () => true);
+        return ExplorationContacts.objective(state, snapshot, () => true);
     }
-    const primary = mapObjective(state, snapshot);
+    const primary = ExplorationContacts.objective(state, snapshot);
     const gate = snapshot.stronghold;
     const selected = !$('gate-layout').hidden ? gate :
         snapshot.villages.find(point => contactKey('village', point) === radar.selectedKey);
@@ -3413,7 +3299,7 @@ function forecastObjective(radar, snapshot, stale) {
     if (radar.forecast(top)?.verdict !== 'unfavorable') return primary;
     // A recently inspected alternative may already carry its own warning.
     // Keep that warning after closing its layout, without starting a third job.
-    return mapObjective(state, snapshot, point => {
+    return ExplorationContacts.objective(state, snapshot, point => {
         const result = radar.forecast(point) ?? radarForecasts.forecast(state, point, { cachedOnly: true });
         if (result?.verdict !== 'unfavorable') return false;
         radar.rememberForecast(point, result);
@@ -3666,7 +3552,7 @@ function activateMapContact(event) {
     if (!row || !radar || event.target.closest('.ic-layout') ||
         minimap.source !== state || minimap.board !== minimapBoardId()) return;
     // Re-check the live view: a radar can be dismantled and contacts can leave sight mid-tap.
-    const snapshot = state.openWorld && rulesOf(state).localRadar ? exploration(state) : null;
+    const snapshot = state.openWorld && rulesOf(state).localRadar ? ExplorationContacts.observe(state) : null;
     const contact = mapContacts(snapshot, radarReading()).find(c => c.key === row.dataset.key);
     if (!contact) return updateMinimap();
     if (!event.target.closest('[data-contact-go]')) {
@@ -3696,9 +3582,8 @@ function moveToDeposit(point) {
     trackExpeditionGoal('deposit', point);
     // Worker observation may not have returned yet. Never park over the ore.
     const destination = approach?.point ?? salvageStagingPoint(state.base, point);
-    if (state.openWorld && rulesOf(state).localRadar && trackedObjective?.kind === 'deposit') {
-        trackedObjective.moveX = destination.x;
-        trackedObjective.moveY = destination.y;
+    if (state.openWorld && rulesOf(state).localRadar && fieldObjectives.tracked?.kind === 'deposit') {
+        fieldObjectives.aimDeposit(destination);
     }
     goToFieldPoint('move', destination);
 }
@@ -3740,7 +3625,7 @@ function drawMinimapResources(shown, snapshot) {
         : state.openWorld ?[...shown.nodes.filter(n=>n.deposit===undefined),...state.nodes.filter(n=>n.deposit!==undefined&&CampaignNeighborhood.discovered(state,n.x,n.y))]:shown.nodes;
     for (const node of nodes) {
         const deposit = node.deposit !== undefined;
-        if (!presentSalvage(node) || (!state.openWorld && !known?.has(node.id))) continue;
+        if (!SalvageSite.visible(node) || (!state.openWorld && !known?.has(node.id))) continue;
         let mark = group.children[index++];
         if (!mark) {
             mark = document.createElementNS(SVG_NS, 'rect');
@@ -3763,7 +3648,7 @@ function updateMinimap() {
     const onlinePlayers = multiplayerMode() ? new Set(state.multiplayer.players.map(p=>p.villageId)) : null;
     if (minimap.source !== state || minimap.board !== minimapBoardId() || minimap.unlock !== state.unlockedBoard || minimap.mode !== state.mode || minimap.language !== settings.language)
         buildMinimap($('minimap'));
-    const snapshot = state.openWorld && rulesOf(state).localRadar ? exploration(state) : null;
+    const snapshot = state.openWorld && rulesOf(state).localRadar ? ExplorationContacts.observe(state) : null;
     const expanded = document.body.classList.contains('map-open');
     // An isometric square spans a wider horizontal field than a circle of the same diameter.
     // Fit the pulse at ~82% width. Without radar, show the local chunk footprint instead.
@@ -4629,7 +4514,7 @@ function updateBattleReport() {
     const report = battleReports.read(state);
     const board = boardName(CONFIG.boards[getCampaignBoard(state)]);
     const last = report?.lastHit;
-    const portal = chooseMapPortal(exploration(state).portals);
+    const portal = chooseMapPortal(ExplorationContacts.observe(state).portals);
     const distance = portal && worldDirection(portal).distance.toLocaleString(settings.language);
     const rival = state.defeatedBy;
     const attacker = rival && compactVillageName({ identity: rival });
@@ -5039,7 +4924,7 @@ function bindButtons() {
     };
     $('map-stronghold').onclick = previewStronghold;
     $('last-victory').onclick = () => {
-        const { lastVictory } = exploration(state);
+        const { lastVictory } = ExplorationContacts.observe(state);
         if (!lastVictory) return;
         const layout = $('victory-layout');
         layout.hidden = !layout.hidden;
@@ -5050,7 +4935,7 @@ function bindButtons() {
         DomValue.setAttribute($('last-victory'), 'aria-expanded', !layout.hidden);
     };
     $('battle-focus').onclick = () => {
-        const target = battleTarget(state);
+        const target = ExplorationContacts.target(state);
         if (target) {
             watchBattle(target);
             updateBattleView();
@@ -5080,13 +4965,13 @@ function bindButtons() {
             renderGuide();
             return;
         }
-        settings.guideOff = true;
+        settings.setGuideOff(true);
         renderGuide();
         if (!$('guide-action').hidden) $('guide-action').focus({ preventScroll: true });
         toast(tr('안내를 껐어요. 설정에서 다시 켤 수 있어요.', 'Guide off. Turn it back on in Settings.'));
     };
     $('guide-toggle').onchange = ({ target }) => {
-        settings.guideOff = !target.checked;
+        settings.setGuideOff(!target.checked);
         renderGuide();
     };
     const mapElement = $('minimap');
@@ -5140,25 +5025,25 @@ function bindButtons() {
         updateMinimapPose(displayedWorld(), true);
     };
     $('volume').oninput = () => {
-        settings.volume = +$('volume').value;
+        settings.setVolume(+$('volume').value);
         syncAudio();
     };
     $('music-volume').oninput = () => {
-        settings.musicVolume = +$('music-volume').value;
+        settings.setMusicVolume(+$('music-volume').value);
         syncAudio();
     };
     $('mute-button').onclick = () => {
-        settings.muted = !settings.muted;
+        settings.toggleMute();
         audio.unlock();
         syncAudio();
     };
     $('motion-toggle').onchange = () => {
-        settings.reducedMotion = $('motion-toggle').checked;
+        settings.setReducedMotion($('motion-toggle').checked);
     };
     ['ko', 'en'].forEach(
         (lang) =>
             ($('lang-' + lang).onclick = () => {
-                settings.language = lang;
+                settings.selectLanguage(lang);
                 translate();
             }),
     );
@@ -5465,7 +5350,7 @@ async function boot() {
     try {
         await slot.load();
         soloProfile?.observeSave(slot.campaign);
-        settings = { ...settings, ...storage.data.settings };
+        settings.restore(storage.data.settings);
     } catch (error) {
         saveError(error);
     }
@@ -5547,7 +5432,7 @@ async function boot() {
         // host polls this instead of building the full diagnostics object.
         if (showcaseDemo) document.documentElement.dataset.showcaseReady = '1';
         if (buildDebug && !community) {
-            settings.guideOff = true;
+            settings.setGuideOff(true);
             debugPanel = new DebugPanel({
                 giantPreview: renderer.art.giantPreview,
                 available: () => !!campaignClient && !startingCampaign && state?.status === 'playing' &&

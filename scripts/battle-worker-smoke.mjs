@@ -24,7 +24,7 @@ try {
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded' });
     const results = await page.evaluate(async () => {
-        const { runBattle } = await import('./src/battle-forecast.js');
+        const { ForecastBattle } = await import('./src/battle-forecast.js');
         const url = new URL('./src/battle-worker.js', location.href);
         url.searchParams.set('sdk', globalThis.sdkAnchor);
         const worker = new Worker(url, { type: 'module' });
@@ -54,7 +54,7 @@ try {
                 const scenario = { a: deck(id === 1 ? 10 : 4), b: deck(10), distance: 750 };
                 const before = JSON.stringify(scenario);
                 const remote = await request(id, scenario);
-                const local = runBattle(scenario);
+                const local = new ForecastBattle(scenario).run();
                 if (before !== JSON.stringify(scenario)) throw Error('Battle modified its input');
                 comparisons.push({ remote, local });
             }

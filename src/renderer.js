@@ -5,7 +5,7 @@ import { CombatLabelMotion, COMBAT_GLYPH_ADVANCE, COMBAT_LABELS, CombatLabelTrac
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
 import { VillageJumpPolicy } from './village-jump-policy.js';
 import { VillageHull, VillageTerrain, VillageFrame } from '@game/village-footprint';
-import { makeTerrainPresentation, terrainTile } from './campaign-terrain-render.js';
+import { TerrainPresentation } from './campaign-terrain-render.js';
 import { distanceToTerrainRect } from './campaign-terrain.js';
 import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
 import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering';
@@ -20,11 +20,11 @@ import { powerConnection, getChargingPad, getCircuitLane, getVillagePath, getCom
 
 import { CampaignBoards } from '@game/board-runtime';
 import { BoardLighting } from './board-lighting.js';
-import { SurfaceDetails, surfaceDetailClearings } from '@game/world-scenery';
-import { hasSalvage, presentSalvage } from '@game/salvage';
+import { SurfaceDetails } from '@game/world-scenery';
+import { SalvageSite } from '@game/salvage';
 import { CampaignFrameVisibility, SceneEntries, NearestMarkerSelection } from '@game/scene-presentation';
 import { FacilityCells } from './grid-patterns.js';
-import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGeometry } from './orbit.js';
+import { ORBIT_CLEARANCE_Z, OrbitMotion, OrbitGeometry } from './orbit.js';
 import { DEPOSITS, IC_COLLAPSE, MULTIPLAYER_PLAYER_FACTIONS, PORTAL } from '@game/content';
 import { UnitGrowth } from '@game/unit-growth';
 
@@ -387,7 +387,7 @@ export class GameRenderer {
         this.openBoard = CampaignBoards.isOpen(state) ? this.map.boards[0] : null;
         if (this.openBoard && this.sceneryMap !== this.map) {
             this.sceneryMap = this.map;
-            this.terrainPresentation = makeTerrainPresentation(this.map, this.viewport.projection);
+            this.terrainPresentation = new TerrainPresentation(this.map, this.viewport.projection);
             this.boardScenery = this.map.scenery.map((item) => ({
                 kind: 'scenery', item, p: project(item.x, item.y),
             }));
@@ -398,7 +398,7 @@ export class GameRenderer {
                 ...definition.strongholds.map((p) => ({ ...p, clearance: 350 })),
                 ...definition.deposits.map((p) => ({ ...p, clearance: 100 })),
             ];
-            const clearings = this.openCampaign ? surfaceDetailClearings(definition) : [];
+            const clearings = this.openCampaign ? SurfaceDetails.clearingsFor(definition) : [];
             this.surfaceDetails = new SurfaceDetails(state.seed, this.openBoard.id, this.map, reserved, clearings);
         }
         this.campaignBoard = this.openCampaign || state.mode === 'campaign' ? getCampaignBoard(state) : null;
@@ -721,7 +721,7 @@ export class GameRenderer {
             if (inside(p)) markers.push({ id: `portal:${portal.to}`, kind: 'portal', ...p, to: portal.to, locked: portal.locked });
         }
         for (const node of shown.nodes) {
-            if (node.deposit === undefined || !hasSalvage(node)) continue;
+            if (node.deposit === undefined || !SalvageSite.harvestable(node)) continue;
             // The label clears the atlas badge even on the taller stacked crate.
             const badgeTop = this.depositBadgeHeight(node) + 8;
             this.viewport.worldToScreenInto(node.x, node.y, badgeTop / PITCH_COS, point);
@@ -1417,7 +1417,7 @@ export class GameRenderer {
                 center: { x: x + step / 2, y: y + step / 2 },
                 projectedCenter: project(x + step / 2, y + step / 2),
                 surface: this.lighting.tile(this.openBoard.id, x, y, step),
-                terrain: terrainTile(this.terrainPresentation, x, y, step, (points) => this.projectPolygon(points)),
+                terrain: this.terrainPresentation.tile(x, y, step, (points) => this.projectPolygon(points)),
             });
         }
         // Only retain tiles in the current quantized view. Fog is evaluated at draw time.
@@ -3178,7 +3178,7 @@ export class GameRenderer {
     drawLoot(node, point, now) {
         const mine = node.deposit !== undefined;
         if (mine) this.drawDeposit(node);
-        if (!hasSalvage(node)) return;
+        if (!SalvageSite.harvestable(node)) return;
         const focus = this.resourceFocus === 'parts';
         if (!mine) {
             // Keep the previous compact combat crate. Both marks share the same
@@ -3266,8 +3266,8 @@ export class GameRenderer {
             const momentum = clamp((speed - idleSpeed) / (activeSpeed - idleSpeed), 0, 1);
             const tailLength = 16 + momentum * 28;
             const tail = tailLength / (2 * Math.PI * OrbitMotion.radius(base, clearance));
-            orbitGeometry(base, clearance, phase, count, this.orbitTips);
-            orbitGeometry(base, clearance, (phase + 1 - tail) % 1, count, this.orbitTails);
+            OrbitGeometry.points(base, clearance, phase, count, this.orbitTips);
+            OrbitGeometry.points(base, clearance, (phase + 1 - tail) % 1, count, this.orbitTails);
             for (let i = 0; i < count; i++) {
                 const tip = this.orbitTips[i];
                 const entry = this.orbitPool[index] ??= { kind: 'orb', p: {}, item: {}, tail: {} };
@@ -4038,7 +4038,7 @@ export class GameRenderer {
         const building = state.buildings.find((item) => item.id === buildingId);
         if (building?.type === 'orbit') {
             const { weapon, color } = CONFIG.buildings.orbit;
-            const path = orbitGeometry(state.base, state.base.orbit?.clearance ?? weapon.idleClearance, 0, 80, this.orbitRange);
+            const path = OrbitGeometry.points(state.base, state.base.orbit?.clearance ?? weapon.idleClearance, 0, 80, this.orbitRange);
             for (const point of path) project(point.x, point.y, ORBIT_CLEARANCE_Z + this.villageLift(state), point);
             this.ctx.globalAlpha = 0.8;
             let prev = path[path.length - 1];
@@ -4277,7 +4277,7 @@ export class GameRenderer {
             list.push(entry);
         }
         for (const node of state.nodes) {
-            if (!presentSalvage(node)) continue;
+            if (!SalvageSite.visible(node)) continue;
             const p = project(node.x, node.y);
             if (!this.visible(p.x, p.y, 80)) continue;
             list.push({ kind: 'loot', p, item: node });

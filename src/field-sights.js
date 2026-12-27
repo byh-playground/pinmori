@@ -1,5 +1,5 @@
 import { CONFIG, SALVAGE } from '@game/sim';
-import { hasSalvage } from '@game/salvage';
+import { SalvageSite } from '@game/salvage';
 
 // Only use entities in the visible presentation frame. A radar echo is not
 // evidence that a fight or a delivery is still happening.
@@ -30,7 +30,7 @@ export function fieldSights(shown) {
     const giantSites = [...giants.values()];
     const mines = [];
     for (const node of shown.nodes) {
-        if (node.deposit == null || !hasSalvage(node) || distance(node, shown.base) <= SALVAGE.villageRadius) continue;
+        if (node.deposit == null || !SalvageSite.harvestable(node) || distance(node, shown.base) <= SALVAGE.villageRadius) continue;
         // A nearby giant can move away. The badge is a live sighting, never a permanent mine trait.
         let guard;
         let gap = SALVAGE.searchRadius;
