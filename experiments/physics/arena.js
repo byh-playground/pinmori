@@ -5,7 +5,7 @@ import { drawGear } from '../../src/machine-gear.js';
 import { TOOLS } from './physics.js';
 import { GUNNERS } from './specials.js';
 import { FIST_SIZE } from './fist.js';
-import { localToWorld } from '@game/village-footprint';
+import { VillageFrame } from '@game/village-footprint';
 
 const C = Math.SQRT1_2;
 const speed = (b) => Math.hypot(b.vx, b.vy);
@@ -71,7 +71,7 @@ export class Arena extends GameRenderer {
             if (owner?.tool.kind !== 'wire' || !owner.hp) continue;
             const wire = owner.tool;
             for (const side of GUNNERS) {
-                const at = localToWorld(owner, 45, side * 47);
+                const at = VillageFrame.toWorld(owner, 45, side * 47);
                 const age = wire.shooter === side ? time - wire.shotAt : Infinity;
                 const dir = wire.anchor ? Math.atan2(wire.anchor.y - at.y, wire.anchor.x - at.x) : owner.heading;
                 const unit = {
