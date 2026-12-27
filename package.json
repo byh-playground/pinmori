@@ -2,6 +2,7 @@
     "name": "pinmori-pwa-tools",
     "private": true,
     "scripts": {
+        "smoke:giant-lighting": "node scripts/giant-lighting-smoke.mjs",
         "art:giants": "node tools/giants/bake.mjs",
         "build:pages": "node scripts/check-coplanar.mjs && node scripts/check-community-actions.mjs && node scripts/stage-pages.mjs && node experiments/physics/build.mjs",
         "lab": "node experiments/physics/build.mjs --serve",
@@ -38,6 +39,7 @@
         "eslint": "10.13.0",
         "eslint-plugin-sonarjs": "4.2.1",
         "playwright": "1.63.0",
+        "pngjs": "7.0.0",
         "three": "0.180.0"
     },
     "type": "module",

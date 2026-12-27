@@ -3,10 +3,18 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 export { THREE };
 
 const materials = new Map();
+// Shared model swatches carry a physical finish independently of lighting.
+const finishes = new Map([
+    [[0xe8792e,0xffb338,0xffad0a,0xffb017,0xffbb11,0xffb714], [.34,.54]],
+    [[0x9199af,0xd6ddea,0x656e8a,0xbfc6cf,0x51586b,0x818598,0xd6d6e3], [.37,.62]],
+    [[0x323542,0x20212c,0x1b1d2a,0x201e2a,0x232536], [.84,.02]],
+].flatMap(([colors,finish])=>colors.map(c=>[c,finish])));
 function finish(color) {
     if (color?.isMaterial) return color;
-    if (!materials.has(color))
-        materials.set(color,new THREE.MeshStandardMaterial({ color, roughness: .38, metalness: .17 }));
+    if (!materials.has(color)) {
+        const [roughness,metalness] = finishes.get(new THREE.Color(color).getHex()) ?? [.48,.08];
+        materials.set(color,new THREE.MeshStandardMaterial({ color, roughness, metalness }));
+    }
     return materials.get(color);
 }
 function place(g, obj, x, y, z) {

@@ -1,3 +1,4 @@
+import { PNG } from 'pngjs';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import { writeFile } from 'node:fs/promises';
@@ -21,43 +22,101 @@ const browser = await chromium.launch({
     executablePath: process.env.PINMORI_CHROMIUM_PATH,
     args: ['--enable-unsafe-swiftshader'],
 });
+const side = 128;
+const width = side * 10, height = side * ids.length;
+const maps = ['albedo','normal','ormh','emissive'];
+const pixels = maps.map(() => Buffer.alloc(width * height * 4));
 try {
     const page = await browser.newPage();
     page.on('pageerror', console.error);
     await page.addScriptTag({content:outputFiles[0].text});
-    const data = await page.evaluate((ids) => {
+    await page.exposeFunction('storeRow', (row, pass, bytes) => {
+        const strip = Buffer.from(bytes, 'base64');
+        if (strip.length !== width * side * 4) throw Error('Incomplete material strip');
+        strip.copy(pixels[pass], row * strip.length);
+    });
+    await page.evaluate(async ({ids,side}) => {
         const { THREE: T, models } = window.bossArt;
         if (Object.keys(models).join() !== ids.join()) throw Error('Catalog mismatch');
-        const side = 152;
-        const out = document.createElement('canvas');
-        out.width = side * 10;
-        out.height = side * ids.length;
-        const ctx = out.getContext('2d');
-        ctx.imageSmoothingQuality = 'high';
-        const gl = new T.WebGLRenderer({ alpha:true, antialias:true, preserveDrawingBuffer:true });
-        gl.setSize(side * 2, side * 2);
-        gl.shadowMap.enabled = true;
-        gl.shadowMap.type = T.PCFSoftShadowMap;
+        // One depth test for all channels. No lights, tone mapping or shadows.
+        const gl = new T.WebGLRenderer({alpha:true});
+        const dim = side * 2;
+        const target = new T.WebGLRenderTarget(dim,dim,{count:4});
+        gl.setRenderTarget(target);
         const scene = new T.Scene();
         const camera = new T.OrthographicCamera(-1,1,1,-1,.1,80);
         camera.position.set(.55,.44,1).normalize().multiplyScalar(22);
         camera.lookAt(0,0,0);
         camera.updateMatrixWorld();
-        scene.add(new T.HemisphereLight(0xfff6f0,0xb3caed,1.35));
-        function lamp(color, power, x,y,z) {
-            const l = new T.DirectionalLight(color,power);
-            l.position.set(x,y,z);
-            scene.add(l);
-            return l;
+        const depthSpan = new T.Vector2();
+        const converted = new Map();
+        function surface(material) {
+            if (converted.has(material)) return converted.get(material);
+            const color = material.color.clone().convertLinearToSRGB();
+            const glow = material.isMeshBasicMaterial ? color.clone() :
+                material.emissive.clone().multiplyScalar(material.emissiveIntensity).convertLinearToSRGB();
+            const shader = new T.ShaderMaterial({
+                glslVersion: T.GLSL3,
+                transparent: material.transparent, depthWrite: material.depthWrite, side: material.side,
+                uniforms: {
+                    pigment:{value:color}, emission:{value:glow}, span:{value:depthSpan},
+                    finish:{value:new T.Vector3(material.roughness ?? .6, material.metalness ?? 0, material.opacity)},
+                },
+                vertexShader:`
+                    out vec3 viewNormal;
+                    out float height;
+                    uniform vec2 span;
+                    void main(){
+                        vec4 point = modelViewMatrix * vec4(position,1.);
+                        viewNormal = normalMatrix * normal;
+                        height = (point.z - span.x) / span.y;
+                        gl_Position = projectionMatrix * point;
+                    }`,
+                fragmentShader:`
+                    in vec3 viewNormal;
+                    in float height;
+                    uniform vec3 pigment, emission, finish;
+                    layout(location=0) out vec4 albedo;
+                    layout(location=1) out vec4 orientation;
+                    layout(location=2) out vec4 properties;
+                    layout(location=3) out vec4 emissive;
+                    void main(){
+                        vec3 n = normalize(viewNormal) * (gl_FrontFacing ? 1. : -1.);
+                        albedo = vec4(pigment,finish.z);
+                        orientation = vec4(n * .5 + .5,finish.z);
+                        properties = vec4(finish.xy,height,finish.z);
+                        emissive = vec4(emission,finish.z);
+                    }`,
+            });
+            converted.set(material,shader);
+            return shader;
         }
-        const key = lamp(0xfff0d8,2.45,-4,8,5);
-        key.castShadow=true;
-        key.shadow.mapSize.set(1024,1024);
-        key.shadow.normalBias=.022;
-        key.shadow.bias=-.0003;
-        key.shadow.intensity=.60;
-        lamp(0x9ac9ff,1.15,6,2,2);
-        lamp(0xffefcf,3,1,5,-5);
+        const raw = new Uint8Array(dim * dim * 4);
+        const strips = Array.from({length:4},()=>new Uint8ClampedArray(side*side*10*4));
+        function capture(frame,pass) {
+            gl.readRenderTargetPixels(target,0,0,dim,dim,raw,undefined,pass);
+            const dst = strips[pass];
+            const empty = [[0,0,0,0],[128,128,255,255],[255,160,0,0],[0,0,0,255]][pass];
+            // Resolve 2x2 coverage before encoding. Never premultiply normals,
+            // material values or emissive RGB by the sprite's alpha.
+            for (let y=0;y<side;y++) for(let x=0;x<side;x++) {
+                const p = ((dim - 2 - y*2)*dim + 2*x)*4;
+                const i = (y*side*10 + frame*side + x)*4;
+                const sum = c => raw[p+c]+raw[p+4+c]+raw[p+dim*4+c]+raw[p+dim*4+4+c];
+                const a = sum(3);
+                if(!a) {dst.set(empty,i);continue;}
+                const k = 255 / a;
+                if (pass===2) {
+                    dst[i]=255;
+                    dst[i+1]=sum(0)*k;
+                    dst[i+2]=sum(1)*k;
+                    dst[i+3]=sum(2)*k;
+                } else {
+                    for(let c=0;c<3;c++) dst[i+c]=sum(c)*k;
+                    dst[i+3]=pass===0 ? a/4 : 255;
+                }
+            }
+        }
         const v = new T.Vector3(), m = new T.Matrix4();
         for (const [row,id] of ids.entries()) {
             const bounds = new T.Box3();
@@ -67,7 +126,7 @@ try {
                 root.updateMatrixWorld();
                 root.traverse(o=>{
                     if (!o.isMesh) return;
-                    o.castShadow = o.receiveShadow = !o.material.transparent;
+                    o.material = surface(o.material);
                     const p = o.geometry.attributes.position;
                     m.multiplyMatrices(camera.matrixWorldInverse,o.matrixWorld);
                     for(let i=0;i<p.count;i++) bounds.expandByPoint(v.fromBufferAttribute(p,i).applyMatrix4(m));
@@ -80,19 +139,41 @@ try {
             if (!Number.isFinite(r) || r <= 0) throw Error('Bad model ' + id);
             Object.assign(camera,{left:x-r,right:x+r,top:y+r,bottom:y-r});
             camera.updateProjectionMatrix();
+            depthSpan.set(bounds.min.z, size.z);
             for(const [f,root] of frames.entries()){
                 scene.add(root);
                 gl.render(scene,camera);
-                ctx.drawImage(gl.domElement,f*side,row*side,side,side);
+                for(let pass=0;pass<4;pass++) capture(f,pass);
                 scene.remove(root);
                 root.traverse(o=>o.geometry?.dispose());
             }
+            // Estimate local occlusion from recesses, independent of key direction.
+            const [albedo,,ormh] = strips;
+            const stride = 4*side*10;
+            for(let i=0;i<ormh.length;i+=4) {
+                if(!albedo[i+3]) continue;
+                const z = i+3;
+                let covered = 0;
+                for(const d of [-4,4,-stride,stride,-12,12,-3*stride,3*stride])
+                    if(albedo[z+d]) covered += Math.max(0,ormh[z+d]-ormh[z]-4);
+                ormh[i] = 255 - Math.min(92,covered*.44);
+            }
+            for(const [pass,strip] of strips.entries()) {
+                let binary = '';
+                for(let j=0;j<strip.length;j+=16384)
+                    binary += String.fromCharCode(...strip.subarray(j,j+16384));
+                await window.storeRow(row,pass,btoa(binary));
+            }
         }
+        target.dispose();
         gl.dispose();
-        return out.toDataURL('image/webp',.96).split(',')[1];
-    }, ids);
-    await writeFile(new URL('../../assets/giants.webp',import.meta.url),Buffer.from(data,'base64'));
-    console.log('Baked',ids.length,'bosses with 10 poses each');
+    }, {ids,side});
+    for (const [i,name] of maps.entries()) {
+        const file = new URL('../../assets/giants-'+name+'.png',import.meta.url);
+        const png = PNG.sync.write({width,height,data:pixels[i]});
+        await writeFile(file,png);
+        console.log(name,png.length);
+    }
 } finally {
     await browser.close();
 }
