@@ -28,7 +28,7 @@ import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGeometry } from './orbit.js';
 import { DEPOSITS, IC_COLLAPSE, MULTIPLAYER_PLAYER_FACTIONS, PORTAL } from '@game/content';
 import { UnitGrowth } from '@game/unit-growth';
 
-import { createFacePainter, projectedAxes, visibleSides } from './facility-face-probe.js';
+import { FacilityFacePainter, FacilityProjection } from './facility-face-probe.js';
 import { unitBodyScale } from './campaign-encounters.js';
 import { GiantMotion } from './giant-motion.js';
 import { giantShadow } from './giant-shadow.js';
@@ -342,7 +342,7 @@ export class GameRenderer {
         });
         this.ready = createArt(this.device, debug).then((art) => {
             this.art = art;
-            this.paintFacility = createFacePainter(this.ctx, art.facilityFaces, project,
+            this.paintFacility = new FacilityFacePainter(this.ctx, art.facilityFaces, project,
                 (corner, u, v, color) => this.fillFacilityFace(corner, u, v, color));
             return this;
         });
@@ -2069,7 +2069,7 @@ export class GameRenderer {
         this.ctx.globalAlpha = opacity * (done ? 1 : 0.32 + building.progress * 0.53);
         const empty = this.launchedCells.get(building.id) & (1 << slot);
         const variant = empty ? ':empty' : slot ? ':link' : '';
-        this.paintFacility(building.type + variant, pt.x, pt.y, heading, scale);
+        this.paintFacility.paint(building.type + variant, pt.x, pt.y, heading, scale);
         this.ctx.globalAlpha = 1;
         if (!done && !slot) {
             this.ctx.globalAlpha = 1;
@@ -2174,7 +2174,7 @@ export class GameRenderer {
 
     drawDeckTree(x, y, z, pose, axes) {
         const scale = 0.66;
-        const [negativeX, positiveY, positiveX, negativeY] = visibleSides(axes);
+        const [negativeX, positiveY, positiveX, negativeY] = FacilityProjection.sides(axes);
         const box = (width, offset, height, top, front, side) => {
             const half = width * scale / 2;
             const left = x - half;
@@ -2221,7 +2221,7 @@ export class GameRenderer {
         const { x, y, halfWidth, halfHeight } = shape;
         const lift = this.villageLift(state);
         const pose = { ...VillageFrame.transform(base), lift };
-        const heading=pose.heading, axes=projectedAxes(heading,project);
+        const heading=pose.heading, axes=FacilityProjection.axes(heading,project);
         const deckProject=(x,y,z=0)=>this.deckProject(pose,x,y,z);
         const poly=(points,color)=>this.polyWorld(points,color,pose);
         const line=(points,color,width)=>this.lineWorld(points,color,width,pose);
@@ -2491,7 +2491,7 @@ export class GameRenderer {
             );
             const anchor = deckProject((left + right) / 2, (top + bottom) / 2, deck + 1);
             this.ctx.globalAlpha = ok ? 0.6 : 0.24;
-            this.paintFacility(type + (linked ? ':link' : ''), anchor.x, anchor.y, heading, scale);
+            this.paintFacility.paint(type + (linked ? ':link' : ''), anchor.x, anchor.y, heading, scale);
             this.ctx.globalAlpha = 1;
         }
         if (!planning) {
@@ -4103,7 +4103,7 @@ export class GameRenderer {
                 const base = village.base;
                 return {depth:entry.p.depth,base,shape:VillageFrame.bounds(base),own:VillageFrame.shape(base),
                     deckZ:this.getDeckHeight(village),
-                    axes:projectedAxes(VillageFrame.heading(base),project)};
+                    axes:FacilityProjection.axes(VillageFrame.heading(base),project)};
             });
         if (!villages.length) return;
         for (const entry of list) {

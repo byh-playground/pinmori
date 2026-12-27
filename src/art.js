@@ -1288,7 +1288,7 @@ export async function createArt(device, debug) {
 
 // The common facility authoring primitives are the single art source for menu and world.
 async function createFacilityFaces(device) {
-    const { captureFacility, prepareFaceAtlas } = await import('./facility-face-probe.js');
+    const { FacilityModelCapture, FacilityFaceAtlas } = await import('./facility-face-probe.js');
     const models = {};
     const statesFor = (type) => {
         if (type === 'missileTurret') return ['idle', 'link', 'empty'];
@@ -1296,7 +1296,7 @@ async function createFacilityFaces(device) {
     };
     for (const type of Object.keys(CONFIG.buildings)) for (const state of statesFor(type)) {
         const key = type + (state === 'idle' ? '' : ':' + state);
-        models[key] = captureFacility((capture) => {
+        models[key] = FacilityModelCapture.capture((capture) => {
             const primitives = {
                 ...capture,
                 shadow3: (w, d, strength) => shadow3(w, d, strength, capture),
@@ -1305,5 +1305,5 @@ async function createFacilityFaces(device) {
             facilityArt(type, state, primitives);
         });
     }
-    return prepareFaceAtlas(device, models, sheetDefs, loadSvg);
+    return FacilityFaceAtlas.prepare(device, models, sheetDefs, loadSvg);
 }

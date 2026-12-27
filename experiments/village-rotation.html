@@ -14,7 +14,7 @@
 import {WebGLDevice, VectorContext} from '@gamekit/rendering';
 import {ART_ATLAS,CELL,createArt,project} from '@game/art';
 import {CONFIG} from '@game/sim';
-import {createFacePainter} from '../src/facility-face-probe.js';
+import {FacilityFacePainter} from '../src/facility-face-probe.js';
 const $ = (id)=>document.getElementById(id);
 const result=$('result'), canvas=$('view');
 try {
@@ -24,7 +24,7 @@ try {
  const gpuBytesBefore=device.stats.gpuTextureBytes;
  const faces=art.facilityFaces;
  const gpuBytesAfter=device.stats.gpuTextureBytes;
- const paint=createFacePainter(ctx,faces,project);
+ const paint=new FacilityFacePainter(ctx,faces,project);
  const mounts=[
    {type:'core',col:2,row:1},
    {type:'factory',col:0,row:0},
@@ -66,7 +66,7 @@ try {
      ctx.translate(x,y);ctx.scale(scale,scale);
      setupVillage(heading);
      for(const {type,px,py} of mountsDraw){
-       if(candidate)paint(type,px,py,heading);
+       if(candidate)paint.paint(type,px,py,heading);
        else {const s=art.sprites[type];ctx.drawRegion(s.region??art.region,px+s.left,py+s.top,s.w,s.h,{source:s.source});}
      }
      ctx.restore();
