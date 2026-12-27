@@ -28,6 +28,7 @@ import { unitLevelOf, unitLevelSize } from '@game/unit-growth';
 import { villageCellSize, villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
 import { createFacePainter, projectedAxes, visibleSides } from './facility-face-probe.js';
 import { unitBodyScale } from './campaign-encounters.js';
+import { createGiantMotion, drawRig, giantShadow } from './giant-motion.js';
 import { giantId } from './giants.js';
 import { BOSS_PATTERN_EFFECT, bossPatternGeometry, bossPatternSpec } from './boss-patterns.js';
 import {
@@ -97,7 +98,7 @@ const UNIT_FRAME_KEYS = Object.fromEntries(Object.keys(CONFIG.units).map(type =>
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const phaseProgress = ({ remainingMs, durationMs }) => clamp(1 - remainingMs / durationMs, 0, 1);
 const airborne = (unit) => unit.z > 0 || unit.impact?.vzFP > 0;
-const unitScale = (unit) => (unit.boss ? 0.86 : CONFIG.units[unit.type].renderScale ?? SPECIAL_ART[unit.type]?.scale ?? BASE_UNIT_ART_SCALE) *
+const unitScale = (unit) => (unit.boss ? (giantId(unit) === 5 ? 1.17 : 0.86) : CONFIG.units[unit.type].renderScale ?? SPECIAL_ART[unit.type]?.scale ?? BASE_UNIT_ART_SCALE) *
     unitBodyScale(unitLevelOf(unit), unit.boss);
 const groundThreat = (special) =>
     special?.phase === 'warning' && (special.kind === 'charger' || special.kind === 'fuse');
@@ -256,6 +257,7 @@ export class GameRenderer {
         this.camera = { ...initialCenter, zoom: 1 };
         this.focusTarget = { ...initialCenter };
         this.renderList = [];
+        this.giantMotion = new Map();
         this.beamTips = new Map();
         this.rolePins = [];
         this.orbitTips = [];
@@ -415,6 +417,7 @@ export class GameRenderer {
         if (!discontinuity && state.tick === this.presentationTick) return;
         if (discontinuity) {
             this.presentationEpoch += 1;
+            this.giantMotion.clear();
             this.mineLabelIds.clear();
             this.carrierLabelIds.clear();
             this.combatUntilMs = 0;
@@ -441,6 +444,7 @@ export class GameRenderer {
     captureExpedition(state, packet, now, connection) {
         this.setWorld(state);
         if (packet.mode === 'reset') {
+            this.giantMotion.clear();
             this.mineLabelIds.clear();
             this.carrierLabelIds.clear();
             this.combatUntilMs = 0;
@@ -834,6 +838,20 @@ export class GameRenderer {
         let nearest = null, best = Infinity;
         const visit = (model) => {
             if (model.hp <= 0) return;
+            // Each visible chip selects the same combatant. The tail is a
+            // pose, not seven extra damage targets or extra collision shapes.
+            const links = model.boss && this.giantMotion.get(model.id)?.links;
+            if (links) {
+                for (const { link } of links) {
+                    const pixel = view.worldToScreenInto(link.x,link.y,link.z,{});
+                    const d = Math.hypot(pixel.x-clientX,pixel.y-clientY);
+                    if (d < Math.max(18,10*link.size*view.camera.zoom) && d < best) {
+                        best = d;
+                        nearest = model;
+                    }
+                }
+                return;
+            }
             const height = model.isCore ? 28 : (model.z ?? 0) + (model.boss ? 0 : 12);
             const p = view.worldToScreenInto(model.x, model.y, height, {});
             const bodyTop = model.boss || unitLevelOf(model) > 1 ? (SPECIAL_ART[model.type]?.top ?? 46) * unitScale(model) * view.camera.zoom : 0;
@@ -993,6 +1011,10 @@ export class GameRenderer {
     // Project the current animation silhouette onto the board. This quad
     // shares both the unit texture and the existing vector submission.
     drawUnitShadow({ pose, p, item }) {
+        if (pose.rig) {
+            giantShadow(this,pose);
+            if (pose.rig.links) return;
+        }
         const { sprite, magnitude, squash } = pose;
         const { matrix, localRects } = this.silhouette;
         const height = Math.max(0, item.z ?? 0);
@@ -2753,7 +2775,11 @@ export class GameRenderer {
             (specialArt?.shadow[0] ?? 0.46) * magnitude * (1 + clearance * 0.26),
             (specialArt?.shadow[1] ?? 0.5) * magnitude * (1 + clearance * 0.18),
         );
-        const color = unit.boss ? BOSS_ART.amber : unit.side === 0
+        if (unit.boss) {
+            this.ctx.globalAlpha = 1;
+            return;
+        }
+        const color = unit.side === 0
             ? unit.type === 'worker'
                 ? '#e9b85d'
                 : unit.type === 'shield'
@@ -2762,7 +2788,7 @@ export class GameRenderer {
             : factionColor(unit.factionId ?? 1);
         const ctx = this.ctx;
         const alpha = (unit.side === 0 ? 0.23 : 0.39) * (1 - clearance * 0.52);
-        const radius = unit.boss || unitLevelOf(unit) > 1 || CONFIG.units[unit.type].renderScale ? unit.radius : 9.8;
+        const radius = unitLevelOf(unit) > 1 || CONFIG.units[unit.type].renderScale ? unit.radius : 9.8;
         if (this.primitivePaint(color, alpha)) {
             this.submitFilledPrimitive(0, point.x, point.y + 1, radius, radius * PITCH_SIN, this.worldTransform ?? ctx.getTransform());
             ctx.globalAlpha = 1;
@@ -2815,16 +2841,29 @@ export class GameRenderer {
             tilt += heading.x * 0.16 * (chargeTrailLength(velocity) / 37);
         const lunge = attack && !knocked && !flying && !chargePhase ? Math.min(6, unit.attackMs / 26) : 0;
         const stride = lunge - recoil * 2.5;
-        const sx = point.x + heading.x * stride;
-        const sy = (height > 0 ? point.y - height * PITCH_COS : point.y) + heading.y * stride;
+        let sx = point.x + heading.x * stride;
+        let sy = (height > 0 ? point.y - height * PITCH_COS : point.y) + heading.y * stride;
         const flip = heading.x < -0.24;
-        let sprite;
+        let sprite, rig;
         if (unit.boss) {
-            const action = unit.bossAction;
-            const motion = this.reducedMotion ? 0 : Math.floor(now / (walking ? 85 : 140) + phase) % 8;
-            const frame = action || windup ? 8 : attack || charging ? 9 : motion;
-            // The 3D models face left in the source atlas. Mirror before shading.
-            sprite = this.art.giantLighting.queue(giantId(unit) + ':' + frame, !flip);
+            const id = giantId(unit);
+            let motion = this.giantMotion.get(unit.id);
+            if (motion?.id !== id) {
+                motion = createGiantMotion(id);
+                this.giantMotion.set(unit.id,motion);
+            }
+            motion.visible = true;
+            rig = motion.pose({
+                x: unit.x, y: unit.y, z: height, dir, now, scale: magnitude,
+                attack: aim || windup ? 1 : attack || charging ? 2 : 0,
+                airborne: flying, reduced: this.reducedMotion,
+            },flip,this.art.giantLighting);
+            motion.links = rig.links;
+            rig.depth = point.depth;
+            sprite = rig.sprite;
+            sx = point.x + (rig.shift ?? 0);
+            sy = point.y - height * PITCH_COS - (rig.bob ?? 0);
+            tilt += rig.tilt ?? 0;
         } else {
             const asset = this.unitFrame(unit, walking || charging, attack, hit, now + phase * 97, flying);
             sprite = this.art.unitLighting.queue(asset, flip);
@@ -2837,7 +2876,7 @@ export class GameRenderer {
                 y: sy + Math.sin(tilt) * x + Math.cos(tilt) * y,
             });
         }
-        return { sx, sy, magnitude, squash, tilt, flip, sprite, hit, attack, windup, windupFraction, facingLeft: heading.x < 0 };
+        return { sx, sy, magnitude, squash, tilt, flip, sprite, rig, hit, attack, windup, windupFraction, facingLeft: heading.x < 0 };
     }
 
     // A local fill over the same alpha mask preserves the posture atlas:
@@ -2886,14 +2925,20 @@ export class GameRenderer {
         } else if (!this.quietLoot) this.sprite('partsMark', sx, sy - 41, 0.56);
     }
 
+    drawUnitBody(unit, point, {sprite,sx,sy,magnitude,squash,tilt}) {
+        this.sprite(sprite,sx,sy,magnitude*squash,magnitude/squash,false,tilt);
+        if (this.ctx.forceColor === null && this.ctx.filter === 'none')
+            this.reflectFlash(point, unit.z ?? 0, this.spriteQuad);
+    }
+
     drawUnit(unit, point, pose, now) {
-        const { sx, sy, magnitude, squash, tilt, flip, sprite, hit, attack, windup, windupFraction } = pose;
+        const { sx, sy, magnitude, flip, hit, attack, windup, windupFraction } = pose;
         const specialArt = SPECIAL_ART[unit.type];
         if (!unit.z) this.drawUnitGroundMarks(unit, point, 0, specialArt, magnitude);
         if (unit.hp <= 0) this.ctx.globalAlpha = 0.58;
-        this.sprite(sprite, sx, sy, magnitude * squash, magnitude / squash, false, tilt);
-        if (this.ctx.forceColor === null && this.ctx.filter === 'none')
-            this.reflectFlash(point, unit.z ?? 0, this.spriteQuad);
+        else if (pose.coversHead) this.ctx.globalAlpha = 0.42;
+        if (pose.rig) drawRig(this,pose,()=>this.drawUnitBody(unit,point,pose));
+        else this.drawUnitBody(unit,point,pose);
         if (hit && unit.hp > 0 && !this.reducedMotion)
             this.fxGlow('glow', sx, sy - 16 * magnitude, 18 * magnitude, 0.27, 1);
         this.ctx.globalAlpha = 1;
@@ -2906,7 +2951,10 @@ export class GameRenderer {
             if (!this.quietLoot) this.sprite('partsMark', sx, sy - 41, 0.56);
         }
         if (unit.boss && unit.hp > 0) {
-            this.drawBossHealth(sx, sy - 49 * magnitude - 10, unit.hp / unit.maxHp);
+            const top = pose.rig.links
+                ? Math.min(...pose.rig.links.map(seg=>seg.y - 16 * magnitude))
+                : sy - 49*magnitude;
+            this.drawBossHealth(sx, top-10, unit.hp / unit.maxHp);
         } else if (
             unit.hp > 0 &&
             unit.hp < unit.maxHp &&
@@ -4131,17 +4179,33 @@ export class GameRenderer {
         const list = this.renderList;
         list.length = 0;
         this.rolePins.length = 0;
+        for (const rig of this.giantMotion.values()) rig.visible = false;
         for (const unit of state.units) {
             if (!presentUnit(unit)) continue;
             const height = unit.z ?? 0;
             const p = project(unit.x, unit.y);
-            const authoredMargin = (unit.boss ? 58 : 44) * unitBodyScale(unitLevelOf(unit), unit.boss);
+            const authoredMargin = (unit.boss ? 90 : 44) * unitBodyScale(unitLevelOf(unit), unit.boss);
             const margin = CONFIG.units[unit.type].renderScale ? Math.max(authoredMargin, unit.radius * 4.4) : authoredMargin;
             if (!this.visible(p.x, p.y, margin) && !(height > 0 && this.visible(p.x, p.y - height * PITCH_COS, margin))) continue;
             if (inCombat(unit)) this.combatUntilMs = now + QUIET_LOOT_MS;
             const pose = this.prepareUnit(unit, p, now);
             if (this.openCampaign && !this.planning) this.queueRolePin(unit, pose, state.base);
             list.push({ kind: 'unit', p, item: unit, pose });
+        }
+        for (const [id,rig] of this.giantMotion) if (!rig.visible) this.giantMotion.delete(id);
+        // Taller guard sprites can completely cover the low DIP head. Keep
+        // a readable silhouette without changing collision or painter order.
+        for (const motion of this.giantMotion.values()) {
+            if (!motion.links) continue;
+            const head = motion.links.find(seg => seg.head);
+            for (const entry of list) {
+                const other = entry.item;
+                if (!other.side || other.boss || entry.p.depth < head.depth) continue;
+                const half = 15 * entry.pose.magnitude;
+                const dx = Math.abs(entry.pose.sx-head.x), dy = entry.pose.sy-head.y;
+                if (dx < half+head.link.size*8 && dy > -half && dy < 3*half)
+                    entry.pose.coversHead = true;
+            }
         }
         const visibleUnits = list.length;
         if (state.base.hitMs > 0) this.combatUntilMs = now + QUIET_LOOT_MS;

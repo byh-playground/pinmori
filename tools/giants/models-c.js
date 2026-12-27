@@ -12,7 +12,9 @@ function pistonGorilla(g, t, attack) {
     body.rotation.y = 0.25;
     const gait = Math.sin(t);
     for (const s of sides) {
+        if (g.userData.chassis) continue;
         const leg = group(body, s * 0.81, 0, -0.54 + 0.13 * s * gait);
+        if (s > 0) leg.name = 'shoe';
         const lift = 0.13 * Math.max(0, s * gait);
         box(leg, ivory, 0, 0.15 + lift, 0.04, 0.73, 0.31, 0.88, 0.09);
         box(leg, carbon, 0, 0.41 + lift, -0.05, 0.63, 0.32, 0.58, 0.09);
@@ -31,6 +33,7 @@ function pistonGorilla(g, t, attack) {
         box(cap, red, 0, 0.25, 0, 1.1, 0.67, 1.16, 0.21);
         for (const z of [-0.18, 0.06]) box(cap, amber, 0, 0.588, z, 0.66, 0.025, 0.133, 0.01);
         cyl(cap, iron, s * 0.18, 0.24, 0.58, 0.067, 0.04, 'z');
+        if (g.userData.chassis) continue;
         const elbow = [s * 1.81, 1.23 + [0, 0.86, -0.14][attack], 0.31 + s * gait * 0.13];
         const hand = [s * (1.58 - (attack === 2 ? 0.43 : 0)),
             0.64 + [0, 1.32, -0.03][attack] + 0.14 * Math.max(0, -s * gait),
@@ -40,6 +43,7 @@ function pistonGorilla(g, t, attack) {
         cyl(body, red, elbow[0] + s * 0.34, elbow[1], elbow[2], 0.305, 0.23, 'x');
         rod(body, steel, elbow, hand, 0.342);
         const fist = group(body, ...hand);
+        if (s > 0) fist.name = 'fist';
         fist.rotation.z = -s * 0.18;
         fist.rotation.x = attack === 1 ? -0.28 : 0.38;
         box(fist, carbon, 0, -0.05, 0, 1.02, 0.88, 0.92, 0.19);
@@ -194,8 +198,10 @@ function rocketWalker(g, t, attack) {
         box(hull, red, s * 0.864, 0.262, 0.082, 0.141, 0.765, 1.463, 0.068);
         for (const z of [-0.35, 0, 0.35])
             box(hull, white, s * 0.943, 0.251, z, 0.044, 0.41, 0.14, 0.012).rotation.x = -0.5;
+        if (g.userData.chassis) continue;
         for (const f of sides) {
             const foot = group(body, s * 1.31, 0.151, f * 1.143 + s * f * 0.131 * Math.sin(t));
+            if (s > 0 && f > 0) foot.name = 'shoe';
             foot.position.y += Math.max(0, s * f * Math.cos(t)) * 0.142;
             const hip = [s * 0.728, hull.position.y - 0.275, f * 0.868];
             const knee = [s * 1.123, 1.012, foot.position.z];

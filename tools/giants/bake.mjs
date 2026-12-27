@@ -8,12 +8,14 @@ const ids = Object.keys(GIANTS).map(Number);
 const { outputFiles } = await build({
     stdin: {
         contents: `
+        import { giantPart, walkerParts } from '../../src/giant-parts.js';
+        import { jointModel } from './joints.js';
         import { THREE } from './kit.js';
         import { models as a } from './models-a.js';
         import { models as b } from './models-b.js';
         import { models as c } from './models-c.js';
         import { models as d } from './models-d.js';
-        window.bossArt = { THREE, models:{...a,...b,...c,...d} };`,
+        window.bossArt = { THREE, giantPart, walkerParts, jointModel, models:{...a,...b,...c,...d} };`,
         resolveDir: import.meta.dirname,
     },
     bundle: true, write: false,
@@ -36,7 +38,7 @@ try {
         strip.copy(pixels[pass], row * strip.length);
     });
     await page.evaluate(async ({ids,side}) => {
-        const { THREE: T, models } = window.bossArt;
+        const { THREE: T, giantPart, walkerParts, jointModel, models } = window.bossArt;
         if (Object.keys(models).join() !== ids.join()) throw Error('Catalog mismatch');
         // One depth test for all channels. No lights, tone mapping or shadows.
         const gl = new T.WebGLRenderer({alpha:true});
@@ -117,30 +119,63 @@ try {
                 }
             }
         }
+        // First and last cells are complete portraits. Walking parts share
+        // the same material passes as the body, without a second atlas.
+        function makePose(id, f) {
+            const root = new T.Group();
+            const part = f > 0 && f < 9;
+            const walker = walkerParts[id];
+            const kind = giantPart(id,f);
+            if (kind==='joint') {
+                const limb = jointModel(id,f);
+                limb.quaternion.copy(camera.quaternion);
+                return limb;
+            }
+            const segment = kind==='segment';
+            root.userData.chassis = segment || Boolean(walker && part && !kind);
+            const phase = walker ? (f - 1) * Math.PI / 3 : f * Math.PI / 4;
+            const attack = walker && f===7 ? 2 : Math.max(0,f-7);
+            models[id](root, f===0 || (f>=7 && walker) || f>=8 ? 0 : phase, attack);
+            if (kind) {
+                const node = segment ? root.children[f<=5 ? 6 : 5] : root.getObjectByName(kind);
+                const piece = new T.Group();
+                piece.add(node);
+                node.position.set(0,0,0);
+                if (segment) {
+                    // Five head bearings and three symmetric dorsal plates.
+                    const bearing = f<=5 ? f-1 : f-6;
+                    node.rotation.set(0,Math.atan(.55) - Math.PI + bearing * Math.PI / 4,0);
+                }
+                piece.userData.independent = true;
+                return piece;
+            }
+            return root;
+        }
         const v = new T.Vector3(), m = new T.Matrix4();
         for (const [row,id] of ids.entries()) {
             const bounds = new T.Box3();
             const frames = Array.from({length:10}, (_, f) => {
-                const root = new T.Group();
-                models[id](root, f<8 ? f*Math.PI/4 : 0, Math.max(0,f-7));
+                const root = makePose(id,f);
+                const local = root.userData.bounds = root.userData.independent ? new T.Box3() : bounds;
                 root.updateMatrixWorld();
                 root.traverse(o=>{
                     if (!o.isMesh) return;
                     o.material = surface(o.material);
                     const p = o.geometry.attributes.position;
                     m.multiplyMatrices(camera.matrixWorldInverse,o.matrixWorld);
-                    for(let i=0;i<p.count;i++) bounds.expandByPoint(v.fromBufferAttribute(p,i).applyMatrix4(m));
+                    for(let i=0;i<p.count;i++) local.expandByPoint(v.fromBufferAttribute(p,i).applyMatrix4(m));
                 });
                 return root;
             });
-            const {x,y} = bounds.getCenter(new T.Vector3());
-            const size = bounds.getSize(new T.Vector3());
-            const r = Math.max(size.x,size.y)*.526;
-            if (!Number.isFinite(r) || r <= 0) throw Error('Bad model ' + id);
-            Object.assign(camera,{left:x-r,right:x+r,top:y+r,bottom:y-r});
-            camera.updateProjectionMatrix();
-            depthSpan.set(bounds.min.z, size.z);
             for(const [f,root] of frames.entries()){
+                const bounds = root.userData.bounds;
+                const {x,y} = bounds.getCenter(new T.Vector3());
+                const size = bounds.getSize(new T.Vector3());
+                const r = Math.max(size.x,size.y)*(root.userData.independent ? .80 : .526);
+                if (!Number.isFinite(r) || r <= 0) throw Error('Bad model ' + id);
+                Object.assign(camera,{left:x-r,right:x+r,top:y+r,bottom:y-r});
+                camera.updateProjectionMatrix();
+                depthSpan.set(bounds.min.z, size.z);
                 scene.add(root);
                 gl.render(scene,camera);
                 for(let pass=0;pass<4;pass++) capture(f,pass);

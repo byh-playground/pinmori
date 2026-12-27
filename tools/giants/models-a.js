@@ -133,8 +133,10 @@ function capacitor(g, t, attack) {
             cyl(knee, amber, dx, 0, dz, .243, .14, axis);
             cyl(knee, gold, dx * 1.1, 0, dz * 1.1, .193, .16, axis);
         }
+        if (g.userData.chassis) continue;
         rod(g, ink, [side * 1.27, 1.62 + load, .024], [side * 1.19, 2.06 + load, .01], .193);
         const foot = group(g, 1.47 * side, .24, .08);
+        if (side > 0) foot.name = 'shoe';
         foot.rotation.y = side * .15;
         box(foot, navy, 0, -.035, 0, 1.13, .37, 1.14, .09);
         box(foot, blue, 0, .075, 0, 1.14, .36, 1.17, .115);

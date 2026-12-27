@@ -47,6 +47,7 @@ function centipede(g, t, attack) {
             box(link, gold, 0, .42, 0, .47, .07, .35, .027);
             box(link, lemon, 0, .46, 0, .30, .025, .21, .01);
         }
+        if (g.userData.chassis) continue;
         for (const s of sides) for (const z of [-.24, .24]) {
             const step = t - i * 1.1 + (z > 0 ? Math.PI : 0);
             const foot = group(link, .56 * s, .025, z);
@@ -77,7 +78,7 @@ function crab(g, t, attack) {
         box(side, cream, .49, .99, .25, .47, .44, .40, .13);
         ball(side, ink, .49, .98, .45, .113, .127, .05);
         ball(side, '#ffffff', .46, 1.03, .49, .029);
-        for (let j = 0; j < 3; j++) {
+        if (!g.userData.chassis) for (let j = 0; j < 3; j++) {
             const stride = Math.sin(t + j * 2.1) * s;
             const hip = [.68, -.22, .35 - j * .49];
             const knee = [1.36 + j * .18, -.30, .74 - j * .85 + .08 * stride];
@@ -156,7 +157,9 @@ function fan(g, t, attack) {
         box(flap, carbon, 0, 0, 0, .25, .87, .46, .1);
         stamp(flap, '#72bfe7', [[.09,.67],[.29,.62],[.69,-.80],[.10,-.47]], .26, .06);
         for (const y of [-.04, -.27]) box(flap, gold, .29, y, .19, .35, .1, .07, .03).rotation.z = -.48;
+        if (g.userData.chassis) continue;
         const foot = group(g, 1.22 * s, .18, .06);
+        if (s > 0) foot.name = 'shoe';
         box(foot, ink, 0, .24, 0, .56, .56, .68, .12);
         box(foot, silver, 0, 0, .12, .76, .42, 1.04, .14);
         for (const j of sides) box(foot, gold, j * .117, -.05, .64, .19, .21, .2, .06);
