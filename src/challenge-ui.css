@@ -194,6 +194,7 @@ body.map-open #challenge-open,
     outline-offset: -3px;
 }
 .challenge-art {
+    position: relative;
     display: grid;
     place-items: center;
     border-radius: 11px;
@@ -209,6 +210,34 @@ body.map-open #challenge-open,
     height: 85%;
     max-height: 44px;
     object-fit: contain;
+}
+.challenge-art i {
+    position: absolute;
+    bottom: -2px;
+    right: -2px;
+    width: 19px;
+    height: 19px;
+    border: 2px solid white;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: #50647a;
+    color: white;
+}
+.challenge-art i svg {
+    width: 13px;
+    height: 13px;
+}
+[data-status='done'] .challenge-art i {
+    background: #087955;
+}
+[data-status='progress'] .challenge-art i {
+    background: #1261bd;
+}
+[data-status='locked'] .challenge-art img,
+[data-status='progress'] .challenge-art img {
+    filter: grayscale(1);
+    opacity: .63;
 }
 .challenge-copy {
     min-width: 0;
@@ -264,6 +293,14 @@ body.map-open #challenge-open,
 #challenge-list .achieved progress::-webkit-progress-value {
     background: #20ab78;
 }
+#challenge-list button[data-status='locked']:not(.needs) small,
+#challenge-dialog [data-status='locked'] em {
+    color: #54657b;
+}
+#challenge-list .achieved, #challenge-detail[data-status='done'] {
+    background: #effbf5;
+}
+#challenge-dialog [data-status='done'] em,
 #challenge-list .achieved small {
     color: var(--teal);
 }
@@ -331,22 +368,22 @@ body.map-open #challenge-open,
     z-index: 12;
     max-width: min(244px, calc(100vw - 16px));
     min-height: 44px;
-    background: #fff9e9;
+    background: #f4f9ff;
     padding: 7px;
     font-size: 12px;
     line-height: 1.3;
-    border: 1px solid #ffcf56;
+    border: 1px solid #83b3e8;
 }
 #challenge-track b {
     display: block;
-    color: #7d5108;
+    color: var(--blue);
     margin-bottom: 1px;
 }
 #challenge-track .icon {
     width: 17px;
-    color: #996820;
+    color: var(--blue);
 }
-#challenge-track img {
+#challenge-track .challenge-art {
     width: 32px;
     height: 32px;
 }
@@ -366,7 +403,18 @@ body.growth-open #challenge-track {
     pointer-events: none;
     animation: challenge-notice 0.32s ease-out;
 }
-#challenge-toast img {
+#challenge-toast[data-status='progress'] {
+    background: #f4f9ff;
+    border: 1px solid #83b3e8;
+    animation: none;
+}
+#challenge-toast[data-status='progress'] small {
+    color: var(--blue);
+}
+#challenge-toast[data-status='progress'] b {
+    font-size: 13px;
+}
+#challenge-toast > img {
     width: 44px;
     height: 44px;
 }

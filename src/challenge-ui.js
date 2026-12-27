@@ -3,6 +3,8 @@ import { rectangleSizes, rectangleTypes } from './rect-build.js';
 
 const trophy =
     '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v5a6 6 0 0 1-12 0z" fill="#ffda61"/><path d="M6 6H2v1q0 5 6 5m10-6h4v1q0 5-6 5m-4 3v5m-5 1h10"/></svg>';
+const lockMark = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="2"/><rect x="3" y="7" width="10" height="8" rx="2" fill="currentColor"/></svg>';
+const checkMark = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l3.5 3.5L13 5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const pin =
     '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 3 6 6-4 1-4 6-5-5 6-4zM10 14l-7 7"/></svg>';
 const $ = (id) => document.getElementById('challenge-' + id);
@@ -38,6 +40,14 @@ export function installChallengeUI({ describe, tr, fillPictures, hold, category 
     const condition = (type) => tr(...CHALLENGES[type].condition);
     const name = (type) => tr(...CHALLENGES[type].name);
     const picture = (type) => '<img alt="" data-art="' + describe(type).art + '">';
+    function rewardArt(type) {
+        const done = !locked(state, type);
+        return '<span class="challenge-art">' + picture(type) +
+            '<i>' + (done ? checkMark : lockMark) + '</i></span>';
+    }
+    const status = type => !locked(state, type) ? 'done' : count(type) > 0 ? 'progress' : 'locked';
+    const statusText = type => status(type) === 'done' ? tr('완료', 'Done')
+        : status(type) === 'progress' ? tr('진행 중', 'In progress') : tr('미달성', 'Locked');
     const prerequisite = (type) => CHALLENGES[type].requires?.find((t) => locked(state, t));
 
     function close() {
@@ -112,13 +122,11 @@ export function installChallengeUI({ describe, tr, fillPictures, hold, category 
                 const { label } = describe(type);
                 const unlocked = !locked(state, type);
                 const needs = prerequisite(type);
-                const badge = unlocked
-                    ? tr('완료', 'Done')
-                    : needs
-                      ? describe(needs).label + tr(' 필요', ' first')
-                      : meter(type);
-                return `<button type="button" data-challenge="${type}" aria-pressed="${focused === type}" class="${unlocked ? 'achieved' : needs ? 'needs' : ''}">
-                <span class="challenge-art">${picture(type)}</span>
+                const badge = needs && !unlocked
+                    ? describe(needs).label + tr(' 필요', ' first')
+                    : statusText(type) + (unlocked ? '' : '<br>' + meter(type));
+                return `<button type="button" data-status="${status(type)}" data-challenge="${type}" aria-pressed="${focused === type}" class="${unlocked ? 'achieved' : needs ? 'needs' : ''}">
+                ${rewardArt(type)}
                 <span class="challenge-copy"><b>${label}</b><em>${tracked === type ? pin : ''}${name(type)}</em>
                 <span>${condition(type)}</span></span>
                 <small>${badge}</small>
@@ -177,8 +185,9 @@ export function installChallengeUI({ describe, tr, fillPictures, hold, category 
                 '</button>';
         }
         const tip = !unlocked && hint(type);
-        detail.innerHTML = `<span class="challenge-art">${picture(type)}</span>
-            <div><strong>${label} · ${sizes.get(type)}</strong><em>${name(type)} · ${meter(type)}</em>
+        detail.dataset.status = status(type);
+        detail.innerHTML = `${rewardArt(type)}
+            <div><strong>${label} · ${sizes.get(type)}</strong><em>${name(type)} · ${unlocked ? meter(type) : statusText(type) + ' ' + meter(type)}</em>
             <p>${condition(type)}</p>${tip ? '<small>' + tip + '</small>' : ''}</div>${action}`;
     }
     function renderTracker(screen) {
@@ -188,8 +197,9 @@ export function installChallengeUI({ describe, tr, fillPictures, hold, category 
         const key = [locale, tracked, count(tracked)].join('|');
         if (key === trackKey) return;
         trackKey = key;
+        tracker.dataset.status = status(tracked);
         tracker.innerHTML =
-            picture(tracked) +
+            rewardArt(tracked) +
             '<span><b>' +
             describe(tracked).label +
             ' · ' +
@@ -211,6 +221,7 @@ export function installChallengeUI({ describe, tr, fillPictures, hold, category 
             tracker.hidden = true;
         }
         const { label } = describe(type);
+        notice.dataset.status = 'done';
         notice.innerHTML =
             trophy +
             picture(type) +
@@ -229,7 +240,9 @@ export function installChallengeUI({ describe, tr, fillPictures, hold, category 
     function celebrate(type) {
         if (!CHALLENGES[type]) return;
         backlog.push(type);
-        if (notice.hidden) announce();
+        if (!notice.hidden && notice.dataset.status !== 'progress') return;
+        clearTimeout(noticeTimer);
+        announce();
     }
     function sync(v, screen, language) {
         state = v;
@@ -258,12 +271,13 @@ export function installChallengeUI({ describe, tr, fillPictures, hold, category 
             !tracked
         ) {
             // A partial landing is a personal best, not an accumulated kill count.
+            notice.dataset.status = 'progress';
             notice.innerHTML =
-                picture('ram') +
+                rewardArt('ram') +
                 '<span><small>' +
                 name('ram') +
                 ' · ' +
-                tr('최고 ', 'Best ') +
+                tr('진행 중 · 최고 ', 'In progress · Best ') +
                 meter('ram') +
                 '</small><b>' +
                 condition('ram') +
