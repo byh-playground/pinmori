@@ -77,7 +77,7 @@ import {
     squadInAction,
     createGuide,
     radarPlan,
-    squadPlan,
+    squadPlan, openingJumpDirection,
     scoutRecommendation,
     scoutOrderMatches,
     observedPatrols,
@@ -2847,8 +2847,9 @@ function jumpPracticePoint() {
     const map = getWorldMap(state);
     const gap = hullFarthestDistance(base, base) + 30;
     const portals = getWorldPortals(state);
+    const preferred = openingJumpDirection(state) ?? villageHeading(base);
     for (const angle of [0, -Math.PI / 4, Math.PI / 4, -Math.PI / 2, Math.PI / 2, Math.PI]) {
-        const direction = villageHeading(base) + angle;
+        const direction = preferred + angle;
         const distance = gap + 150;
         const point = { x: base.x + DMath.cos(direction) * distance, y: base.y + DMath.sin(direction) * distance };
         if (!clearGroundPoint(map, point, gap) || portals.some(p =>

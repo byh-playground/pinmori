@@ -42,7 +42,7 @@ import {
 import { MULTIPLAYER_TICK_MS } from './multiplayer-protocol.js';
 import {
     OPEN_WORLD, createEcology, worldLoot, zoneAt, fieldDeath, villageDeath, survivalWait,
-    serviceFields, serviceVillages, hasDueFields, hasDueVillages, withinOrigin, fieldGroupRules, fieldGroupHomeAllowed, openingGuards,
+    serviceFields, serviceVillages, hasDueFields, hasDueVillages, withinOrigin, fieldGroupRules, fieldGroupHomeAllowed, openingGuards, starterPatrol,
     createPlacementIndex, sleepingNear, chunkAt, putSleeping,
 } from './world-ecology.js';
 import {
@@ -204,7 +204,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.68.0',
+    version: '0.68.1',
     villageSpeed: 60,
     units: {
         worker: {
@@ -469,7 +469,7 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const MULTIPLAYER_FORMAT = 32;
+export const MULTIPLAYER_FORMAT = 33;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -1713,8 +1713,7 @@ function initializeOpenCampaign(state, generation) {
 function campaignOpening({ start, deposits, groups, starter }) {
     if (!starter) return start;
     const mine = deposits.reduce((a, b) => DISTANCE(a, start) <= DISTANCE(b, start) ? a : b);
-    const { id, starterHome: patrol } = groups.filter(g => g.starterHome)
-        .reduce((a, b) => DISTANCE(a.starterHome, mine) <= DISTANCE(b.starterHome, mine) ? a : b);
+    const { id, starterHome: patrol } = starterPatrol(groups, mine);
     const opening = OPEN_WORLD.starter;
     const advance = clamp(DISTANCE(start, mine) - opening.mineClearance, 0, opening.advance);
     const distance = DISTANCE(start, patrol);
