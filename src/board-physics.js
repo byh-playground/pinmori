@@ -2,7 +2,7 @@ import { CampaignBoards } from './board-runtime.js';
 import { OPEN_WORLD } from './ecology-settings.js';
 import { TerrainNavigation } from './terrain-navigation.js';
 import { HullNavigationAtlas } from './hull-navigation.js';
-import { villageFaction, factionsHostile } from './content.js';
+import { FactionRelations } from './content.js';
 import {
     ObstacleField,
     SurfaceMotion,
@@ -38,7 +38,7 @@ export class BoardRuntimeRegistry {
         let rt = this.#instances.get(key);
         if (rt && rt.unlockedBoard === world.unlockedBoard) return rt;
         const map = this.#tuning.mapOf(world);
-        const group = villageFaction(
+        const group = FactionRelations.village(
             CampaignBoards.isOpen(world) ? CampaignBoards.definition(world).villages.length : 1,
         );
         rt = new BoardPhysics(this.#tuning, map, world.unlockedBoard, this.#tuning.isExpedition(world), group);
@@ -167,7 +167,7 @@ export class BoardPhysics {
                 const a = Math.floor(index / groups),
                     b = index % groups;
                 if (a > impulseGroup || b > impulseGroup) return a === b ? PASS : SOLID;
-                return a === impulseGroup || b === impulseGroup || factionsHostile(a, b) ? SOLID : SOFT;
+                return a === impulseGroup || b === impulseGroup || FactionRelations.hostile(a, b) ? SOLID : SOFT;
             }),
         );
         this.#relationCount = groups;
