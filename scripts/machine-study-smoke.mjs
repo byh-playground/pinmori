@@ -24,13 +24,13 @@ const { createBattleWorld, stepGame } = await import('@game/sim');
 const { beginBattle, observedDeck, battleResult } = await import('../src/battle-forecast.js');
 const { TacticalStudies } =
     await import('../src/tactical-forecast.js');
-const { machinePlans, rectangleCells } = await import('../src/rect-build.js');
+const { machinePlans, GridRectangle } = await import('../src/rect-build.js');
 
 function deck(type) {
     const buildings = [{ type: 'core', col: 4, row: 2, count: 0 }];
     if (type) {
         const [w, h] = machinePlans.find((plan) => plan[2].includes(type));
-        buildings.push({ type, col: 0, row: 0, cells: rectangleCells(2 * w, 2 * h) });
+        buildings.push({ type, col: 0, row: 0, cells: GridRectangle.cells(2 * w, 2 * h) });
     }
     return { cols: 10, rows: 6, buildings };
 }
