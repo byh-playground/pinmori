@@ -3,14 +3,15 @@ import { resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { allowInstrumentedMain, serveGame } from './lib/serve-game.mjs';
 
-const scenes = process.env.PINMORI_LOADOUT === '1'
+const worker = process.env.PINMORI_LOADOUT === 'worker';
+const scenes = worker ? ['bareMove', 'equippedMove'] : process.env.PINMORI_LOADOUT === '1'
     ? ['bare', 'equipped', 'bareMove', 'equippedMove']
     : ['start', 'portal', 'max', 'maxMove'];
 const seed = 271828;
 
 // Run inside the local game module via Playwright only. The normal loop and
 // FrameMetrics own all measured frames. Accelerate construction before sampling.
-function prepareScene({ scene, seed }) {
+function prepareScene({ scene, seed, worker }) {
     // The title launch starts a worker. Its next snapshot would otherwise
     // replace the local benchmark scene before the first measured frame.
     campaignClient?.close();
@@ -99,6 +100,8 @@ function prepareScene({ scene, seed }) {
         setup.missiles = state.buildings.filter(b => b.type === 'missileTurret').length;
         if (setup.orbits !== 71 || setup.missiles !== 48) throw Error('Unexpected fixture composition');
     }
+    // Hand the completed village to the same expedition host used by New Game.
+    if (worker) launchCampaign(snapshotGame(state), true);
     return setup;
 }
 
@@ -147,7 +150,7 @@ async function measure(browser, url, mobile) {
                 window.benchmark = {
                     prepare: ${prepareScene.toString()},
                     reset() { frameMetrics.clear(); return [state.base.x, state.base.y]; },
-                    read() { return { report: performanceReport(),
+                    read() { return { report: performanceReport(), adapter: campaignClient?.mode,
                         frames: frameMetrics.snapshot({limit:frameMetrics.capacity}).frames,
                         position: [state.base.x,state.base.y] }; }
                 };`;
@@ -173,8 +176,9 @@ async function measure(browser, url, mobile) {
         for (const scene of scenes) {
             const setup = await page.evaluate((args) => window.benchmark.prepare(args), {
                 scene,
-                seed,
+                seed, worker,
             });
+            if (worker) await page.waitForFunction(() => !!window.__pinVillage.diagnostics().expeditionSimulationAdapter);
             await page.waitForTimeout(1400);
             const [x, y] = await page.evaluate(() => window.benchmark.reset());
             await page.waitForTimeout(4800);
@@ -191,6 +195,7 @@ async function measure(browser, url, mobile) {
                     travel,
                     browser: browser.version(),
                     graphics,
+                    adapter: sample.adapter,
                     ...summarize(sample),
                 }),
             );
