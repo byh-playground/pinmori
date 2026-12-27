@@ -8,6 +8,9 @@ on:
       - 'src/multiplayer-*.js'
       - 'src/main.js'
       - 'src/renderer.js'
+      - 'src/challenge-ui.js'
+      - 'src/debug-panel.js'
+      - 'scripts/debug-browser-smoke.mjs'
       - 'src/game-dom.js'
       - 'src/game-locale-view.js'
       - 'src/expedition-cues.js'
@@ -36,6 +39,7 @@ jobs:
       - run: node scripts/multiplayer-region-smoke.mjs
       - run: node scripts/multiplayer-spatial-network-smoke.mjs
       - run: npx playwright install --with-deps chromium
+      - run: node scripts/debug-browser-smoke.mjs
       - run: node scripts/multiplayer-browser-smoke.mjs
       - run: PINMORI_GAMEKIT_DIR=.qa-gamekit npm run smoke:expedition-runtime
       - run: npm run smoke:expedition-pwa

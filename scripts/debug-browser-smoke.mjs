@@ -1,5 +1,5 @@
 import { chromium } from 'playwright';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { serveGame } from './lib/serve-game.mjs';
 await mkdir('.cache', { recursive: true });
@@ -17,6 +17,21 @@ try {
         locale: 'ko-KR',
     });
     page.setDefaultTimeout(15000);
+    // Keep the SDK's pinned bytes, including the browser's SRI validation,
+    // without making this smoke depend on CDN availability.
+    if (!process.argv[2]) {
+        const index = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+        const map = JSON.parse(index.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
+        const prefix = new URL('.', map.imports['@gamekit/input']).href;
+        await page.route(prefix + '**', async route => {
+            const file = new URL(route.request().url()).pathname.split('/').pop();
+            await route.fulfill({
+                body: await readFile(new URL('../.qa-gamekit/' + file, import.meta.url)),
+                contentType: 'text/javascript',
+                headers: { 'Access-Control-Allow-Origin': '*' },
+            });
+        });
+    }
     const errors = [];
     page.on('pageerror', (e) => {
         console.log(e.message);

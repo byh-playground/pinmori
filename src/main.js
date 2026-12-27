@@ -1,10 +1,10 @@
 import { GameLocaleView } from './game-locale-view.js';
 import { DomValue, GameIcons } from './game-dom.js';
-import { installChallengeUI } from './challenge-ui.js';
+import { ChallengePanel } from './challenge-ui.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
 import { machineSlot, mountOwner } from './machine-slots.js';
 import { GIANTS } from './giants.js';
-import { installDebugPanel } from './debug-panel.js';
+import { DebugPanel } from './debug-panel.js';
 import { ChallengeProfile } from './challenge-profile.js';
 import { rectangleBetween, rectangleTypes, rectangleSizes } from './rect-build.js';
 import { RectPicker } from './rect-picker.js';
@@ -4366,7 +4366,7 @@ const SQUAD_ROLES = {
 let facilityLanguage = null;
 let displayedPatterns = null;
 let referenceTab = 'barracks';
-const challengeUI = installChallengeUI({
+const challengeUI = new ChallengePanel({
     tr, fillPictures,
     category: () => activeScreen === 'build' ? referenceTab : 'all',
     describe(type) {
@@ -4440,7 +4440,7 @@ function updatePatternList() {
     for (const el of list.children) {
         const type = el.dataset.pattern;
         const def = CONFIG.buildings[type];
-        const locked = challengeUI.locked(state,type);
+        const locked = ChallengePanel.locked(state,type);
         if (locked) {
             const meter = challengeUI.meter(type);
             if (el.dataset.availability === 'locked' && el.dataset.meter === meter) continue;
@@ -4860,7 +4860,7 @@ function showRectangle() {
     const items = tabTypes(w, h).map(type => {
         const check = getRectPreview(state, type, col, row, w, h);
         const squad = CONFIG.buildings[type].squad;
-        const locked = challengeUI.locked(state, type);
+        const locked = ChallengePanel.locked(state, type);
         const price = CONFIG.buildings[type].cost.parts + tr(' 부품', ' parts');
         return {
             type, price, locked, recommended: !locked && suggested === type,
@@ -4882,7 +4882,7 @@ function confirmRectangle(buildingType, inspectedLock = false) {
     if (!rectBuild || !releasePoint || facilityMode !== 'place') return;
     const { col, row, w, h } = rectBuild;
     if (!tabTypes(w, h).includes(buildingType)) return clearRectangle();
-    if (inspectedLock || challengeUI.locked(state, buildingType)) return challengeUI.show(buildingType);
+    if (inspectedLock || ChallengePanel.locked(state, buildingType)) return challengeUI.show(buildingType);
     const check = getRectPreview(state, buildingType, col, row, w, h);
     clearRectangle();
     if (!check.ok) return toast(buildCheckReason({ ...check, chain: { type: buildingType } }), true);
@@ -5942,7 +5942,7 @@ async function boot() {
         if (showcaseDemo) document.documentElement.dataset.showcaseReady = '1';
         if (buildDebug && !community) {
             settings.guideOff = true;
-            debugPanel = installDebugPanel({
+            debugPanel = new DebugPanel({
                 giantPreview: renderer.art.giantPreview,
                 available: () => !!campaignClient && !startingCampaign && state?.status === 'playing' &&
                     !modalOpen && !multiplayer && ['play', 'build'].includes(activeScreen),
