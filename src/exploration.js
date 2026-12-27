@@ -8,7 +8,7 @@ import { CampaignBoards, CampaignNeighborhood } from '@game/board-runtime';
 import { EcologyGrid, OPEN_WORLD } from '@game/world-ecology';
 import { STARTER_ROUTE } from '@game/content';
 import { rulesOf } from './mode-rules.js';
-import { threatSignals, inScanRange } from './radar.js';
+import { RadarSurvey } from './radar.js';
 
 const contacts = new WeakMap();
 const surveyedDesigns = new WeakMap();
@@ -162,7 +162,7 @@ export function exploration(state) {
     const owner = state.id ?? 0;
     const chunks = CampaignNeighborhood.playerNeighborhood(state.base, state.units, owner);
     const visible = point => chunks.has(EcologyGrid.chunk(point.x, point.y));
-    const known = point => visible(point) || (reading && inScanRange(reading, point));
+    const known = point => visible(point) || (reading && RadarSurvey.contains(reading, point));
     const gate = getRegionalStronghold(state);
     const pad = getChargingPad(state);
     const definition = CampaignBoards.definition(state);
@@ -192,7 +192,7 @@ export function exploration(state) {
     for (const signal of reading?.threats ?? []) {
         if (!visible(signal)) threats.set(threatKey(signal), signal);
     }
-    for (const signal of threatSignals(state, state.units, visible)) {
+    for (const signal of RadarSurvey.signals(state, state.units, visible)) {
         threats.set(threatKey(signal), signal);
     }
     const power = CombatPower.ofVillage(state, state.units.filter(u => u.villageId === owner && u.hp > 0));

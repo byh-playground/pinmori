@@ -180,14 +180,20 @@ export const MULTIPLAYER_PLAYER_FACTIONS = Object.freeze([
     0, ...Array.from({ length: MULTIPLAYER_MAX_PLAYERS - 1 }, (_, i) => FIRST_GUEST_FACTION + i),
 ]);
 const firstVillageFaction = MULTIPLAYER_PLAYER_FACTIONS.at(-1) + 1;
-export const villageFaction = slot => firstVillageFaction + slot;
-export function factionsHostile(a, b) {
+export class FactionRelations {
+    static of(actor) { return actor.factionId ?? actor.side ?? 0; }
+    static opponents(source, target) { return FactionRelations.hostile(FactionRelations.of(source), FactionRelations.of(target)); }
+static village(slot) { return firstVillageFaction + slot; }
+static hostile(a, b) {
     if (a === b) return false;
     // Only a player may contest a regional objective.
     if (a === GUARD_FACTION || b === GUARD_FACTION)
         return MULTIPLAYER_PLAYER_FACTIONS.includes(a === GUARD_FACTION ? b : a);
     return true;
 }
+}
+
+
 
 // Regional objectives only supply identity and location.
 export const STRONGHOLDS = [

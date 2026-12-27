@@ -1250,3 +1250,5 @@ VillageMind binds a fresh controller to each restored AI record. Budget reservat
 0.74.14: Scoped save validators share a single expedition definition and fixed clock. Validation bounds, field schema, presence/omission rules and error behavior are unchanged.
 
 0.74.15: Per-village challenge ledgers and per-unit contact/cargo marks own milestone updates; stored fields, recovery, progress, rewards and networking are unchanged.
+
+0.74.16: The private village intelligence ledger owns sightings, news and rivalry for the active seat and board. Radar queries and actor relationships are scoped without changing what any player sees.

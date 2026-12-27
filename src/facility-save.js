@@ -4,7 +4,7 @@ import { MachineMount } from './machine-slots.js';
 import { UnitDefinition } from './unit-definition.js';
 import { FacilityRecipe } from './rect-build.js';
 import { SaveNumbers } from './save-numbers.js';
-import { surveyedDeposits, RADAR_LIMITS, inScanRange } from './radar.js';
+import { RADAR_LIMITS, RadarSurvey } from './radar.js';
 import { OPEN_WORLD } from './world-ecology.js';
 import { rulesOf } from './mode-rules.js';
 import { VillageIdentity } from './village-identity.js';
@@ -121,7 +121,7 @@ export class FacilitySave {
         if (!scan || scan.boardId !== boardId || !Number.isSafeInteger(scan.tick) ||
             scan.tick < 0 || scan.tick > world.tick || scan.tick >= nextScanTick)
             throw new Error('저장된 레이더 탐지 시점이 잘못되었습니다.');
-        const deposits = surveyedDeposits(world, boardId, scan);
+        const deposits = RadarSurvey.deposits(world, boardId, scan);
         if (!Array.isArray(scan.deposits) || scan.deposits.length !== deposits.length ||
             !Array.isArray(scan.villages) || scan.villages.length > RADAR_LIMITS.villages ||
             !Array.isArray(scan.threats) || scan.threats.length > RADAR_LIMITS.threats)
@@ -143,7 +143,7 @@ export class FacilitySave {
             for (const point of scan.villages) {
                 const { id, cols, rows, style, layout, villageSlot, fighting } = point;
                 if (!Number.isSafeInteger(id) || id < 0 || id > world.nextId || id === owner.id ||
-                    seen.has(id) || !inScanRange(scan, point) || (fighting !== undefined && fighting !== true))
+                    seen.has(id) || !RadarSurvey.contains(scan, point) || (fighting !== undefined && fighting !== true))
                     throw new Error('저장된 레이더 마을 정보가 잘못되었습니다.');
                 seen.add(id);
                 if (point.identity !== undefined && (!VillageIdentity.isValid(point.identity) || villageSlot == null ||

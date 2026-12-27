@@ -18,7 +18,7 @@ import {
 } from '@game/sim';
 import { CampaignNeighborhood } from '@game/board-runtime';
 import { battleTarget, exploration } from './exploration.js';
-import { villageNews } from './village-news.js';
+import { VillageIntelligence } from './village-news.js';
 
 export class ExpeditionObservation {
     static #hud(player) {
@@ -97,7 +97,7 @@ export class ExpeditionObservation {
             combatAlert: getCombatAlert(player),
             battleReport: battleReports.read(player),
             battleTarget: battleTarget(player),
-            villageNews: villageNews(player),
+            villageNews: VillageIntelligence.feed(player),
             circuitLane: getCircuitLane(player),
             chargingPad: getChargingPad(player),
             ecology: {

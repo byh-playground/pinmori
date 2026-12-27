@@ -2,7 +2,7 @@ import { CHALLENGE_TARGETS } from "./challenge-targets.js";
 import { ChallengeLedger } from "./challenges.js";
 import { VillageHull, VillageFrame } from "./village-footprint.js";
 import { VILLAGE_JUMP } from "./village-jump.js";
-import { factionsHostile } from "./content.js";
+import { FactionRelations } from "./content.js";
 
 const RECENT = 8;
 const NEAR_CORE = 300;
@@ -26,7 +26,7 @@ export class FieldChallengeTracker {
   static #enemy(v, other) {
     return (
       other.base.hp > 0 &&
-      factionsHostile(v.base.factionId, other.base.factionId)
+      FactionRelations.hostile(v.base.factionId, other.base.factionId)
     );
   }
 
@@ -85,7 +85,7 @@ export class FieldChallengeTracker {
         (u) =>
           u.hp > 0 &&
           u.type !== "worker" &&
-          factionsHostile(v.base.factionId, u.factionId) &&
+          FactionRelations.hostile(v.base.factionId, u.factionId) &&
           VillageHull.distance(v.base, u) <= NEAR_CORE,
       )
     )

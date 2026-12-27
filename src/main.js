@@ -72,7 +72,7 @@ import { RadarForecastController } from './radar-forecast.js';
 import { BATTLE_HORIZON_MS } from './battle-forecast.js';
 import { SETTLEMENT_STYLES } from './settlement-profile.js';
 import { VillageIdentity } from './village-identity.js';
-import { newsText, villageNews } from './village-news.js';
+import { VillageNewsText, VillageIntelligence } from './village-news.js';
 import {
     GUIDE_STEPS,
     advanceGuide,
@@ -1316,7 +1316,7 @@ function notifyVillage(current, news) {
     if (news.kind === 'rise' && (report?.fights.size || !$('battle-hud').hidden)) return;
     const wrap = $('toasts');
     if (wrap.querySelector('.warning, .milestone')) return;
-    const notice = toast(newsText(news, settings.language), news.kind === 'arrival', news.kind !== 'arrival');
+    const notice = toast(VillageNewsText.format(news, settings.language), news.kind === 'arrival', news.kind !== 'arrival');
     notice?.classList.add('village-news');
 }
 function handleEvents(current, events = current.events.splice(0)) {
@@ -3637,7 +3637,7 @@ function scoutingChange(point, before) {
 // a defeat from a contact disappearing from range or losing radar power.
 function showBoardNews(radar, snapshot) {
     const panel = $('board-news');
-    const events = snapshot && villageNews(state);
+    const events = snapshot && VillageIntelligence.feed(state);
     panel.hidden = !events?.length;
     if (panel.hidden) {
         panel.open = false;
@@ -3648,7 +3648,7 @@ function showBoardNews(radar, snapshot) {
     radar.latestNews = events[0];
     const [summary, list] = panel.children;
     DomValue.setText(summary.firstElementChild, tr('기판 소식', 'Board news') + ' ' + events.length);
-    DomValue.setText(summary.lastElementChild, newsText(events[0], settings.language));
+    DomValue.setText(summary.lastElementChild, VillageNewsText.format(events[0], settings.language));
     DomValue.setAttribute(list, 'aria-label', tr('최근 소식부터', 'Most recent first'));
     list.replaceChildren(...events.map(event => {
         const item = document.createElement('li');
@@ -3656,7 +3656,7 @@ function showBoardNews(radar, snapshot) {
         const crest = VillageIdentity.insignia(event.subject);
         symbol.textContent = crest.mark;
         symbol.style.color = crest.color;
-        item.append(symbol, newsText(event, settings.language));
+        item.append(symbol, VillageNewsText.format(event, settings.language));
         return item;
     }));
 }
