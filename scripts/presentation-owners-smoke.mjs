@@ -56,3 +56,5 @@ assert.equal(ExpeditionCueTrack.soundFor({ type: 'special-impact', attackKind: '
 console.log(
     'Visual/audio ownership: source labels/markup round-trip, glyph fallback, independent marker hysteresis, scene order, per-session footsteps.',
 );
+
+await import('./world-label-view-smoke.mjs');

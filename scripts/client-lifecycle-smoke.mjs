@@ -81,3 +81,7 @@ pointers.release();
 assert(pointers.consumeSuppressed(2));
 assert(!pointers.consumeSuppressed(2));
 assert.equal(pointers.size, 0);
+
+await import('./preview-interaction-smoke.mjs');
+
+await import('./minimap-owner-smoke.mjs');
