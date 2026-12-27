@@ -71,7 +71,7 @@ import { occupiesCell, touchesCell } from './grid-patterns.js';
 import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGap, orbitGeometry, orbitTargetClearance } from './orbit.js';
 import { buildRallySlots } from './rally-formation.js';
 import { unitBodyScale, giantPattern, bossPatternsFor, fighterPower, FACILITY_DEFENSE_WEIGHTS } from './campaign-encounters.js';
-import { GIANTS } from './giants.js';
+import { GIANTS, GIANT_SIZE } from './giants.js';
 import { captureBodies, sweepTools } from './giant-sweep.js';
 import { BOSS_PATTERN_EFFECT, stepBossPatterns, validBossPatterns } from './boss-patterns.js';
 import { bossStrikeTouches, createBossStrikeShape } from './boss-pattern-geometry.js';
@@ -175,7 +175,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.74.11',
+    version: '0.74.12',
     villageSpeed: 60,
     units: {
         worker: {
@@ -6141,7 +6141,7 @@ function strikeContacts(state,rt,source,pattern,action,from,to) {
         giantContact(state,rt,source,target,origin,{...pattern,angle:action.angle});
     }
     // Include targets which cross the weapon and end beyond its footprint.
-    const extent = source.chain ? 600 : pattern.range+200;
+    const extent = source.chain ? 600 * GIANT_SIZE.body : pattern.range+200;
     queryHostileUnits(rt,source,source.x,source.y,extent+actorRadiusLimit(state));
     visitWeaponBodies(state,rt,touch,source,accepts);
     for(const village of state.villages)touch(village.base);
