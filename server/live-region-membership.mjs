@@ -1,5 +1,5 @@
 import { LIVE_JOIN_WINDOW_MS, LIVE_JOIN_CAPTURE_MS, MULTIPLAYER_LIMITS } from '../src/multiplayer-protocol.js';
-import { boardZones } from '../src/multiplayer-grid.js';
+import { RegionGrid } from '../src/multiplayer-grid.js';
 
 export class RegionRoster {
     static get transitionLead() {
@@ -68,7 +68,7 @@ export class LiveRegionMembership {
             p.factionId = faction;
             this.#room.startTransition({
                 sources: [],
-                partitions: [{ players: [p.id], zones: boardZones(0).filter((z) => this.#room.orphanZones.has(z)) }],
+                partitions: [{ players: [p.id], zones: RegionGrid.board(0).filter((z) => this.#room.orphanZones.has(z)) }],
                 joins: [p.id],
                 kind: 'cold-entry',
                 initialTick: this.#room.clock(),

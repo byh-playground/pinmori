@@ -2,7 +2,7 @@ import { deterministicMath as DMath } from './simulation-sdk.js';
 import {
     CONFIG, SALVAGE, hostile, battleReports, getCampaignBoard, getChargingPad, getRegionalStronghold, getWorldPortals, villageLoot,
 } from '@game/sim';
-import { expeditionValue } from './expedition-value.js';
+import { ExpeditionValuation } from './expedition-value.js';
 import { CombatPower } from './combat-power.js';
 import { CampaignBoards, CampaignNeighborhood } from '@game/board-runtime';
 import { EcologyGrid, OPEN_WORLD } from '@game/world-ecology';
@@ -220,7 +220,7 @@ export function exploration(state) {
         portals: getWorldPortals(state).filter(known),
     };
     const rivals = result.stronghold?.power ? [...result.villages, result.stronghold] : result.villages;
-    const plan = expeditionValue({
+    const plan = new ExpeditionValuation({
         base: state.base, power, rivals, deposits: result.deposits, parts: state.resources.parts,
     });
     for (const point of result.deposits) point.value = plan.gather(point);

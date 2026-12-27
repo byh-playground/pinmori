@@ -2,7 +2,7 @@ import { deterministicMath as DMath } from './simulation-sdk.js';
 // Off-screen encounters lease actual existing villages. The stable owner zone
 // travels with both participants across a sealed authority handoff.
 import { EcologyGrid } from './world-ecology.js';
-import { boardZones } from './multiplayer-grid.js';
+import { RegionGrid } from './multiplayer-grid.js';
 
 const engagement = 1400;
 const leaseMs = 45000;
@@ -103,7 +103,7 @@ export function validEncounter(ec, now, boardId) {
     const owned = ec.encountersByOwner;
     if (owned === undefined) return true;
     if (!owned || Array.isArray(owned) || typeof owned !== 'object') return false;
-    const board = new Set(boardZones(boardId)), seen = new Set();
+    const board = new Set(RegionGrid.board(boardId)), seen = new Set();
     for (const [key, lease] of Object.entries(owned)) {
         const zone = Number(key);
         if (key !== String(zone) || !board.has(zone) || !lease || typeof lease !== 'object' ||

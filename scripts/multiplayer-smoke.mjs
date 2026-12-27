@@ -12,7 +12,7 @@ registerHooks({resolve(spec,context,next) {
 const {CONFIG,createGame,createMultiplayerWorld,joinMultiplayer,leaveMultiplayer,multiplayerPlayer,stepGame,
     snapshotMultiplayer,restoreMultiplayer,snapshotGame,getView,getMovePreview,getRectPreview,applyCommand,multiplayerRegionReport}=await import('../src/sim.js');
 const { acceptsExpeditionCommand: accepts, EXPEDITION_MANAGEMENT_COMMANDS } = await import('../src/multiplayer-protocol.js');
-const { zonesAround } = await import('../src/multiplayer-grid.js');
+const { RegionGrid } = await import('../src/multiplayer-grid.js');
 const { completedChallenges } = await import('./lib/unlocked-fixture.mjs');
 const { CHALLENGES, isUnlocked } = await import('../src/challenges.js');
 const checkOpening = village => {
@@ -181,7 +181,7 @@ for (const village of [home, guest]) {
     const radar = village.buildings.find(b => b.type === 'radar');
     assert.equal(radar.scan?.boardId, village.boardId);
     const row = coverage.players.find(player => player.id === village.regionPlayer);
-    const nearby = zonesAround(village.boardId, village.base, CONFIG.buildings.radar.scanRadius);
+    const nearby = RegionGrid.around(village.boardId, village.base, CONFIG.buildings.radar.scanRadius);
     assert.ok(nearby.every(zone => row.hard.includes(zone)), 'Scan radius covered by region ownership');
 }
 multiplayerRegionReport(resumed);

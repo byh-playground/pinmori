@@ -266,7 +266,7 @@ assert.deepEqual(snapshotGame(loaded), snapshotGame(idle));
 console.log('Independent ownership, offscreen scouting, fog and replay PASS');
 
 // Same observations, same tradeoff, regardless of who controls the opponent.
-const { expeditionValue } = await import('../src/expedition-value.js');
+const { ExpeditionValuation } = await import('../src/expedition-value.js');
 const ore = { x: 1000, y: 1200, parts: 500 };
 const actor = {
     base: { x: 1000, y: 2000, hp: 4500, maxHp: 4500 },
@@ -276,7 +276,7 @@ const actor = {
 const rival = { id: 0, x: 2500, y: 2000, power: { full: 35 } };
 const remote = { ...rival, x: 6800 };
 const third = { id: 1, x: 1950, y: 2000, power: { full: 90 } };
-const valueFor = (...rivals) => expeditionValue({ ...actor, rivals });
+const valueFor = (...rivals) => new ExpeditionValuation({ ...actor, rivals });
 const close = valueFor(rival), far = valueFor(remote);
 const sameNPC = { target: { x: rival.x, y: rival.y, id: 77 }, strength: 35 };
 assert.equal(close.attack(rival), valueFor(sameNPC).attack(sameNPC));
@@ -285,7 +285,7 @@ assert(far.attack(remote) < far.gather(ore));
 assert(valueFor(rival, third).attack(rival) < close.attack(rival));
 assert(close.attack({ ...rival, fighting: true }) > close.attack(rival));
 assert(close.attack({ ...rival, caution: true }) < close.attack(rival));
-const damaged = expeditionValue({ ...actor, base: { ...actor.base, hp: 1500 }, rivals: [rival] });
+const damaged = new ExpeditionValuation({ ...actor, base: { ...actor.base, hp: 1500 }, rivals: [rival] });
 assert(damaged.attack(rival) < damaged.gather(ore));
 const clusters = [0, 1, 2].map(() => []);
 const board = (await import('@game/board-runtime')).CampaignBoards.definition(idle);
