@@ -4,7 +4,7 @@ import { deterministicMath as DMath } from './simulation-sdk.js';
 import { SeededPRNG, statelessRandom, UniformGrid, ObstacleField } from './simulation-sdk.js';
 import { SOLO_ROUTES, STARTER_ROUTE, ENTRY_OFFSET, boardPoint } from './content.js';
 import { BOARD_SIZE, ECOLOGY_ZONE_SIZE } from './multiplayer-grid.js';
-import { siteProfile } from './settlement-profile.js';
+import { SettlementProfile } from './settlement-profile.js';
 import { assignChallengeSites } from './challenge-targets.js';
 import { GIANTS, GIANT_HABITATS, GIANT_BOARD_LEVEL } from './giants.js';
 import { CAMPAIGN_TERRAIN_GENERATION, ROUTE_SETTLEMENTS, campaignTerrain, distanceToTerrainRect, terrainRectPolygon } from './campaign-terrain.js';
@@ -537,7 +537,7 @@ export function serviceVillages(def, ecology, nowMs, adapter, eligible = () => t
         if (slot.regionAbsent || slot.entityId !== null || slot.dueMs > nowMs || !eligible(slot)) continue;
         const site = def.villages[slot.id], z = def.zones[site.zoneId];
         const rng = rand(def.seed, def.boardId, 502, slot.id, slot.sequence, slot.dueMs);
-        const profile = siteProfile(def.boardId, site, def.seed);
+        const profile = SettlementProfile.forSite(def.boardId, site, def.seed);
         if (site.specialty) profile.specialty = site.specialty;
         let p;
         for (let i = 0; i < C.attempts; i++) {

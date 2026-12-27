@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 const { hullDistance } = await import('@game/village-footprint');
 const { tacticalDecision } = await import('@game/village-tactics');
-const { escapeJump, finishJump } = await import('@game/village-jump-policy');
+const { VillageJumpPolicy } = await import('@game/village-jump-policy');
 
 const base = (x, y, flags = {}) => ({
     x, y, rows: 6, cols: 6, hp: 2000, maxHp: 2000, radius: 112,
@@ -33,13 +33,13 @@ const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const escaping = village(base(2000, 2000));
 const danger = unit(2000, 2015);
 const trapped = view({ enemies: [danger] });
-const escape = escapeJump(escaping, trapped, options, escaping.home);
+const escape = VillageJumpPolicy.escape(escaping, trapped, options, escaping.home);
 assert.equal(escape?.type, aim);
 assert.ok(escape.x > escaping.base.x);
 assert.ok(escape.releaseAfterMs <= 850);
-assert.equal(escapeJump(escaping, trapped, { jumpAllowed: () => false }, escaping.home), null);
-assert.equal(escapeJump(escaping, view({ enemies: [unit(1900, 2000, 'melee')] }), options, escaping.home), null);
-assert.equal(escapeJump(escaping, view({ enemies: [danger], sees: () => false }), options, escaping.home), null);
+assert.equal(VillageJumpPolicy.escape(escaping, trapped, { jumpAllowed: () => false }, escaping.home), null);
+assert.equal(VillageJumpPolicy.escape(escaping, view({ enemies: [unit(1900, 2000, 'melee')] }), options, escaping.home), null);
+assert.equal(VillageJumpPolicy.escape(escaping, view({ enemies: [danger], sees: () => false }), options, escaping.home), null);
 
 const attacker = village(base(2000, 3000));
 const target = base(2780, 3000, { id: 2, isCore: true, hp: 7, moving: true,
@@ -48,25 +48,25 @@ const foe = village(target, { id: 2, factionId: 10, order: { type: 'move' }, bui
 const allies = [unit(2370, 3230, 'ranged', { factionId: 9, villageId: 1 })];
 const chase = view({ allies, cores: [{ target, village: foe }], fortifications: [foe] });
 attacker.villages = [attacker, foe];
-const finish = finishJump(attacker, chase, options, target);
+const finish = VillageJumpPolicy.finish(attacker, chase, options, target);
 assert.equal(finish?.type, aim);
 assert.ok(finish.releaseAfterMs <= 950);
-assert.equal(finishJump(attacker, chase, { ...options, finishShotClear: () => false }, target), null);
+assert.equal(VillageJumpPolicy.finish(attacker, chase, { ...options, finishShotClear: () => false }, target), null);
 target.lastHitFaction = 7;
-assert.equal(finishJump(attacker, chase, options, target), null);
+assert.equal(VillageJumpPolicy.finish(attacker, chase, options, target), null);
 target.lastHitFaction = 9;
 target.rebuildUntilMs = 3000;
-assert.equal(finishJump(attacker, chase, options, target), null);
+assert.equal(VillageJumpPolicy.finish(attacker, chase, options, target), null);
 delete target.rebuildUntilMs;
 target.moving = false;
-assert.equal(finishJump(attacker, chase, options, target), null);
+assert.equal(VillageJumpPolicy.finish(attacker, chase, options, target), null);
 target.moving = true;
-assert.equal(finishJump(attacker, view({ ...chase, allies: [] }), options, target), null);
+assert.equal(VillageJumpPolicy.finish(attacker, view({ ...chase, allies: [] }), options, target), null);
 foe.buildings = [facility('coilTurret')];
-assert.equal(finishJump(attacker, chase, options, target), null);
+assert.equal(VillageJumpPolicy.finish(attacker, chase, options, target), null);
 foe.buildings = [];
-assert.equal(finishJump(attacker, view({ ...chase, enemies: [unit(2700, 3000)] }), options, target), null);
-assert.equal(finishJump(attacker, view({ ...chase, reports: [{ target: { x: 2630, y: 3000 } }] }), options, target), null);
+assert.equal(VillageJumpPolicy.finish(attacker, view({ ...chase, enemies: [unit(2700, 3000)] }), options, target), null);
+assert.equal(VillageJumpPolicy.finish(attacker, view({ ...chase, reports: [{ target: { x: 2630, y: 3000 } }] }), options, target), null);
 
 // Generic clustered fighters must never trigger the old opening jump.
 const attack = village(base(2000, 2000), {

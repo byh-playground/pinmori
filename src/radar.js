@@ -1,7 +1,7 @@
 import { rulesOf } from './mode-rules.js';
 import { CONFIG, hostile } from './sim.js';
 import { combatPower } from './combat-power.js';
-import { settlementStyle } from './settlement-profile.js';
+import { SettlementProfile } from './settlement-profile.js';
 import {
     boardDefinition,
     boardPlayerIds,
@@ -42,7 +42,7 @@ function scanDesign(state, village) {
         id, cols: base.cols, rows: base.rows, layout,
         ...(village.villageSlot != null && { villageSlot: village.villageSlot }),
         ...(village.identity && { identity: playerIdentity(state, village.identity) }),
-        style: settlementStyle(layout, brain.style),
+        style: SettlementProfile.styleOf(layout, brain.style),
     };
 }
 

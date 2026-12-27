@@ -15,32 +15,34 @@ const suffixes = [
 const marks = ['◆', '▲', '●', '■', '✦', '✚', '⬟', '★'];
 const colors = ['#ff9292', '#ffd069', '#bcabff', '#89c7ff', '#ff9fd7', '#ffad73', '#d7dc83', '#b2c0ed'];
 
-export function makeIdentity(seed, board, slot, generation) {
-    const code = (Math.imul(board * 32 + slot, 101) + (seed ^ (seed >>> 8))) & 255;
-    return { code, generation, wins: 0, rivalry: 0, stage: 0 };
-}
+export class VillageIdentity {
+    static create(seed, board, slot, generation) {
+        const code = (Math.imul(board * 32 + slot, 101) + (seed ^ (seed >>> 8))) & 255;
+        return { code, generation, wins: 0, rivalry: 0, stage: 0 };
+    }
 
-export function identityName({ code, generation }, lang = 'ko') {
-    const language = lang === 'en' ? 1 : 0;
-    const name = prefixes[code >> 4][language] + suffixes[code & 15][language];
-    return generation ? name + ' ' + (generation + 1) : name;
-}
+    static nameOf({ code, generation }, lang = 'ko') {
+        const language = lang === 'en' ? 1 : 0;
+        const name = prefixes[code >> 4][language] + suffixes[code & 15][language];
+        return generation ? name + ' ' + (generation + 1) : name;
+    }
 
-export const isChampion = identity => identity?.wins >= 2;
+    static isChampion(identity) { return identity?.wins >= 2; }
 
-export function insignia(identity) {
-    const { code, generation, wins, stage } = identity;
-    // Codes are a permutation modulo 32 within one board. Keep those five
-    // bits unchanged even when adjacent slots have different generations.
-    const key = code ^ ((generation & 1) << 5);
-    const shape = key & 7;
-    const color = colors[(key >> 3) & 7];
-    const tier = isChampion(identity) ? 3 : wins ? 2 : stage ? 1 : 0;
-    return { color, mark: marks[shape], shape, tier };
-}
+    static insignia(identity) {
+        const { code, generation, wins, stage } = identity;
+        // Codes are a permutation modulo 32 within one board. Keep those five
+        // bits unchanged even when adjacent slots have different generations.
+        const key = code ^ ((generation & 1) << 5);
+        const shape = key & 7;
+        const color = colors[(key >> 3) & 7];
+        const tier = VillageIdentity.isChampion(identity) ? 3 : wins ? 2 : stage ? 1 : 0;
+        return { color, mark: marks[shape], shape, tier };
+    }
 
-export function validIdentity(identity) {
-    return !!identity && ['code', 'generation', 'wins', 'rivalry', 'stage'].every(key =>
-        Number.isSafeInteger(identity[key]) && identity[key] >= 0) &&
-        identity.code < 256 && identity.stage <= 17;
+    static isValid(identity) {
+        return !!identity && ['code', 'generation', 'wins', 'rivalry', 'stage'].every(key =>
+            Number.isSafeInteger(identity[key]) && identity[key] >= 0) &&
+            identity.code < 256 && identity.stage <= 17;
+    }
 }

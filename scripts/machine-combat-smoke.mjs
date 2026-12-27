@@ -100,10 +100,10 @@ base.jump = {};
 assert.equal(machineDrive(owner, {}, hooks, step, TIME.stepMs), step);
 
 const { createMultiplayerWorld, multiplayerPlayer } = await import('@game/sim');
-const { settlementProfile } = await import('../src/settlement-profile.js');
+const { SettlementProfile } = await import('../src/settlement-profile.js');
 const { settlementLayout, economyCommand } = await import('../src/settlement-layout.js');
 const { combatPower } = await import('../src/combat-power.js');
-const profile = settlementProfile(5,2,2,271828);
+const profile = SettlementProfile.forCamp(5,2,2,271828);
 const layout = settlementLayout(profile,CONFIG);
 assert.ok(layout.some(b=>CONFIG.buildings[b.type].machine));
 assert.ok(layout.reduce((n,b)=>n+b.invested.parts,0)<=profile.partsBudget);

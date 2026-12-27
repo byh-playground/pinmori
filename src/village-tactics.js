@@ -7,12 +7,12 @@ import { expeditionValue } from './expedition-value.js';
 import { boardRecord, playerNeighborhood } from './board-runtime.js';
 import { chunkAt } from './world-ecology.js';
 import { hullDistance, hullExterior } from './village-footprint.js';
-import { escapeJump, finishJump } from './village-jump-policy.js';
+import { VillageJumpPolicy } from './village-jump-policy.js';
 import { UnitGrowth } from './unit-growth.js';
 import { combatPower } from './combat-power.js';
 import { fighterPower } from './campaign-encounters.js';
 import { rulesOf } from './mode-rules.js';
-import { aiTraits } from './settlement-profile.js';
+import { SettlementProfile } from './settlement-profile.js';
 import { hasSalvage } from './salvage.js';
 import { inScanRange, recentlyFighting } from './radar.js';
 
@@ -178,7 +178,7 @@ export function tacticalDecision(v, brain, options = {}) {
     const now = v.elapsedMs;
     const prior = brain.tactics;
     const committed = prior && now < prior.untilMs;
-    const traits = aiTraits(brain.style);
+    const traits = SettlementProfile.traitsOf(brain.style);
     const view = observations(v);
     if (rulesOf(v).fieldStudy) considerRival(v, brain, view);
     const threat = !!view.closest;
@@ -195,7 +195,7 @@ export function tacticalDecision(v, brain, options = {}) {
     const move = (intent, point, id = null, duration) => {
         const alreadyThere = distance(v.base, point) <= TACTICS.movementTolerance;
         const onCourse = v.base.target && distance(v.base.target, point) <= TACTICS.movementTolerance;
-        const jump = intent === 'recover' ? escapeJump(v, view, options, point) : null;
+        const jump = intent === 'recover' ? VillageJumpPolicy.escape(v, view, options, point) : null;
         const command = jump ?? (onCourse ? null : alreadyThere
             ? (v.order.type === 'attack' || v.base.target ? { type: 'recall' } : null)
             : { type: 'move', x: point.x, y: point.y });
@@ -288,7 +288,7 @@ export function tacticalDecision(v, brain, options = {}) {
         // Once per opponent in this engagement, and never as an opener.
         if (target.isCore && committed && prior.intent === 'attack' && prior.targetId === target.id &&
             brain.finishJumpTargetId !== target.id) {
-            const jump = finishJump(v, view, options, target);
+            const jump = VillageJumpPolicy.finish(v, view, options, target);
             if (jump) {
                 brain.finishJumpTargetId = target.id;
                 return respond('attack', target, target.id, jump);

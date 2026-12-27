@@ -68,7 +68,7 @@ import { ExpeditionGoal } from './expedition-goal.js';
 import { radarForecast, pruneRadarForecast, resetRadarForecast } from './radar-forecast.js';
 import { BATTLE_HORIZON_MS } from './battle-forecast.js';
 import { SETTLEMENT_STYLES } from './settlement-profile.js';
-import { identityName, insignia, isChampion } from './village-identity.js';
+import { VillageIdentity } from './village-identity.js';
 import { newsText, villageNews } from './village-news.js';
 import {
     GUIDE_STEPS,
@@ -2186,7 +2186,7 @@ function updateBattleView() {
         const description = target.identity ? name + ' · ' + villageRecord(target) : name;
         setAttribute(label, 'title', description);
         setAttribute(label, 'aria-label', description);
-        label.style.color = target.identity ? insignia(target.identity).color : '';
+        label.style.color = target.identity ? VillageIdentity.insignia(target.identity).color : '';
         setText($('battle-health'), Math.ceil(target.hp).toLocaleString() + ' / ' + target.maxHp.toLocaleString());
         $('battle-bar').style.width = Math.max(0, 100 * target.hp / target.maxHp) + '%';
         setText($('battle-focus'), tr('전투 보기', 'View fight'));
@@ -2960,7 +2960,7 @@ function sightName(site) {
     if (site.kind === 'mine') return tr('광맥', 'Deposit') + ' · ' + Math.floor(site.point.parts);
     if (site.kind === 'giant')
         return tr(GIANTS[site.giant].name, GIANTS[site.giant].en);
-    const name = site.identity ? identityName(site.identity, settings.language) : tr('다른 마을', 'Rival');
+    const name = site.identity ? VillageIdentity.nameOf(site.identity, settings.language) : tr('다른 마을', 'Rival');
     return joinStatus(name, site.kind === 'fight' ? tr('교전 중', 'Fighting') : tr('운반 중', 'Hauling'));
 }
 
@@ -3179,7 +3179,7 @@ function updateWorldLabels() {
         }
         if (marker.kind === 'ic-tag') {
             const { identity, crest } = marker;
-            const title = identity.rivalry ? tr('숙적', 'Rival') : isChampion(identity) ? tr('강자', 'Champion') : '';
+            const title = identity.rivalry ? tr('숙적', 'Rival') : VillageIdentity.isChampion(identity) ? tr('강자', 'Champion') : '';
             const count = identity.wins ? tr(`${identity.wins}승`, `${identity.wins}W`) : '';
             const [mark, name] = label.element.children;
             if (label.color !== crest.color) {
@@ -3187,7 +3187,7 @@ function updateWorldLabels() {
                 label.element.style.setProperty('--crest', crest.color);
             }
             setText(mark, crest.mark);
-            setText(name, identityName(identity, settings.language));
+            setText(name, VillageIdentity.nameOf(identity, settings.language));
             setText(label.text, [title, count].filter(Boolean).join(' '));
             label.element.classList.toggle('rival', identity.rivalry > 0);
             continue;
@@ -3545,8 +3545,8 @@ function styleName(point) {
 function compactVillageName(point, withMark = true) {
     const { identity } = point;
     if (!identity) return styleName(point);
-    const title = identity.rivalry ? tr('숙적 ', 'Rival ') : isChampion(identity) ? tr('강자 ', 'Champion ') : '';
-    return title + (withMark ? insignia(identity).mark + ' ' : '') + identityName(identity, settings.language);
+    const title = identity.rivalry ? tr('숙적 ', 'Rival ') : VillageIdentity.isChampion(identity) ? tr('강자 ', 'Champion ') : '';
+    return title + (withMark ? VillageIdentity.insignia(identity).mark + ' ' : '') + VillageIdentity.nameOf(identity, settings.language);
 }
 function villageRecord(point) {
     const { identity } = point;
@@ -3686,7 +3686,7 @@ function drawFieldVillages(layer, villages, expanded) {
         setAttribute(marker, 'data-field-ic', point.id);
         setAttribute(marker, 'data-risk', point.risk);
         setText(marker.firstElementChild, [fieldICName(point), villageRecord(point), contactActivity(point)].filter(Boolean).join(' · '));
-        const crest = expanded && point.identity && insignia(point.identity);
+        const crest = expanded && point.identity && VillageIdentity.insignia(point.identity);
         setText(marker.children[3], crest ? crest.mark : '');
         if (crest) setAttribute(marker.children[3], 'fill', crest.color);
         const badge = marker.children[2];
@@ -3824,7 +3824,7 @@ function showBoardNews(radar, snapshot) {
     list.replaceChildren(...events.map(event => {
         const item = document.createElement('li');
         const symbol = document.createElement('b');
-        const crest = insignia(event.subject);
+        const crest = VillageIdentity.insignia(event.subject);
         symbol.textContent = crest.mark;
         symbol.style.color = crest.color;
         item.append(symbol, newsText(event, settings.language));
@@ -3918,7 +3918,7 @@ function updateContactList(radar) {
     const featured = radar.contacts.filter(c => {
         const key = c.kind === 'village' ? 'village/' + c.point.rank : c.kind;
         if (choices.has(key)) return c === selected || c === recommended || c.point.approach ||
-            c.point.fighting || c.point.identity?.rivalry || isChampion(c.point.identity);
+            c.point.fighting || c.point.identity?.rivalry || VillageIdentity.isChampion(c.point.identity);
         choices.add(key);
         return true;
     });
@@ -3944,7 +3944,7 @@ function updateContactList(radar) {
             const record = preview.children[7];
             record.hidden = !identity;
             if (identity) {
-                const { color, mark, tier } = insignia(identity);
+                const { color, mark, tier } = VillageIdentity.insignia(identity);
                 setAttribute(preview.firstElementChild, 'data-mark', mark);
                 preview.style.setProperty('--crest-color', color);
                 setAttribute(preview, 'data-tier', tier);

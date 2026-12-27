@@ -1,7 +1,7 @@
 import { SeededPRNG, statelessRandom } from './simulation-sdk.js';
 import { combatPower } from './combat-power.js';
 import { rulesOf } from './mode-rules.js';
-import { SETTLEMENT_STYLES, aiTraits } from './settlement-profile.js';
+import { SettlementProfile, SETTLEMENT_STYLES } from './settlement-profile.js';
 import { CORE_REPAIR_COST, getRectPreview, getVillageExpansion } from './sim.js';
 import { rectangleSizes, rectangleTypes } from './rect-build.js';
 import { equipmentPriorities } from './equipment-policy.js';
@@ -414,7 +414,7 @@ export function economyCommand(village, config, brain, { threat, retreat, view }
     if (canSave && brain.limit - power >= stats.barracks.power) {
         const expansion = getVillageExpansion(village);
         const fill = expansion.used / expansion.cells;
-        const { investment } = aiTraits(brain.style);
+        const { investment } = SettlementProfile.traitsOf(brain.style);
         if (brain.savingLevel === expansion.level || fill * investment >= economy.expansionFill) {
             if (expansion.ok) {
                 clearSavings(brain);

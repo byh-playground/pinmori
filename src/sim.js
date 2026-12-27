@@ -10,11 +10,11 @@ import {
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
 import { VillageCollision } from './village-collision.js';
 import { ActorMotion } from './actor-motion.js';
-import { makeIdentity, validIdentity, identityName } from './village-identity.js';
+import { VillageIdentity } from './village-identity.js';
 import { noteVillageScan, noteRival, noteVillageDefeat, rememberedContact, validPlayerVillageIntel, validVillageNews } from './village-news.js';
 import { ownedRemoteEncounters, validEncounter } from './remote-encounter.js';
 import { stepFieldStudy, validStudy } from './tactical-forecast.js';
-import { aiTraits, settlementLoot, settlementProfile, siteProfile, settlementStyle, SETTLEMENT_STYLES, villageGrid } from './settlement-profile.js';
+import { SettlementProfile, SETTLEMENT_STYLES } from './settlement-profile.js';
 import { combatPower } from './combat-power.js';
 import { settlementLayout } from './settlement-layout.js';
 import { finishFights } from './encounters.js';
@@ -199,7 +199,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.74.1',
+    version: '0.74.2',
     villageSpeed: 60,
     units: {
         worker: {
@@ -581,8 +581,8 @@ function hullExtent(base, dx, dy) {
 export const getVillageLevel = (base) => (base.cols - 4) / 2;
 const gridStage = (base) => getVillageLevel(base) - 1;
 const villageExpansionCost = (level) => {
-    const current = villageGrid(level);
-    const next = villageGrid(level + 1);
+    const current = SettlementProfile.grid(level);
+    const next = SettlementProfile.grid(level + 1);
     const addedCells = next.cols * next.rows - current.cols * current.rows;
     const cellCost = VILLAGE_GROWTH.firstExpansionCellCost +
         VILLAGE_GROWTH.expansionCellCostStep * (level - 1);
@@ -595,7 +595,7 @@ function validVillageGrid(base, large) {
     // A denser deck must not unlock additional grid levels.
     if (base.compactGrid && base.cols > 40) return false;
     const level = getVillageLevel(base);
-    if (!Number.isSafeInteger(level) || level < 1 || base.rows !== villageGrid(level).rows)
+    if (!Number.isSafeInteger(level) || level < 1 || base.rows !== SettlementProfile.grid(level).rows)
         return false;
     const shape = villageShape(base);
     return DMath.hypot(shape.halfWidth, shape.halfHeight) <= gridRadiusLimit(large);
@@ -604,7 +604,7 @@ function validVillageGrid(base, large) {
 export function getVillageExpansion(state) {
     const base = state.base;
     const level = getVillageLevel(base);
-    const next = villageGrid(level + 1);
+    const next = SettlementProfile.grid(level + 1);
     const cost = villageExpansionCost(level);
     const used = state.buildings.reduce((sum, b) => sum + (b.cells?.length ?? b.w * b.h), 0);
     const result = {
@@ -797,7 +797,7 @@ function initializeWorld(state) {
     state.combatAlerts = {};
 }
 function growthLimit(profile, style, guard) {
-    return profile.targetPower * (guard ? 1 : aiTraits(style).growth);
+    return profile.targetPower * (guard ? 1 : SettlementProfile.traitsOf(style).growth);
 }
 
 function settlementBrain(profile, style, guard) {
@@ -816,16 +816,16 @@ function makeSettlement(state, site, profile) {
     // A shared world is initialized as a campaign using the shared terrain generation.
     const roaming = slotId != null && rulesOf(state).roamingVillages &&
         state.openWorld?.generationVersion === CAMPAIGN_TERRAIN_GENERATION;
-    const identity = roaming ? makeIdentity(state.seed, board, slotId, site.sequence) : null;
+    const identity = roaming ? VillageIdentity.create(state.seed, board, slotId, site.sequence) : null;
     const layout = settlementLayout({ ...profile, roaming }, CONFIG);
-    const style = settlementStyle(layout, profile.style);
+    const style = SettlementProfile.styleOf(layout, profile.style);
     const brain = settlementBrain(profile, style, slotId == null || profile.opening);
     const fresh = initialGameState(state.mode, state.seed);
     const hp = profile.coreHp ?? villageMaxHp(stage);
     const id = nextId(state);
     const v = {
         id, board, boardId: board, factionId, style, brain,
-        name: identity ? identityName(identity) : site.name ?? SETTLEMENT_STYLES[style].label[0],
+        name: identity ? VillageIdentity.nameOf(identity) : site.name ?? SETTLEMENT_STYLES[style].label[0],
         ...(identity && { identity }),
         ...(slotId == null ? { stronghold: true } : { villageSlot: slotId }),
         ...(profile.opening && { opening: true }),
@@ -1348,7 +1348,7 @@ function settlementPolicy(v, allowJump = false) {
     for (const command of villageCommands(v, v.brain, options)) {
         applyCommand(v, command);
         if (command.type === 'buildRect') {
-            v.style = settlementStyle(v.buildings, v.brain.style);
+            v.style = SettlementProfile.styleOf(v.buildings, v.brain.style);
             if (!v.identity) v.name = SETTLEMENT_STYLES[v.style].label[0];
         }
     }
@@ -1649,7 +1649,7 @@ function placeBoardDeposits(state, definition) {
 }
 
 function placeBoardStronghold(state, definition, site) {
-    makeSettlement(state, site, settlementProfile(definition.boardId, 3, 0, definition.seed));
+    makeSettlement(state, site, SettlementProfile.forCamp(definition.boardId, 3, 0, definition.seed));
 }
 
 function initializeOpenBoard(state, id, player = null, preferred = null) {
@@ -1722,7 +1722,7 @@ function initialGameState(mode, seed) {
             y: 850,
             hp: VILLAGE_GROWTH.initialHp,
             maxHp: VILLAGE_GROWTH.initialHp,
-            ...villageGrid(1),
+            ...SettlementProfile.grid(1),
             compactGrid: true,
             target: null,
             moving: false,
@@ -1749,7 +1749,7 @@ function initialGameState(mode, seed) {
 // A scenario supplies only observed values. It never references live actors,
 // unobserved opponents, saved worlds or AI controllers.
 function deployBattleDeck(v, deck, x, y, heading) {
-    const grid = villageGrid(getVillageLevel(deck));
+    const grid = SettlementProfile.grid(getVillageLevel(deck));
     const maxHp = deck.maxHp ?? villageMaxHp(grid.stage);
     const hp = clamp(deck.hp ?? maxHp, 0, maxHp);
     Object.assign(v.base, grid, { x, y, hp, maxHp, heading, dir: heading });
@@ -1797,7 +1797,7 @@ export function createBattleWorld({ a, b, distance = 750 }) {
     world.villages.push(attachVillage(world, opponent));
     const { width, height } = getWorldMap(world);
     // Short AI trials can start within closing distance of both hulls.
-    const halfWidth = deck => villageShape({ ...villageGrid(getVillageLevel(deck)), compactGrid: true }).halfWidth;
+    const halfWidth = deck => villageShape({ ...SettlementProfile.grid(getVillageLevel(deck)), compactGrid: true }).halfWidth;
     const gap = clamp(distance, halfWidth(a) + halfWidth(b) + 100, width / 2);
     deployBattleDeck(world.villages[0], a, (width - gap) / 2, height / 2, 0);
     deployBattleDeck(opponent, b, (width + gap) / 2, height / 2, Math.PI);
@@ -2409,10 +2409,10 @@ export function villageLoot(state, site, layout = site.buildings, fullPower) {
     const board = site.boardId ?? site.board;
     const slot = site.villageSlot;
     const siteDef = slot == null ? null : boardDefinition(state, board).villages[slot];
-    const profile = siteDef ? siteProfile(board, siteDef, worldOf(state).seed)
-        : settlementProfile(board, 3, 0, worldOf(state).seed);
+    const profile = siteDef ? SettlementProfile.forSite(board, siteDef, worldOf(state).seed)
+        : SettlementProfile.forCamp(board, 3, 0, worldOf(state).seed);
     if (slot == null) return profile.loot;
-    return settlementLoot(profile, layout, fullPower ?? combatPower({ buildings: layout }, []).full, CONFIG.buildings);
+    return SettlementProfile.loot(profile, layout, fullPower ?? combatPower({ buildings: layout }, []).full, CONFIG.buildings);
 }
 
 export function getRegionalStronghold(state) {
@@ -7423,8 +7423,8 @@ function validateRadarScan(building, board, world, owner) {
                 seen.has(id) || !inScanRange(scan, point) || (fighting !== undefined && fighting !== true))
                 throw new Error('저장된 레이더 마을 정보가 잘못되었습니다.');
             seen.add(id);
-            if (point.identity !== undefined && (!validIdentity(point.identity) || villageSlot == null ||
-                point.identity.code !== makeIdentity(world.seed, boardId, villageSlot, point.identity.generation).code))
+            if (point.identity !== undefined && (!VillageIdentity.isValid(point.identity) || villageSlot == null ||
+                point.identity.code !== VillageIdentity.create(world.seed, boardId, villageSlot, point.identity.generation).code))
                 throw new Error('저장된 마을 표식이 잘못되었습니다.');
             if (owner.villageSlot != null) {
                 assertFinite(point.power, 'radar.power', 0, Number.MAX_SAFE_INTEGER);
@@ -7437,7 +7437,7 @@ function validateRadarScan(building, board, world, owner) {
                 !Number.isSafeInteger(cols) || !Number.isSafeInteger(rows) ||
                 layout.length > cols * rows || layout.some(b => b?.progress !== 1))
                 throw new Error('저장된 마을 정찰 정보가 잘못되었습니다.');
-            const base = { cols, rows, compactGrid: true, stage: villageGrid(getVillageLevel({cols})).stage };
+            const base = { cols, rows, compactGrid: true, stage: SettlementProfile.grid(getVillageLevel({cols})).stage };
             validateFacilityLayout({ base, buildings: layout }, true);
         }
     }
@@ -7566,7 +7566,7 @@ function validateVillageMotion({ base, order }, player) {
     }
 }
 function validateStudyDeck({ cols, rows, buildings }) {
-    const base = { cols, rows, compactGrid: true, stage: villageGrid(getVillageLevel({cols})).stage };
+    const base = { cols, rows, compactGrid: true, stage: SettlementProfile.grid(getVillageLevel({cols})).stage };
     const layout = buildings.map(b => {
         const { w, h } = CONFIG.buildings[b.type];
         return { ...b, w, h, progress: 1 };
@@ -7918,7 +7918,7 @@ function restoreOpenCampaign(snapshot) {
         state.unlockedBoard !== CONFIG.boards.length-1) fail();
     const player = data.boards[data.currentBoardId].villages?.find(v => v.id === 0);
     if (!player || state.identity !== undefined || (state.defeatedBy !== undefined &&
-        (state.status !== 'defeat' || !validIdentity(state.defeatedBy) || !state.defeatedBy.rivalry))) fail();
+        (state.status !== 'defeat' || !VillageIdentity.isValid(state.defeatedBy) || !state.defeatedBy.rivalry))) fail();
     if (player.base?.rebuildUntilMs !== undefined)
         assertFinite(player.base.rebuildUntilMs, 'base.rebuildUntilMs', 0, state.elapsedMs + REBUILD_ESCAPE_MS);
     const initialized = data.boards.flatMap((record,id) => record ? [id] : []);
@@ -7962,10 +7962,10 @@ function restoreOpenCampaign(snapshot) {
             if (v !== player) {
                 if (v.lastFieldTick !== undefined && (!deadline(v.lastFieldTick) || v.lastFieldTick > state.tick)) fail();
                 if (v.stronghold ? v.villageSlot != null : !def.villages[v.villageSlot]) fail();
-                const profile = v.stronghold ? settlementProfile(id, 3, 0, state.seed)
-                    : siteProfile(id, def.villages[v.villageSlot], state.seed);
+                const profile = v.stronghold ? SettlementProfile.forCamp(id, 3, 0, state.seed)
+                    : SettlementProfile.forSite(id, def.villages[v.villageSlot], state.seed);
                 if ((v.opening === true) !== Boolean(profile.opening) ||
-                    v.style !== settlementStyle(v.buildings, v.brain.style) ||
+                    v.style !== SettlementProfile.styleOf(v.buildings, v.brain.style) ||
                     v.brain.seed !== profile.layoutSeed ||
                     v.brain.limit !== growthLimit(profile, v.brain.style, v.stronghold || profile.opening) ||
                     (v.stronghold && (v.base.cols !== profile.cols || v.base.rows !== profile.rows)) ||
@@ -7986,13 +7986,13 @@ function restoreOpenCampaign(snapshot) {
             if (v.villageSlot !== undefined) {
                 const slot=ec.villageSlots[v.villageSlot];
                 if (!slot || slot.entityId!==v.id || slots.has(v.villageSlot)) fail();
-                const identity = makeIdentity(state.seed, id, v.villageSlot, slot.sequence - 1);
+                const identity = VillageIdentity.create(state.seed, id, v.villageSlot, slot.sequence - 1);
                 // Older saves have no historical counters. Never infer victories
                 // from unit kills or inherit the previous occupant’s record.
                 if (v.identity === undefined) v.identity = identity;
-                if (!validIdentity(v.identity) || v.identity.code !== identity.code ||
+                if (!VillageIdentity.isValid(v.identity) || v.identity.code !== identity.code ||
                     v.identity.generation !== identity.generation) fail();
-                v.name = identityName(v.identity);
+                v.name = VillageIdentity.nameOf(v.identity);
                 slots.add(v.villageSlot);
             }
             for (const building of v.buildings) register(building.id);
