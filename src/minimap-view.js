@@ -29,9 +29,20 @@ export class MinimapView {
         return pos;
     }
     #pointer = null; #dragStart = null; #dragged = false;
+    // Open-map pan center in world coordinates; null means centered on the
+    // player. Panning moves only the map view, never the field camera.
+    #pan = null; #panStart = null;
 
     get pointer() { return this.#pointer; }
-    beginDrag(id, x, y) { this.#pointer = id; this.#dragStart = {x,y}; this.#dragged = false; }
+    get panCenter() { return this.#pan; }
+    get panStart() { return this.#panStart; }
+    get dragStart() { return this.#dragStart; }
+    movePan(center) { this.#pan = center; }
+    resetPan() { this.#pan = null; }
+    beginDrag(id, x, y, panCenter = null) {
+        this.#pointer = id; this.#dragStart = {x,y}; this.#dragged = false;
+        this.#panStart = panCenter;
+    }
     dragTo(id, x, y) {
         if (this.#pointer !== id) return false;
         if (!this.#dragged && Math.hypot(x - this.#dragStart.x, y - this.#dragStart.y) <= 4) return false;
@@ -40,7 +51,7 @@ export class MinimapView {
     }
     endDrag(id) {
         if (this.#pointer !== id) return false;
-        this.#pointer = this.#dragStart = null;
+        this.#pointer = this.#dragStart = this.#panStart = null;
         return true;
     }
     consumeDrag() { const value = this.#dragged; this.#dragged = false; return value; }
@@ -77,20 +88,16 @@ export class MinimapView {
         }
         this.#resources.set(state, known);
     }
-    frame(snapshot, expanded, scanRadius, world, boardMap = false) {
+    frame(snapshot, expanded, scanRadius, world) {
         this.snapshot = snapshot;
         const [xx, , xy] = this.space.matrix;
         const projectedDiameter = 2 * scanRadius * Math.hypot(xx, xy);
         this.span = snapshot?.reading
             ? projectedDiameter / ((Math.abs(xx) + Math.abs(xy)) * 0.82)
             : world.activeRadius * 3;
-        // Open board map is a whole-board overview, so markers use the
-        // full-board scale; the closed minimap keeps its local scale.
-        this.dotScale = expanded && boardMap
-            ? this.markerScale
-            : this.markerScale * (snapshot
-                ? this.span / (world.activeRadius * 4)
-                : 1);
+        this.dotScale = this.markerScale * (snapshot
+            ? this.span / (expanded ? world.boardSize : world.activeRadius * 4)
+            : 1);
 
     }
     observeFirstScan(facility, reading, stale, elapsedMs, intervalMs) {
@@ -110,6 +117,7 @@ export class MinimapView {
 
     }
     attach(map, state, board, worldMap, language) {
+        this.#pan = null;
         this.source = state;
         this.board = board;
         this.map = worldMap;

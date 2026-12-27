@@ -1,7 +1,9 @@
 // Minimap control regression: the closed minimap is a local view that must
 // drag-pan and tap-jump the camera (desktop mouse and real touch); the open
-// circuit map is a whole-board overview whose drag reaches the far side;
-// closing the map must not leave the gate card squeezed in the minimap wrap.
+// circuit map opens zoomed in on the player (not a whole-board overview)
+// and drag-pans the map view itself to far habitats without dragging the
+// field camera; closing the map must not leave the gate card squeezed in
+// the minimap wrap.
 // Run: npm run smoke:minimap   (PINMORI_CAPTURE_DIR=<dir> also saves captures)
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
@@ -153,35 +155,94 @@ try {
         assert.ok(gate.advW < 130 && gate.advH < 90, name + ' advance button is normal size');
         if (captureDir) await page.screenshot({ path: resolve(captureDir, name + '-map-open.png') });
 
-        // Open map: whole-board overview — all four habitats and the gate
-        // landmark are on it without radar.
-        const overview = await page.evaluate(() => {
+        // Open map: zoomed local view around the player, NOT the whole board.
+        const mapView = () => page.evaluate(() => {
             const map = document.querySelector('#minimap');
             const v = map.viewBox.baseVal;
-            const triangles = (sel) => (map.querySelector(sel).getAttribute('d')?.match(/M/g) ?? []).length;
+            const rect = map.getBoundingClientRect();
+            const matrix = map.getScreenCTM();
+            const bosses = [];
+            for (const sel of ['[data-scan-bosses]', '[data-scan-bosses-dormant]']) {
+                const d = map.querySelector(sel).getAttribute('d') ?? '';
+                for (const m of d.matchAll(/M([\d.-]+) ([\d.-]+)l([\d.-]+) ([\d.-]+)h/g)) {
+                    const apex = { x: Number(m[1]), y: Number(m[2]) };
+                    const center = { x: apex.x, y: apex.y + Number(m[4]) * 0.55 };
+                    const screen = new DOMPoint(center.x, center.y).matrixTransform(matrix);
+                    bosses.push({ ...center, screenX: screen.x, screenY: screen.y });
+                }
+            }
             return {
-                viewWidth: v.width, viewHeight: v.height,
-                bosses: triangles('[data-scan-bosses]') + triangles('[data-scan-bosses-dormant]'),
+                x: v.x, y: v.y, width: v.width, height: v.height,
+                centerX: v.x + v.width / 2, centerY: v.y + v.height / 2,
+                rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+                bosses,
                 gate: map.querySelector('[data-map-stronghold]').getAttribute('visibility'),
-                cameraMark: map.querySelector('[data-map-camera]').getAttribute('points')?.length > 0,
             };
         });
-        console.log(name, 'open-map overview', overview);
-        assert.ok(overview.viewWidth > 200, name + ' open map shows the whole board');
-        assert.equal(overview.bosses, 4, name + ' all four habitats on the open map');
-        assert.equal(overview.gate, 'visible', name + ' gate landmark on the open map');
-        assert.ok(overview.cameraMark, name + ' camera viewport marked on the open map');
+        const openView = await mapView();
+        console.log(name, 'open-map view', openView);
+        assert.ok(openView.width < 120, name + ' open map opens zoomed in, not whole-board');
+        assert.equal(openView.bosses.length, 4, name + ' four habitat markers exist on the open map');
+        assert.equal(openView.gate, 'visible', name + ' gate landmark on the open map');
 
-        // Open map drag: from one side of the board to the opposite side.
-        const bigBox = await page.locator('#minimap').boundingBox();
-        const bigBefore = await camera(page);
-        const big = await drag(page, mobile,
-            { x: bigBox.x + bigBox.width * 0.15, y: bigBox.y + bigBox.height * 0.5 },
-            { x: bigBox.x + bigBox.width * 0.85, y: bigBox.y + bigBox.height * 0.5 });
-        console.log(name, 'open-map drag camera', bigBefore, '-> mid', big.midCamera, '->', big.endCamera);
-        assert.ok(dist(bigBefore, big.midCamera) > 1000, name + ' open map camera follows during drag');
-        assert.ok(dist(bigBefore, big.endCamera) > 20000,
-            name + ' open map drag reaches the far side, moved ' + Math.round(dist(bigBefore, big.endCamera)));
+        // Drag-pan the map view toward the farthest habitat until its marker
+        // is on screen. The field camera must not be dragged along.
+        const panCameraBefore = await camera(page);
+        const target0 = openView.bosses.reduce((a, b) =>
+            Math.hypot(b.x - openView.centerX, b.y - openView.centerY) >
+            Math.hypot(a.x - openView.centerX, a.y - openView.centerY) ? b : a);
+        const targetIndex = openView.bosses.indexOf(target0);
+        let view = openView;
+        let pans = 0;
+        const inside = (v, b) => b.screenX > v.rect.x + 16 && b.screenX < v.rect.x + v.rect.width - 16 &&
+            b.screenY > v.rect.y + 16 && b.screenY < v.rect.y + v.rect.height - 16;
+        while (!inside(view, view.bosses[targetIndex]) && pans < 12) {
+            const b = view.bosses[targetIndex];
+            const cx = view.rect.x + view.rect.width / 2, cy = view.rect.y + view.rect.height / 2;
+            const len = Math.hypot(b.screenX - cx, b.screenY - cy) || 1;
+            const dx = (b.screenX - cx) / len, dy = (b.screenY - cy) / len;
+            const reach = Math.min(view.rect.width, view.rect.height) * 0.36;
+            const from = { x: cx + dx * reach * 0.4, y: cy + dy * reach * 0.4 };
+            const to = { x: cx - dx * reach, y: cy - dy * reach };
+            await drag(page, mobile, from, to);
+            pans++;
+            await page.waitForTimeout(150);
+            view = await mapView();
+        }
+        const panCameraAfter = await camera(page);
+        const centerMoved = Math.hypot(view.centerX - openView.centerX, view.centerY - openView.centerY);
+        console.log(name, 'open-map pan', { pans, centerMoved, target: view.bosses[targetIndex],
+            cameraBefore: panCameraBefore, cameraAfter: panCameraAfter });
+        assert.ok(inside(view, view.bosses[targetIndex]),
+            name + ' far habitat marker panned into view after ' + pans + ' drags');
+        assert.ok(centerMoved > 40, name + ' map view center panned far, moved ' + centerMoved.toFixed(1));
+        assert.ok(dist(panCameraBefore, panCameraAfter) < 100,
+            name + ' panning the map does not drag the field camera');
+        if (captureDir) await page.screenshot({ path: resolve(captureDir, name + '-map-panned.png') });
+
+        // Tap the panned-to habitat marker: contact preview selects it.
+        const bossTap = view.bosses[targetIndex];
+        if (mobile) await page.touchscreen.tap(bossTap.screenX, bossTap.screenY);
+        else await page.mouse.click(bossTap.screenX, bossTap.screenY);
+        await page.waitForTimeout(400);
+        const selected = await page.evaluate(() =>
+            document.querySelector('#contact-list button[aria-pressed="true"]')?.textContent ?? null);
+        console.log(name, 'habitat marker tap selected', selected);
+        assert.ok(selected, name + ' tapping the habitat marker selects its contact');
+
+        // My-location returns the map view to the player.
+        await page.locator('#map-home').scrollIntoViewIfNeeded();
+        const home = await page.locator('#map-home').boundingBox();
+        console.log(name, 'map-home box', home, 'hit', await page.evaluate(({x,y}) =>
+            document.elementFromPoint(x, y)?.id || document.elementFromPoint(x, y)?.className,
+            { x: home.x + home.width / 2, y: home.y + home.height / 2 }));
+        if (mobile) await page.touchscreen.tap(home.x + home.width / 2, home.y + home.height / 2);
+        else await page.locator('#map-home').click();
+        await page.waitForTimeout(400);
+        const homeView = await mapView();
+        const homeGap = Math.hypot(homeView.centerX - openView.centerX, homeView.centerY - openView.centerY);
+        console.log(name, 'map-home view gap', homeGap);
+        assert.ok(homeGap < 6, name + ' my-location returns map view to the player');
 
         // Close: no gate card leaking onto the field screen.
         const close = await page.locator('#map-close').boundingBox();

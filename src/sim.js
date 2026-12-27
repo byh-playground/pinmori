@@ -105,7 +105,9 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
     MAX_ACTOR_RADIUS,
     ...Object.values(GIANTS).map((giant) => giant.radius * UnitGrowth.size(UNIT_LEVEL.maxLevel)),
 );
-const actorRadiusLimit = (state) => CampaignBoards.isOpen(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
+// Giants can appear outside the campaign (battle/debug worlds) too, and
+// their bodies outgrow the troop radius bound either way.
+const actorRadiusLimit = () => MAX_CAMPAIGN_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
 export const MULTIPLAYER_FORMAT = 38;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
@@ -3595,8 +3597,12 @@ function mechanicalHit(state, rt, target, source, contact, driver = state.base) 
     const to = rt.contactVelocity.get(target);
     const nx = DMath.cos(angle), ny = DMath.sin(angle);
     const approach = (from.x - to.x) * nx + (from.y - to.y) * ny;
-    if (contact.turret === 'ram' && from.x * nx + from.y * ny <= 0) return;
-    const closing = speed + approach;
+    const driverForward = from.x * nx + from.y * ny;
+    if (contact.turret === 'ram' && driverForward <= 0) return;
+    // A giant body is shoved by the hull sweep at village speed before the
+    // ram checks contact, so relative approach reads zero. The ram's
+    // closing speed is the village's own charge speed.
+    const closing = speed + (contact.turret === 'ram' ? driverForward : approach);
     if (closing <= 0) return;
     const bodyMass = target.isCore ? target.cols * target.rows : StrikePhysics.mass(target);
     const limit = target.isCore ? CONFIG.impact.hullKickLimit :

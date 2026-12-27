@@ -120,4 +120,4 @@ for (const type of Object.keys(UNIT_RIGS))
             ).draw(motion, ms);
 const actual = hash.digest('hex');
 console.log('16 giant species × 120 frames + authored unit frames:', actual);
-assert.equal(actual, '2394514cce6d6d7c29cb0fbe6682a003b95f24616bdaf16e0d4c389041a39366');
+assert.equal(actual, 'd554e78980b53ede75e1671f0f554e2c83eb7f83cae7391484eff9e5035312a1');

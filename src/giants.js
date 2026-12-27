@@ -4,20 +4,22 @@
 // which articulated model family and idle motion the renderer uses.
 // Stats are level-1 values; unit level multiplies HP and loot like troops.
 //
-// One growth table sizes every giant (0.74.11: bodies doubled). Species
-// values below stay authored at the original scale and the factory applies
-// these factors, so each species keeps its own proportions. Attack reach
-// grows less than the body and warnings lengthen, so a telegraph a squad
-// could walk out of before is still escapable; speed is unchanged because
-// a doubled body at the same speed already pressures more.
+// One growth table sizes every giant (0.74.11: bodies doubled; 0.74.23:
+// doubled again, HP doubled with them). Species values below stay authored
+// at the original scale and the factory applies these factors, so each
+// species keeps its own proportions. Attack reach grows less than the body
+// and warnings lengthen, so a telegraph a squad could walk out of before is
+// still escapable; speed is unchanged because a bigger body at the same
+// speed already pressures more. Loot total is unchanged by the second
+// growth: it drops as one indivisible crate like a village core.
 export const GIANT_SIZE = Object.freeze({
-    body: 2, // visual model scale and collision radius
-    hp: 1.75,
+    body: 4, // visual model scale and collision radius
+    hp: 3.5,
     loot: 1.75,
-    mass: 3,
-    reach: 1.5, // pattern radius, range and line width
+    mass: 9,
+    reach: 1.5, // pattern radius, range and line width (unchanged: already covers the body)
     impulse: 1.25,
-    warningMs: 200, // flat addition, keeps warnings on the 100ms tick
+    warningMs: 400, // flat addition, keeps warnings on the 100ms tick
 });
 const strikeTime = { plow:300, skitter:300, pincer:300, wings:400, pound:300, wreck:600, press:400, drill:300, solder:300 };
 function giant(role, name, en, skill, stats, id, shape, radius, range, warningMs, cooldownMs, impulse, options) {

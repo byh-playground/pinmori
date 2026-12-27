@@ -61,7 +61,10 @@ class BoardAftermath {
         const state = this.#state;
         const baseLoot = CONFIG.units[unit.type].loot ?? OPEN_WORLD.baseLoot;
         const level = UnitGrowth.levelOf(unit);
-        this.#port.addNode(state, unit.x, unit.y, unit.loot ?? (CampaignBoards.isOpen(state) ? WorldEcology.loot(level, baseLoot) : baseLoot));
+        const parts = unit.loot ?? (CampaignBoards.isOpen(state) ? WorldEcology.loot(level, baseLoot) : baseLoot);
+        // A giant's loot is one indivisible crate, hauled whole like a
+        // village core, not dribbled out ten parts per worker trip.
+        this.#port.addNode(state, unit.x, unit.y, parts, 1, unit.boss ? { coreLoot: true } : null);
     }
     creditUnit(unit, rules, ecology) {
         const state = this.#state;

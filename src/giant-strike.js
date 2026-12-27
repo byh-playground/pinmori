@@ -54,7 +54,10 @@ export class GiantStrikeGeometry {
             switch (kind) {
                 case 'pound': {
                     // The twins drop vertically. They never share a splash disk.
-                    end=out(reach,side*r*.95,r+36*s*(1-t*t));
+                    // Fists land low enough that a troop between them is inside
+                    // the contact sphere; at body scale x4 a centre at z=r
+                    // left the gap between the twins untouched.
+                    end=out(reach,side*r*.9,r*.75+18*s*(1-t*t));
                     break;
                 }
                 case 'wreck': {
@@ -63,13 +66,13 @@ export class GiantStrikeGeometry {
                     break;
                 }
                 case 'pincer':
-                    end=out(reach,side*GiantStrikeGeometry.#mix(23*s,r*.85,t),r);
+                    end=out(reach,side*GiantStrikeGeometry.#mix(23*s,r*.7,t),r*.75);
                     break;
                 case 'wings':
-                    end=out(GiantStrikeGeometry.#mix(8*s,reach,t),side*GiantStrikeGeometry.#mix(22*s,r,t),r);
+                    end=out(GiantStrikeGeometry.#mix(8*s,reach,t),side*GiantStrikeGeometry.#mix(22*s,r*.7,t),r*.75);
                     break;
                 case 'solder':
-                    end=out(reach,0,r+44*s*(1-t*t));
+                    end=out(reach,0,r+18*s*(1-t*t));
                     break;
                 case 'drill':
                     end=out(GiantStrikeGeometry.#mix(13*s,reach,t),0,r+12*s*(1-t));

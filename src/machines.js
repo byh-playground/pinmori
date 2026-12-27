@@ -156,8 +156,11 @@ class MachineContactQuery {
         const { halfWidth, halfHeight } = VillageFrame.shape(base);
         const inner = DMath.hypot(halfWidth, halfHeight);
         const outer = (inner * 175) / 132;
+        // Ram reach is measured to the target centre, so a giant body
+        // touching the hull sits further out than the reach itself.
         const radius =
-            (ring ? outer : spec.reach) + (spec.rotor || type === 'hammer' ? hooks.actorRadiusLimit(state) : 0);
+            (ring ? outer : spec.reach) +
+            (spec.rotor || type === 'hammer' || type === 'ram' ? hooks.actorRadiusLimit(state) : 0);
         const at = (x, y = 0) => VillageFrame.toWorld(base, halfWidth + x - nose, y);
         const pair = type === 'saw' && [at(saw.x, saw.offset), at(saw.x, -saw.offset)];
         const roller = type === 'drum' ? drum : type === 'vertical' ? vertical : null;
@@ -205,6 +208,10 @@ class MachineContactQuery {
         const dx = point.x - origin.x,
             dy = point.y - origin.y;
         if (dx * c + dy * s < -1 || Math.abs(dy * c - dx * s) > (spec.halfWidth ?? spec.reach)) return false;
+        // The broad phase now includes the target radius; the ram itself
+        // only reaches spec.reach past the hull surface.
+        if (this.#context.type === 'ram' && dx * c + dy * s > spec.reach + (enemy.isCore ? 0 : enemy.radius ?? 0))
+            return false;
         if (this.#first && spec.splash && DMath.hypot(point.x - this.#first.x, point.y - this.#first.y) > spec.splash)
             return false;
         return true;

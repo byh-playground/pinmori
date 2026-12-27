@@ -147,7 +147,7 @@ assert.equal(before - ai.resources.parts, quote.cost.parts);
 console.log('AI machine tests passed');
 
 const digest = trace.digest('hex');
-assert.equal(digest, 'b66e698d8efe029d832258d11b77fbce7d6d1405c09b08bf63e4b097b0a2d344');
+assert.equal(digest, 'ccf67e1e9a9eb5b3f1e8851d3e8abf815a583ec487c71895ab4b91739fc82506');
 console.log('Equipment canonical trace SHA256:', digest);
 
 // Continuous equipment keeps exactly the serialized contacts per building.

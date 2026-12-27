@@ -74,6 +74,11 @@ for (const giant of [6, 4]) {
     assert.equal(boss.hp, 0, 'melee squad kills giant ' + giant);
     if (giant === 6) assert.equal(hunter.stats.challenges.progress.chargerHall, 1);
     hunter = restoreGame(snapshotGame(hunter));
+    // Bosses doubled again in 0.74.23: a core already mauled by the first
+    // hunt cannot tank a second one, so the village recovers between hunts
+    // (this smoke covers challenge tracking, not consecutive-hunt balance).
+    hunter.base.hp = hunter.base.maxHp;
+    for (const unit of hunter.units.filter((u) => u.villageId === 0)) unit.hp = unit.maxHp;
 }
 assert(ChallengeLedger.unlocked(hunter, 'chargerHall'));
 console.log('Two real melee giant kills, save between species, tick', hunter.tick);
