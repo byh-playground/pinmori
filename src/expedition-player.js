@@ -5,7 +5,7 @@ import { CONFIG, restoreMultiplayer, serializeMultiplayerCheckpoint, multiplayer
     joinMultiplayer, leaveMultiplayer, stepGame } from '@game/sim';
 import { SIMULATION, SEGMENT_TICKS, TICK_RATE, ReplayEnvelope } from './expedition-replay.js';
 import { DETERMINISTIC_MATH_VERSION } from './simulation-sdk.js';
-import { acceptsExpeditionCommand } from './multiplayer-protocol.js';
+import { ExpeditionProtocol } from './multiplayer-protocol.js';
 
 const names = {
     move:'이동', attack:'공격', recall:'귀환', repair:'수리', demolish:'철거', rebuild:'재건',
@@ -34,7 +34,7 @@ class ExpeditionReplayPlayer {
             if (c.join) add('원정대 합류');
             if (c.leave?.length) add('원정대 이탈');
             for (const cmd of c.commands ?? []) {
-                ExpeditionReplayPlayer.#check(acceptsExpeditionCommand(cmd) && ReplayEnvelope.command(cmd,cmd.playerId));
+                ExpeditionReplayPlayer.#check(ExpeditionProtocol.acceptsExpeditionCommand(cmd) && ReplayEnvelope.command(cmd,cmd.playerId));
                 add(names[cmd.type] + (cmd.buildingType ? ' · ' + cmd.buildingType : ''));
             }
         }

@@ -1,5 +1,5 @@
 import { CampaignNeighborhood } from '@game/board-runtime';
-import { BODY_LAYOUTS } from './body-layout.js';
+import { DeckRenderGeometry, RenderPalette, RenderScalar, UnitRenderState, EffectLayer, ShowcaseScenery } from './renderer-domain.js';
 import { MountedGearFrame } from './machine-display.js';
 import { CombatLabelMotion, COMBAT_GLYPH_ADVANCE, COMBAT_LABELS, CombatLabelTracks } from './combat-labels.js';
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
@@ -42,7 +42,7 @@ import {
     CELL,
     FACILITY_HEIGHTS,
     FACILITY_BOUNDS,
-    BASE_UNIT_ART_SCALE, SPECIAL_ART,
+    SPECIAL_ART,
     ROLE_MARKS,
     TURRET_ART,
     createArt,
@@ -54,21 +54,11 @@ import {
 } from '@game/art';
 
 const TAU = Math.PI * 2;
-const facilityScale = (base) => VillageFrame.cellSize(base) / CELL.width;
 const CARDINAL_EDGES = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-function buildCell(base, point) {
-    const size = VillageFrame.cellSize(base);
-    const local = VillageFrame.toLocal(base, point.x, point.y);
-    const col = Math.floor((local.x + (base.cols * size) / 2) / size);
-    const row = Math.floor((local.y + (base.rows * size) / 2) / size);
-    return { col, row, inBounds: col >= 0 && row >= 0 && col < base.cols && row < base.rows };
-}
 
 // sim이 공격 순간에 주는 attackMs. 이 동안 타격 전후 장면을 보인다.
 const ATTACK_SHOWN_MS = 180;
 const QUIET_LOOT_MS = 1000;
-// Repair actions share the attack animation but do not start a fight.
-export const inCombat = unit => unit.hitMs > 0 || (unit.action === 'attack' && !CONFIG.units[unit.type].heal);
 function createWorldPresentation(multiplayer = false) {
     if (multiplayer) return pinmoriMultiplayer.createPresentation();
     const stepMs = CONFIG.timing.simulationStepMs;
@@ -91,46 +81,14 @@ const BOSS_PATTERN_ART = {
     mark: { dark: '#482651', accent: '#f0acff', hot: '#fff0ff' },
 };
 const FLOOR_YAW = Math.atan2(YAW_SIN, YAW_COS);
-const HOSTILE_COLORS = ['#ff8c92', '#ffb06f', '#c1a3ff', '#85d8f0'];
-const factionColor = (id = 0) => id === 0 ? '#91e6c7' : HOSTILE_COLORS[(id - 1) % HOSTILE_COLORS.length];
 const mineCapacity = OPEN_WORLD.depositProfiles.at(-1).max;
-const mineSwing = clock => (clock % CONFIG.economy.mineMs) / CONFIG.economy.mineMs * 8 % 4;
 const UNIT_FRAME_KEYS = Object.fromEntries(Object.keys(CONFIG.units).map(type => [type,
     ['', ':enemy'].map(side => Object.fromEntries(['idle', 'hurt', 'attack', 'walk'].map(motion => [motion,
         Array.from({ length: motion === 'walk' ? 6 : 4 }, (_, i) => `unit:${type}:${motion}:${i}${side}`),
     ]))),
 ]));
-const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
-const orderedPart = (unit, order) => unit.chain?.[order.targetPart - 1] ?? unit;
-const phaseProgress = ({ remainingMs, durationMs }) => clamp(1 - remainingMs / durationMs, 0, 1);
-const airborne = (unit) => unit.z > 0 || unit.impact?.vzFP > 0;
-const unitScale = (unit) => (unit.boss ? (BODY_LAYOUTS[giantId(unit)]?.scale ?? 0.86) : CONFIG.units[unit.type].renderScale ?? SPECIAL_ART[unit.type]?.scale ?? BASE_UNIT_ART_SCALE) *
-    unitBodyScale(UnitGrowth.levelOf(unit), unit.boss);
-const groundThreat = (special) =>
-    special?.phase === 'warning' && (special.kind === 'charger' || special.kind === 'fuse');
-const battleUnderlay = (effect) =>
-    effect.type === 'hit' || effect.type === 'kill' ||
-    effect.attackKind === 'fuse' || effect.attackKind === 'charger' || effect.attackKind === BOSS_PATTERN_EFFECT;
-
-function traceArc(ctx, radius, start, end) {
-    ctx.moveTo(Math.cos(start) * radius, Math.sin(start) * radius);
-    ctx.arc(0, 0, radius, start, end);
-}
-
-function strokeBossPath(ctx, { dark, accent }, width) {
-    ctx.strokeStyle = dark;
-    ctx.lineWidth = width + 2;
-    ctx.stroke();
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = width;
-    ctx.stroke();
-}
-
-
-const isCharging = (unit) =>
-    unit.hp > 0 && !airborne(unit) && !(unit.hitStopMs > 0) && unit.special?.phase === 'charge';
-const chargeTrailLength = (velocity) =>
-    Math.min(37, velocity * CONFIG.timing.simulationStepMs / (FP * 1000));
+// Existing public pure predicate binding for callers; implementation has one owner.
+export const inCombat = UnitRenderState.inCombat;
 
 class BoardProjection extends OrthographicProjection {
     constructor() {
@@ -150,90 +108,12 @@ class BoardProjection extends OrthographicProjection {
     }
 }
 
-const scenery = [
-    ['capBlue', 537, 666, 1.05],
-    ['capBlue', 565, 703, 0.82],
-    ['capTeal', 492, 710, 0.55],
-    ['resistor', 545, 583, 0.72],
-    ['ledGreen', 666, 641, 0.84],
-    ['crate', 669, 596, 0.65],
-    ['fixedChip', 209, 1099, 0.95],
-    ['crate', 272, 1116, 0.8],
-    ['spool', 140, 1073, 0.72],
-    ['resistor', 190, 1241, 1.1],
-    ['capBlue', 278, 1370, 1.22],
-    ['capBlue', 333, 1385, 0.8],
-    ['fixedChip', 250, 481, 1.13],
-    ['ledAmber', 275, 435, 0.54],
-    ['resistor', 156, 550, 0.66],
-    ['capBlue', 259, 332, 1.16],
-    ['capTeal', 308, 340, 0.85],
-    ['capBlue', 301, 261, 1],
-    ['capBlue', 1115, 345, 1.23],
-    ['capTeal', 1156, 362, 0.79],
-    ['spool', 1125, 394, 0.58],
-    ['fixedChip', 1519, 381, 1.22],
-    ['ledAmber', 1592, 422, 0.81],
-    ['resistor', 1547, 253, 1.04],
-    ['ledGreen', 798, 1326, 1.22],
-    ['ledAmber', 832, 1305, 0.85],
-    ['crate', 800, 1381, 0.8],
-    ['capBlue', 1167, 1169, 1.28],
-    ['capBlue', 1205, 1217, 1.09],
-    ['capTeal', 1251, 1175, 0.84],
-    ['fixedChip', 1592, 1180, 1.33],
-    ['ledPink', 1640, 1099, 1.01],
-    ['spool', 1508, 1217, 0.82],
-    ['resistor', 345, 145, 1],
-    ['spool', 400, 126, 0.88],
-    ['ledGreen', 690, 228, 0.7],
-    ['fixedChip', 822, 166, 0.62],
-    ['capTeal', 1595, 1354, 1.27],
-    ['capBlue', 1649, 1382, 1],
-    ['crate', 82, 680, 0.63],
-    ['crate', 110, 709, 0.71],
-    ['resistor', 84, 923, 0.73],
-    ['spool', 1706, 506, 0.8],
-    ['capBlue', 1646, 526, 0.75],
-    ['resistor', 1602, 965, 0.86],
-    ['ledGreen', 669, 1044, 0.62],
-    ['crate', 710, 1119, 0.85],
-    ['resistor', 636, 1220, 0.92],
-];
-
-function sceneScenery() {
-    return [
-        ...CONFIG.boards.flatMap((board, i) =>
-            scenery.map(([asset, x, y, scale]) => ({
-                asset:
-                    i % 3 === 1 && asset === 'capBlue'
-                        ? 'capTeal'
-                        : i % 3 === 2 && asset === 'capTeal'
-                          ? 'capPink'
-                          : asset,
-                x: board.x + x,
-                y: board.y + y,
-                scale,
-            })),
-        ),
-        ...(CONFIG.landmarks ?? []),
-    ];
-}
-
 // Board geometry is fixed in the projection plane. Only the viewport moves.
-const sceneryItems = sceneScenery().map((item) => ({
+const sceneryItems = ShowcaseScenery.items().map((item) => ({
     kind: 'scenery',
     p: project(item.x, item.y),
     item,
 }));
-
-function idPhase(id) {
-    if (typeof id === 'number') return id * 2.399;
-    const value = String(id);
-    let phase = 0;
-    for (let i = 0; i < value.length; i += 1) phase += value.charCodeAt(i) * (i + 3);
-    return phase * 0.47;
-}
 
 export class GameRenderer {
     constructor(canvas, debug = false) {
@@ -625,7 +505,7 @@ export class GameRenderer {
         const screen = view.clientToScreenInto(clientX, clientY, {});
         const point = {};
         view.screenToGroundInto(screen.x, screen.y, point, { z });
-        return { ...point, ...buildCell(base, point) };
+        return { ...point, ...DeckRenderGeometry.buildCell(base, point) };
     }
 
     focusVillage(state, { planning = false, area, targets = [] } = {}) {
@@ -660,7 +540,7 @@ export class GameRenderer {
                 if (Number.isFinite(fit) && fit > 0)
                     this.camera.zoom = targets.length
                         ? Math.min(this.camera.zoom, fit)
-                        : clamp(fit, 0.44, 1.65);
+                        : RenderScalar.clamp(fit, 0.44, 1.65);
             }
             const planeX =
                 (left + right) / 2 - (centerX - this.viewport.width / 2) / this.camera.zoom;
@@ -753,7 +633,7 @@ export class GameRenderer {
             if (this.resourceFocus !== 'energy' && !this.planning) break;
             if (building.progress < 1 || !['core', 'generator'].includes(building.type)) continue;
             const {x:wx,y:wy} = getBuildingPosition(shown.base,building,this.buildingPoint);
-            const p = this.worldToScreen(wx, wy, deck + FACILITY_HEIGHTS[building.type] * facilityScale(shown.base) + 38);
+            const p = this.worldToScreen(wx, wy, deck + FACILITY_HEIGHTS[building.type] * DeckRenderGeometry.facilityScale(shown.base) + 38);
             if (inside(p))
                 markers.push({
                     id: `energy:${building.id}`,
@@ -780,7 +660,7 @@ export class GameRenderer {
             for (const hostile of shown.units) {
                 if (hostile.side !== 1 || hostile.hp <= 0 || (hostile.id !== state.order.targetId &&
                     !hostile.exposedMs && !hostile.bossAction)) continue;
-                const point = orderedPart(hostile, state.order);
+                const point = UnitRenderState.orderedPart(hostile, state.order);
                 const p = this.worldToScreen(point.x, point.y, (point.z ?? 0) + 64 * unitBodyScale(UnitGrowth.levelOf(hostile), hostile.boss));
                 if (inside(p)) markers.push({ id: 'enemy:' + hostile.id, kind: 'enemy-level', ...p, exposed: hostile.exposedMs > 0, skill: hostile.bossAction?.id, type: hostile.type, giant: hostile.boss ? giantId(hostile) : null, level: UnitGrowth.levelOf(hostile) });
             }
@@ -865,8 +745,8 @@ export class GameRenderer {
             }
             const height = model.isCore ? 28 : (model.z ?? 0) + (model.boss ? 0 : 12);
             const p = view.worldToScreenInto(model.x, model.y, height, {});
-            const bodyTop = model.boss || UnitGrowth.levelOf(model) > 1 ? (SPECIAL_ART[model.type]?.top ?? 46) * unitScale(model) * view.camera.zoom : 0;
-            const distance = Math.hypot(p.x - clientX, clamp(clientY, p.y - bodyTop, p.y) - clientY);
+            const bodyTop = model.boss || UnitGrowth.levelOf(model) > 1 ? (SPECIAL_ART[model.type]?.top ?? 46) * UnitRenderState.unitScale(model) * view.camera.zoom : 0;
+            const distance = Math.hypot(p.x - clientX, RenderScalar.clamp(clientY, p.y - bodyTop, p.y) - clientY);
             if (distance < Math.max(22, model.radius * view.camera.zoom) && distance < best) {
                 best = distance;
                 nearest = model;
@@ -926,8 +806,8 @@ export class GameRenderer {
     focus(x, y, instant = false) {
         this.arrival = null;
         const board = this.campaignBoard == null ? null : this.openCampaign ? this.map.boards[0] : CONFIG.boards[this.campaignBoard];
-        this.focusTarget.x = clamp(x, board?.x ?? 0, board ? board.x + board.w : this.map.width);
-        this.focusTarget.y = clamp(y, -130, this.map.height + 60);
+        this.focusTarget.x = RenderScalar.clamp(x, board?.x ?? 0, board ? board.x + board.w : this.map.width);
+        this.focusTarget.y = RenderScalar.clamp(y, -130, this.map.height + 60);
         if (instant) {
             Object.assign(this.camera, this.focusTarget);
             this.syncCamera();
@@ -949,7 +829,7 @@ export class GameRenderer {
         const x = Number.isFinite(clientX) ? clientX : this.viewport.left + this.viewport.width / 2;
         const y = Number.isFinite(clientY) ? clientY : this.viewport.top + this.viewport.height / 2;
         const before = this.screenToWorld(x, y);
-        this.camera.zoom = clamp(this.camera.zoom * factor, Math.min(0.44, this.camera.zoom), 1.65);
+        this.camera.zoom = RenderScalar.clamp(this.camera.zoom * factor, Math.min(0.44, this.camera.zoom), 1.65);
         this.syncCamera();
         const after = this.screenToWorld(x, y);
         this.focus(this.camera.x + before.x - after.x, this.camera.y + before.y - after.y, true);
@@ -974,12 +854,12 @@ export class GameRenderer {
                 // Give the growing deck the horizontal space previously used for look-ahead.
                 const { halfWidth, halfHeight } = VillageFrame.shape(state.base);
                 const room = this.viewport.width / (2 * this.camera.zoom) - Math.hypot(halfWidth, halfHeight);
-                lead = clamp(room / YAW_COS, -10, lead);
+                lead = RenderScalar.clamp(room / YAW_COS, -10, lead);
             }
             this.focus(state.base.x + lead, state.base.y - 10);
         }
         const target = project(this.focusTarget.x, this.focusTarget.y);
-        this.viewport.follow(target.x, target.y, clamp(frameTimeMs || 16, 0, 60), 130);
+        this.viewport.follow(target.x, target.y, RenderScalar.clamp(frameTimeMs || 16, 0, 60), 130);
         this.viewport.projection.groundInto(
             this.viewport.camera.x,
             this.viewport.camera.y,
@@ -1599,7 +1479,7 @@ export class GameRenderer {
     drawSpecialWarning(unit) {
         const special = unit.special;
         const { kind, targetX, targetY, radius } = special;
-        const progress = phaseProgress(special);
+        const progress = RenderScalar.phaseProgress(special);
         // The attack state owns the warning for its entire lifetime; no duplicate effect.
         if (kind === 'piercer') {
             const from = project(unit.x, unit.y, 15),
@@ -1627,7 +1507,22 @@ export class GameRenderer {
         if (area.activeMs) return drawToolTell(this, unit, unit.bossAction, area);
         const point = project(area.x, area.y);
         if (this.visible(point.x, point.y, area.radius + (area.width ?? 0) + 20))
-            this.giantFieldArt.tell(unit, area, phaseProgress(unit.bossAction));
+            this.giantFieldArt.tell(unit, area, RenderScalar.phaseProgress(unit.bossAction));
+    }
+
+    traceArc(radius, start, end) {
+        this.ctx.moveTo(Math.cos(start) * radius, Math.sin(start) * radius);
+        this.ctx.arc(0, 0, radius, start, end);
+    }
+
+    strokeBossPath({ dark, accent }, width) {
+        const ctx = this.ctx;
+        ctx.strokeStyle = dark;
+        ctx.lineWidth = width + 2;
+        ctx.stroke();
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = width;
+        ctx.stroke();
     }
 
     drawBossBurstWarning(point, radius, progress) {
@@ -1639,7 +1534,7 @@ export class GameRenderer {
         ctx.globalAlpha = 0.95;
         ctx.beginPath();
         ctx.arc(0, 0, radius, 0, TAU);
-        strokeBossPath(ctx, { dark: BOSS_ART.dark, accent: BOSS_ART.amber }, stroke);
+        this.strokeBossPath({ dark: BOSS_ART.dark, accent: BOSS_ART.amber }, stroke);
         if (progress > 0) {
             ctx.strokeStyle = BOSS_ART.hot;
             ctx.lineWidth = stroke + 1;
@@ -1691,13 +1586,13 @@ export class GameRenderer {
         ctx.moveTo(0, 0);
         ctx.arc(0, 0, radius, -halfAngle, halfAngle);
         ctx.closePath();
-        strokeBossPath(ctx, art, stroke);
+        this.strokeBossPath(art, stroke);
         if (impact) {
             const front = this.reducedMotion ? 1 : 0.34 + 0.66 * (1 - (1 - progress) ** 3);
             ctx.globalAlpha = 1 - progress;
             ctx.beginPath();
-            traceArc(ctx, radius * front, -halfAngle, halfAngle);
-            strokeBossPath(ctx, { dark: art.dark, accent: art.hot }, 2 * stroke);
+            this.traceArc(radius * front, -halfAngle, halfAngle);
+            this.strokeBossPath({ dark: art.dark, accent: art.hot }, 2 * stroke);
         }
         const rim = impact ? radius * 0.94 : radius;
         ctx.beginPath();
@@ -1711,7 +1606,7 @@ export class GameRenderer {
             ctx.lineTo(x * (rim + 4), y * (rim + 4));
         }
         if (!impact && progress > 0) {
-            traceArc(ctx, radius - 8, -halfAngle, -halfAngle + 2 * halfAngle * progress);
+            this.traceArc(radius - 8, -halfAngle, -halfAngle + 2 * halfAngle * progress);
         }
         ctx.strokeStyle = art.hot;
         ctx.lineWidth = impact ? stroke * 1.35 : stroke;
@@ -1727,7 +1622,7 @@ export class GameRenderer {
         ctx.lineTo(0, halfWidth);
         ctx.arc(0, 0, halfWidth, Math.PI / 2, 3 * Math.PI / 2);
         ctx.closePath();
-        strokeBossPath(ctx, art, stroke);
+        this.strokeBossPath(art, stroke);
 
         const tooth = Math.min(14, halfWidth * 0.64);
         const fade = 1 - progress;
@@ -1752,12 +1647,12 @@ export class GameRenderer {
             ctx.lineTo(tip, -halfWidth);
             ctx.moveTo(trail, halfWidth);
             ctx.lineTo(tip, halfWidth);
-            strokeBossPath(ctx, art, 1.6 * stroke);
+            this.strokeBossPath(art, 1.6 * stroke);
             ctx.beginPath();
             ctx.moveTo(tip - 1.4 * tooth, -halfWidth * 0.78);
             ctx.lineTo(tip, 0);
             ctx.lineTo(tip - 1.4 * tooth, halfWidth * 0.78);
-            strokeBossPath(ctx, { dark: art.dark, accent: art.hot }, 2 * stroke);
+            this.strokeBossPath({ dark: art.dark, accent: art.hot }, 2 * stroke);
         } else {
             ctx.moveTo(0, halfWidth - 6);
             ctx.lineTo(length * progress, halfWidth - 6);
@@ -1778,16 +1673,16 @@ export class GameRenderer {
         else {
             ctx.beginPath();
             ctx.arc(0, 0, radius, 0, TAU);
-            strokeBossPath(ctx, art, stroke);
+            this.strokeBossPath(art, stroke);
         }
         ctx.beginPath();
         for (let i = 0; i < 4; i += 1) {
             const middle = quadrant * (i + 0.5);
             const start = impact ? quadrant * i + gap : middle - gap;
             const end = impact ? quadrant * (i + 1) - gap : middle + gap;
-            traceArc(ctx, outer, start, end);
+            this.traceArc(outer, start, end);
         }
-        if (impact) strokeBossPath(ctx, art, stroke * 2.1);
+        if (impact) this.strokeBossPath(art, stroke * 2.1);
         else {
             ctx.strokeStyle = art.accent;
             ctx.lineWidth = stroke;
@@ -1804,10 +1699,10 @@ export class GameRenderer {
             ctx.lineTo(x * length, y * length);
             if (!impact) {
                 const inner = radius * (0.82 - 0.36 * progress);
-                traceArc(ctx, inner, angle - gap, angle + gap);
+                this.traceArc(inner, angle - gap, angle + gap);
             }
         }
-        if (impact) strokeBossPath(ctx, { dark: art.dark, accent: art.hot }, stroke);
+        if (impact) this.strokeBossPath({ dark: art.dark, accent: art.hot }, stroke);
         else {
             ctx.strokeStyle = art.hot;
             ctx.lineWidth = stroke;
@@ -2029,7 +1924,7 @@ export class GameRenderer {
                 ? state.units.find((item) => item.id === order.targetId && item.hp > 0)
                 : order;
             if (target) {
-                const point = orderedPart(target, order);
+                const point = UnitRenderState.orderedPart(target, order);
                 this.marker(point.x, point.y, order.type, now, true);
             }
         } else if (state.base.target && state.base.moving) {
@@ -2218,7 +2113,7 @@ export class GameRenderer {
     drawBase(state, options, now) {
         const base = state.base;
         const hostile = (state.factionId ?? 0) !== 0;
-        const trim = state.crest?.color ?? factionColor(state.factionId);
+        const trim = state.crest?.color ?? RenderPalette.factionColor(state.factionId);
         const shape = VillageFrame.shape(base);
         const { x, y, halfWidth, halfHeight } = shape;
         const lift = this.villageLift(state);
@@ -2305,7 +2200,7 @@ export class GameRenderer {
         rect(left + 8, back + 8, right - 8, front - 8, deck + 0.15, '#101d34');
         rect(left + 12, back + 10, right - 12, front - 10, deck + 0.2, '#354259');
         const size = VillageFrame.cellSize(base);
-        const scale = facilityScale(base);
+        const scale = DeckRenderGeometry.facilityScale(base);
         const gridLeft = x - (base.cols * size) / 2;
         const gridTop = y - (base.rows * size) / 2;
         this.drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, axes);
@@ -2313,7 +2208,7 @@ export class GameRenderer {
         const focusId = options.inspectedBuildingId ?? options.movingBuildingId;
         if (options.movingBuildingId != null && options.buildType && options.hoverWorld) {
             const h = options.hoverWorld;
-            const { col, row } = h.col == null || h.row == null ? buildCell(base, h) : h;
+            const { col, row } = h.col == null || h.row == null ? DeckRenderGeometry.buildCell(base, h) : h;
             if (col >= 0 && row >= 0 && col < base.cols && row < base.rows) {
                 const preview = getMovePreview(this.displaySource, options.movingBuildingId, col, row);
                 const offsets = preview.cells ?? [{ col: 0, row: 0 }];
@@ -2646,7 +2541,7 @@ export class GameRenderer {
     drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, axes) {
         const { base } = state;
         const size = VillageFrame.cellSize(base);
-        const scale = facilityScale(base);
+        const scale = DeckRenderGeometry.facilityScale(base);
         const inset = 0.9 * scale;
         const ctx = this.ctx;
 
@@ -2757,7 +2652,7 @@ export class GameRenderer {
     bar(x, y, width, fraction, color, height = 5, worldTransform = null) {
         const ctx = this.ctx;
         const bp = x - width / 2;
-        const valueWidth = width * clamp(fraction, 0, 1);
+        const valueWidth = width * RenderScalar.clamp(fraction, 0, 1);
         if (this.primitivePaint(color)) {
             const transform = worldTransform ?? ctx.getTransform();
             const cy = y + height / 2;
@@ -2778,7 +2673,7 @@ export class GameRenderer {
         ctx.fillRect(bp, y, valueWidth, height);
     }
 
-    drawUnitGroundMarks(unit, point, height, specialArt = SPECIAL_ART[unit.type], magnitude = unitScale(unit)) {
+    drawUnitGroundMarks(unit, point, height, specialArt = SPECIAL_ART[unit.type], magnitude = UnitRenderState.unitScale(unit)) {
         // Articulated supports already cast their own shadows in the ground pass.
         if (unit.boss) return;
         const clearance = Math.min(1, height / 90);
@@ -2796,7 +2691,7 @@ export class GameRenderer {
                 : unit.type === 'shield'
                   ? '#9ae5bd'
                   : '#87d2f0'
-            : factionColor(unit.factionId ?? 1);
+            : RenderPalette.factionColor(unit.factionId ?? 1);
         const ctx = this.ctx;
         const alpha = (unit.side === 0 ? 0.23 : 0.39) * (1 - clearance * 0.52);
         const radius = UnitGrowth.levelOf(unit) > 1 || CONFIG.units[unit.type].renderScale ? unit.radius : 9.8;
@@ -2815,32 +2710,32 @@ export class GameRenderer {
     }
 
     prepareUnit(unit, point, now) {
-        const phase = idPhase(unit.id);
+        const phase = RenderScalar.idPhase(unit.id);
         const height = unit.z ?? 0;
-        const flying = airborne(unit);
+        const flying = UnitRenderState.airborne(unit);
         const chargePhase = unit.special?.phase === 'charge';
         const walking =
             !chargePhase && (unit.action === 'walk' || unit.action === 'haul' || unit.action === 'return');
-        const magnitude = unitScale(unit);
+        const magnitude = UnitRenderState.unitScale(unit);
         const knocked = Boolean(unit.impact);
         const vxFP = unit.impact?.vxFP ?? 0;
         const vyFP = unit.impact?.vyFP ?? 0;
         const velocity = knocked ? Math.hypot(vxFP, vyFP) : 0;
-        const charging = isCharging(unit) && velocity >= FP * CONFIG.impact.settleSpeed;
+        const charging = UnitRenderState.isCharging(unit) && velocity >= FP * CONFIG.impact.settleSpeed;
         const windup = unit.special?.phase === 'warning';
-        const windupFraction = windup ? phaseProgress(unit.special) : 0;
+        const windupFraction = windup ? RenderScalar.phaseProgress(unit.special) : 0;
         let tilt = 0;
         if (!this.reducedMotion && knocked && !charging) {
-            const impactCurve = Math.sin(Math.PI * phaseProgress(unit.impact));
+            const impactCurve = Math.sin(Math.PI * RenderScalar.phaseProgress(unit.impact));
             const travel = project(vxFP, vyFP, 0, this.actorDirection);
-            const strength = clamp(velocity / (FP * CONFIG.impact.staggerSpeed), 0, 3);
+            const strength = RenderScalar.clamp(velocity / (FP * CONFIG.impact.staggerSpeed), 0, 3);
             tilt = (travel.x / (velocity || 1)) * impactCurve * 0.12 * strength;
         }
         const hit = (unit.hitMs || 0) > 0;
         const attack = (unit.attackMs || 0) > 0;
         const recoil =
             hit && !knocked && !flying && !this.reducedMotion
-                ? clamp(unit.hitMs / 120, 0, 1)
+                ? RenderScalar.clamp(unit.hitMs / 120, 0, 1)
                 : 0;
         const squash = 1 + 0.085 * recoil;
         const aim = unit.bossAction;
@@ -2849,7 +2744,7 @@ export class GameRenderer {
                 : Number.isFinite(unit.dir) ? unit.dir : 0);
         const heading = project(Math.cos(dir), Math.sin(dir), 0, this.actorDirection);
         if (charging && !this.reducedMotion)
-            tilt += heading.x * 0.16 * (chargeTrailLength(velocity) / 37);
+            tilt += heading.x * 0.16 * (UnitRenderState.chargeTrailLength(velocity) / 37);
         const lunge = attack && !knocked && !flying && !chargePhase ? Math.min(6, unit.attackMs / 26) : 0;
         const stride = lunge - recoil * 2.5;
         let sx = point.x + heading.x * stride;
@@ -2911,10 +2806,10 @@ export class GameRenderer {
 
     drawFieldWork(unit, pose, now) {
         const { sx, sy } = pose;
-        const clock = now + idPhase(unit.id) * 97;
+        const clock = now + RenderScalar.idPhase(unit.id) * 97;
         // Match the strike frame of the actual pick animation, never a timer on the mine.
         if (unit.action === 'mine' && !pose.hit && !this.quietLoot && !this.reducedMotion) {
-            const swing = mineSwing(clock);
+            const swing = RenderScalar.mineSwing(clock);
             if (swing >= 2 && swing < 3)
                 this.fxFlash('glow', sx + (pose.flip ? -13 : 13), sy - 4, 11 * (3 - swing), '#fff6bb');
         }
@@ -2981,7 +2876,7 @@ export class GameRenderer {
                 sy - (specialArt?.top ?? 46) * magnitude,
                 18 * UnitGrowth.size(UnitGrowth.levelOf(unit)),
                 unit.hp / unit.maxHp,
-                unit.side ? factionColor(unit.factionId ?? 1) : '#93e9b9',
+                unit.side ? RenderPalette.factionColor(unit.factionId ?? 1) : '#93e9b9',
                 2,
                 this.worldTransform,
             );
@@ -3017,7 +2912,7 @@ export class GameRenderer {
     }
 
     drawRolePins() {
-        const scale = clamp(0.65 / this.camera.zoom, 0.52, 1.4);
+        const scale = RenderScalar.clamp(0.65 / this.camera.zoom, 0.52, 1.4);
         for (const pin of this.rolePins) {
             this.sprite(pin.icon, pin.x, pin.y, scale);
         }
@@ -3084,12 +2979,12 @@ export class GameRenderer {
                 index = 1;
             } else if (attack) {
                 motion = 'attack';
-                const progress = 1 - clamp(unit.attackMs / ATTACK_SHOWN_MS, 0, 1);
+                const progress = 1 - RenderScalar.clamp(unit.attackMs / ATTACK_SHOWN_MS, 0, 1);
                 index = Math.min(3, Math.floor(progress * 4));
             } else if (hit && unit.hp > 0) motion = 'hurt';
             else if (unit.action === 'mine') {
                 motion = 'attack';
-                index = Math.floor(mineSwing(clock));
+                index = Math.floor(RenderScalar.mineSwing(clock));
             }
             else if (moving) {
                 motion = 'walk';
@@ -3132,7 +3027,7 @@ export class GameRenderer {
 
     // 광맥 자리: 청록 고리와, 찬 만큼 도는 밝은 호.
     drawDeposit(node) {
-        const full = clamp(node.parts / (node.originalParts ?? DEPOSITS[node.deposit]?.max ?? 1), 0, 1);
+        const full = RenderScalar.clamp(node.parts / (node.originalParts ?? DEPOSITS[node.deposit]?.max ?? 1), 0, 1);
         const point = project(node.x, node.y);
         const ctx = this.ctx;
         ctx.save();
@@ -3186,16 +3081,16 @@ export class GameRenderer {
             const amount = node.originalParts ?? node.parts;
             const baseAmount = OPEN_WORLD.baseLoot;
             const fullSizeAmount = 1000;
-            const size = 1 + clamp((amount - baseAmount) / (fullSizeAmount - baseAmount), 0, 1);
+            const size = 1 + RenderScalar.clamp((amount - baseAmount) / (fullSizeAmount - baseAmount), 0, 1);
             if (focus) this.ring(node.x, node.y, 15, '#fff8ce', 1.4 / this.camera.zoom, true);
             this.sprite('crate', point.x, point.y, 0.41 * size);
             this.sprite('partsMark', point.x, point.y - 17 * size, 0.65 * size);
             return;
         }
         const heavy = node.force > 1;
-        const scale = heavy ? clamp(0.78 + node.force * 0.042, 0.9, 1.4) : 0.82;
+        const scale = heavy ? RenderScalar.clamp(0.78 + node.force * 0.042, 0.9, 1.4) : 0.82;
         const radius = heavy ? 25 : 18;
-        const pulse = this.reducedMotion ? 0 : Math.sin(now / 440 + idPhase(node.id));
+        const pulse = this.reducedMotion ? 0 : Math.sin(now / 440 + RenderScalar.idPhase(node.id));
         this.ring(node.x, node.y, radius, '#423729', 4);
         this.ring(node.x, node.y, radius, '#ffe497', 1.8);
         this.fxGlow('glow', point.x, point.y, scale * 32, (focus ? 0.8 : 0.5) + pulse * 0.16, 0.6);
@@ -3204,7 +3099,7 @@ export class GameRenderer {
         // The rim measures refill relative to this vein. The stack instead
         // compares the actual parts left across rich and poor veins.
         if (this.showFieldWork && !heavy) {
-            const stock = clamp(node.parts / mineCapacity, 0, 1);
+            const stock = RenderScalar.clamp(node.parts / mineCapacity, 0, 1);
             if (stock > .5) {
                 this.sprite('crate', point.x - 11, point.y, .64);
                 this.sprite('crate', point.x + 11, point.y, .64);
@@ -3263,7 +3158,7 @@ export class GameRenderer {
             const { idleSpeed, activeSpeed } = CONFIG.buildings.orbit.weapon;
             const speed = orbit.speed ?? idleSpeed;
             const z = ORBIT_CLEARANCE_Z + this.villageLift(village);
-            const momentum = clamp((speed - idleSpeed) / (activeSpeed - idleSpeed), 0, 1);
+            const momentum = RenderScalar.clamp((speed - idleSpeed) / (activeSpeed - idleSpeed), 0, 1);
             const tailLength = 16 + momentum * 28;
             const tail = tailLength / (2 * Math.PI * OrbitMotion.radius(base, clearance));
             OrbitGeometry.points(base, clearance, phase, count, this.orbitTips);
@@ -3336,7 +3231,7 @@ export class GameRenderer {
 
     drawLobbedShell(shot) {
         const { accent, hot, muzzleHeight, scale } = SPECIAL_ART.artillery;
-        const t = clamp(shot.ageMs / shot.durationMs, 0, 1);
+        const t = RenderScalar.clamp(shot.ageMs / shot.durationMs, 0, 1);
         const height = (fraction) =>
             muzzleHeight * (1 - fraction) + Math.sin(Math.PI * fraction) * 73;
         const dx = shot.tx - shot.originX;
@@ -3364,7 +3259,7 @@ export class GameRenderer {
 
     drawLobbedShellGround(shot) {
         this.drawRadialThreat(shot.tx, shot.ty, shot.blastRadius, shot.special,
-            clamp(shot.ageMs / shot.durationMs, 0, 1), true, shot.side);
+            RenderScalar.clamp(shot.ageMs / shot.durationMs, 0, 1), true, shot.side);
         const ground = project(shot.x, shot.y);
         if (!this.visible(ground.x, ground.y, 12)) return;
         this.ctx.globalAlpha = 0.57;
@@ -3374,13 +3269,13 @@ export class GameRenderer {
 
     launchHeight(shot, art) {
         return this.getDeckHeight({ base: shot.launchDeck, elapsedMs: shot.launchDeck.timeMs }) +
-            art.muzzleHeight * facilityScale(shot.launchDeck) + 1;
+            art.muzzleHeight * DeckRenderGeometry.facilityScale(shot.launchDeck) + 1;
     }
 
     drawTurretProjectile(shot, art) {
         const traveled = shot.ageMs * shot.speed / 1000;
         const remaining = Math.hypot(shot.tx - shot.x, shot.ty - shot.y);
-        const fraction = clamp(traveled / (traveled + remaining || 1), 0, 1);
+        const fraction = RenderScalar.clamp(traveled / (traveled + remaining || 1), 0, 1);
         const z = this.launchHeight(shot, art) * (1 - fraction) + 13 * fraction;
         const p = project(shot.x, shot.y, z);
         if (!this.visible(p.x, p.y)) return;
@@ -3390,7 +3285,7 @@ export class GameRenderer {
     }
 
     drawHighArc(shot, art) {
-        const t = clamp(shot.ageMs / shot.durationMs, 0, 1);
+        const t = RenderScalar.clamp(shot.ageMs / shot.durationMs, 0, 1);
         const launch = this.launchHeight(shot, art);
         const z = shot.z + launch * Math.max(0, 1 - 2 * t);
         const p = project(shot.x, shot.y, z);
@@ -3424,15 +3319,15 @@ export class GameRenderer {
         const age = shot.ageMs - shot.delayMs;
         if (age < 0) return;
         const { riseMs, hoverMs } = CONFIG.buildings[shot.turret].weapon;
-        const lift = clamp(age / riseMs, 0, 1);
-        const turn = clamp((age - riseMs) / hoverMs, 0, 1);
+        const lift = RenderScalar.clamp(age / riseMs, 0, 1);
+        const turn = RenderScalar.clamp((age - riseMs) / hoverMs, 0, 1);
         const z = shot.z + this.launchHeight(shot, art) * (1 - lift);
         const p = project(shot.x, shot.y, z);
         if (!this.visible(p.x, p.y, 72)) return;
         const goal = project(shot.tx, shot.ty, 8);
         const delta = Math.atan2(goal.x - p.x, p.y - goal.y);
         const heading = -Math.PI / 2 + delta * turn * turn * (3 - 2 * turn);
-        const scale = clamp(1.1 / this.camera.zoom, 1, 1.6);
+        const scale = RenderScalar.clamp(1.1 / this.camera.zoom, 1, 1.6);
         const glow = shot.side ? 'dangerGlow' : 'glow';
         const flame = Math.max(.4, Math.abs(2 * turn - 1));
         const backX = p.x - Math.cos(heading) * 10 * scale;
@@ -3455,7 +3350,7 @@ export class GameRenderer {
         const targetZ = 13;
         const { x, y, launchDeck: launch } = effect;
         const z = launch && effect.type !== 'turret-impact' && !(effect.hop > 0)
-            ? this.getDeckHeight({ base: launch, elapsedMs: launch.timeMs }) + art.muzzleHeight * facilityScale(launch) + 1
+            ? this.getDeckHeight({ base: launch, elapsedMs: launch.timeMs }) + art.muzzleHeight * DeckRenderGeometry.facilityScale(launch) + 1
             : targetZ;
         const tip = effect.hop === 0 && this.beamTips.get(effect.sourceId);
         const from = tip || project(x, y, z);
@@ -3483,7 +3378,7 @@ export class GameRenderer {
             this.fxFlash(glow, from.x, from.y, 26 - t * 12, art.hot);
             if (this.reducedMotion) return;
             for (let i = 0; i < 4; i += 1) {
-                const a = idPhase(effect.id) + (i * TAU) / 4;
+                const a = RenderScalar.idPhase(effect.id) + (i * TAU) / 4;
                 const u = Math.cos(a),
                     v = Math.sin(a);
                 this.line(
@@ -3506,7 +3401,7 @@ export class GameRenderer {
         const dx = to.x - from.x;
         const dy = to.y - from.y;
         const length = Math.hypot(dx, dy) || 1;
-        const phase = idPhase(effect.id);
+        const phase = RenderScalar.idPhase(effect.id);
         this.fxGlow(glow, from.x, from.y, 17, 0.7);
         let px = from.x;
         let py = from.y;
@@ -3541,8 +3436,8 @@ export class GameRenderer {
         const p = project(x, y);
         if (!this.visible(p.x, p.y, w + h)) return;
         const pose = { x, y, c: Math.cos(dir), s: Math.sin(dir) };
-        const drain = clamp(ageMs / IC_COLLAPSE.burstMs, 0, 1);
-        const fade = 1 - clamp((ageMs - IC_COLLAPSE.burstMs) / COLLAPSE_FADE_MS, 0, 1);
+        const drain = RenderScalar.clamp(ageMs / IC_COLLAPSE.burstMs, 0, 1);
+        const fade = 1 - RenderScalar.clamp((ageMs - IC_COLLAPSE.burstMs) / COLLAPSE_FADE_MS, 0, 1);
         const z = 34 * fade;
         const ctx = this.ctx;
         ctx.globalAlpha = fade;
@@ -3593,7 +3488,7 @@ export class GameRenderer {
         // Reuse the event seed and its presentation clock for ballistic fragments.
         // Drop the hot tails first, leaving copper pins and dark chip fragments.
         this.ctx.globalAlpha = Math.min(1, (1 - u) * 3);
-        const phase = idPhase(effect.id);
+        const phase = RenderScalar.idPhase(effect.id);
         for (let i = 0; i < 18; i++) {
             const angle = phase + i * 2.399;
             const dx = Math.cos(angle), dy = Math.sin(angle);
@@ -3618,7 +3513,7 @@ export class GameRenderer {
     }
 
     drawEffect(effect) {
-        const t = clamp(effect.ageMs / effectDuration(effect), 0, 1);
+        const t = RenderScalar.clamp(effect.ageMs / effectDuration(effect), 0, 1);
         if (t >= 1) return;
         if (effect.type === 'machine') {
             if (Number.isFinite(effect.tx) && Number.isFinite(effect.ty)) {
@@ -3702,7 +3597,7 @@ export class GameRenderer {
                 const roof = project(
                     wx,
                     wy,
-                    this.getDeckHeight(state) + FACILITY_HEIGHTS.core * facilityScale(state.base) + 20 + lift,
+                    this.getDeckHeight(state) + FACILITY_HEIGHTS.core * DeckRenderGeometry.facilityScale(state.base) + 20 + lift,
                 );
                 this.fxGlow('mintGlow', roof.x, roof.y, 21, 0.76);
                 this.sprite('energyMark', roof.x, roof.y, this.reducedMotion ? 0.72 : 0.65 + t * 0.15);
@@ -3720,7 +3615,7 @@ export class GameRenderer {
             this.ring(effect.x, effect.y, this.reducedMotion ? 24 : 10 + 28 * t, color, 2.1);
             this.fxGlow(glow, p.x, p.y, 32, 0.64, PITCH_SIN);
             if (!this.reducedMotion) {
-                const phase = idPhase(effect.id) + t * 2;
+                const phase = RenderScalar.idPhase(effect.id) + t * 2;
                 for (let i = 0; i < 3; i += 1) {
                     const angle = phase + (i * TAU) / 3;
                     const x = p.x + Math.cos(angle) * 14;
@@ -3739,7 +3634,7 @@ export class GameRenderer {
         const magnet = village?.buildings.find(b => b.id === effect.buildingId);
         if (!magnet || magnet.type !== 'magnet') return;
         const target = getBuildingPosition(village.base, magnet, this.buildingPoint);
-        const z = this.getDeckHeight(village) + (FACILITY_HEIGHTS.magnet + 25) * facilityScale(village.base);
+        const z = this.getDeckHeight(village) + (FACILITY_HEIGHTS.magnet + 25) * DeckRenderGeometry.facilityScale(village.base);
         const tip = project(target.x, target.y, z);
         if (this.reducedMotion || this.planning) {
             this.fxGlow('glow', tip.x, tip.y, 14, 1 - t);
@@ -3763,11 +3658,11 @@ export class GameRenderer {
 
     drawContactSparks(effect, point, progress) {
         const defeated = effect.type === 'kill';
-        const strength = defeated ? 1 : effect.heavyHit ? 1.55 : clamp(effect.impactStrength ?? 1, 0.65, 1.6);
+        const strength = defeated ? 1 : effect.heavyHit ? 1.55 : RenderScalar.clamp(effect.impactStrength ?? 1, 0.65, 1.6);
         const distance = 4 + (this.reducedMotion ? 0.35 : progress) * (defeated ? 17 : 10) * strength;
         const tail = (defeated ? 7 : 5) * (1 - progress);
         const count = this.reducedMotion ? 1 : defeated || effect.heavyHit ? 4 : 2;
-        const direction = idPhase(effect.id);
+        const direction = RenderScalar.idPhase(effect.id);
         const glow = effect.side ? 'dangerGlow' : 'glow';
         const y = point.y - 8;
         this.fxGlow(glow, point.x, y, (defeated ? 24 : 13) * strength, defeated ? 0.78 : 0.42);
@@ -3860,7 +3755,7 @@ export class GameRenderer {
 
     drawUnitEffect(effect, t) {
         const from = this.beamTips.get(effect.sourceId) ?? project(effect.x, effect.y, 15);
-        const glow = effect.side ? factionColor(effect.factionId ?? 1) : '#d9c2ff';
+        const glow = effect.side ? RenderPalette.factionColor(effect.factionId ?? 1) : '#d9c2ff';
         if (effect.type === 'pierce') {
             const to = project(effect.tx, effect.ty, 15);
             this.ctx.globalAlpha = 1 - t;
@@ -3916,7 +3811,7 @@ export class GameRenderer {
         this.painter.quad(point.x - size * 0.5, yCenter, point.x, yCenter - size * 0.55,
             point.x + size * 0.5, yCenter, point.x, yCenter + size * 0.3, hot);
         if (this.reducedMotion) return;
-        const direction = idPhase(effect.id);
+        const direction = RenderScalar.idPhase(effect.id);
         const distance = radius * (0.12 + progress * 0.95);
         const lift = Math.sin(progress * Math.PI) * 20;
         for (let i = 0; i < 3; i++) {
@@ -3991,7 +3886,7 @@ export class GameRenderer {
             this.fxGlow(glow, point.x, point.y, radius, .86, PITCH_SIN);
             this.fxFlash(glow, point.x, point.y - 6, radius * (1.2 - .9 * progress), hot);
             if (this.reducedMotion) return;
-            const phase = idPhase(effect.id);
+            const phase = RenderScalar.idPhase(effect.id);
             for (let i = 0; i < 6; i++) {
                 const angle = phase + TAU * i / 6;
                 const dx = Math.cos(angle) * radius, dy = Math.sin(angle) * radius;
@@ -4010,7 +3905,7 @@ export class GameRenderer {
         this.fxFlash(glow, point.x, point.y - 5, 36 - progress * 16, hot);
         if (this.reducedMotion) return;
         const count = 6;
-        const direction = idPhase(effect.id);
+        const direction = RenderScalar.idPhase(effect.id);
         for (let i = 0; i < count; i++) {
             const angle = direction + (i * TAU) / count;
             const distance = radius * (0.28 + progress * (0.56 + (i % 2) * 0.13));
@@ -4063,7 +3958,7 @@ export class GameRenderer {
 
     drawThreats(state) {
         for (const unit of state.units) {
-            if (unit.special?.phase !== 'warning' || groundThreat(unit.special)) continue;
+            if (unit.special?.phase !== 'warning' || EffectLayer.groundThreat(unit.special)) continue;
             this.drawSpecialWarning(unit);
         }
         for (const shot of state.projectiles) {
@@ -4071,7 +3966,7 @@ export class GameRenderer {
             else if (shot.turret === 'capacitorTurret') {
                 const weapon = CONFIG.buildings[shot.turret].weapon;
                 this.drawRadialThreat(shot.tx, shot.ty, weapon.splashRadius,
-                    'artillery', clamp(shot.ageMs / shot.durationMs, 0, 1), true, shot.side);
+                    'artillery', RenderScalar.clamp(shot.ageMs / shot.durationMs, 0, 1), true, shot.side);
                 const ground = project(shot.x, shot.y);
                 this.sprite('shadow', ground.x, ground.y, .52 + shot.z / weapon.arcHeight * .2);
                 this.painter.ellipse(ground.x, ground.y, 6, 6 * PITCH_SIN, '#2b2038', 12);
@@ -4165,7 +4060,7 @@ export class GameRenderer {
             const authoredMargin = Math.max((unit.boss ? 90 : 44) * unitBodyScale(UnitGrowth.levelOf(unit), unit.boss), unit.bossAction ? unit.bossAction.reach + 64 : 0);
             const margin = CONFIG.units[unit.type].renderScale ? Math.max(authoredMargin, unit.radius * 4.4) : authoredMargin;
             if (!this.visible(p.x, p.y, margin) && !(height > 0 && this.visible(p.x, p.y - height * PITCH_COS, margin))) continue;
-            if (inCombat(unit)) this.combatUntilMs = now + QUIET_LOOT_MS;
+            if (UnitRenderState.inCombat(unit)) this.combatUntilMs = now + QUIET_LOOT_MS;
             const pose = this.prepareUnit(unit, p, now);
             if (this.openCampaign && !this.planning) this.queueRolePin(unit, pose, state.base);
             list.push({ kind: 'unit', p, item: unit, pose });
@@ -4225,7 +4120,7 @@ export class GameRenderer {
         for (const effect of state.effects) {
             if (effect.type === 'magnet' && ++magnetTrails > MAX_MAGNET_TRAILS) continue;
             if (effect.type === 'ic-collapse') this.drawCollapseDeck(effect);
-            if (battleUnderlay(effect)) this.drawEffect(effect);
+            if (EffectLayer.battleUnderlay(effect)) this.drawEffect(effect);
             else this.overlayEffects.push(effect);
         }
         if (options.defeatCollapse) this.drawCollapseDeck(options.defeatCollapse);
@@ -4244,7 +4139,7 @@ export class GameRenderer {
         for (const unit of state.units) {
             if (!presentUnit(unit)) continue;
             if (unit.bossAction?.radius > 0) bossWarnings.push(unit);
-            if (groundThreat(unit.special)) this.drawSpecialWarning(unit);
+            if (EffectLayer.groundThreat(unit.special)) this.drawSpecialWarning(unit);
         }
         for (const {item:unit, p} of list) {
             const height = unit.z ?? 0;
@@ -4253,12 +4148,12 @@ export class GameRenderer {
                 // The raised body is closer to the camera, while its shadow stays on the floor.
                 p.depth += (height * PITCH_SIN) / PITCH_COS;
             }
-            if (!this.reducedMotion && isCharging(unit)) {
+            if (!this.reducedMotion && UnitRenderState.isCharging(unit)) {
                 const vx = unit.impact?.vxFP ?? 0;
                 const vy = unit.impact?.vyFP ?? 0;
                 const velocity = Math.hypot(vx, vy);
                 if (velocity >= FP * CONFIG.impact.settleSpeed)
-                    this.drawChargeTracks(unit, Math.atan2(vy, vx), chargeTrailLength(velocity), SPECIAL_ART.charger.accent);
+                    this.drawChargeTracks(unit, Math.atan2(vy, vx), UnitRenderState.chargeTrailLength(velocity), SPECIAL_ART.charger.accent);
             }
         }
 

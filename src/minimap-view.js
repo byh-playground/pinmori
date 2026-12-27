@@ -5,6 +5,29 @@ export class MinimapView {
     visible = false; board = null; language = null; resources = null; enemyGroup = null;
     village = null; camera = null; space = null; source = null; selectedTo = null; portalKey = null;
     #resources = new WeakMap();
+    #labelPositions = new WeakMap();
+    labelPosition(point) { return this.#labelPositions.get(point) ?? this.space.point(point.x, point.y); }
+    placeLabel(point, origin, size, box, used) {
+        let pos = origin;
+        if (box) {
+            const clear = (x, y) => x > box.x + 14*size && x < box.x + box.width - 14*size &&
+                y > box.y + 11*size && y < box.y + box.height - 10*size &&
+                used.every(p => Math.abs(p.x - x) >= 27*size || Math.abs(p.y - y) >= 21*size);
+            if (!clear(pos.x, pos.y)) {
+                // Find the smallest readable offset. Stable ID order prevents
+                // the two icons swapping places when recommendation order changes.
+                search: for (let r = 6; r <= 60; r += 6) for (let k = 0; k < 12; k++) {
+                    const angle = k * Math.PI / 6;
+                    const x = origin.x + r * size * Math.cos(angle);
+                    const y = origin.y + r * size * Math.sin(angle);
+                    if (clear(x, y)) { pos = { x, y }; break search; }
+                }
+            }
+            used.push(pos);
+        }
+        this.#labelPositions.set(point, pos);
+        return pos;
+    }
     #pointer = null; #dragStart = null; #dragged = false;
 
     get pointer() { return this.#pointer; }

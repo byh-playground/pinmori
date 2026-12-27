@@ -1,3 +1,4 @@
+import { FacilityCatalogView } from './facility-catalog-view.js';
 import { FieldObjectives } from './field-objectives.js';
 import { PlayerSettings } from './player-settings.js';
 import { WorldLabelView, HudPulseView } from './world-label-view.js';
@@ -82,6 +83,7 @@ import { SETTLEMENT_STYLES } from './settlement-profile.js';
 import { VillageIdentity } from './village-identity.js';
 import { VillageNewsText, VillageIntelligence } from './village-news.js';
 import { GUIDE_STEPS, ExpeditionGuide } from '@game/guide';
+import { FieldCommandSelection, FieldGuideSession } from './field-guide-session.js';
 
 import { createLoop } from '@gamekit/simloop';
 import { ActionState, createDOMInput } from '@gamekit/input';
@@ -486,10 +488,10 @@ function getSalvageApproach(current, node) {
 
 const sees = point => state?.openWorld ? CampaignNeighborhood.visible(state,point) :
     state?.mode !== 'campaign' || getCampaignBoard(state, point.x) === getCampaignBoard(state);
-const DEFAULT_COMMAND = 'attack';
+const fieldCommands = new FieldCommandSelection();
+const fieldGuide = new FieldGuideSession();
 const screenSession = new ScreenSession();
-let selectedCommand = DEFAULT_COMMAND,
-    follow = true;
+let follow = true;
 const defeatCinematic = new DefeatCinematic(IC_COLLAPSE.durationMs);
 const systemReducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let localCollapse = null;
@@ -863,7 +865,7 @@ function resetInput() {
     loop?.resetTiming();
 }
 function setMapOpen(open) {
-    if (open && inspectedSite) focusVillage();
+    if (open && fieldGuide.inspected) focusVillage();
     if (open) fieldJump.reset();
     document.body.classList.toggle('map-open', open);
     $('map-portal-controls').hidden = !open || !state?.openWorld;
@@ -905,7 +907,7 @@ function setRoute(route) {
         planning.enterRoute(screenSession.screen, stage, route.item);
     });
     if (screenSession.screen === 'build') {
-        if (old !== 'build') referenceTab = planning.type;
+        if (old !== 'build') facilityCatalog.select(planning.type);
     }
     if (wasPlanning && !planning.active && planning.returnView && renderer && state) {
         renderer.camera.zoom = planning.returnView.zoom;
@@ -981,7 +983,7 @@ function beginPreview(playable = false, size = 100) {
     screenSession.resume();
     speed = 1;
     session.setSpeed(1);
-    selectedCommand = DEFAULT_COMMAND;
+    fieldCommands.reset();
     follow = false;
     const scenario = createScenario({
         definition: {
@@ -1019,7 +1021,7 @@ function beginPreview(playable = false, size = 100) {
 const fieldObjectives = new FieldObjectives({ state: () => state, sees, movingToGoal });
 function beginCampaign(next, guideCompleted = false) {
     resetDefeatCinematic();
-    syncGuide(next, guideCompleted);
+    fieldGuide.observe(next, guideCompleted);
     fieldObjectives.reset();
     $('toasts').replaceChildren();
     raidView = null;
@@ -1035,7 +1037,7 @@ function beginCampaign(next, guideCompleted = false) {
     screenSession.resume();
     speed = 1;
     session.setSpeed(1);
-    selectedCommand = DEFAULT_COMMAND;
+    fieldCommands.reset();
     follow = true;
     renderer?.focus(state.base.x + (innerWidth < 760 ? 110 : 200), state.base.y - 10, true);
     resetInput();
@@ -1052,7 +1054,7 @@ function launchCampaign(save, completed = false, scene = null) {
         initiallyHidden: document.hidden,
         onStatus() {},
         onLanded() {
-            if (campaignClient === next && guideState === state) guide.markJumped();
+            if (campaignClient === next && fieldGuide.observes(state)) fieldGuide.active.markJumped();
         },
         onEffects: handleEvents,
         onError(error) {
@@ -1086,7 +1088,7 @@ function launchCampaign(save, completed = false, scene = null) {
                 } else if (screenSession.screen === 'main') screenSession.navigate('play');
                 community?.ready();
             } else if (campaignClient === client) {
-                if (guideState === state) guidesByState.set(view, guide);
+                fieldGuide.inheritView(state, view);
                 state = view;
                 campaign = view;
                 if (cause === 'rebuild') {
@@ -1150,13 +1152,13 @@ function issue(command) {
         return;
     if (['recall', 'move', 'portal', 'attack'].includes(command.type)) {
         raidView = null;
-        if (inspectedSite) {
-            inspectedSite = null;
+        if (fieldGuide.inspected) {
+            fieldGuide.leaveInspection();
             follow = true;
         }
         fieldObjectives.issue(command);
     }
-    if (guideState === state && !settings.guideOff && !scenePaused()) guide.noteHuntOrder(state, command);
+    if (fieldGuide.observes(state) && !settings.guideOff && !scenePaused()) fieldGuide.active.noteHuntOrder(state, command);
     if (state.expeditionDisplay) {
         if (!multiplayerMode() || !scenePaused()) activeExpeditionClient()?.command(command);
         return;
@@ -1329,16 +1331,16 @@ function eventEnglish(event) {
 function selectCommand(command) {
     if (command === 'recall') {
         issue({ type: 'recall' });
-        selectedCommand = DEFAULT_COMMAND;
+        fieldCommands.reset();
         hudPulses.command('recall');
         toast(tr('집결 명령을 내렸어요.', 'Rally ordered.'));
-    } else selectedCommand = command;
+    } else fieldCommands.select(command);
     updateCommandBar();
     if (command === 'attack' && expeditionMode()) focusGuideHunt();
 }
 function updateCommandBar() {
     document.querySelectorAll('[data-command]').forEach((el) => {
-        const selected = el.dataset.command === selectedCommand;
+        const selected = el.dataset.command === fieldCommands.selected;
         el.classList.toggle('selected', selected);
         if (el.dataset.command !== 'recall') DomValue.setAttribute(el, 'aria-pressed', selected);
     });
@@ -1356,11 +1358,11 @@ function acceptFieldTap(x, y) {
 function pointCommand(x, y, selectDeck = false) {
     if (!fieldRoutes.includes(screenSession.screen) || screenSession.screen === 'build') return;
     if (!acceptFieldTap(x,y) || scenePaused()) {
-        if (multiplayerMode() && selectedCommand === 'move')
+        if (multiplayerMode() && fieldCommands.selected === 'move')
             multiplayerSession.connection?.noteMoveBlocked(scenePaused() ? 'scene-paused' : 'tap-not-on-field');
         return;
     }
-    if (selectDeck && selectedCommand === 'attack' && openConstructionCell(x, y)) return;
+    if (selectDeck && fieldCommands.selected === 'attack' && openConstructionCell(x, y)) return;
     const point = renderer.screenToWorld(x, y);
     hoverWorld = point;
     const portal = ExplorationContacts.observe(state).portals.find((p) => DMath.hypot(point.x - p.x, point.y - p.y) <= PORTAL.radius);
@@ -1369,7 +1371,7 @@ function pointCommand(x, y, selectDeck = false) {
         follow = true;
         return;
     }
-    if (selectedCommand === 'attack') {
+    if (fieldCommands.selected === 'attack') {
         const nearest = renderer.pickHostile(state, x, y);
         if (nearest?.isCore && rulesOf(state).localRadar)
             return advanceOnVillage(nearest, true);
@@ -1483,11 +1485,11 @@ const device = createDOMInput({
             // has no village-view button to recover a panned camera.
             if (screenSession.screen === 'build') return;
             if (fieldPointers.size === 2) {
-                inspectedSite = null;
+                fieldGuide.leaveInspection();
                 fieldPointers.projectPinch(renderer);
                 follow = false;
             } else if (old.dragged) {
-                inspectedSite = null;
+                fieldGuide.leaveInspection();
                 renderer.pan(dx, dy);
                 follow = false;
             }
@@ -1533,7 +1535,7 @@ $('world').addEventListener(
         if (fieldRoutes.includes(screenSession.screen) && !screenSession.modalOpen && !defeatCinematic.active) {
             event.preventDefault();
             if (screenSession.screen === 'build') return;
-            inspectedSite = null;
+            fieldGuide.leaveInspection();
             renderer.zoomBy(DMath.exp(-event.deltaY * 0.001), event.clientX, event.clientY);
             follow = false;
         }
@@ -1639,7 +1641,7 @@ function sendScout(view, point) {
 
 
 function expeditionGoal(view = ExplorationContacts.observe(state)) {
-    const ready = settings.guideOff || guide.step >= GUIDE_STEPS.length;
+    const ready = settings.guideOff || fieldGuide.active.step >= GUIDE_STEPS.length;
     const travel = getPortalTravel(state);
     return ExpeditionGoal.resolve(view, state.openedRegions, fieldObjectives.tracked, travel,
         ready && !travel ? fieldObjectives.recommend(view) : undefined, state.clearedRegions.includes(view.boardId));
@@ -1837,9 +1839,9 @@ function updateHUD() {
     const view = getView(state);
     if (diagnosticsEnabled) updateDiagnostics(view);
     if (screenSession.screen === 'main') return;
-    syncGuide(state);
+    fieldGuide.observe(state);
     challengeUI.sync(state, screenSession.screen, settings.language);
-    guide.setView(view);
+    fieldGuide.active.setView(view);
     document.body.classList.toggle('board-map', usesBoardMinimap() && screenSession.screen === 'play');
     updateMapPortalControls();
     discoverMapResources();
@@ -2101,33 +2103,18 @@ function locateResource() {
     closeResourceDetails();
 }
 // ---- 첫 원정 안내: 단계 판단은 guide.js, 여기서는 문구와 가리킬 곳을 고른다.
-const guidesByState = new WeakMap();
-let guide = new ExpeditionGuide();
-let guideState = null;
-let guidedGrowthRoute = null;
-let guideFocus = null;
-
-function syncGuide(current, completed = false) {
-    if (current === guideState || !current) return;
-    guideState = current;
-    if (!guidesByState.has(current)) guidesByState.set(current, new ExpeditionGuide(completed));
-    guide = guidesByState.get(current);
-}
-
 async function campaignSaveRecord() {
     const save = campaign ? await campaignClient.snapshot() : structuredClone(slot.campaign);
     return {
         campaign: soloProfile ? await soloProfile.includeIn(save) : save,
         firstExpeditionGuideComplete: campaign
-            ? guidesByState.get(campaign)?.step === GUIDE_STEPS.length
+            ? fieldGuide.completed(campaign)
             : storage.data?.firstExpeditionGuideComplete === true,
     };
 }
 
 function openGuidedGrowth() {
-    if (guidedGrowthRoute === 'build') return enterPlacement('barracks');
-    if (guidedGrowthRoute === 'radar') return enterPlacement('socket');
-    enterPlacement('barracks');
+    enterPlacement(fieldGuide.growthFacility);
 }
 
 const visibleElement = (selector) => {
@@ -2165,17 +2152,17 @@ function freeCellPoint(type, width = 1) {
     return null;
 }
 function guideHuntTarget() {
-    if (state.stats.kills && !guide.huntAdvancing(state)) {
+    if (state.stats.kills && !fieldGuide.active.huntAdvancing(state)) {
         const drop = nearbySalvage().find(node => node.deposit == null && node.force === 1);
         if (drop) return { x: drop.x, y: drop.y, loot: true };
     }
     const target = ExpeditionGuide.openingVillage(state);
-    guide.setHuntVillage(target?.id ?? null);
+    fieldGuide.active.setHuntVillage(target?.id ?? null);
     return target;
 }
 function focusGuideHunt({ allowPaused = false } = {}) {
     if (
-        GUIDE_STEPS[guide.step]?.id !== 'hunt' ||
+        GUIDE_STEPS[fieldGuide.active.step]?.id !== 'hunt' ||
         screenSession.screen !== 'play' ||
         state.status !== 'playing' ||
         screenSession.modalOpen ||
@@ -2191,9 +2178,9 @@ function focusGuideHunt({ allowPaused = false } = {}) {
     return true;
 }
 function frameFirstHuntOnReturn() {
-    if (guide.huntFramed || state.order.type === 'attack' || selectedCommand !== 'attack' ||
+    if (fieldGuide.active.huntFramed || state.order.type === 'attack' || fieldCommands.selected !== 'attack' ||
         !rulesOf(state).localRadar || !state.openWorld) return;
-    guide.setHuntFramed(focusGuideHunt({ allowPaused: true }));
+    fieldGuide.active.setHuntFramed(focusGuideHunt({ allowPaused: true }));
 }
 function frameGuidePoints(targets, headroom = 0) {
     setMapOpen(false);
@@ -2219,7 +2206,7 @@ function focusGuideParts(includeLoot = false) {
         toast(tr('회로 지도에서 광맥이나 적 마을을 찾아요.', 'Look for a deposit or enemy village on the circuit map.'));
         return;
     }
-    guide.setSalvage({ id: target.node.id, tick: state.tick, target });
+    fieldGuide.active.setSalvage({ id: target.node.id, tick: state.tick, target });
     frameGuidePoints(target.point ? [target.point, target.node] : [target.node]);
     if (includeLoot) {
         selectCommand('move');
@@ -2229,7 +2216,7 @@ function focusGuideParts(includeLoot = false) {
     }
 }
 function guideSalvage() {
-    const saved = guide.salvage;
+    const saved = fieldGuide.active.salvage;
     if (!saved) return null;
     if (saved.tick !== state.tick) {
         const node = state.nodes.find((item) => item.id === saved.id);
@@ -2242,7 +2229,7 @@ function gatheringGuide(title, cost) {
     const parts = Math.floor(state.resources.parts);
     const balance = tr(`부품 ${parts}/${cost}`, `Parts ${parts}/${cost}`);
     const controls = { title, detail: balance, focusParts: true };
-    if (screenSession.screen !== 'play' || !guide.salvage) return controls;
+    if (screenSession.screen !== 'play' || !fieldGuide.active.salvage) return controls;
     if (state.base.target && state.order.type === 'follow') return {
         title: tr('마을이 이동 중이에요', 'Village on the move'),
         detail: balance,
@@ -2253,7 +2240,7 @@ function gatheringGuide(title, cost) {
         title: tr('일꾼이 광맥에서 부품을 회수해요', 'Workers collect parts from the deposit'),
         detail: balance,
     };
-    if (selectedCommand !== 'move') return {
+    if (fieldCommands.selected !== 'move') return {
         title: tr('마을 이동을 선택하세요', 'Select Village Move'),
         detail: balance,
         target: '#cmd-move',
@@ -2268,8 +2255,8 @@ function gatheringGuide(title, cost) {
 function guideRect() {
     if (!state?.openWorld || settings.guideOff || planning.mode !== 'place' || !rulesOf(state).localRadar)
         return null;
-    const id = GUIDE_STEPS[guide.step]?.id;
-    const plan = id === 'squad' ? ExpeditionGuide.squadPlan(state) : id === 'radar' ? guide.radarPlan(state) : null;
+    const id = GUIDE_STEPS[fieldGuide.active.step]?.id;
+    const plan = id === 'squad' ? ExpeditionGuide.squadPlan(state) : id === 'radar' ? fieldGuide.active.radarPlan(state) : null;
     return plan?.type && tabTypes(plan.w, plan.h).includes(plan.type) && state.resources.parts >= plan.cost ? { ...plan, valid: true } : null;
 }
 
@@ -2277,7 +2264,7 @@ function buildLesson(plan) {
     const radar = plan.type === 'radar';
     const label = radar ? socketLabel('radar') : unitName(CONFIG.buildings[plan.type].squad.type);
     const growthRoute = radar ? 'radar' : 'build';
-    if (screenSession.screen !== 'build' || planning.mode !== 'place' || referenceTab !== (radar ? 'socket' : 'barracks')) return {
+    if (screenSession.screen !== 'build' || planning.mode !== 'place' || facilityCatalog.tab !== (radar ? 'socket' : 'barracks')) return {
         title: radar ? tr('레이더를 지으세요', 'Build a radar') : tr('새 부대를 만드세요', 'Add a squad'),
         detail: tr(label + ' · 부품 ' + plan.cost, label + ' · ' + plan.cost + ' parts'),
         target: screenSession.screen !== 'build' ? '#growth-button' : radar ? '#facility-mode-utility' : '#facility-mode-build',
@@ -2297,7 +2284,7 @@ function buildLesson(plan) {
 }
 
 function radarGuide() {
-    const plan = guide.radarPlan(state);
+    const plan = fieldGuide.active.radarPlan(state);
     if (!plan) return {
         title: tr('레이더를 놓을 자리를 만드세요', 'Make room for the radar'),
         detail: tr('시설을 옮겨 2×2칸을 비우거나 마을을 확장하세요', 'Clear a 2×2 space or expand your village'),
@@ -2316,13 +2303,13 @@ function scoutFightContent() {
         detail: tr('레이더로 찾은 적을 확인할 차례예요', 'See what the radar has found'),
         target: '#close-growth',
     };
-    const view = guide.scoutView ?? ExplorationContacts.observe(state);
+    const view = fieldGuide.active.scoutView ?? ExplorationContacts.observe(state);
     if (!view.reading) return {
         title: tr('레이더 탐지 대기', 'Waiting for radar'),
         detail: tr(`탐지에 전류 ${CONFIG.buildings.radar.energyPerScan} 필요`,
             `Needs ${CONFIG.buildings.radar.energyPerScan} power per scan`),
     };
-    const target = guide.scoutRecommendation(state, view);
+    const target = fieldGuide.active.scoutRecommendation(state, view);
     if (!target) return scoutSearchContent(view);
     const name = tr('정찰한 적 마을', 'Scouted village');
     const advancing = ExpeditionGuide.scoutOrderMatches(state, target);
@@ -2357,9 +2344,9 @@ function scoutSearchContent(view) {
 }
 
 function advanceScoutSearch(presented) {
-    if (screenSession.screen !== 'play' || settings.guideOff || GUIDE_STEPS[guide.step]?.id !== 'scout-fight') return;
+    if (screenSession.screen !== 'play' || settings.guideOff || GUIDE_STEPS[fieldGuide.active.step]?.id !== 'scout-fight') return;
     const view = ExplorationContacts.observe(state);
-    if (!view.reading || guide.scoutRecommendation(state, view) ||
+    if (!view.reading || fieldGuide.active.scoutRecommendation(state, view) ||
         !(view.power.troops > 0) || getPortalTravel(state)) return renderGuide();
     const point = fieldObjectives.scout(view);
     if (point !== presented || movingToGoal({ kind: 'scout', point })) return renderGuide();
@@ -2368,14 +2355,14 @@ function advanceScoutSearch(presented) {
 
 function advanceScoutFight(presented) {
     if (scenePaused()) return toast(tr('원정을 계속한 뒤 진격하세요.', 'Resume first to advance.'), true);
-    if (GUIDE_STEPS[guide.step]?.id !== 'scout-fight' || settings.guideOff) return;
+    if (GUIDE_STEPS[fieldGuide.active.step]?.id !== 'scout-fight' || settings.guideOff) return;
     const view = ExplorationContacts.observe(state);
-    const target = guide.scoutRecommendation(state, view);
+    const target = fieldGuide.active.scoutRecommendation(state, view);
     if (!target || target !== presented) return renderGuide();
     if (view.power.troops <= 0) return toast(tr('병영에서 충원 중이에요.', 'Waiting for reinforcements.'), true);
     const id = target.id;
     const point = { x: target.x, y: target.y };
-    guide.commitScoutOrder(state, point);
+    fieldGuide.active.commitScoutOrder(state, point);
     selectCommand('attack');
     follow = true;
     issue({ type: 'attack', ...point, targetId: sees(point) ? id : null });
@@ -2387,7 +2374,7 @@ function jumpPracticePoint() {
         const screen = screenPoint(point.x, point.y, 0);
         return screen && document.elementFromPoint(screen.x, screen.y) === $('world') ? screen : null;
     };
-    const previous = guide.jumpPoint;
+    const previous = fieldGuide.active.jumpPoint;
     // Keep one place to aim until the player moves away or the camera loses it.
     if (previous && DMath.hypot(base.x - previous.originX, base.y - previous.originY) < 60) {
         const screen = onField(previous);
@@ -2405,7 +2392,7 @@ function jumpPracticePoint() {
             DMath.hypot(p.x - point.x, p.y - point.y) < PORTAL.radius + gap)) continue;
         const screen = onField(point);
         if (screen) {
-            guide.setJumpPoint({ ...point, originX: base.x, originY: base.y });
+            fieldGuide.active.setJumpPoint({ ...point, originX: base.x, originY: base.y });
             return screen;
         }
     }
@@ -2481,13 +2468,13 @@ function guideContent(id) {
             title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
             detail: tr('새 부대를 진격시켜 보세요', 'Try advancing your squad'), target: '#close-growth',
         };
-        if (selectedCommand !== 'attack') return {
+        if (fieldCommands.selected !== 'attack') return {
             title: tr('진격을 선택하세요', `Select ${EN.attack}`),
             detail: tr('부대가 앞장서고 마을이 따라와요', 'Squads lead, the village follows'), target: '#cmd-attack',
         };
         const hunt = guideHuntTarget();
         const point = goalMarker(hunt);
-        if (guide.huntAdvancing(state) && (state.base.moving || ExpeditionGuide.squadInAction(state))) return {
+        if (fieldGuide.active.huntAdvancing(state) && (state.base.moving || ExpeditionGuide.squadInAction(state))) return {
             title: tr('부대가 진격 중이에요', 'Squads advancing'),
             detail: tr('부대가 앞장서고 마을이 따라와요', 'Squads lead, the village follows'),
         };
@@ -2513,12 +2500,12 @@ const trackerActions = {
 function renderTrackerAction(button, content) {
     const { use, action, target, focusHunt, focusParts, focusCell } = content;
     let label = content.actionLabel ?? (action ? tr(...trackerActions[action]) : '');
-    guideFocus = use ?? null;
+    fieldGuide.offerAction(use ?? null);
     if (!use && (focusHunt || focusParts || focusCell)) {
         label ||= focusHunt ? tr('적 마을', 'Enemy village') : focusParts ? tr('부품 위치', 'Find parts') : tr('자리 보기', 'Show cell');
-        guideFocus = focusHunt ? focusGuideHunt : focusParts ? focusGuideParts : focusVillage;
+        fieldGuide.offerAction(focusHunt ? focusGuideHunt : focusParts ? focusGuideParts : focusVillage);
     }
-    if (!guideFocus && target) {
+    if (!fieldGuide.hasAction && target) {
         const labels = { '#cmd-attack': tr('진격 선택', `Select ${EN.attack}`), '#cmd-move': tr('이동 선택', 'Select Move'),
             '#close-growth': tr('전장', 'Field'),
             '#growth-button': tr('건설', 'Build') };
@@ -2527,15 +2514,15 @@ function renderTrackerAction(button, content) {
             : content.growthRoute === 'radar' && target !== '#facility-mode-manage'
               ? tr('건물', 'Buildings') : target === '#facility-mode-manage' ? tr('시설 관리', 'Facilities')
                 : tr('병종', 'Units'));
-        guideFocus = () => visibleElement(target)?.click();
+        fieldGuide.offerAction(() => visibleElement(target)?.click());
     }
-    button.hidden = !guideFocus;
+    button.hidden = !fieldGuide.hasAction;
     DomValue.setText(button, label);
     DomValue.setAttribute(button, 'data-action', action ?? '');
     if (label) DomValue.setAttribute(button, 'aria-label', label + ' · ' + content.title);
 }
 
-let inspectedSite = null;
+
 function sightName(site) {
     if (site.kind === 'mine') return tr('광맥', 'Deposit') + ' · ' + Math.floor(site.point.parts);
     if (site.kind === 'giant')
@@ -2554,7 +2541,7 @@ function inspectSite(key) {
     const site = liveSight(key);
     if (!site) return;
     // A peek moves only the camera. Leave the order, zoom and tutorial intact.
-    inspectedSite = site;
+    fieldGuide.inspect(site);
     raidView = null;
     follow = false;
     const other = site.guard?.point ?? site.point;
@@ -2571,12 +2558,12 @@ function sightContent(site) {
         detail: site.guard ? sightName(site.guard) : '',
         action: mine ? 'move' : giant ? 'advance' : null,
         use: !mine && !giant ? null : () => {
-            if (scenePaused() || inspectedSite?.key !== site.key) return;
+            if (scenePaused() || fieldGuide.inspected?.key !== site.key) return;
             const current = liveSight(site.key);
             if (!current) return focusVillage();
             if (mine) return moveToDeposit(current.point);
             const { id, x, y } = current.point;
-            selectedCommand = 'attack';
+            fieldCommands.select('attack');
             updateCommandBar();
             issue({ type: 'attack', x, y, targetId: id });
         },
@@ -2590,21 +2577,21 @@ function updateFieldSights() {
         !resourceFocus && !scenePaused() && !defeatCinematic.active && !document.body.classList.contains('map-open');
     if (!visible) {
         root.hidden = true;
-        if (screenSession.screen !== 'play' || state !== campaign || state?.status !== 'playing') inspectedSite = null;
+        if (screenSession.screen !== 'play' || state !== campaign || state?.status !== 'playing') fieldGuide.leaveInspection();
         return;
     }
     if (getCombatAlert(state)?.danger || battleReports.read(state)?.warningUntilMs > state.elapsedMs ||
         shown.base.jump || shown.base.jumpAim || getPortalTravel(state)) {
         root.hidden = true;
-        if (inspectedSite) focusVillage();
+        if (fieldGuide.inspected) focusVillage();
         return;
     }
     if (raidView || !follow) {
         root.hidden = true;
-        if (inspectedSite) {
-            const current = liveSight(inspectedSite.key);
+        if (fieldGuide.inspected) {
+            const current = liveSight(fieldGuide.inspected.key);
             if (!current) return focusVillage();
-            inspectedSite = current;
+            fieldGuide.inspect(current);
         }
         return;
     }
@@ -2644,44 +2631,44 @@ function updateFieldSights() {
 
 function renderGuide() {
     const root = $('guide');
-    syncGuide(state);
+    fieldGuide.observe(state);
     const expedition = rulesOf(state).localRadar;
     const active = state.openWorld && state.status === 'playing' && expedition &&
         (screenSession.screen === 'play' || screenSession.screen === 'build') && !screenSession.modalOpen && !resourceFocus;
-    const wasScoutFight = GUIDE_STEPS[guide.step]?.id === 'scout-fight';
-    if (active && expedition && !settings.guideOff && wasScoutFight) guide.observeScout(ExplorationContacts.observe(state));
-    const step = active && expedition && !settings.guideOff ? guide.advance(state) : GUIDE_STEPS.length;
+    const wasScoutFight = GUIDE_STEPS[fieldGuide.active.step]?.id === 'scout-fight';
+    if (active && expedition && !settings.guideOff && wasScoutFight) fieldGuide.active.observeScout(ExplorationContacts.observe(state));
+    const step = active && expedition && !settings.guideOff ? fieldGuide.active.advance(state) : GUIDE_STEPS.length;
     const id = GUIDE_STEPS[step]?.id;
     const open = document.body.classList.contains('map-open');
-    const looking = inspectedSite && screenSession.screen === 'play' && state === campaign;
+    const looking = fieldGuide.inspected && screenSession.screen === 'play' && state === campaign;
     const teaching = !looking && Boolean(id) && !getPortalTravel(state);
     // Rally and a distant scout objective must not compete for the same tap.
     const defending = active && screenSession.screen === 'play' && id === 'scout-fight' &&
         (getCombatAlert(state)?.danger || battleReports.read(state)?.warningUntilMs > state.elapsedMs);
     const shown = active && !open && !defending && (teaching || screenSession.screen === 'play');
-    if (shown && teaching && id === 'jump' && screenSession.screen === 'play' && !guide.jumpLessonShown) {
-        guide.showJumpLesson();
+    if (shown && teaching && id === 'jump' && screenSession.screen === 'play' && !fieldGuide.active.jumpLessonShown) {
+        fieldGuide.active.showJumpLesson();
         if (state.order.type !== 'attack') selectCommand('move');
     }
     let content = {};
-    if (shown) content = looking ? sightContent(inspectedSite) : teaching ? guideContent(id) : expeditionGoalContent();
-    if (shown && wasScoutFight && guide.scout?.won && step === GUIDE_STEPS.length)
-        guide.announceScout(true);
-    if (shown && !teaching && !looking && guide.scout?.announced && content.action === 'advance') {
+    if (shown) content = looking ? sightContent(fieldGuide.inspected) : teaching ? guideContent(id) : expeditionGoalContent();
+    if (shown && wasScoutFight && fieldGuide.active.scout?.won && step === GUIDE_STEPS.length)
+        fieldGuide.active.announceScout(true);
+    if (shown && !teaching && !looking && fieldGuide.active.scout?.announced && content.action === 'advance') {
         const advance = content.use;
-        content.use = () => { guide.announceScout(false); advance(); };
+        content.use = () => { fieldGuide.active.announceScout(false); advance(); };
     }
     const locate = $('guide-action');
     if (root.hidden === shown) root.hidden = !shown;
     document.body.classList.toggle('objective-visible', shown);
     if (!shown) {
-        guideFocus = null;
+        fieldGuide.offerAction(null);
         locate.hidden = true;
-        guidedGrowthRoute = null;
+        fieldGuide.routeGrowth(null);
         return;
     }
     const { title, detail, target, point, enemyPoint, growthRoute } = content;
-    guidedGrowthRoute = growthRoute ?? null;
+    fieldGuide.routeGrowth(growthRoute ?? null);
     renderTrackerAction(locate, content);
     DomValue.setText($('guide-title'), title);
     const guideDetail = $('guide-detail');
@@ -3077,8 +3064,6 @@ function contactActivity(point) {
 }
 // Keep the actual signal location on the board. When symbols overlap, move
 // only the label and connect it to the signal. Commands still use world x/y.
-const labelPositions = new WeakMap();
-const labelPosition = p => labelPositions.get(p) ?? minimap.space.point(p.x, p.y);
 function drawFieldVillages(layer, villages, expanded) {
     const size = minimap.dotScale * (expanded ? 1 : 0.4);
     const used = [];
@@ -3098,24 +3083,7 @@ function drawFieldVillages(layer, villages, expanded) {
             layer.append(marker);
         }
         const origin = minimap.space.point(point.x, point.y);
-        let pos = origin;
-        if (expanded) {
-            const clear = (x, y) => x > box.x + 14*size && x < box.x + box.width - 14*size &&
-                y > box.y + 11*size && y < box.y + box.height - 10*size &&
-                used.every(p => Math.abs(p.x - x) >= 27*size || Math.abs(p.y - y) >= 21*size);
-            if (!clear(pos.x, pos.y)) {
-                // Find the smallest readable offset. Stable ID order prevents
-                // the two icons swapping places when recommendation order changes.
-                search: for (let r = 6; r <= 60; r += 6) for (let k = 0; k < 12; k++) {
-                    const angle = k * Math.PI / 6;
-                    const x = origin.x + r * size * Math.cos(angle);
-                    const y = origin.y + r * size * Math.sin(angle);
-                    if (clear(x, y)) { pos = { x, y }; break search; }
-                }
-            }
-            used.push(pos);
-        }
-        labelPositions.set(point, pos);
+        const pos = minimap.placeLabel(point, origin, size, box, used);
         const dx = (origin.x - pos.x) / size, dy = (origin.y - pos.y) / size;
         const length = Math.hypot(dx, dy);
         DomValue.setAttribute(marker.children[5], 'd', length > 10
@@ -3420,7 +3388,7 @@ function updateContactList(radar) {
     const highlighted = selected ?? recommended;
     DomValue.setAttribute(radar.selected, 'visibility', highlighted ? 'visible' : 'hidden');
     if (!highlighted) return;
-    const pos = labelPosition(highlighted.point);
+    const pos = minimap.labelPosition(highlighted.point);
     DomValue.setAttribute(radar.selected, 'cx', pos.x);
     DomValue.setAttribute(radar.selected, 'cy', pos.y);
     DomValue.setAttribute(radar.selected, 'r', (highlighted.kind === 'village' ? 13 : 5) * minimap.dotScale);
@@ -3515,7 +3483,7 @@ function selectMapContact(event) {
             selected = contact;
             break;
         }
-        const pos = labelPosition(contact.point);
+        const pos = minimap.labelPosition(contact.point);
         const p = new DOMPoint(pos.x, pos.y).matrixTransform(matrix);
         const gap = DMath.hypot(p.x - event.clientX, p.y - event.clientY);
         if (gap < closest) { closest = gap; selected = contact; }
@@ -3795,16 +3763,8 @@ function observeMinimap() {
     observer.observe($('minimap'));
 }
 // 병사·건물 그림은 한 번 만들어 두고, 화면을 다시 그릴 때마다 같은 것을 붙인다.
-let pictures = null;
-function fillPictures() {
-    pictures ??= menuPictures();
-    pictures.then((made) => {
-        for (const image of document.querySelectorAll('img[data-art]')) {
-            const [group, type] = image.dataset.art.split(':');
-            if (image.getAttribute('src') !== made[group][type]) image.src = made[group][type];
-        }
-    });
-}
+const facilityCatalog = new FacilityCatalogView(menuPictures, document);
+const fillPictures = () => facilityCatalog.populate();
 const SOCKET_LABELS = {
     socket: ['다이오드', 'Diode'],
     generator: ['발전소', 'Station'],
@@ -3888,12 +3848,9 @@ const SQUAD_ROLES = {
     electric: ['연쇄 공격', 'Chain'],
     bomber: ['폭발', 'Blast'],
 };
-let facilityLanguage = null;
-let displayedPatterns = null;
-let referenceTab = 'barracks';
 const challengeUI = new ChallengePanel({
     tr, fillPictures,
-    category: () => screenSession.screen === 'build' ? referenceTab : 'all',
+    category: () => screenSession.screen === 'build' ? facilityCatalog.tab : 'all',
     describe(type) {
         const def = CONFIG.buildings[type];
         return {
@@ -3919,7 +3876,7 @@ function highlightPatterns(types) {
 function tabTypes(w, h) {
     return FacilityRecipe.types(w, h).filter(type => {
         const def = CONFIG.buildings[type];
-        return referenceTab === (def.squad ? 'barracks' : def.machine ? 'machine' : 'socket');
+        return facilityCatalog.tab === (def.squad ? 'barracks' : def.machine ? 'machine' : 'socket');
     });
 }
 
@@ -3932,17 +3889,16 @@ function slotLabel(type) {
 }
 function updatePatternList() {
     const list = $('pattern-list');
-    if (displayedPatterns !== referenceTab) {
-        displayedPatterns = referenceTab;
-        const barracks = referenceTab === 'barracks';
-        const machine = referenceTab === 'machine';
+    if (facilityCatalog.needsDraw()) {
+        const barracks = facilityCatalog.tab === 'barracks';
+        const machine = facilityCatalog.tab === 'machine';
         DomValue.setText($('pattern-title'), tr('필요한 공간', 'Deck cells'));
         DomValue.setText($('pattern-note'), machine
             ? tr('2×2 단위 · 위치별 1개', '2×2 units · One per mount')
             : barracks
               ? tr('부품 · ×부대 인원', 'Parts · ×Squad size')
               : tr('부품 · ★ 마을당 1개', 'Parts · ★ One per village'));
-        list.dataset.block = referenceTab;
+        list.dataset.block = facilityCatalog.tab;
         list.innerHTML = rectangleSizes.map(([w, h]) => {
             const entries = tabTypes(w, h);
             return entries.map((type, index) => {
@@ -4002,10 +3958,7 @@ function updatePatternList() {
 }
 
 function buildConstructionUI() {
-    if (facilityLanguage === settings.language) return;
-    facilityLanguage = settings.language;
-    displayedPatterns = null;
-    fillPictures();
+    facilityCatalog.localize(settings.language);
 }
 function squadBenefit(squad) {
     return tr(CONFIG.units[squad.type].description, englishDescriptions[squad.type === 'repair' ? 'repairUnit' : squad.type]);
@@ -4082,9 +4035,9 @@ function updateFacilityMode() {
     $('facility-mode-utility').innerHTML = GameIcons.svg('build') + tr('건물', 'Buildings');
     $('facility-mode-machine').innerHTML = GameIcons.svg('chip') + tr('기계', 'Machines');
     $('facility-mode-manage').innerHTML = GameIcons.svg('settings') + tr('관리', 'Manage');
-    DomValue.setAttribute($('facility-mode-build'), 'aria-pressed', !editing && referenceTab === 'barracks');
-    DomValue.setAttribute($('facility-mode-utility'), 'aria-pressed', !editing && referenceTab === 'socket');
-    DomValue.setAttribute($('facility-mode-machine'), 'aria-pressed', !editing && referenceTab === 'machine');
+    DomValue.setAttribute($('facility-mode-build'), 'aria-pressed', !editing && facilityCatalog.tab === 'barracks');
+    DomValue.setAttribute($('facility-mode-utility'), 'aria-pressed', !editing && facilityCatalog.tab === 'socket');
+    DomValue.setAttribute($('facility-mode-machine'), 'aria-pressed', !editing && facilityCatalog.tab === 'machine');
     DomValue.setAttribute($('facility-mode-manage'), 'aria-pressed', editing);
 }
 
@@ -4108,7 +4061,7 @@ function turretStatsText(weapon) {
     );
 }
 function powerLinkLabel() {
-    const saving = guide.view.economy.linkSaving * 100;
+    const saving = fieldGuide.active.view.economy.linkSaving * 100;
     return tr(`⚡ 발전소 연결 · 발당 전류 −${saving}%`, `⚡ Linked · −${saving}% power per shot`);
 }
 function updateTurretDetails(building) {
@@ -4317,7 +4270,7 @@ function scheduleVillageFrame() {
     });
 }
 function focusVillage() {
-    inspectedSite = null;
+    fieldGuide.leaveInspection();
     raidView = null;
     follow = true;
     if (screenSession.screen === 'build') frameVillageInPanel();
@@ -4360,7 +4313,7 @@ function clearRectangle() {
 function sampleRectangle(x, y) {
     const end = renderer.screenToBuildCell(x, y, state);
     planning.gesture.sample(end, end.inBounds && document.elementFromPoint(x, y) === $('world'), tabTypes,
-        (type, col, row, w, h) => getRectPreview(state, type, col, row, w, h), referenceTab === 'machine');
+        (type, col, row, w, h) => getRectPreview(state, type, col, row, w, h), facilityCatalog.tab === 'machine');
 }
 function rectangleTitle() {
     const { w, h, machine } = planning.gesture.footprint;
@@ -4716,7 +4669,7 @@ function beginMultiplayer(active) {
     if(first) {
         lobbyEntry.admitted();
         planning.resetView();screenSession.clearResult();
-        screenSession.resume();speed=1;session.setSpeed(1);follow=true;selectedCommand=DEFAULT_COMMAND;
+        screenSession.resume();speed=1;session.setSpeed(1);follow=true;fieldCommands.reset();
         $('multiplayer-lobby').hidden=true;$('home').inert=false;$('world').inert=false;screenSession.closeModal();
         $('result-overlay').hidden=true;resetInput();buildConstructionUI();
         renderer.focus(state.base.x,state.base.y,true);screenSession.navigate('play');
@@ -4773,7 +4726,7 @@ function joinMultiplayerUI() {
         }),
         onWorld: beginMultiplayer,
         onLanded() {
-            if (multiplayerSession.connection?.player === state && guideState === state) guide.markJumped();
+            if (multiplayerSession.connection?.player === state && fieldGuide.observes(state)) fieldGuide.active.markJumped();
         },
         onEffects: handleEvents,
         onStatus: message => DomValue.setText($('multiplayer-status'), message),
@@ -4816,7 +4769,7 @@ function bindButtons() {
     };
     function chooseCategory(item) {
         clearRectangle();
-        referenceTab = item;
+        facilityCatalog.select(item);
         if (planning.mode !== 'place') {
             navigation.replace({ screen: 'build', item: planning.type, query: 'stage=place' });
             return;
@@ -4908,9 +4861,9 @@ function bindButtons() {
         else if (go && !go.disabled) travelToPortal(Number(go.dataset.portalGo));
     };
     $('map-close').onclick = closeMapToField;
-    $('guide-action').onclick = () => guideFocus?.();
+    $('guide-action').onclick = () => fieldGuide.activate();
     $('guide-skip').onclick = () => {
-        if (inspectedSite) {
+        if (fieldGuide.inspected) {
             focusVillage();
             renderGuide();
             return;
@@ -5077,7 +5030,7 @@ const session = new PreviewSession(CONFIG, {
     state: () => state, preview: () => preview, now: () => performance.now(),
     commands: previewCommands, metrics: frameMetrics, profile: simulationProfile,
     releaseWorldInput, stepGame, handleEvents,
-    landed: current => { if (guideState === current) guide.markJumped(); },
+    landed: current => { if (fieldGuide.observes(current)) fieldGuide.active.markJumped(); },
 });
 function render(frameTimeMs) {
     if (!state || !renderer || multiplayerSession.connection?.returning) return;
@@ -5091,7 +5044,7 @@ function render(frameTimeMs) {
     const previousStats = renderer.stats;
     const presented = renderer.draw(state, {
         jumpHeldMs: fieldJump.previewMs(frameTimeMs),
-        selectedCommand,
+        selectedCommand: fieldCommands.selected,
         firstScan: state === campaign && screenSession.screen === 'play' && !settings.reducedMotion &&
             minimap.firstScan?.startedMs != null && state.exploration?.reading?.boardId === minimap.firstScan.boardId
             ? minimap.firstScan : null,
@@ -5496,7 +5449,7 @@ if (
     document.querySelector('link[rel="manifest"]')
 ) {
     void import('@game/pwa')
-        .then(({ setupPwa }) => setupPwa({
+        .then(({ PwaInstallLifecycle }) => PwaInstallLifecycle.mount({
             tr, notice: toast, warmExpeditionAssets: ExpeditionClient.warmAssets,
             safeToReload: () => screenSession.screen === 'main' && !lobbyEntry.pending && !multiplayerSession.connection && !screenSession.modalOpen && !campaign && !startingCampaign && navigator.onLine,
         }))

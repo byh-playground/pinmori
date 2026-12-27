@@ -9,7 +9,7 @@ import {
 } from '@game/sim';
 import { createLoop } from '@gamekit/simloop';
 import {
-    acceptsExpeditionCommand,
+    ExpeditionProtocol,
     EXPEDITION_MANAGEMENT_COMMANDS,
 } from './multiplayer-protocol.js';
 
@@ -95,7 +95,7 @@ export class LocalExpedition {
     }
 
     command(command) {
-        if (this.#closed || !acceptsExpeditionCommand(command)) return false;
+        if (this.#closed || !ExpeditionProtocol.acceptsExpeditionCommand(command)) return false;
         if (command.type === 'rebuild' && this.#world.status === 'defeat') {
             applyCommand(this.#world, command);
             this.#callbacks.onApplied();

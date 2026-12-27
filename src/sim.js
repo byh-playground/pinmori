@@ -1,3 +1,6 @@
+import { VillageDrivers } from './village-drive.js';
+import { ExpeditionTurns } from './expedition-turn.js';
+import { UnitStrikeRoster } from './unit-strikes.js';
 import { UnitSpecialAttacks } from './unit-special-attacks.js';
 import { ProjectileRegistry } from './board-shots.js';
 import { SalvageFleet } from './salvage-fleet.js';
@@ -20,7 +23,7 @@ import { DeckShape } from './deck-shape.js';
 export { DeckShape };
 // Public stable function binding for historical external integrations.
 export const getVillageLevel=DeckShape.level;
-import { CONFIG, TIMING, MAX_VILLAGE_UNITS, CAMPAIGN_MAP, TIME, COIL, FP, IMPACT_REMAINDER_SCALE, MAX_TURN_RECOVERIES, VILLAGE_TURN_STALL_MS } from './expedition-config.js';
+import { CONFIG, TIMING, MAX_VILLAGE_UNITS, CAMPAIGN_MAP, TIME, COIL, FP, IMPACT_REMAINDER_SCALE, MAX_TURN_RECOVERIES } from './expedition-config.js';
 export { CONFIG, MAX_VILLAGE_UNITS, TIME, FP };
 export const impulseDamage = StrikePhysics.damage;
 import { VillageWallet, VillageEconomy } from './village-economy.js';
@@ -1355,7 +1358,7 @@ export function leaveMultiplayer(world, playerId) {
         world.villages = world.villages.filter(v=>v!==player);
         portalCrossings.cancel(player);
         world.multiplayer.players = world.multiplayer.players.filter(p=>p.id!==playerId);
-        for (const u of world.units) if (ids.has(u.targetId)) u.targetId=null;
+        for (const u of world.units) strikeRoster.for(u).forgetTargets(ids);
         for (const v of world.villages) if (ids.has(v.order.targetId)) v.order.targetId=null;
     });
     world.openWorld.currentBoardId = multiplayerPlayer(world,world.multiplayer.players[0].id).boardId;
@@ -2399,22 +2402,7 @@ function think(state, rt) {
         if (alert.expiresMs <= state.elapsedMs) delete state.combatAlerts[key];
     for (const [id, camp] of CAMPS) rt.campAlerts.set(id, campAlert(state, rt, id, camp));
     for (const unit of state.units) {
-        if (unit.hp <= 0 || unit.type === 'worker') continue;
-        const village = villageOf(state, unit);
-        if (unit.villageId != null && !TIME.done(village.recallRemaining)) {
-            unit.targetId = null;
-        } else if (unit.type === 'repair' && unit.villageId != null) {
-            unit.targetId = repairTarget(state, rt, unit, unit.villageId == null ? null : village)?.id ?? null;
-        } else if (unit.villageId != null && playerOwned(village)) {
-            unit.targetId = playerTarget(village, rt, unit)?.id ?? null;
-        } else {
-            const response = combatResponse(state, rt, unit);
-            const groupTarget = rt.campAlerts.get(unit.campId);
-            // Preserve the authored idle camp aggro radius; a hit explicitly overrides it.
-            unit.targetId = unit.campId && !response && !groupTarget
-                ? null
-                : opponentTarget(village, rt, unit, response, groupTarget)?.id ?? null;
-        }
+        if (unit.hp > 0 && unit.type !== 'worker') strikeRoster.for(unit).chooseTarget(state, rt);
     }
     for (const v of state.villages) salvageFleet.for(v).schedule(rt);
 }
@@ -3096,20 +3084,6 @@ function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
         : desiredStep(rt, unit, navigationGoal, speed, dtMs);
 }
 
-function villageMomentum(base, desired, dtMs, nowMs) {
-    const passive = base.recoil;
-    if (!base.jump && !passive) return desired;
-    const motion = base.jump ?? passive;
-    const seconds = base.jump
-        ? VillageJump.horizontalSeconds(base.jump, nowMs - dtMs, nowMs, dtMs)
-        : dtMs / 1000;
-    return {
-        x: (base.jump ? base.x : desired.x) + motion.vx * seconds,
-        y: (base.jump ? base.y : desired.y) + motion.vy * seconds,
-        turnTo: desired.turnTo,
-    };
-}
-
 function exchangeVillageMomentum(a, b, na, nb, dtMs, contact) {
     // No new impact when steering keeps two hulls pressed together.
     if (!a.recoil && !b.recoil && OrbitGeometry.gap(a, b, 0.1) <= 0.1) return;
@@ -3132,14 +3106,6 @@ function exchangeVillageMomentum(a, b, na, nb, dtMs, contact) {
         motion.vy = Math.round((vy + ny * speed) * FP) / FP;
     }
     return impulse;
-}
-
-function decayVillageMomentum(base, dtMs) {
-    if (!base.recoil) return;
-    const k = DMath.pow(2, -dtMs / VILLAGE_JUMP.momentumHalfLifeMs);
-    base.recoil.vx *= k;
-    base.recoil.vy *= k;
-    if (DMath.hypot(base.recoil.vx, base.recoil.vy) < 1) delete base.recoil;
 }
 
 function airVillageBody(base, next, dtMs, nowMs, contactMs) {
@@ -3358,46 +3324,9 @@ function moveBodies(state, rt, dtMs) {
     ramFrame.begin(movers.length);
     const bases = state.villages;
     const motions = [];
-    for (const v of bases) {
-        const base = v.base;
-        // Capture before motion, including the first step after restore. This
-        // excludes teleporting between boards from the swept orb paths.
-        if (base.orbit) {
-            rt.orbitStarts ??= new WeakMap();
-            let pose = rt.orbitStarts.get(base);
-            if (!pose) rt.orbitStarts.set(base, pose = {});
-            pose.x = base.x;
-            pose.y = base.y;
-            pose.heading = VillageFrame.heading(base);
-            pose.lift = VillageJump.lift(base, state.elapsedMs - dtMs);
-            pose.cols = base.cols;
-            pose.rows = base.rows;
-            pose.compactGrid = base.compactGrid;
-        }
-        decayVillageMomentum(base, dtMs);
-        const drive = machinery.for(v).drive(rt, baseGoal(v, rt, dtMs), dtMs);
-        const desired = villageMomentum(base, drive, dtMs, state.elapsedMs);
-        const terrain = rt.villageNavigation.for(base).terrain;
-        const moving = desired.x !== base.x || desired.y !== base.y;
-        let motion = { x:base.x,y:base.y,heading:VillageFrame.heading(base) };
-        if (moving || desired.turnTo != null) {
-            // Airborne momentum translates the hull; only ground steering can rotate it.
-            const targetHeading = base.jump ? motion.heading : VillageFrame.turnHeading(motion.heading, desired.turnTo ?? base.dir, dtMs);
-            terrain.advancePose(base, { ...desired, heading:targetHeading }, motion);
-            if (desired.march) motion.march = true;
-        }
-        motions.push(motion);
-    }
+    for (const v of bases) motions.push(villageDrivers.for(v).plan(state, rt, dtMs));
     separateVillagePositions(bases, motions, rt, dtMs, state.elapsedMs);
-    for (const [i, village] of bases.entries()) {
-        const base = village.base;
-        if (!base.moving || !base.overclock || DISTANCE(base, motions[i]) <= 1 / FP) {
-            delete base.overclock;
-            continue;
-        }
-        const energy = base.overclock * CONFIG.buildings.engine.energyPerSecond * dtMs / 1000;
-        villageEconomy.spend(village, { parts: 0, energy }, 'engine');
-    }
+    for (const [i, v] of bases.entries()) villageDrivers.for(v).chargeDrive(motions[i], dtMs);
     rt.movementHulls = bases.map(({ base }) => ({
         base, ...VillageFrame.bounds(base),
         liftMin: Math.min(VillageJump.lift(base, state.elapsedMs - dtMs), VillageJump.lift(base, state.elapsedMs)),
@@ -3540,33 +3469,7 @@ function moveBodies(state, rt, dtMs) {
         });
         rt.spatial.move(rt.bodyIndices.get(head),head.x,head.y);
     }
-    for (let i = 0; i < bases.length; i++) {
-        const v=bases[i],base=v.base,next=motions[i];
-        const travel=VillageFrame.travelDistance(base,next);
-        if(base.target && !base.jumpAim && !base.jump && travel < 1/FP){
-            base.turnBlockedMs=(base.turnBlockedMs??0)+dtMs;
-            if(base.turnBlockedMs>=VILLAGE_TURN_STALL_MS){
-                const portal=portalFor(v);
-                if (!portal && DISTANCE(base,base.target) < BASE_ARRIVAL_DISTANCE) {
-                    setBaseDestination(base);
-                } else if(!portal){
-                    const rerouting = !!base.turnRecovery?.steps;
-                    const route = rerouting || base.route?.axis === 'wide'
-                        ? null
-                        : rt.villageNavigation.for(base, 'wide').route(base, base.target);
-                    if (route) base.route = route;
-                    else if (!beginVillageTurnRecovery(v, rt)) stopBlockedVillage(v);
-                }
-                base.turnBlockedMs=0;
-            }
-        } else base.turnBlockedMs=0;
-        recordVelocity(rt, base, next, dtMs);
-        base.moving=travel>1/FP;
-        base.x=next.x;
-        base.y=next.y;
-        base.heading=next.heading??VillageFrame.heading(base);
-        if (base.jump) VillageFlight.for(base).land(state, rt, state.elapsedMs, flightPort);
-    }
+    for (let i = 0; i < bases.length; i++) villageDrivers.for(bases[i]).commit(state, rt, motions[i], dtMs);
     // The solver already applied both reactions. Attribute equal damage once
     // to hostile hulls, skipping sustained support and overlap correction.
     for (const { a, b, impulse } of rt.hullHits) {
@@ -3601,7 +3504,7 @@ function damage(state, target, amount, source, contact = null) {
     if (actual > 0) battleReports.strike(state, target, source, actual, incoming - amount, contact?.turret);
     if (actual > 0) recordCombatAlert(state, target, source);
     const impactStrength = actual > 0 ? applyStrikeImpact(target, amount, source, contact) : 0;
-    CombatVitals.for(target).takeHit(state, target, source, contact, actual);
+    CombatVitals.for(target).takeHit(state, target, source, contact, actual, unitSpecials);
     const hitX = source?.originX ?? source?.x;
     const hitY = source?.originY ?? source?.y;
     const heavyHit = ['charge', 'burst', 'area', 'pierce'].includes(contact?.kind);
@@ -3625,7 +3528,7 @@ function damage(state, target, amount, source, contact = null) {
 function fire(state, unit, target) {
     const def = CONFIG.units[unit.type];
     const attackDamage = def.damage * unitDamageMultiplier(unit);
-    unit.attackMs = 180;
+    strikeRoster.for(unit).showAction(180);
     unit.dir = DMath.atan2(target.y - unit.y, target.x - unit.x);
     if (def.range > 50) recoilUnit(unit, attackDamage, 'projectile');
     if (unit.type === 'electric') {
@@ -3834,7 +3737,7 @@ function giantContact(state, rt, source, target, origin, pattern) {
         impulseAngle: angle, lift: pattern.lift,
     }, source);
     if (pattern.slowMs && !target.isCore && target.hp > 0 && target.hp < hp)
-        (target.ownerUnit ?? target).slowRemaining = Math.max(target.slowRemaining ?? 0, TIME.start(pattern.slowMs));
+        CombatVitals.for(target).slow(target, pattern.slowMs);
 }
 
 function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
@@ -3881,6 +3784,18 @@ function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
     return unitsHit > 0 || coreHit;
 }
 
+const villageDrivers = new VillageDrivers({
+    drive: (v, rt, dt) => machinery.for(v).drive(rt, baseGoal(v, rt, dt), dt),
+    spendEngine: (v, energy) => villageEconomy.spend(v, { parts: 0, energy }, 'engine'),
+    portalFor, distance: DISTANCE, arrival: BASE_ARRIVAL_DISTANCE, setBaseDestination,
+    beginVillageTurnRecovery, stopBlockedVillage, recordVelocity,
+    land: (base, state, rt) => VillageFlight.for(base).land(state, rt, state.elapsedMs, flightPort),
+});
+const strikeRoster = new UnitStrikeRoster({
+    villageOf, repairTarget, playerOwned, playerTarget, opponentTarget, combatResponse,
+    combatTarget, canStrike, unitRange, sharesBodyHeight, fire, effect, villageEconomy,
+    get battleReports() { return battleReports; },
+});
 const unitSpecials = new UnitSpecialAttacks({
     clamp, DISTANCE, unitImpact, canStrike, playerOwned, villageOf, unitDamageMultiplier, blastAt, attackEffect, actorRadiusLimit, distanceToAttackSegment, visitWeaponBodies,
     damage, recoilUnit, effect, staggered, combatTarget, sharesBodyHeight,
@@ -3945,7 +3860,7 @@ function updateBossPatterns(state, rt) {
                 let hit = false;
                 const origin = { x: area.x, y: area.y, z: 0 };
                 if (!area.activeMs) {
-                    unit.attackMs = 200;
+                    strikeRoster.for(unit).showAction(200);
                     hit = blastAt(state, rt, origin, {
                         kind: BOSS_PATTERN_EFFECT, blastRadius: area.radius,
                         impulse: area.impulse, launch: true,
@@ -3982,61 +3897,7 @@ function updateCombat(state, rt, dtMs) {
     }
     for (const unit of rt.live) {
         if (unit.boss || unit.type === 'worker' || unit.hp <= 0) continue;
-        const def = CONFIG.units[unit.type];
-        const lock = locks.get(unit.id) ?? 0;
-        if (unit.type === 'repair' && !lock) {
-            unit.fireAcc = TIME.charge(unit.fireAcc, def.attackIntervalMs);
-            const t = combatTarget(state, rt, unit);
-            const v = villageOf(state, unit);
-            if (
-                t &&
-                unit.factionId === t.factionId &&
-                t.hp < t.maxHp &&
-                v.resources.energy >= def.heal.energy && TIME.done(v.recallRemaining) &&
-                TIME.charged(unit.fireAcc, def.attackIntervalMs) &&
-                canStrike(rt, unit, t, def.range + (t.isCore ? 0 : t.radius) + unit.radius)
-            ) {
-                if (v) villageEconomy.spend(v, { parts: 0, energy: def.heal.energy }, 'repair');
-                const healing = def.heal.amount * UnitGrowth.power(UnitGrowth.levelOf(unit));
-                const report = battleReports.forFaction(state, unit.factionId ?? unit.side);
-                const recovered = Math.min(t.maxHp - t.hp, healing);
-                report?.heal(recovered);
-                CombatVitals.for(t).heal(t, healing);
-                unit.fireAcc = TIME.spend(unit.fireAcc, def.attackIntervalMs);
-                unit.attackMs = 180;
-                effect(state, 'repair-beam', unit.x, unit.y, {
-                    sourceId: unit.id,
-                    tx: t.x,
-                    ty: t.y,
-                    targetZ: t.z ?? 0,
-                    targetRadius: t.radius,
-                    value: Math.round(recovered),
-                    side: unit.side,
-                    durationMs: COMBAT_LABELS.repair,
-                });
-            }
-        }
-        if (!unit.special && def.damage) {
-            // Recover cooldown while moving or being knocked back. Only the local hit stop pauses it.
-            if (lock !== 1) unit.fireAcc = TIME.charge(unit.fireAcc, def.attackIntervalMs);
-            if (lock) continue;
-            const target = combatTarget(state, rt, unit);
-            if (
-                target &&
-                FactionRelations.opponents(unit, target) &&
-                (def.range > 50 || target.isCore || sharesBodyHeight(unit, target)) &&
-                !(unit.villageId != null && !TIME.done(villageOf(state, unit).recallRemaining))
-            ) {
-                const reach = unitRange(unit) + unit.radius + (target.isCore ? 0 : target.radius);
-                if (
-                    TIME.charged(unit.fireAcc, def.attackIntervalMs) &&
-                    canStrike(rt, unit, target, reach + 4)
-                ) {
-                    unit.fireAcc = TIME.spend(unit.fireAcc, def.attackIntervalMs);
-                    fire(state, unit, target);
-                }
-            }
-        }
+        strikeRoster.for(unit).advance(state, rt, locks.get(unit.id) ?? 0);
     }
     rt.turretTargets.clear();
     rt.firedTurrets.clear();
@@ -4050,39 +3911,13 @@ function updateCombat(state, rt, dtMs) {
 
 // 싱글과 멀티의 원정은 기본적으로 같은 게임 규칙을 사용한다.
 // 로컬 시계·저장과 서버 확정 틱은 실행 방식의 차이이며, 어느 쪽에만 게임 규칙을 추가하지 않는다.
+const turns = new ExpeditionTurns({
+    rulesOf: state => rulesOf(state), hasRegionAuthority: hasMultiplayerRegionAuthority, player: multiplayerPlayer, board: stepBoard,
+    travel: player => portalMovement.advance(player),
+});
+// Stable worker/replay public ABI. The world owner alone advances its tick.
 export function stepGame(state, commands = [], dtMs = TIME.stepMs, profile = null) {
-    if (state.expeditionDisplay) throw Error('Expedition display cannot advance simulation');
-    const rules = rulesOf(state);
-    if (state?.schema !== rules.schema(state)) throw new Error('올바른 게임 상태가 아닙니다.');
-    if (Math.abs(dtMs - TIME.stepMs) > 0.0001)
-        throw new Error('시뮬레이션은 CONFIG.tickRate의 고정 시간 간격으로 실행해야 합니다.');
-    if(rules.multiplayer && state.multiplayer.region) {
-        const m=state.multiplayer;
-        if(!hasMultiplayerRegionAuthority(state)) {
-            if(m.deferredCommands.length+commands.length>4096)throw new Error('Region boundary input queue exceeded');
-            commands.forEach((command,index)=>m.deferredCommands.push({tick:state.tick,epoch:m.region.epoch,index,command}));
-            m.held=true;state.tick++;state.elapsedMs=TIME.tickToMs(state.tick);state.revision++;return state;
-        }
-        m.held=false;
-        commands=[...m.deferredCommands.map(c=>c.command),...commands];m.deferredCommands=[];
-    }
-    for (const command of commands) rules.command(state, command);
-    if (state.status !== 'playing') return state;
-    state.tick++;
-    state.elapsedMs = TIME.tickToMs(state.tick);
-    state.revision++;
-    if (rules.multiplayer) {
-        const players=state.multiplayer.players.map(p=>multiplayerPlayer(state,p.id));
-        const boards=[...new Set(players.map(p=>p.boardId))].sort((a,b)=>a-b);
-        for (const id of boards) CampaignBoards.for(state).withBoard(id,()=>stepBoard(state,dtMs,profile));
-        for (const player of players) CampaignBoards.for(state).withBoard(player.boardId,()=>portalMovement.advance(player));
-    } else if (CampaignBoards.isOpen(state)) {
-        // Only the player's current board advances. Other boards retain their state;
-        // NPC activity never expands the player-centered simulation neighborhood.
-        stepBoard(state, dtMs, profile);
-        if(state.status==='playing') portalMovement.advance(state);
-    } else stepBoard(state, dtMs, profile);
-    return state;
+    return turns.for(state).advance(commands, dtMs, profile);
 }
 
 // One ordered set of systems for every board, including speculative branches.
@@ -4116,11 +3951,10 @@ const boardSystems = Object.entries({
         for (const unit of state.units) {
             if (unit.hitStopMs > 0) stopped.push(unit);
             else {
-                unit.hitMs = Math.max(0, unit.hitMs - dtMs);
-                unit.attackMs = Math.max(0, unit.attackMs - dtMs);
+                CombatVitals.for(unit).advanceImpact(dtMs);
+                strikeRoster.for(unit).advanceAction(dtMs);
             }
-            if (unit.hitStopCooldownMs > 0) unit.hitStopCooldownMs = Math.max(0, unit.hitStopCooldownMs - dtMs);
-            if (unit.slowRemaining) unit.slowRemaining = TIME.advance(unit.slowRemaining);
+            CombatVitals.for(unit).advanceRecovery(dtMs);
         }
         if (CampaignBoards.isOpen(state)) {
             for (const v of state.villages) v.base.hitMs = Math.max(0, (v.base.hitMs || 0) - dtMs);
@@ -4167,7 +4001,7 @@ const boardSystems = Object.entries({
     },
     simCleanup({ state, rt, dtMs, stopped, chunks, rules, remote }) {
         // Newly hit units retain the full stop into the next step.
-        for (const unit of stopped) unit.hitStopMs = Math.max(0, unit.hitStopMs - dtMs);
+        for (const unit of stopped) CombatVitals.for(unit).advanceStop(dtMs);
         aftermaths.for(state).resolve(rt);
         for (const v of rules.players(state)) battleReports.finish(v);
         if (chunks) CampaignBoards.population(state).settle(state, u => salvageFleet.for(state).roster.assign(u), false, remote);

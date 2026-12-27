@@ -2,7 +2,7 @@ import { deterministicMath as DMath, statelessRandom, ObstacleField } from './si
 import { STARTER_ROUTE } from './content.js';
 import { AuthoredTerrain, ROUTE_SETTLEMENTS } from './campaign-terrain.js';
 import { UnitGrowth } from './unit-growth.js';
-import { assignChallengeSites } from './challenge-targets.js';
+import { ChallengeSites } from './challenge-targets.js';
 import { GIANTS, GIANT_HABITATS, GIANT_BOARD_LEVEL } from './giants.js';
 import { OPEN_WORLD as C } from './ecology-settings.js';
 import { EcologySampling, EcologyGrid } from './ecology-grid.js';
@@ -105,7 +105,7 @@ export class BoardLayout {
         // Give a few existing sites a reproducible specialty, never the starter
         // tier. Respawning a defeated site keeps the target available to late
         // arrivals. The cost and strength ceilings still belong to its rank.
-        assignChallengeSites(byDepth, boardId);
+        for (const { village, specialty } of ChallengeSites.plan(byDepth, boardId)) village.specialty = specialty;
         const tierAt = (point) => {
             const depth = CampaignTerrainLayout.regionalDepth(point, portals);
             const next = byDepth.find((site) => site.depth >= depth);
