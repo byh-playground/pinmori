@@ -99,3 +99,31 @@ for (const type of ['arm', 'hammer', 'boost', 'wire', 'saw', 'ring', 'range', 'g
     assert.equal(restored.buildings.at(-1).type, type);
     console.log('Completion + restore', type);
 }
+
+for (const [type,w,h] of [['artilleryHall',2,3],['engine',2,3],['bomberHall',2,4],['magnet',2,4]]) {
+    assert.equal(getRectPreview(state,type,0,0,2,2).code,'shape');
+    assert.ok(getRectPreview(state,type,0,0,h,w).ok);
+}
+const fitted = forkGame(state);
+applyCommand(fitted, cmd('hammer',4,4));
+const left = fitted.resources.parts;
+const blocked = cmd('claw',4,4,6,0);
+applyCommand(fitted, {type:'demolish',buildingId:fitted.buildings[1].id});
+const afterRefund = fitted.resources.parts;
+assert.ok(afterRefund >= left);
+assert.equal(getRectPreview(fitted,'claw',6,0,4,4).code,'mount');
+applyCommand(fitted,blocked);
+assert.equal(fitted.resources.parts,afterRefund);
+assert.ok(!fitted.buildings.some(b=>b.type==='claw'));
+applyCommand(fitted,cmd('boost',2,2,0,4));
+applyCommand(fitted,cmd('ring',4,6,6,0));
+assert.deepEqual(fitted.buildings.slice(-3).map(b=>b.type),['hammer','boost','ring']);
+const saved = snapshotGame(fitted);
+restoreGame(saved);
+const player = saved.openWorld.boards[saved.openWorld.currentBoardId].villages.find(v=>v.id===0);
+player.buildings.find(b=>b.type==='ring').type='arm';
+assert.throws(()=>restoreGame(saved),/장착 위치/);
+applyCommand(fitted,{type:'demolish',buildingId:fitted.buildings.find(b=>b.type==='hammer').id});
+applyCommand(fitted,cmd('claw',4,4));
+assert.equal(fitted.buildings.at(-1).type,'claw');
+console.log('Exclusive front mount, compatible rear and rim, release after demolition PASS');

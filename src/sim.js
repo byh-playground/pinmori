@@ -1,3 +1,4 @@
+import { machineSlot, mountOwner } from './machine-slots.js';
 import { COMBAT_LABELS } from './combat-labels.js';
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
 import { VillageCollision } from './village-collision.js';
@@ -202,7 +203,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.65.0',
+    version: '0.65.1',
     villageSpeed: 60,
     units: {
         worker: {
@@ -467,8 +468,8 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const DUEL_FORMAT = 23;
-export const MULTIPLAYER_FORMAT = 28;
+export const DUEL_FORMAT = 24;
+export const MULTIPLAYER_FORMAT = 29;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -2948,6 +2949,8 @@ export function getRectPreview(state, buildingType, col, row, w, h) {
         return { ...result, code: 'occupied', reason: '다른 시설과 겹칩니다.' };
     if (def.unique && state.buildings.some(b => b.type === buildingType))
         return { ...result, code: 'unique', reason: '이미 설치됨' };
+    const mounted = def.machine && mountOwner(state.buildings, buildingType);
+    if (mounted) return { ...result, code: 'mount', mounted: mounted.type, reason: '전면에 이미 다른 기계가 있습니다.' };
     if (def.squad && capacity(state, true) >= MAX_VILLAGE_UNITS)
         return { ...result, code: 'capacity', reason: '병력 정원 초과' };
     if (!costAvailable(state, result.cost))
@@ -6497,7 +6500,7 @@ function advanceFacilityShot(state, rt, shot, weapon, dtMs) {
     if (landed) projectileImpact(state, rt, shot);
 }
 
-const machineHooks = { damage, effect, TIME, turretEnemy, periodDue };
+const machineHooks = { actorRadiusLimit, damage, effect, TIME, turretEnemy, periodDue };
 function updateCombat(state, rt, dtMs) {
     // Snapshot eligibility before applying hits; a same-tick strike does not unfairly
     // cancel an already-ready opposing strike just because of array iteration order.
@@ -7251,6 +7254,7 @@ function validateFacilityLayout(village, scanned = false) {
         throw new Error('저장된 시설 목록이 잘못되었습니다.');
     const occupied = new Set();
     const unique = new Set();
+    const mounts = new Set();
     let coreCount = 0;
     function claim(col, row) {
         if (col < 0 || row < 0 || col >= base.cols || row >= base.rows)
@@ -7263,6 +7267,11 @@ function validateFacilityLayout(village, scanned = false) {
         if (!building || !Object.hasOwn(CONFIG.buildings, building.type))
             throw new Error('저장된 시설 정보가 잘못되었습니다.');
         const def = CONFIG.buildings[building.type];
+        if (def.machine) {
+            const slot = machineSlot(building.type);
+            if (mounts.has(slot)) throw new Error('기계 장착 위치가 겹칩니다.');
+            mounts.add(slot);
+        }
         if (def.unique) {
             if (unique.has(building.type)) throw new Error('마을에 같은 특수 시설이 두 곳 이상 있습니다.');
             unique.add(building.type);
@@ -7284,7 +7293,7 @@ function validateFacilityLayout(village, scanned = false) {
                 (building.invested?.parts > def.cost.parts || building.invested?.energy !== def.cost.energy))
                 throw new Error('저장된 병영 누적 비용이 잘못되었습니다.');
             if (!fitsRectangle(building.type, cells)) {
-                // NPCs and older saves retain their original ordered pattern.
+                // NPC facilities also use ordered constructions.
                 const classify = Object.hasOwn(BARRACKS_SHAPES, building.type) ? barracksType
                     : Object.hasOwn(SOCKET_SHAPES, building.type) ? socketType : null;
                 if (!classify || classify(cells) !== building.type || cells[0].col !== 0 || cells[0].row !== 0)

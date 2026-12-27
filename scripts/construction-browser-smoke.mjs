@@ -56,6 +56,10 @@ try {
                     `
         window.pinPlayTest = {
             cell: (x,y)=>renderer.screenToBuildCell(x,y,state),
+            center: ({col,row})=>{
+                const {left,right,top,bottom}=renderer.buildRectBounds(state,{col,row,w:1,h:1});
+                return {x:(left+right)/2,y:(top+bottom)/2};
+            },
             occupied: (c,r)=>!!getBuildingAtCell(state,c,r),
             canBuild: (c,r)=>getRectPreview(state,'barracks',c,r,1,1).ok,
             status: ()=>({parts:state.resources.parts}),
@@ -119,8 +123,7 @@ try {
         await p.locator('#growth-button').click();
         const target = p.locator('#facility-mode-build');
         if (await target.isVisible()) await target.click();
-        // Unified construction: the unit table stays up while placing, the
-        // toggle swaps only the reference table, never the placement target.
+        // Only choices in the active table can appear in the local picker.
         await p.waitForFunction(
             () =>
                 document.querySelector('#pattern-list').dataset.block === 'barracks' &&
@@ -178,9 +181,29 @@ try {
         );
         const choose = type => p.locator('#rect-picker [data-place-type="' + type + '"]');
         const picker = p.locator('#rect-picker');
+        const menuTypes = () => picker.locator('[data-place-type]').evaluateAll(
+            buttons => buttons.map(button => button.dataset.placeType).sort(),
+        );
+        async function checkPicker(tab, block, cells, expected) {
+            await p.keyboard.press('Escape');
+            await picker.waitFor({ state: 'hidden' });
+            await p.locator('#facility-mode-' + tab).click();
+            await p.waitForFunction(active => document.querySelector('#pattern-list').dataset.block === active, block);
+            // A tab can resize the panel and reframe the village on the next frame.
+            const [first, last] = await p.evaluate(async cells => {
+                await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+                return cells.map(pinPlayTest.center);
+            }, cells);
+            await p.mouse.move(first.x, first.y);
+            await p.mouse.down();
+            await p.mouse.move(last.x, last.y, { steps: 4 });
+            await p.mouse.up();
+            await picker.waitFor({ state: 'visible' });
+            assert.deepEqual(await menuTypes(), expected, block + ' ' + JSON.stringify(cells));
+        }
         const initialAccount = await p.evaluate(() => pinPlayTest.account());
+        const session = mobile ? await context.newCDPSession(p) : null;
         if (mobile) {
-            const session = await context.newCDPSession(p);
             // A second finger must cancel a paint even once the first finger crossed a cell.
             const touch = (x, y, id) => ({ x, y, id });
             await session.send('Input.dispatchTouchEvent', {
@@ -227,15 +250,36 @@ try {
             await p.waitForSelector('#pattern-list [data-pattern="range"].highlighted');
             await p.mouse.move(c.x, c.y, { steps: 3 });
             await p.mouse.up();
+            await choose('repairHall').waitFor({ state: 'visible' });
+            assert.deepEqual(await menuTypes(), ['electricHall', 'repairHall']);
+            await checkPicker('utility', 'socket', [a, c], ['coilTurret', 'radar']);
+            const left = height => [{col:0,row:0},{col:1,row:height-1}];
+            await checkPicker('utility', 'socket', left(3), ['engine']);
+            await checkPicker('build', 'barracks', left(3), ['artilleryHall']);
+            await checkPicker('build', 'barracks', left(4), ['bomberHall']);
+            await checkPicker('utility', 'socket', left(4), ['magnet']);
+            await checkPicker('machine', 'machine', left(4), ['flip', 'saw', 'vertical']);
+            await checkPicker('machine', 'machine', [a,c], ['boost', 'ram']);
         }
         await choose(resultType).waitFor({ state: 'visible' });
-        assert.equal(await choose(mobile ? 'orbit' : 'radar').isVisible(), true);
+        assert.deepEqual(await menuTypes(), mobile ? ['range'] : ['boost', 'ram']);
         assert.equal(await p.evaluate((cells) =>
             cells.some(({col, row}) => pinPlayTest.occupied(col, row)), path), false);
         const pending = await p.evaluate(() => pinPlayTest.account());
         assert.equal(initialAccount.parts - pending.parts + pending.collected - initialAccount.collected, 0);
-        if (mobile) await choose(resultType).tap();
-        else await choose(resultType).click();
+        if (mobile) {
+            // Use the same touch device for drag and selection, after the menu is painted.
+            await p.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+            const box = await choose(resultType).boundingBox();
+            assert.ok(await choose(resultType).isEnabled());
+            await session.send('Input.dispatchTouchEvent', {
+                type: 'touchStart',
+                touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+            });
+            await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+            await session.detach();
+        } else await choose(resultType).click();
+        await picker.waitFor({ state: 'hidden' });
         await p.waitForFunction(
             (cells) => cells.every(({ col, row }) => pinPlayTest.occupied(col, row)),
             path,
@@ -257,6 +301,7 @@ try {
             await p.evaluate(() => pinPlayTest.loadLowBudget());
             await p.waitForFunction((price) => pinPlayTest.status().parts === price, exactPrice);
             await p.locator('#growth-button').click();
+            await p.locator('#facility-mode-build').click();
             await p.waitForFunction(() => window.__pinVillage.diagnostics().freeBuildCell);
             const empty = await p.evaluate(coordinates);
             const ordered = empty.filter((a) => a.canBuild).flatMap((a) =>
@@ -271,7 +316,7 @@ try {
             await p.mouse.up();
             await choose('range').waitFor({ state: 'visible' });
             assert.equal(await choose('range').isDisabled(), true);
-            assert.equal(await choose('orbit').isDisabled(), true);
+            assert.deepEqual(await menuTypes(), ['range']);
             await p.keyboard.press('Escape');
             await picker.waitFor({ state: 'hidden' });
             for (const cell of ordered)

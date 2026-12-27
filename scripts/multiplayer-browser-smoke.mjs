@@ -94,6 +94,10 @@ try {
     }
     async function placePair(page, other, expected) {
         await openPlacement(page);
+        const unit = expected === 'range';
+        await page.locator(unit ? '#facility-mode-build' : '#facility-mode-utility').click();
+        await wait(page, block => document.querySelector('#pattern-list').dataset.block === block,
+            unit ? 'barracks' : 'socket');
         const touch = page === b ? await page.context().newCDPSession(page) : null;
         const points = await page.waitForFunction(() => window.__pinVillage.diagnostics().freeBuildPair, null, {timeout:45000});
         const [start, end] = await points.jsonValue();
@@ -103,7 +107,6 @@ try {
             await send('touchStart', [start]);
             await send('touchMove', [end]);
             await send('touchEnd', []);
-            await touch.detach();
         } else {
             await page.mouse.move(start.x, start.y);
             await page.mouse.down();
@@ -111,15 +114,27 @@ try {
             await page.mouse.up();
         }
         const option = type => page.locator('#rect-picker [data-place-type="' + type + '"]');
-        for (const type of ['range', 'orbit']) await option(type).waitFor({state:'visible'});
+        await option(expected).waitFor({state:'visible'});
+        assert.equal(await page.locator('#rect-picker [data-place-type]').count(),1);
         assert.equal(await page.evaluate(type => window.__pinVillage.diagnostics().facilities.includes(type),expected),false);
-        if (touch) await option(expected).tap();
-        else await option(expected).click();
+        if (touch) {
+            // Keep both gestures in the same emulated device. Wait for the
+            // composited frame so the second touch hits the new menu.
+            await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+            const box = await option(expected).boundingBox();
+            assert.ok(await option(expected).isEnabled());
+            await touch.send('Input.dispatchTouchEvent', {
+                type:'touchStart',
+                touchPoints:[{x:box.x+box.width/2, y:box.y+box.height/2}],
+            });
+            await touch.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+            await touch.detach();
+        } else await option(expected).click();
         await page.locator('#rect-picker').waitFor({state:'hidden'});
         await wait(page,type=>window.__pinVillage.diagnostics().facilities.includes(type),expected);
         assert.equal(await other.evaluate(type=>window.__pinVillage.diagnostics().facilities.includes(type),expected),false);
     }
-    // Identical gestures, independent choices and wallets without a panel switch.
+    // Identical gestures in different tabs, independent choices and wallets.
     await placePair(b,a,'range');
     await placePair(a,b,'orbit');
     assert.equal(await b.evaluate(()=>window.__pinVillage.diagnostics().facilities.includes('range')),true);

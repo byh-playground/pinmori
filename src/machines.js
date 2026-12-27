@@ -1,8 +1,10 @@
 import { UNIT_BASE } from './content.js';
+import { horizontal, vertical, clawMount } from './machine-mounts.js';
 import { machinePlans } from './rect-build.js';
 import {
     hullDistance,
     hullExterior,
+    worldToLocal,
     localToWorld,
     villageHeading,
     villageShape,
@@ -24,14 +26,53 @@ function profile(name, description, reach, intervalMs, power, speed, hits, durat
         }),
     };
 }
+// Shorter contacts preserve sustained damage. Strike impulse in sim.js is
+// proportional to speed * sqrt(damage), so scale speed by sqrt(period ratio).
+const contactMs = 200;
+function rotor(name, description, reach, oldPeriod, power, speed, hits, options = {}) {
+    const ratio = contactMs / oldPeriod;
+    return profile(
+        name,
+        description,
+        reach,
+        contactMs,
+        power * ratio,
+        speed * Math.sqrt(ratio),
+        hits,
+        contactMs,
+        {
+            rotor: true,
+            ...options,
+        },
+    );
+}
+const nose = 113;
+const saw = horizontal({});
+const drum = { x: 160, r: 38, halfWidth: 90 };
+const bar = { x: 165, r: Math.hypot(115, 18) };
+const hammerCenter = 133;
 const equipment = {
     ram: profile('충각', '마을이 전진할 때 앞에 닿은 적을 들이받습니다.', 63, 500, 3, 240, 3, 240),
     boost: profile('추진기', '목적지를 향해 전진할 때 짧게 가속합니다.', 0, 2000, 0, 0, 0, 500),
-    saw: profile('수평 톱날', '앞쪽 양옆을 가르며 여러 적을 연속으로 벱니다.', 95, 250, 1.5, 24, 4, 180),
-    vertical: profile('수직 톱날', '정면의 적을 위로 쳐올립니다.', 88, 750, 4, 125, 2, 380, {
-        launch: true,
-        halfWidth: 36,
-    }),
+    saw: rotor(
+        '수평 톱날',
+        '앞쪽 양옆에 닿은 적을 0.2초마다 벱니다.',
+        Math.hypot(saw.x - nose, saw.offset) + saw.r,
+        250,
+        1.5,
+        24,
+        4,
+    ),
+    vertical: rotor(
+        '수직 톱날',
+        '정면에 닿은 적을 0.2초마다 쳐올립니다.',
+        Math.hypot(vertical.x - nose + vertical.r, vertical.halfWidth),
+        750,
+        4,
+        125,
+        2,
+        { launch: true },
+    ),
     flip: profile('플리퍼', '앞줄의 병사들을 퍼 올려 뒤로 날립니다.', 107, 1250, 3, 260, 5, 480, {
         launch: true,
     }),
@@ -45,19 +86,52 @@ const equipment = {
         1,
         450,
     ),
-    bar: profile('회전 막대', '넓은 전방을 휩쓸어 적을 옆으로 쳐냅니다.', 148, 750, 3, 180, 7, 370),
-    drum: profile('수직 드럼', '앞줄을 연속으로 갈아 올립니다.', 86, 250, 2, 65, 4, 200, { launch: true }),
-    hammer: profile('해머', '앞쪽을 내려쳐 주변의 적까지 튕겨냅니다.', 185, 1500, 8, 175, 6, 500, {
-        splash: 76,
+    bar: rotor(
+        '회전 막대',
+        '막대의 회전 범위에 든 적을 0.2초마다 칩니다.',
+        bar.x - nose + bar.r,
+        750,
+        3,
+        180,
+        7,
+    ),
+    drum: rotor(
+        '수직 드럼',
+        '드럼에 닿은 적을 0.2초마다 갈아 올립니다.',
+        Math.hypot(drum.x - nose + drum.r, drum.halfWidth),
+        250,
+        2,
+        65,
+        4,
+        { launch: true },
+    ),
+    hammer: profile(
+        '해머',
+        '앞쪽을 내려쳐 주변의 적까지 튕겨냅니다.',
+        hammerCenter + 76,
+        1500,
+        8,
+        175,
+        6,
+        500,
+        {
+            splash: 76,
+            windupMs: 200,
+        },
+    ),
+    claw: profile('집게', '양옆에서 병사들을 한꺼번에 조입니다.', 128, 1000, 5, 80, 5, 460, {
+        windupMs: 200,
+        halfWidth: clawMount.h,
     }),
-    claw: profile('집게', '양옆에서 병사들을 한꺼번에 조입니다.', 128, 1000, 5, 80, 5, 460),
     crusher: profile('압쇄기', '턱 사이의 적 하나를 강하게 깨뭅니다.', 105, 1250, 14, 25, 1, 480, {
         halfWidth: 55,
+        windupMs: 300,
     }),
     arm: profile('다관절 팔', '긴 팔을 뻗어 주먹으로 적 무리를 내리칩니다.', 270, 1250, 8, 180, 6, 540, {
         splash: 67,
+        windupMs: 300,
     }),
-    ring: profile('회전체', '마을을 에워싼 적들을 사방으로 밀어냅니다.', 77, 750, 4, 185, 12, 540),
+    ring: rotor('회전체', '회전하는 외곽에 닿은 적을 0.2초마다 밀어냅니다.', 77, 750, 4, 185, 12),
 };
 
 export const MACHINE_BUILDINGS = Object.freeze(
@@ -85,9 +159,10 @@ export function machineMount(base, type) {
     return { ...localToWorld(base, extent, 0), dir: villageHeading(base) };
 }
 
-function signal(state, hooks, building, origin, point) {
+function signal(state, hooks, building, origin, point, ageMs = 0) {
     hooks.effect(state, 'machine', origin.x, origin.y, {
         machine: building.type,
+        ageMs,
         buildingId: building.id,
         villageId: state.base.villageId,
         dir: origin.dir,
@@ -106,15 +181,54 @@ function targets(state, rt, hooks, type, origin, visit) {
         s = Math.sin(origin.dir);
     const ring = type === 'ring';
     const { halfWidth, halfHeight } = villageShape(base);
-    const radius = spec.reach + (ring ? Math.hypot(halfWidth, halfHeight) : 0);
+    const inner = Math.hypot(halfWidth, halfHeight);
+    const outer = (inner * 175) / 132;
+    const radius =
+        (ring ? outer : spec.reach) + (spec.rotor || type === 'hammer' ? hooks.actorRadiusLimit(state) : 0);
+    const at = (x, y = 0) => localToWorld(base, halfWidth + x - nose, y);
+    const pair = type === 'saw' && [at(saw.x, saw.offset), at(saw.x, -saw.offset)];
+    const roller = type === 'drum' ? drum : type === 'vertical' ? vertical : null;
+    const head = roller
+        ? at(roller.x)
+        : type === 'bar'
+          ? at(bar.x)
+          : type === 'hammer'
+            ? at(nose + hammerCenter)
+            : null;
     const visited = [];
     let first;
     const contact = (enemy) => (enemy.isCore ? hullExterior(enemy, origin) : enemy);
+    function gap(enemy, center) {
+        return enemy.isCore
+            ? hullDistance(enemy, center)
+            : Math.hypot(enemy.x - center.x, enemy.y - center.y) - enemy.radius;
+    }
     function accepts(enemy) {
         if (enemy.jump || enemy.z > (spec.launch ? 64 : 35)) return false;
         if (type === 'flip' && enemy.isCore) return false;
+        // The broad phase includes the body's radius. Narrow it to the
+        // actual swept blade, never the entire half-disc ahead of the hull.
+        if (ring) {
+            const distance = gap(enemy, origin);
+            if (distance > outer) return false;
+            if (!enemy.isCore) return distance + 2 * enemy.radius >= inner;
+            const far = worldToLocal(enemy, base);
+            const size = villageShape(enemy);
+            return Math.hypot(Math.abs(far.x) + size.halfWidth, Math.abs(far.y) + size.halfHeight) >= inner;
+        }
+        if (pair) return gap(enemy, pair[0]) <= saw.r || gap(enemy, pair[1]) <= saw.r;
+        if (type === 'bar') return gap(enemy, head) <= bar.r;
+        if (type === 'hammer') return gap(enemy, head) <= spec.splash;
+        if (roller) {
+            if (enemy.isCore && hullDistance(enemy, head) === 0) return true;
+            const point = enemy.isCore ? hullExterior(enemy, head) : enemy;
+            const x = point.x - head.x,
+                y = point.y - head.y;
+            const forward = Math.max(0, Math.abs(x * c + y * s) - roller.r);
+            const lateral = Math.max(0, Math.abs(y * c - x * s) - roller.halfWidth);
+            return Math.hypot(forward, lateral) <= (enemy.isCore ? 0 : enemy.radius);
+        }
         const point = contact(enemy);
-        if (ring) return hullDistance(base, point) <= spec.reach;
         const dx = point.x - origin.x,
             dy = point.y - origin.y;
         if (dx * c + dy * s < -1 || Math.abs(dy * c - dx * s) > (spec.halfWidth ?? spec.reach)) return false;
@@ -127,6 +241,7 @@ function targets(state, rt, hooks, type, origin, visit) {
         if (!target) break;
         const point = contact(target);
         first ??= { x: point.x, y: point.y };
+        if (!visit) return first;
         visit(target, point, first);
         visited.push(target);
     }
@@ -199,8 +314,19 @@ export function stepMachines(state, rt, hooks) {
         const { type } = building;
         const spec = equipment[type]?.machine;
         if (!spec || building.progress < 1 || type === 'boost' || (type === 'ram' && !base.moving)) continue;
-        if (!hooks.periodDue(state, spec.intervalMs, state.tick + (building.id % 31))) continue;
+        const tick = state.tick + (building.id % 31);
+        const windup =
+            spec.windupMs &&
+            hooks.periodDue(state, spec.intervalMs, tick + spec.windupMs / hooks.TIME.stepMs);
+        if (!windup && !hooks.periodDue(state, spec.intervalMs, tick)) continue;
         const mount = machineMount(base, type);
+        if (windup) {
+            // Telegraph the next cycle. Retest from scratch at impact so an
+            // enemy can dodge, and quiet simulations never need an FX record.
+            const aim = targets(state, rt, hooks, type, mount, null);
+            if (aim) signal(state, hooks, building, mount, aim);
+            continue;
+        }
         const source = { ...mount, side: base.side, factionId: state.factionId, sourceId: base.villageId };
         const first = targets(state, rt, hooks, type, mount, (target, point, center) => {
             // Harpooning another village assists our drive; it never hits their core.
@@ -212,6 +338,6 @@ export function stepMachines(state, rt, hooks) {
                 turret: type,
             });
         });
-        if (first) signal(state, hooks, building, mount, first);
+        if (first) signal(state, hooks, building, mount, first, spec.windupMs);
     }
 }

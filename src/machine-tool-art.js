@@ -253,8 +253,8 @@ export function drawTool(renderer, tool, time, front, g) {
         stroke(p(18, close * 50, 18), p(39, close * 50, 12), hot ? cream : '#ffd571', 5);
     }
     function ring() {
-        const spinning = t > 0 && t < 1;
-        const angle = spinning ? tau * (renderer.reducedMotion ? 1 : 3) * t : 0;
+        const spinning = tool.rotorAngle != null || (t > 0 && t < 1);
+        const angle = tool.rotorAngle ?? (spinning ? tau * (renderer.reducedMotion ? 1 : 3) * t : 0);
         const polar = (a, r, z) => point(Math.cos(a) * r, Math.sin(a) * r, z);
         // The bearing stays bolted to the chassis while the shell turns.
         for (let i = 0; i < 4; i++) {

@@ -1,5 +1,6 @@
+import { machineSlot, mountOwner } from './machine-slots.js';
 import { installDebugPanel } from './debug-panel.js';
-import { rectangleBetween, rectangleTypes, machineTypes, rectangleSizes } from './rect-build.js';
+import { rectangleBetween, rectangleTypes, rectangleSizes } from './rect-build.js';
 import { RectPicker } from './rect-picker.js';
 import { VillageJumpInput } from './village-jump-input.js';
 import { VillageJump } from './village-jump.js';
@@ -634,7 +635,7 @@ const minimap = {
 const HUD_INTERVAL_MS = CONFIG.timing.hudIntervalMs;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 let saveIssue = null;
-// 이어 할 수 없는 이전 형식의 원정이 남아 있다. 새 원정을 저장하면 덮어쓴다.
+// Incompatible records are removed only after confirmation.
 let outdatedSave = false;
 let savedAt = null;
 let lastHUDMs = 0,
@@ -740,11 +741,43 @@ function saveError(error) {
     const message = syncSaveNotice();
     if (window.__pinVillageReady) toast(message, true);
 }
+async function askToRemoveOutdatedCampaign() {
+    const yes = $('confirm-yes');
+    const previous = yes.textContent;
+    yes.textContent = tr('기록 삭제', 'Delete save');
+    const decision = confirmAction(
+        tr('이전 원정 기록을 삭제할까요?', 'Delete the old expedition?'),
+        tr('현재 버전과 호환되지 않아 이어 할 수 없어요. 원정 진행 기록만 삭제하고 설정은 유지합니다.',
+            'This save is incompatible with the current version. Only expedition progress will be deleted. Settings will stay.')
+    );
+    $('confirm-no').focus();
+    const remove = await decision;
+    yes.textContent = previous;
+    if (!remove) return false;
+    try {
+        await storage.update(draft => {
+            if (!isOutdatedCampaignSave(draft.campaign)) throw new SaveError('conflict', 'record changed');
+            draft.campaign = null;
+            delete draft.savedAt;
+            delete draft.firstExpeditionGuideComplete;
+        });
+        savedAt = null;
+        savedCampaign = null;
+        outdatedSave = false;
+        syncSaveNotice();
+        syncContinueButton();
+        return true;
+    } catch (error) {
+        saveError(error);
+        return false;
+    }
+}
 async function saveGame() {
     if (saveIssue) {
         toast(syncSaveNotice(), true);
         return;
     }
+    if (outdatedSave && !(await askToRemoveOutdatedCampaign())) return;
     const button = $('save-button');
     if (button.disabled) return;
     button.disabled = true;
@@ -2684,14 +2717,14 @@ function guideRect() {
         return null;
     const id = GUIDE_STEPS[guide.step]?.id;
     const plan = id === 'squad' ? squadPlan(state) : id === 'radar' ? radarPlan(state, guide) : null;
-    return plan?.type && state.resources.parts >= plan.cost ? { ...plan, valid: true } : null;
+    return plan?.type && tabTypes(plan.w, plan.h).includes(plan.type) && state.resources.parts >= plan.cost ? { ...plan, valid: true } : null;
 }
 
 function buildLesson(plan) {
     const radar = plan.type === 'radar';
     const label = radar ? socketLabel('radar') : unitName(CONFIG.buildings[plan.type].squad.type);
     const growthRoute = radar ? 'radar' : 'build';
-    if (activeScreen !== 'build' || facilityMode !== 'place') return {
+    if (activeScreen !== 'build' || facilityMode !== 'place' || referenceTab !== (radar ? 'socket' : 'barracks')) return {
         title: radar ? tr('레이더를 지으세요', 'Build a radar') : tr('새 부대를 만드세요', 'Add a squad'),
         detail: tr(label + ' · 부품 ' + plan.cost, label + ' · ' + plan.cost + ' parts'),
         target: activeScreen !== 'build' ? '#growth-button' : radar ? '#facility-mode-utility' : '#facility-mode-build',
@@ -4450,7 +4483,7 @@ function facilityEffect(type) {
 function utilityStatus(building) {
     if (paused) return tr('일시정지', 'Paused');
     const def = CONFIG.buildings[building.type];
-    if (def.machine) return tr('장착 완료', 'Equipped');
+    if (def.machine) return slotLabel(building.type) + tr(' 장착', ' equipped');
     const low = tr('전류 부족', 'Low power');
     if (building.type === 'radar') {
         if (building.scan?.boardId !== minimapBoardId()) return tr('탐지 대기', 'Awaiting scan');
@@ -4503,7 +4536,20 @@ function highlightPatterns(types) {
         item.classList.toggle('highlighted', types.includes(item.dataset.pattern));
 }
 
-// A reference tab only changes the legend. The drag determines every available choice.
+function tabTypes(w, h) {
+    return rectangleTypes(w, h).filter(type => {
+        const def = CONFIG.buildings[type];
+        return referenceTab === (def.squad ? 'barracks' : def.machine ? 'machine' : 'socket');
+    });
+}
+
+function slotLabel(type) {
+    switch (machineSlot(type)) {
+        case 'rear': return tr('후면', 'Rear');
+        case 'rim': return tr('외곽', 'Rim');
+        default: return tr('전면', 'Front');
+    }
+}
 function updatePatternList() {
     const list = $('pattern-list');
     if (displayedPatterns !== referenceTab) {
@@ -4512,23 +4558,20 @@ function updatePatternList() {
         const machine = referenceTab === 'machine';
         setText($('pattern-title'), tr('필요한 공간', 'Deck cells'));
         setText($('pattern-note'), machine
-            ? tr('기계 1칸 = 2×2 · 종류별 1개', '1 module = 2×2 · One each')
+            ? tr('2×2 단위 · 위치별 1개', '2×2 units · One per mount')
             : barracks
               ? tr('부품 · ×부대 인원', 'Parts · ×Squad size')
               : tr('부품 · ★ 마을당 1개', 'Parts · ★ One per village'));
         list.dataset.block = referenceTab;
         list.innerHTML = rectangleSizes.map(([w, h]) => {
-            const entries = rectangleTypes(w, h).filter(type => {
-                const def = CONFIG.buildings[type];
-                return barracks ? def.squad : machine ? def.machine : !def.squad && !def.machine;
-            });
+            const entries = tabTypes(w, h);
             return entries.map((type, index) => {
                 const def = CONFIG.buildings[type];
                 const unit = def.squad?.type;
                 const label = barracks ? unitName(unit) : socketLabel(type);
                 const role = barracks ? tr(...SQUAD_ROLES[unit]) : facilityEffect(type);
                 const roster = barracks ? ' · ×' + def.squad.capacity : '';
-                const caption = icon('parts') + def.cost.parts + (def.unique ? ' ★' : roster);
+                const caption = icon('parts') + def.cost.parts + (machine ? ' ' + slotLabel(type) : def.unique ? ' ★' : roster);
                 const details = label + ' · ' + w + '×' + h + tr('칸 · 총 부품 ', ' cells · Total parts ') +
                     def.cost.parts + roster + ' · ' + role;
                 const picture = barracks ? 'units:' + unit : 'buildings:' + type;
@@ -4544,10 +4587,15 @@ function updatePatternList() {
         const type = el.dataset.pattern;
         if (!CONFIG.buildings[type].unique) continue;
         const owned = state.buildings.some(b => b.type === type);
-        if (el.classList.contains('owned') === owned) continue;
+        const def = CONFIG.buildings[type];
+        const blocked = !owned && def.machine && mountOwner(state.buildings, type);
+        const status = owned ? 'owned' : blocked ? 'busy' : 'free';
+        if (el.dataset.availability === status) continue;
+        el.dataset.availability = status;
         el.classList.toggle('owned', owned);
-        el.querySelector('small').innerHTML = owned ? tr('보유 1/1', 'Owned') : icon('parts') + CONFIG.buildings[type].cost.parts + ' ★';
-        setAttribute(el, 'aria-label', el.title + (owned ? tr(' · 보유 중', ' · Owned') : ''));
+        const note = owned ? tr('보유 1/1', 'Owned') : blocked ? tr('전면 사용 중', 'Front busy') : '';
+        el.querySelector('small').innerHTML = note || icon('parts') + def.cost.parts + (def.machine ? ' ' + slotLabel(type) : ' ★');
+        setAttribute(el, 'aria-label', el.title + (note ? ' · ' + note : ''));
     }
 }
 
@@ -4796,9 +4844,10 @@ function updateFacilityPlanning() {
     const reason = $('build-reason');
     reason.classList.toggle('invalid', Boolean(rectBuild && !rectBuild.valid));
     setText(reason, rectBuild ? rectangleMessage() : tr('빈칸을 누르거나 사각형으로 드래그하세요', 'Tap or drag a rectangle on empty cells'));
-    highlightPatterns(rectBuild ? rectangleTypes(rectBuild.w, rectBuild.h) : []);
+    highlightPatterns(rectBuild ? tabTypes(rectBuild.w, rectBuild.h) : []);
 }
 function buildCheckReason(check) {
+    if (check.code === 'mount') return tr('전면 사용 중 · ', 'Front busy · ') + socketLabel(check.mounted);
     if (check.code === 'unique') {
         const label = socketLabel(check.chain.type);
         return tr(label + ' 보유 중 · 공사 중 포함 1개만 가능', 'Only one ' + label + ' per village, including construction.');
@@ -4913,17 +4962,17 @@ function sampleRectangle(x, y) {
         return;
     }
     const { col, row, w, h } = rectangleBetween(dragRect.first, end);
-    const types = rectangleTypes(w, h);
+    const types = tabTypes(w, h);
     const valid = types.length > 0 &&
         !['bounds', 'occupied', 'inactive'].includes(getRectPreview(state, types[0], col, row, w, h).code);
-    rectBuild = { col, row, w, h, valid, machine: machineTypes(w, h).length > 0 };
+    rectBuild = { col, row, w, h, valid, machine: referenceTab === 'machine' && types.length > 0 };
 }
 function rectangleTitle() {
     const { w, h, machine } = rectBuild;
     return w + '×' + h + (machine ? tr(' · 기계 ', ' · Machine ') + w / 2 + '×' + h / 2 : '');
 }
 function rectangleMessage() {
-    if (!rectBuild.valid) return rectangleTypes(rectBuild.w, rectBuild.h).length
+    if (!rectBuild.valid) return tabTypes(rectBuild.w, rectBuild.h).length
         ? tr('다른 시설과 겹쳐요', 'Space occupied') : tr('조합표에 있는 크기로 그려보세요', 'Try a size shown in the table');
     return releasePoint ? tr('지을 시설을 선택하세요', 'Choose a facility') : tr('놓아서 선택', 'Release to choose');
 }
@@ -4931,7 +4980,7 @@ function showRectangle() {
     if (state.status !== 'playing' || modalOpen || facilityMode !== 'place') return clearRectangle();
     const { col, row, w, h } = rectBuild;
     const suggested = guideRect()?.type;
-    const items = rectangleTypes(w, h).map(type => {
+    const items = tabTypes(w, h).map(type => {
         const check = getRectPreview(state, type, col, row, w, h);
         const squad = CONFIG.buildings[type].squad;
         const price = check.cost.parts + tr(' 부품', ' parts');
@@ -4940,6 +4989,7 @@ function showRectangle() {
             label: squad ? unitName(squad.type) : socketLabel(type),
             art: squad ? 'units:' + squad.type : 'buildings:' + type,
             reason: check.ok ? '' : check.code === 'parts' ? price + tr(' 필요', ' needed')
+                : check.code === 'mount' ? tr('전면 사용 중', 'Front busy')
                 : check.code === 'unique' ? tr('설치됨', 'Owned')
                 : check.code === 'capacity' ? tr('정원 초과', 'At capacity') : tr('설치 불가', 'Unavailable'),
         };
@@ -4952,6 +5002,7 @@ function showRectangle() {
 function confirmRectangle(buildingType) {
     if (!rectBuild || !releasePoint || facilityMode !== 'place') return;
     const { col, row, w, h } = rectBuild;
+    if (!tabTypes(w, h).includes(buildingType)) return clearRectangle();
     const check = getRectPreview(state, buildingType, col, row, w, h);
     clearRectangle();
     if (!check.ok) return toast(buildCheckReason({ ...check, chain: { type: buildingType } }), true);
@@ -4967,7 +5018,7 @@ function updateHelp() {
         ]],
         ['chip', tr('건설', 'Building'), [
             [tr('사각형 건설', 'Build'), tr('빈칸에서 드래그하고 놓은 뒤 원하는 시설을 고르세요. 한 칸은 누르기만 해도 돼요.', 'Drag a rectangle and choose a facility. Tap for one cell.')],
-            [tr('기계', 'Machines'), tr('기계 한 칸은 일반 2×2예요. 같은 기계는 하나만 설치할 수 있어요.', 'Each machine tile covers 2×2 cells. Build one of each type.')],
+            [tr('기계', 'Machines'), tr('기계 한 칸은 일반 2×2예요. 전면·후면·외곽에 하나씩 설치할 수 있어요.', 'Each machine tile covers 2×2 cells. Fit one per mount.')],
         ]],
         ['flag', tr('탐험', 'Exploration'), [
             [tr('레이더', 'Radar'), tr('2×2를 그려 레이더를 고르면 지도에 주변 마을·광맥·포털이 나타나요.', 'Choose Radar in a 2×2 area. It reveals nearby villages, deposits and portals on the map.')],
@@ -5410,6 +5461,7 @@ function bindButtons() {
         navigation.replace({ screen: 'build', item: selectedBuilding, query: { stage: 'manage' } });
     };
     function chooseCategory(item) {
+        clearRectangle();
         referenceTab = item;
         if (facilityMode !== 'place') {
             navigation.replace({ screen: 'build', item: selectedBuilding, query: 'stage=place' });
@@ -5858,13 +5910,18 @@ async function leaveCommunity() {
 async function enterCommunity() {
     if (community.signal.aborted) return;
     if (community.action === 'expedition') return joinMultiplayerUI();
+    if (outdatedSave) {
+        community.ready();
+        if (!(await askToRemoveOutdatedCampaign()) || community.action === 'continue')
+            return community.requestReturn();
+    }
     if (community.action === 'continue' && !savedCampaign) {
         community.fail(outdatedSave ? outdatedCampaignMessage() :
             tr('이어 할 저장 기록이 없어요. 새 원정 장판으로 시작하세요.',
                 'No expedition saved. Use the New expedition pad.'));
         return;
     }
-    if (community.action === 'new' && (savedCampaign || outdatedSave)) {
+    if (community.action === 'new' && savedCampaign) {
         community.ready();
         if (!(await confirmAction(
             tr('새 원정을 시작할까요?', 'Start a new expedition?'),
@@ -5992,6 +6049,7 @@ async function boot() {
             syncMultiplayerEntry();
         }
         if (community) await enterCommunity();
+        else if (outdatedSave) await askToRemoveOutdatedCampaign();
     }
     // Read-only diagnostics; gameplay remains controlled through the actual UI/command path.
     window.__pinVillage = {

@@ -6,16 +6,9 @@ const lines = [
     Object.freeze(['piercerHall', 'shieldHall', 'generator', 'capacitorTurret']),
     Object.freeze(['chargerHall', 'missileTurret']),
 ];
-const square = Object.freeze([
-    'repairHall',
-    'artilleryHall',
-    'electricHall',
-    'bomberHall',
-    'radar',
-    'engine',
-    'coilTurret',
-    'magnet',
-]);
+const square = Object.freeze(['repairHall', 'electricHall', 'radar', 'coilTurret']);
+const medium = Object.freeze(['artilleryHall', 'engine']);
+const large = Object.freeze(['bomberHall', 'magnet']);
 
 export function rectangleBetween(a, b) {
     return {
@@ -29,6 +22,8 @@ export function rectangleBetween(a, b) {
 function ordinaryTypes(w, h) {
     if (!Number.isInteger(w) || !Number.isInteger(h)) return lines[0];
     if (w === 2 && h === 2) return square;
+    if (Math.min(w, h) === 2 && Math.max(w, h) === 3) return medium;
+    if (Math.min(w, h) === 2 && Math.max(w, h) === 4) return large;
     if (Math.min(w, h) !== 1) return lines[0];
     return lines[Math.max(w, h)] ?? lines[0];
 }
@@ -72,4 +67,4 @@ export function rectangleTypes(w, h) {
     if (!Number.isInteger(w) || !Number.isInteger(h)) return [];
     return [...ordinaryTypes(w, h), ...machineTypes(w, h)];
 }
-export const rectangleSizes = [[1,1],[1,2],[1,3],[1,4],[2,2], ...machinePlans.slice(1).map(([w,h])=>[2*w,2*h])];
+export const rectangleSizes = [[1,1],[1,2],[1,3],[1,4],[2,2],[2,3], ...machinePlans.slice(1).map(([w,h])=>[2*w,2*h])];

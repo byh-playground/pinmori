@@ -2997,6 +2997,8 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
     object-fit: contain;
     min-width: 0;
 }
+#pattern-list [data-availability="busy"] { background: #edeff3; color: #586276; }
+#pattern-list [data-availability="busy"] small { color: #8c4530; }
 #pattern-list .owned { background: #e1f5ed; }
 #pattern-list .owned small { color: #165740; }
 #pattern-list .highlighted {
@@ -3186,6 +3188,16 @@ body.board-map.map-open #guide-ring { visibility: hidden; }
         overflow-y: auto;
         overscroll-behavior: contain;
     }
+}
+
+/* Pair the two singles and the two wide recipes to retain five rows on phones. */
+@media (max-height: 820px), (max-width: 760px) {
+    #pattern-list:not([data-block="machine"]) li:is(:nth-child(-n+2), :nth-last-child(-n+2)) {
+        grid-column: span 6;
+        padding-left: var(--legend);
+    }
+    #pattern-list:not([data-block="machine"]) li:is(:first-child, :nth-last-child(2)) { margin-left: calc(-1 * var(--legend)); }
+    #pattern-list:not([data-block="machine"]) li:is(:nth-child(-n+2), :nth-last-child(-n+2)) .footprint { left: 0; }
 }
 
 /* Village expansion */
