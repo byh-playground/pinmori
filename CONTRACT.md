@@ -1217,3 +1217,5 @@ VillageTerrain owns immutable route envelopes and its working MotionResult; Terr
 - 0.74.6: unit contact/ballistic mutations now live on one body per simulated unit. Save schema 30 and shared simulation 38 are unchanged; the historical replay player remains immutable.
 
 GameKit's named createSimulationRuntime is the sole required factory adapter: it constructs ExpeditionRuntime. That instance owns pump, source lifetime and visibility; ExpeditionConnectionPublisher owns telemetry cadence. ExpeditionPoseCodec and ExpeditionObservation only project versioned presentation data, never change game state.
+
+0.74.7: CampaignBoards owns map definitions and the scoped processing-board override per simulation branch. BoardPopulation owns wake/sleep transitions per board record. Forks share immutable initialized definitions, never mutable population or override state. Replay identity changes with player bytes; schema 30, shared simulation 38 and existing saves stay unchanged.
