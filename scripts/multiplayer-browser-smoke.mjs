@@ -152,7 +152,7 @@ try {
                 window.pickerTouchProbe = [];
                 const sample = e => {
                     const p=e?.changedTouches?.[0]??coords, r=btn.getBoundingClientRect();
-                    window.pickerTouchProbe.push({event:e?.type??'before',coords:[p.clientX??p.x,p.clientY??p.y],
+                    window.pickerTouchProbe.push({event:e?.type??'before',time:e?.timeStamp??performance.now(),id:p.identifier??null,coords:[p.clientX??p.x,p.clientY??p.y],
                         target:name(e?.target),hit:name(document.elementFromPoint(coords.x,coords.y)),buttonRect:[r.x,r.y,r.width,r.height],
                         active:document.contains(btn),locked:btn.dataset.locked});
                 };
