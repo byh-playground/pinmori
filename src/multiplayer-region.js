@@ -1,5 +1,5 @@
 import { OPEN_WORLD } from './world-ecology.js';
-import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, boardZones, regionZone, zonesAround, zoneComponents, expandZones, validZones } from './multiplayer-grid.js';
+import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, RegionConnectivity, RegionGrid } from './multiplayer-grid.js';
 
 // A step cannot cross an unowned shard. The additional chunk covers one full
 // movement quantum (including the existing max impact/charge speed). Portal
@@ -18,7 +18,7 @@ export function entityRegion(world, state, point, origin = null) {
     const id = state ? playerId(world, state.id) : undefined;
     if (id !== undefined) return { regionPlayer: id };
     if (Number.isInteger(state?.regionZone)) return { regionZone: state.regionZone };
-    return { regionZone: origin ? origin.boardId * ZONES_PER_BOARD + origin.zoneId : regionZone(point.boardId,point.x,point.y) };
+    return { regionZone: origin ? origin.boardId * ZONES_PER_BOARD + origin.zoneId : RegionGrid.at(point.boardId,point.x,point.y) };
 }
 export function stampRegionBoard(world, record, definition) {
     const boardId = record.boardId;
@@ -30,7 +30,7 @@ export function stampRegionBoard(world, record, definition) {
         const id = playerId(world,v.id);
         if (id !== undefined) v.regionPlayer = id;
         else v.regionZone ??= v.villageSlot != null ? record.ecology.villageSlots[v.villageSlot].regionZone :
-            regionZone(boardId,v.home?.x??v.base.x,v.home?.y??v.base.y);
+            RegionGrid.at(boardId,v.home?.x??v.base.x,v.home?.y??v.base.y);
     }
     const units = [...record.units,...Object.values(record.ecology.sleeping).flat(),...record.ecology.dormantVillages.flatMap(e=>e.units)];
     for (const u of units) {
@@ -41,16 +41,16 @@ export function stampRegionBoard(world, record, definition) {
     for (const p of [...record.projectiles,...record.ecology.dormantProjectiles]) {
         if (isPlayer(p) || Number.isInteger(p.regionZone)) continue;
         const id=factionPlayers.get(p.factionId);
-        Object.assign(p,id!==undefined?{regionPlayer:id}:{regionZone:regionZone(boardId,p.originX??p.x,p.originY??p.y)});
+        Object.assign(p,id!==undefined?{regionPlayer:id}:{regionZone:RegionGrid.at(boardId,p.originX??p.x,p.originY??p.y)});
     }
     for (const item of [...record.nodes,...record.effects])
-        if(!isPlayer(item))item.regionZone ??= regionZone(boardId,item.x,item.y);
+        if(!isPlayer(item))item.regionZone ??= RegionGrid.at(boardId,item.x,item.y);
     for (const [key,alert] of Object.entries(record.combatAlerts)) {
         if (Number.isInteger(alert.regionZone)) continue;
         const [kind,id]=key.split(':');
         alert.regionZone = kind==='spawn' ? record.ecology.habitats[Number(id)]?.regionZone :
             kind==='village' ? byId.get(Number(id))?.regionZone : undefined;
-        alert.regionZone ??= regionZone(boardId,alert.x,alert.y);
+        alert.regionZone ??= RegionGrid.at(boardId,alert.x,alert.y);
     }
 }
 
@@ -58,14 +58,14 @@ function addAll(set, values) { for (const v of values) set.add(v); }
 // Build connected components from physical locations and stable shard IDs,
 // including dormant resident armies and in-flight targets/cargo references.
 export function analyzeRegion(world, extraAreas = []) {
-    const graph = zoneComponents();
+    const graph = new RegionConnectivity();
     const rows = new Map(world.multiplayer.players.map(p=>[p.id,{id:p.id, hard:new Set(), soft:new Set()}]));
     const boardList=world.openWorld.boards;
     for (const record of boardList) {
         if (!record) continue;
         const boardId=record.boardId;
         const entities=new Map(), refs=[];
-        const physical=(point,radius=0)=>zonesAround(boardId,point,radius);
+        const physical=(point,radius=0)=>RegionGrid.around(boardId,point,radius);
         function add(entity, point, active, owner=entity) {
             const player=owner.regionPlayer;
             const zone=owner.regionZone;
@@ -123,12 +123,12 @@ export function analyzeRegion(world, extraAreas = []) {
     }
     for (const {id,boardId,point,radius=ACTIVE_MARGIN,whole=false} of extraAreas) {
         const row=rows.get(id);if(!row)continue;
-        const hard=whole?boardZones(boardId):zonesAround(boardId,point,radius);
-        addAll(row.hard,hard);addAll(row.soft,whole?hard:zonesAround(boardId,point,radius+STEP_MARGIN));
+        const hard=whole?RegionGrid.board(boardId):RegionGrid.around(boardId,point,radius);
+        addAll(row.hard,hard);addAll(row.soft,whole?hard:RegionGrid.around(boardId,point,radius+STEP_MARGIN));
     }
     for (const row of rows.values()) graph.connect([...row.hard]);
     const components=graph.components();
-    const players=[...rows.values()].map(row=>({id:row.id,hard:expandZones([...row.hard],components),zones:expandZones([...row.soft,...row.hard],components)}));
+    const players=[...rows.values()].map(row=>({id:row.id,hard:RegionGrid.expand([...row.hard],components),zones:RegionGrid.expand([...row.soft,...row.hard],components)}));
     const hard=new Set(players.flatMap(p=>p.hard));
     const owned=new Set(world.multiplayer.region?.zones??ALL_ZONES);
     // If a retained object crosses a shard boundary, the two shards must stay
@@ -172,7 +172,7 @@ function projectBoard(board,zones,players,now) {
     return result;
 }
 export function projectRegionSnapshot(snapshot, group, zones, initializedBoards) {
-    if (!validZones(zones)||!zones.length||!Number.isSafeInteger(group.epoch)||group.epoch<1||
+    if (!RegionGrid.valid(zones)||!zones.length||!Number.isSafeInteger(group.epoch)||group.epoch<1||
         !Number.isSafeInteger(group.epoch*REGION_ID_STRIDE)) throw new Error('Invalid region assignment');
     const state=clone(snapshot.state), playerSet=new Set(group.players), owned=new Set(zones);
     state.multiplayer.players=state.multiplayer.players.filter(p=>playerSet.has(p.id));
@@ -181,7 +181,7 @@ export function projectRegionSnapshot(snapshot, group, zones, initializedBoards)
     state.multiplayer.deferredCommands=(state.multiplayer.deferredCommands??[]).filter(c=>playerSet.has(c.command.playerId));
     state.multiplayer.held=false;
     state.nextId=Math.max(state.nextId,group.epoch*REGION_ID_STRIDE);
-    state.openWorld.boards=state.openWorld.boards.map((board,id)=>board&&boardZones(id).some(z=>owned.has(z))?projectBoard(board,owned,playerSet,state.elapsedMs):null);
+    state.openWorld.boards=state.openWorld.boards.map((board,id)=>board&&RegionGrid.board(id).some(z=>owned.has(z))?projectBoard(board,owned,playerSet,state.elapsedMs):null);
     const primary=state.multiplayer.players[0].villageId;
     const board=state.openWorld.boards.find(b=>b?.villages.some(v=>v.id===primary));
     if (!board) throw new Error('Projection lost primary village');
@@ -195,7 +195,7 @@ export function extractAbandonedShards(snapshot,zones,epoch,initializedBoards) {
     state.multiplayer.players=[];
     state.multiplayer.deferredCommands=[];state.multiplayer.held=false;
     state.multiplayer.region={id:'abandoned-'+epoch,epoch,zones:[...zones],initializedBoards:[...initializedBoards]};
-    state.openWorld.boards=state.openWorld.boards.map((board,id)=>board&&initializedBoards.includes(id)&&boardZones(id).some(z=>owned.has(z))?projectBoard(board,owned,players,state.elapsedMs):null);
+    state.openWorld.boards=state.openWorld.boards.map((board,id)=>board&&initializedBoards.includes(id)&&RegionGrid.board(id).some(z=>owned.has(z))?projectBoard(board,owned,players,state.elapsedMs):null);
     state.openedRegions=state.openWorld.boards.flatMap((b,i)=>b?[i]:[]);
     return {state,travels:[]};
 }
@@ -241,7 +241,7 @@ export function composeRegionSnapshots(snapshots) {
     const sources=[...snapshots].sort((a,b)=>a.state.multiplayer.region.epoch-b.state.multiplayer.region.epoch);
     const state=clone(sources[0].state);
     const zones=sources.flatMap(s=>s.state.multiplayer.region.zones);
-    if(!validZones(zones)||sources.some(s=>s.state.tick!==state.tick||s.state.seed!==state.seed))throw new Error('Invalid region composition boundary');
+    if(!RegionGrid.valid(zones)||sources.some(s=>s.state.tick!==state.tick||s.state.seed!==state.seed))throw new Error('Invalid region composition boundary');
     state.multiplayer.players=unique(sources.flatMap(s=>s.state.multiplayer.players));
     state.multiplayer.region={...state.multiplayer.region,zones:zones.sort((a,b)=>a-b),initializedBoards:[...new Set(sources.flatMap(s=>s.state.multiplayer.region.initializedBoards))].sort((a,b)=>a-b)};
     state.multiplayer.deferredCommands=sources.flatMap(s=>s.state.multiplayer.deferredCommands??[]).sort((a,b)=>a.tick-b.tick||a.epoch-b.epoch||a.index-b.index);

@@ -3,7 +3,7 @@ import { deterministicMath as DMath } from './simulation-sdk.js';
 import { considerRival } from './tactical-forecast.js';
 import { statelessRandom } from './simulation-sdk.js';
 import { CONFIG, SALVAGE, hasFacility, hostile } from './sim.js';
-import { expeditionValue } from './expedition-value.js';
+import { ExpeditionValuation } from './expedition-value.js';
 import { CampaignBoards, CampaignNeighborhood } from './board-runtime.js';
 import { EcologyGrid } from './world-ecology.js';
 import { VillageHull } from './village-footprint.js';
@@ -270,7 +270,7 @@ export function tacticalDecision(v, brain, options = {}) {
     const distant = view.scan?.deposits.filter(node => !view.sees(node) && inScanRange(v.base, node));
     view.sites = (distant?.length ? v.nodes.concat(distant) : v.nodes).filter(node =>
         hasSalvage(node) && (node.id == null || view.sees(node)) && view.allowed(node));
-    if (view.roaming) view.value = expeditionValue({
+    if (view.roaming) view.value = new ExpeditionValuation({
         base: v.base, power: view.power, rivals: view.rivals,
         deposits: view.sites, parts: v.resources.parts, traits,
     });

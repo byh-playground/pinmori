@@ -11,7 +11,7 @@ registerHooks({resolve(spec,context,next){
 const { createGame,createMultiplayerWorld,joinMultiplayer,multiplayerPlayer,stepGame,snapshotMultiplayer,
     configureMultiplayerRegion,composeMultiplayerRegions,multiplayerRegionReport,recoverAbandonedMultiplayerRegions,
     getWorldPortals,restoreMultiplayer}=await import('../src/sim.js');
-const {ALL_ZONES,planRegionPartitions}=await import('../src/multiplayer-grid.js');
+const { ALL_ZONES, RegionGrid }=await import('../src/multiplayer-grid.js');
 const {BoardPopulation}=await import('../src/board-runtime.js');
 const group=(epoch,players)=>({id:'region-'+epoch,epoch,hostId:'relay',hostKind:'server',players});
 function relocate(world,id,x,y){
@@ -35,7 +35,7 @@ world=configureMultiplayerRegion(world,group(1,['a','b']),ALL_ZONES,[0]);
 relocate(world,'a',3500,3500);relocate(world,'b',35500,35500);
 for(let i=0;i<2;i++)stepGame(world);
 const report=multiplayerRegionReport(world);
-const parts=planRegionPartitions(report.players,ALL_ZONES,report.links,report.initializedBoards);
+const parts=RegionGrid.partitions(report.players,ALL_ZONES,report.links,report.initializedBoards);
 console.log('Spatial fixture',report.players.map(p=>({id:p.id,zones:p.zones.length})),parts.map(p=>({players:p.players,zones:p.zones.length})));
 assert.equal(parts.length,2,'Distant players must split');
 const initialIds=entityIds(world);
