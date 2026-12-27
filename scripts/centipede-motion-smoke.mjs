@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import './lib/game-imports.mjs';
 
-const { createCentipede } = await import('../src/centipede-motion.js');
+const { CentipedeMotion } = await import('../src/centipede-motion.js');
 const { unitBodyScale } = await import('../src/campaign-encounters.js');
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const near = (a, b) => assert(Math.abs(a - b) < 1e-7, a + ' vs ' + b);
@@ -45,7 +45,7 @@ function validate(links, pose) {
 }
 
 for (const [speed, turn] of [[150, 0], [360, 0], [150, 2], [150, 4]]) {
-    const solver = createCentipede();
+    const solver = new CentipedeMotion();
     let pose = path(0, speed, turn);
     let previous = solver.update(pose);
     const stepped = new Set();
@@ -80,7 +80,7 @@ for (const [speed, turn] of [[150, 0], [360, 0], [150, 2], [150, 4]]) {
     }
 }
 
-const solver = createCentipede();
+const solver = new CentipedeMotion();
 const input = path(0, 150, 0);
 const idle = solver.update(input);
 const lifted = structuredClone(input);
@@ -94,7 +94,7 @@ const landed = solver.update({ ...input, now: 200 });
 validate(landed, input);
 assert(landed.every(link => link.legs.every(f => f.end.z === 0)));
 for (const p of [input, { ...input, now: 80, y: 500 }, { ...input, now: 150, scale: 4 }]) {
-    assert.deepEqual(solver.update(p), createCentipede().update(p));
+    assert.deepEqual(solver.update(p), new CentipedeMotion().update(p));
 }
 console.log('Chip Centipede: real collision positions, 28 alternating pins, turn/charge contact, independent tail lift and reset PASS');
 
@@ -154,7 +154,7 @@ for (const sample of samples) {
     near(offset.z, 3);
     near(Math.abs(offset.dir), Math.PI);
     const pose = { ...sample, scale: start.scale, now: 50 };
-    validate(createCentipede().update(pose), pose);
+    validate(new CentipedeMotion().update(pose), pose);
 }
 assert.deepEqual(samples[0].chain, samples[1].chain);
 console.log('Chip Centipede: direct and worker captures interpolate all links independently PASS');

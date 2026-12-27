@@ -1231,3 +1231,5 @@ GameKit's named createSimulationRuntime is the sole required factory adapter: it
 0.74.8: CampaignBoards owns map definitions and the scoped processing-board override per simulation branch. BoardPopulation owns wake/sleep transitions per board record. Forks share immutable initialized definitions, never mutable population or override state. Replay identity changes with player bytes; schema 30, shared simulation 38 and existing saves stay unchanged.
 
 0.74.9: BoardPhysics owns GameKit contact configuration and board-local reusable scratch. Route caches and lazy passages belong to each board, not to snapshots. VillageWallet owns resource changes; VillageEconomy owns per-village rolling telemetry. Schema 30, shared simulation 38 and stored games remain unchanged.
+
+GiantMotion owns one interpolated gait, suspension or centipede rig per displayed giant. Pose history, planted contacts and reset handling live on that rig, never in authoritative or replay state.

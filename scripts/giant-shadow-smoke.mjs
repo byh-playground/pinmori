@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import './lib/game-imports.mjs';
 
 const { GIANTS } = await import('../src/giants.js');
-const { createGiantMotion } = await import('../src/giant-motion.js');
+const { GiantMotion } = await import('../src/giant-motion.js');
 const { giantShadow } = await import('../src/giant-shadow.js');
 const { project } = await import('../src/art.js');
 
@@ -12,7 +12,7 @@ function sample(id, z = 0, flip = false, tailLift = 0) {
     if (id === 5) actor.chain = Array.from({ length: 6 }, (_, i) => ({
         x: actor.x - (i + 1) * actor.scale * 9, y: actor.y, z: i === 5 ? z + tailLift : z, dir: 0,
     }));
-    const rig = createGiantMotion(id).pose(actor, flip, lighting);
+    const rig = new GiantMotion(id).pose(actor, flip, lighting);
     const ground = project(actor.x, actor.y);
     const alpha = .83, calls = [];
     const renderer = {

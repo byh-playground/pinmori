@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import './lib/game-imports.mjs';
 
-const { createGiantSupport } = await import('../src/giant-support.js');
+const { GiantSupport } = await import('../src/giant-support.js');
 const at = (now, x = 0, extra = {}) => ({
     x, y: 0, z: 0, now, dir: 0, scale: 2, airborne: false, attack: 0, reduced: false, ...extra,
 });
 
 for (const id of [1, 11, 12, 15, 3, 4, 9, 18]) {
-    const { update } = createGiantSupport(id);
+    const { update } = new GiantSupport(id);
     const ground = [1, 11, 12, 15].includes(id);
     const rest = { ...update(at(0)) };
     const idle = new Set();
@@ -44,7 +44,7 @@ for (const id of [1, 11, 12, 15, 3, 4, 9, 18]) {
             assert.equal(update(at(5760 + i * 16, 240 + i * 4, { airborne: true, z: 40 })).frame, lastFrame);
         assert(update(at(5904, 276)).bob < 0, 'suspension should compress on touchdown');
         // Equal ground distance at different refresh rates means equal axle rotation.
-        const { update: step } = createGiantSupport(id);
+        const { update: step } = new GiantSupport(id);
         step(at(0));
         for (let i = 1; i <= 30; i++) step(at(i * 64, 8 * i));
         assert.equal(step(at(1920, 240)).frame, lastFrame);
