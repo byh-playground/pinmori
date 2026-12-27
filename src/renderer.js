@@ -1,3 +1,4 @@
+import { BODY_LAYOUTS } from './body-layout.js';
 import { machineDisplay } from './machine-display.js';
 import { COMBAT_GLYPH_ADVANCE, COMBAT_LABELS, CombatLabelTracks, combatLabelLife, combatLabelPose } from './combat-labels.js';
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
@@ -28,7 +29,8 @@ import { unitLevelOf, unitLevelSize } from '@game/unit-growth';
 import { villageCellSize, villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
 import { createFacePainter, projectedAxes, visibleSides } from './facility-face-probe.js';
 import { unitBodyScale } from './campaign-encounters.js';
-import { createGiantMotion, drawRig, giantShadow } from './giant-motion.js';
+import { createGiantMotion, drawRig } from './giant-motion.js';
+import { giantShadow } from './giant-shadow.js';
 import { giantId } from './giants.js';
 import { BOSS_PATTERN_EFFECT, bossPatternGeometry, bossPatternSpec } from './boss-patterns.js';
 import {
@@ -96,9 +98,10 @@ const UNIT_FRAME_KEYS = Object.fromEntries(Object.keys(CONFIG.units).map(type =>
     ]))),
 ]));
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+const orderedPart = (unit, order) => unit.chain?.[order.targetPart - 1] ?? unit;
 const phaseProgress = ({ remainingMs, durationMs }) => clamp(1 - remainingMs / durationMs, 0, 1);
 const airborne = (unit) => unit.z > 0 || unit.impact?.vzFP > 0;
-const unitScale = (unit) => (unit.boss ? (giantId(unit) === 5 ? 1.17 : 0.86) : CONFIG.units[unit.type].renderScale ?? SPECIAL_ART[unit.type]?.scale ?? BASE_UNIT_ART_SCALE) *
+const unitScale = (unit) => (unit.boss ? (BODY_LAYOUTS[giantId(unit)]?.scale ?? 0.86) : CONFIG.units[unit.type].renderScale ?? SPECIAL_ART[unit.type]?.scale ?? BASE_UNIT_ART_SCALE) *
     unitBodyScale(unitLevelOf(unit), unit.boss);
 const groundThreat = (special) =>
     special?.phase === 'warning' && (special.kind === 'charger' || special.kind === 'fuse');
@@ -771,7 +774,8 @@ export class GameRenderer {
         if (this.openCampaign) {
             const hostile = shown.units.find((unit) => unit.side === 1 && unit.hp > 0 && unit.id === state.order.targetId);
             if (hostile) {
-                const p = this.worldToScreen(hostile.x, hostile.y, (hostile.z ?? 0) + 64 * unitBodyScale(unitLevelOf(hostile), hostile.boss));
+                const point = orderedPart(hostile, state.order);
+                const p = this.worldToScreen(point.x, point.y, (point.z ?? 0) + 64 * unitBodyScale(unitLevelOf(hostile), hostile.boss));
                 if (inside(p)) markers.push({ id: 'enemy:' + hostile.id, kind: 'enemy-level', ...p, type: hostile.type, giant: hostile.boss ? giantId(hostile) : null, level: unitLevelOf(hostile) });
             }
         }
@@ -835,11 +839,11 @@ export class GameRenderer {
         if (drawn.source !== state || this.displaySource !== state || drawn.timeMs !== shown?.elapsedMs)
             return null;
         const view = this.deckPickView;
-        let nearest = null, best = Infinity;
+        let nearest = null, part, best = Infinity;
         const visit = (model) => {
             if (model.hp <= 0) return;
-            // Each visible chip selects the same combatant. The tail is a
-            // pose, not seven extra damage targets or extra collision shapes.
+            // Draw order is depth-sorted. Keep the physical index, not the
+            // array index, when a coil turns its tail in front of its head.
             const links = model.boss && this.giantMotion.get(model.id)?.links;
             if (links) {
                 for (const { link } of links) {
@@ -848,6 +852,7 @@ export class GameRenderer {
                     if (d < Math.max(18,10*link.size*view.camera.zoom) && d < best) {
                         best = d;
                         nearest = model;
+                        part = link.part;
                     }
                 }
                 return;
@@ -859,6 +864,7 @@ export class GameRenderer {
             if (distance < Math.max(22, model.radius * view.camera.zoom) && distance < best) {
                 best = distance;
                 nearest = model;
+                part = undefined;
             }
         };
         for (const unit of shown.units) if (unit.side === 1) visit(unit);
@@ -868,7 +874,9 @@ export class GameRenderer {
             ? state.villages.find((v) => v.base.id === nearest.id)?.base
             : state.units.find((u) => u.id === nearest.id);
         if (!target || target.hp <= 0 || !this.sees(state, target)) return null;
-        return target;
+        if (part == null) return target;
+        const body = part === 0 ? target : target.chain?.[part - 1];
+        return body ? { ...target, x: body.x, y: body.y, part } : null;
     }
 
     screenToWorld(clientX, clientY, z = 0) {
@@ -1011,10 +1019,7 @@ export class GameRenderer {
     // Project the current animation silhouette onto the board. This quad
     // shares both the unit texture and the existing vector submission.
     drawUnitShadow({ pose, p, item }) {
-        if (pose.rig) {
-            giantShadow(this,pose);
-            if (pose.rig.links) return;
-        }
+        if (pose.rig) return giantShadow(this, pose, item, p);
         const { sprite, magnitude, squash } = pose;
         const { matrix, localRects } = this.silhouette;
         const height = Math.max(0, item.z ?? 0);
@@ -2018,7 +2023,10 @@ export class GameRenderer {
             const target = order.targetId
                 ? state.units.find((item) => item.id === order.targetId && item.hp > 0)
                 : order;
-            if (target) this.marker(target.x, target.y, order.type, now, true);
+            if (target) {
+                const point = orderedPart(target, order);
+                this.marker(point.x, point.y, order.type, now, true);
+            }
         } else if (state.base.target && state.base.moving) {
             this.marker(state.base.target.x, state.base.target.y, 'move', now, true);
         }
@@ -2766,6 +2774,8 @@ export class GameRenderer {
     }
 
     drawUnitGroundMarks(unit, point, height, specialArt = SPECIAL_ART[unit.type], magnitude = unitScale(unit)) {
+        // Articulated supports already cast their own shadows in the ground pass.
+        if (unit.boss) return;
         const clearance = Math.min(1, height / 90);
         this.ctx.globalAlpha = 1 - clearance * 0.64;
         this.sprite(
@@ -2775,10 +2785,6 @@ export class GameRenderer {
             (specialArt?.shadow[0] ?? 0.46) * magnitude * (1 + clearance * 0.26),
             (specialArt?.shadow[1] ?? 0.5) * magnitude * (1 + clearance * 0.18),
         );
-        if (unit.boss) {
-            this.ctx.globalAlpha = 1;
-            return;
-        }
         const color = unit.side === 0
             ? unit.type === 'worker'
                 ? '#e9b85d'
@@ -2854,7 +2860,7 @@ export class GameRenderer {
             }
             motion.visible = true;
             rig = motion.pose({
-                x: unit.x, y: unit.y, z: height, dir, now, scale: magnitude,
+                x: unit.x, y: unit.y, z: height, dir: unit.chain ? unit.dir : dir, chain: unit.chain, now, scale: magnitude,
                 attack: aim || windup ? 1 : attack || charging ? 2 : 0,
                 airborne: flying, reduced: this.reducedMotion,
             },flip,this.art.giantLighting);

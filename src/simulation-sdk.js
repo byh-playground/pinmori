@@ -55,6 +55,7 @@ export const {
     PAIRS,
     VERTICAL,
     SEPARATE,
+    PASS,
     SOFT,
     SOLID,
 } = solver;

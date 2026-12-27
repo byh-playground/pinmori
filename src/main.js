@@ -1656,7 +1656,7 @@ function pointCommand(x, y, selectDeck = false) {
             return advanceOnVillage(nearest, true);
         issue(
             nearest
-                ? { type: 'attack', x: nearest.x, y: nearest.y, targetId: nearest.id }
+                ? { type: 'attack', x: nearest.x, y: nearest.y, targetId: nearest.id, ...(nearest.part != null && {targetPart:nearest.part}) }
                 : { type: 'attack', x: point.x, y: point.y },
         );
     } else {

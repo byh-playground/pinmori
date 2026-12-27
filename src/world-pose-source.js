@@ -1,3 +1,4 @@
+import { MAX_LINKS } from './body-layout.js';
 import { RenderObject } from '@gamekit/multiplayer';
 import { CONFIG, getPresentationEnds } from '@game/sim';
 import { presentSalvage } from '@game/salvage';
@@ -139,7 +140,22 @@ class BossUnitPose extends AbilityUnitPose {
         'bossAction.remainingMs': this.COUNTDOWN_MS,
     };
 }
+// Inline each link's scalar paths so the SDK interpolates it on the same
+// tick boundaries as the head. Only the head owns POSITION_X/Y.
+class ArticulatedPose extends BossUnitPose {
+    static renderSchema = {
+        ...BossUnitPose.renderSchema,
+        ...Object.fromEntries(Array.from({ length: MAX_LINKS }, (_, i) => [
+            ['chain.' + i + '.x', this.LINEAR],
+            ['chain.' + i + '.y', this.LINEAR],
+            ['chain.' + i + '.z', this.LINEAR],
+            ['chain.' + i + '.dir', this.ANGLE],
+            ['chain.' + i + '.taper', this.STEP],
+        ]).flat()),
+    };
+}
 function unitPoseType(unit) {
+    if (unit.chain) return ArticulatedPose;
     if (unit.boss) return BossUnitPose;
     return CONFIG.units[unit.type]?.special ? AbilityUnitPose : UnitPose;
 }
@@ -329,4 +345,5 @@ export const worldPoseTypes = Object.freeze([
     LootPose,
     ShotPose,
     EffectPose,
+    ArticulatedPose,
 ]);

@@ -347,7 +347,7 @@ export function stepMachines(state, rt, hooks) {
                 return;
             }
             const hp = target.hp;
-            const grounded = !(target.z > 0 || target.impact?.vzFP > 0);
+            const grounded = !(target.z > 0 || (target.link?.vz ?? target.impact?.vzFP) > 0);
             hooks.impact(state, rt, target, source, {
                 mass: spec.mass ?? base.cols * base.rows,
                 kind: spec.launch ? 'burst' : type === 'ram' ? 'charge' : 'area',
@@ -366,10 +366,10 @@ export function stepMachines(state, rt, hooks) {
                 return;
             }
             if (type === 'wire' && target.hp > 0 && !tracked.unlocked.includes('claw')) {
-                target.lastWire = { villageId: state.id, tick: state.tick };
+                (target.ownerUnit ?? target).lastWire = { villageId: state.id, tick: state.tick };
             }
-            noteBossContact(state, target, type);
-            if (type === 'vertical' && (!grounded || !(target.impact?.vzFP > 0))) return;
+            noteBossContact(state, target.ownerUnit ?? target, type);
+            if (type === 'vertical' && (!grounded || !((target.link?.vz ?? target.impact?.vzFP) > 0))) return;
             unitsHit++;
             bladeMask |= blades;
         });
