@@ -66,7 +66,7 @@ import { rulesOf } from './mode-rules.js';
 import { exploration, battleTarget, mapObjective } from './exploration.js';
 import { fieldSights, edgeSights } from './field-sights.js';
 import { ExpeditionGoal } from './expedition-goal.js';
-import { radarForecast, pruneRadarForecast, resetRadarForecast } from './radar-forecast.js';
+import { RadarForecastController } from './radar-forecast.js';
 import { BATTLE_HORIZON_MS } from './battle-forecast.js';
 import { SETTLEMENT_STYLES } from './settlement-profile.js';
 import { VillageIdentity } from './village-identity.js';
@@ -161,6 +161,7 @@ const EN = {
     cancel: 'Cancel',
     confirm: 'Confirm',
 };
+const radarForecasts = new RadarForecastController();
 const gameLocale = new GameLocaleView(EN);
 let settings = {
     volume: 45,
@@ -981,7 +982,7 @@ function setMapOpen(open) {
     document.body.classList.toggle('map-open', open);
     $('map-portal-controls').hidden = !open || !state?.openWorld;
     if (!open) {
-        resetRadarForecast();
+        radarForecasts.reset();
         $('board-news').open = false;
         $('gate-layout').hidden = true;
         $('victory-layout').hidden = true;
@@ -3306,7 +3307,7 @@ function updateMapPortalControls() {
     }
 }
 function buildMinimap(map) {
-    resetRadarForecast();
+    radarForecasts.reset();
     if (minimap.source !== state || minimap.board !== minimapBoardId()) $('board-news').open = false;
     let terrain = '';
     const worldMap = getWorldMap(state);
@@ -3650,7 +3651,7 @@ function contactName({ kind, point }) {
 // pulses five seconds apart. These notes belong to this map and radar only.
 function updateScoutNotes(radar, snapshot, facility) {
     if (radar.facility !== facility) {
-        resetRadarForecast();
+        radarForecasts.reset();
         radar.facility = facility;
         radar.notes = new Map();
         radar.baseline = new Map();
@@ -3706,7 +3707,7 @@ function showBoardNews(radar, snapshot) {
 // each response would schedule another simulation and reorder a held target.
 function forecastObjective(radar, snapshot, stale) {
     if (stale || !snapshot.reading || state.status !== 'playing') {
-        pruneRadarForecast([]);
+        radarForecasts.prune([]);
         return mapObjective(state, snapshot, () => true);
     }
     const primary = mapObjective(state, snapshot);
@@ -3716,16 +3717,16 @@ function forecastObjective(radar, snapshot, stale) {
     const top = primary.kind === 'gate' ? gate : primary.point;
     const targets = [selected, top].filter((point, index, all) =>
         point?.layout && !point.cleared && all.indexOf(point) === index);
-    pruneRadarForecast(targets.map(point => point.id));
+    radarForecasts.prune(targets.map(point => point.id));
     for (const point of targets) {
-        const result = radarForecast(state, point);
+        const result = radarForecasts.forecast(state, point);
         if (result) radar.forecasts.set(point, result);
     }
     if (radar.forecasts.get(top)?.verdict !== 'unfavorable') return primary;
     // A recently inspected alternative may already carry its own warning.
     // Keep that warning after closing its layout, without starting a third job.
     return mapObjective(state, snapshot, point => {
-        const result = radar.forecasts.get(point) ?? radarForecast(state, point, { cachedOnly: true });
+        const result = radar.forecasts.get(point) ?? radarForecasts.forecast(state, point, { cachedOnly: true });
         if (result?.verdict !== 'unfavorable') return false;
         radar.forecasts.set(point, result);
         return true;
@@ -5888,7 +5889,7 @@ async function boot() {
     observeMinimap();
     window.addEventListener('blur', releaseWorldInput);
     window.addEventListener('pagehide', ({ persisted }) => {
-        resetRadarForecast();
+        radarForecasts.reset();
         if (!persisted) { multiplayerAvailability?.close(); multiplayer?.close(); campaignClient?.close(); startingCampaign?.close(); void audio.dispose(); }
     });
     $('multiplayer-return').addEventListener('cancel', (event) => event.preventDefault());

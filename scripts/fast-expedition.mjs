@@ -13,12 +13,12 @@ const seconds = Number(values.seconds);
 assert(Number.isSafeInteger(seed) && seed > 0 && seed <= 0xffffffff, 'Expected a positive 32-bit seed');
 assert(Number.isSafeInteger(seconds) && seconds > 0, 'Expected positive whole seconds');
 const { createGame, stepGame, snapshotGame, CONFIG, getRectPreview } = await import('@game/sim');
-const { createForecast } = await import('@game/forecast');
+const { ForecastBranch } = await import('@game/forecast');
 const { isUnlocked } = await import('@game/challenges');
 
 const start = performance.now();
 const source = createGame({ seed });
-const run = createForecast(source);
+const run = new ForecastBranch(source);
 const inputs = new Map();
 const build = { type: 'buildRect', buildingType: 'ram', col: 0, row: 0, w: 2, h: 2 };
 const machine = s => s.buildings.find(b => b.type === 'ram');

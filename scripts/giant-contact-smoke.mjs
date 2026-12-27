@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import './lib/game-imports.mjs';
 
 const { CONFIG, TIME, FP, createBattleWorld, stepGame, restoreGame, snapshotGame, getWorldMap } = await import('@game/sim');
-const { createForecast } = await import('@game/forecast');
+const { ForecastBranch } = await import('@game/forecast');
 const { GIANTS, giantId } = await import('../src/giants.js');
 const { strikeParts } = await import('../src/giant-strike.js');
 const { unitBodyScale } = await import('../src/campaign-encounters.js');
@@ -80,7 +80,7 @@ function runAttack({ world, victim, boss, pattern }, dodge) {
         assert(victim.impact && Math.hypot(victim.impact.vxFP, victim.impact.vyFP) > 0, 'missing physical response');
         if (pattern.id === 'wreck') assert(victim.impact.vyFP > 0, 'missing tangent impulse');
         assert.deepEqual(boss.bossAction.hitIds, [victim.id]);
-        branch = createForecast(world);
+        branch = new ForecastBranch(world);
         assert.notEqual(branch.state.units[1].bossAction.hitIds, boss.bossAction.hitIds);
     }
     assert(!boss.bossAction && boss.bossCooldowns?.[pattern.id], pattern.id + ' did not finish');
@@ -153,7 +153,7 @@ runAttack(prepare(11), 'inside');
 // The target was acquired with an open line of sight before the obstruction.
 for (const id of [10, 11]) {
     const { world, boss, pattern } = prepare(id);
-    const branch = createForecast(world);
+    const branch = new ForecastBranch(world);
     const obstacles = getWorldMap(branch.state).landmarks;
     obstacles.push({ id: 12345, x: boss.x + 50, y: boss.y, r: 20 });
     try {

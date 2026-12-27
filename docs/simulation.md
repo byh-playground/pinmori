@@ -7,12 +7,12 @@
 게임의 import map이 있는 환경에서 틱 처리가 끝난 로컬 월드를 넘긴다. 같은 출발점에서 서로 다른 선택을 시도할 수 있다.
 
 ```js
-import { createForecast } from '@game/forecast';
+import { ForecastBranch } from '@game/forecast';
 
 function compareOrders(world, target) {
     const attack = { type: 'attack', x: target.x, y: target.y, targetId: target.id };
     return [attack, { type: 'recall' }].map(order => {
-        const run = createForecast(world);
+        const run = new ForecastBranch(world);
         const ticks = run.advance(100, {
             commands: (_, index) => index === 0 ? [order] : [],
             until: state => state.base.hp <= state.base.maxHp / 4,

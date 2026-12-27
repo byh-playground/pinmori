@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import './lib/game-imports.mjs';
 
 const { CONFIG, createBattleWorld, getBuildingPosition, stepGame, TIME } = await import('@game/sim');
-const { createForecast } = await import('@game/forecast');
+const { ForecastBranch } = await import('@game/forecast');
 const { rectangleCells, rectangleSizes, rectangleTypes } = await import('@game/rect-build');
 const { chainSpec, contactBodies, initArticulation } = await import('../src/articulated-body.js');
 const { VillageFrame } = await import('../src/village-footprint.js');
@@ -55,7 +55,7 @@ for (const type of ['socket','missileTurret','coilTurret','capacitorTurret']) {
         assert.equal(shot.targetId,null,'lob keeps its ground mark');
         assert(Math.abs(shot.tx-tail.x)<1);
     }
-    const forecast = createForecast(world);
+    const forecast = new ForecastBranch(world);
     for (let n=0;n<30 && boss.hp===boss.maxHp;n++) {
         stepGame(world);
         forecast.step();
