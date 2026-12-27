@@ -202,8 +202,8 @@ try {
             assert.deepEqual(await menuTypes(), expected, block + ' ' + JSON.stringify(cells));
         }
         const initialAccount = await p.evaluate(() => pinPlayTest.account());
+        const session = mobile ? await context.newCDPSession(p) : null;
         if (mobile) {
-            const session = await context.newCDPSession(p);
             // A second finger must cancel a paint even once the first finger crossed a cell.
             const touch = (x, y, id) => ({ x, y, id });
             await session.send('Input.dispatchTouchEvent', {
@@ -267,8 +267,19 @@ try {
             cells.some(({col, row}) => pinPlayTest.occupied(col, row)), path), false);
         const pending = await p.evaluate(() => pinPlayTest.account());
         assert.equal(initialAccount.parts - pending.parts + pending.collected - initialAccount.collected, 0);
-        if (mobile) await choose(resultType).tap();
-        else await choose(resultType).click();
+        if (mobile) {
+            // Use the same touch device for drag and selection, after the menu is painted.
+            await p.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+            const box = await choose(resultType).boundingBox();
+            assert.ok(await choose(resultType).isEnabled());
+            await session.send('Input.dispatchTouchEvent', {
+                type: 'touchStart',
+                touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+            });
+            await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+            await session.detach();
+        } else await choose(resultType).click();
+        await picker.waitFor({ state: 'hidden' });
         await p.waitForFunction(
             (cells) => cells.every(({ col, row }) => pinPlayTest.occupied(col, row)),
             path,
