@@ -5,13 +5,13 @@ import { openingJump } from './lib/opening-jump.mjs';
 const { createGame, createMultiplayerWorld, multiplayerPlayer, stepGame, getRectPreview,
     restoreGame, snapshotGame, restoreMultiplayer, snapshotMultiplayer, CONFIG } = await import('../src/sim.js');
 const { CHALLENGES, isUnlocked } = await import('../src/challenges.js');
-const { rectangleTypes, rectangleSizes } = await import('../src/rect-build.js');
+const { rectangleSizes, FacilityRecipe } = await import('../src/rect-build.js');
 const playerId='test';
 const seed=271828;
 const solo=createGame({seed});
 const shared=createMultiplayerWorld({seed,playerId});
 const seat=multiplayerPlayer(shared,playerId);
-const unlocked = v=>rectangleSizes.flatMap(([w,h])=>rectangleTypes(w,h)).filter(t=>isUnlocked(v,t));
+const unlocked = v=>rectangleSizes.flatMap(([w,h])=>FacilityRecipe.types(w,h)).filter(t=>isUnlocked(v,t));
 assert.equal(Object.keys(CHALLENGES).length,26);
 for (const v of [solo, seat]) {
     assert.deepEqual(unlocked(v), ['barracks','socket','range','generator','radar']);

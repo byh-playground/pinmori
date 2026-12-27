@@ -3,13 +3,13 @@ import './lib/game-imports.mjs';
 
 const { createBattleWorld, stepGame, CONFIG, FP, TIME, impulseDamage } = await import('@game/sim');
 const { ForecastBranch } = await import('@game/forecast');
-const { rectangleCells, rectangleSizes, rectangleTypes } = await import('@game/rect-build');
+const { rectangleSizes, GridRectangle, FacilityRecipe } = await import('@game/rect-build');
 const { VillageFrame } = await import('@game/village-footprint');
 
 function clash(type, cols = 6, soldier = false) {
-    const [w, h] = rectangleSizes.find(([x, y]) => rectangleTypes(x, y).includes(type));
+    const [w, h] = rectangleSizes.find(([x, y]) => FacilityRecipe.types(x, y).includes(type));
     const core = { type: 'core', col: 4, row: 2, count: 0 };
-    const a = { cols: 10, rows: 6, buildings: [core, { type, col: 0, row: 0, cells: rectangleCells(w, h) }] };
+    const a = { cols: 10, rows: 6, buildings: [core, { type, col: 0, row: 0, cells: GridRectangle.cells(w, h) }] };
     const b = { cols, rows: cols === 6 ? 4 : 6, buildings: [{ ...core, col: 2, row: 1 }] };
     if (soldier) b.buildings.push({ type: 'barracks', col: 0, row: 0, count: 1 });
     const world = createBattleWorld({ a, b, distance: 900 });

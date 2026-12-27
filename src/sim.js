@@ -4,7 +4,7 @@ import { HullNavigationAtlas } from './hull-navigation.js';
 import { emitPlayerEvent } from './player-events.js';
 import { createChallenges, isUnlocked, progress, validChallenges, validCombatMarks } from './challenges.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
-import { machineSlot, mountOwner } from './machine-slots.js';
+import { MachineMount } from './machine-slots.js';
 import { COMBAT_LABELS } from './combat-labels.js';
 import {
     crateOrigin, noteConquest, noteDelivery, noteFieldKill, noteLanding, notePickup, noteRepair,
@@ -64,17 +64,17 @@ import {
 } from './simulation-sdk.js';
 import { UnitImpactModel } from './unit-impact.js';
 import { RADAR_LIMITS, inScanRange, sampleRadar, surveyedDeposits } from './radar.js';
-import { rectangleTypes, rectangleCells, fitsRectangle } from './rect-build.js';
+import { FacilityRecipe, GridRectangle } from './rect-build.js';
 import { checkVolley, noteDamage, noteOrbit } from './challenge-combat.js';
 import { MACHINE_BUILDINGS, stepMachines, machineDrive } from './machines.js';
-import { occupiesCell, touchesCell } from './grid-patterns.js';
+import { FacilityCells } from './grid-patterns.js';
 import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGap, orbitGeometry, orbitTargetClearance } from './orbit.js';
 import { buildRallySlots } from './rally-formation.js';
 import { unitBodyScale, giantPattern, bossPatternsFor, fighterPower, FACILITY_DEFENSE_WEIGHTS } from './campaign-encounters.js';
 import { GIANTS } from './giants.js';
 import { captureBodies, sweepTools } from './giant-sweep.js';
-import { BOSS_PATTERN_EFFECT, stepBossPatterns, validBossPatterns } from './boss-patterns.js';
-import { bossStrikeTouches, createBossStrikeShape } from './boss-pattern-geometry.js';
+import { BOSS_PATTERN_EFFECT, BossPattern, BossActionCycle } from './boss-patterns.js';
+import { BossStrikeShape } from './boss-pattern-geometry.js';
 
 // Game policy and tuning are local. Shared geometry, timing and spatial algorithms are GameKit.
 import {
@@ -175,7 +175,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.74.11',
+    version: '0.74.12',
     villageSpeed: 60,
     units: {
         worker: {
@@ -2425,7 +2425,7 @@ function findBuildingOverlap(state, col, row, w, h) {
     return state.buildings.find(b => {
         for (let y = row; y < row + h; y++)
             for (let x = col; x < col + w; x++)
-                if (occupiesCell(b, x, y)) return true;
+                if (FacilityCells.occupies(b, x, y)) return true;
         return false;
     });
 }
@@ -2450,7 +2450,7 @@ export function powerConnection(a, b) {
     const left = CONFIG.buildings[a.type], right = CONFIG.buildings[b.type];
     if (left.weapon?.kind === 'orbit' || right.weapon?.kind === 'orbit') return false;
     if (!(left.weapon && right.storageCapacity || left.storageCapacity && right.weapon)) return false;
-    return a.cells.some(cell => touchesCell(b, a.col + cell.col, a.row + cell.row));
+    return a.cells.some(cell => FacilityCells.touches(b, a.col + cell.col, a.row + cell.row));
 }
 function checkPowerChallenge(v) {
     if (isUnlocked(v, 'coilTurret')) return;
@@ -2491,7 +2491,7 @@ export function getMovePreview(state, buildingId, col, row) {
 // A rectangle is a single purchase. Its neighbours never change identity.
 export function getRectPreview(state, buildingType, col, row, w, h) {
     const result = { ok: false, w, h, cost: { parts: 0, energy: 0 } };
-    if (!rectangleTypes(w, h).includes(buildingType))
+    if (!FacilityRecipe.types(w, h).includes(buildingType))
         return { ...result, code: 'shape', reason: '이 크기로 지을 수 없는 시설입니다.' };
     const def = CONFIG.buildings[buildingType];
     result.cost = { ...def.cost };
@@ -2506,13 +2506,13 @@ export function getRectPreview(state, buildingType, col, row, w, h) {
         return { ...result, code: 'locked', reason: '도전 과제 달성 후 건설할 수 있습니다.' };
     if (def.unique && state.buildings.some(b => b.type === buildingType))
         return { ...result, code: 'unique', reason: '이미 설치됨' };
-    const mounted = def.machine && mountOwner(state.buildings, buildingType);
+    const mounted = def.machine && MachineMount.owner(state.buildings, buildingType);
     if (mounted) return { ...result, code: 'mount', mounted: mounted.type, reason: '전면에 이미 다른 기계가 있습니다.' };
     if (def.squad && capacity(state, true) >= MAX_VILLAGE_UNITS)
         return { ...result, code: 'capacity', reason: '병력 정원 초과' };
     if (!VillageWallet.affordable(state.resources, result.cost))
         return { ...result, code: 'parts', reason: '부품 부족' };
-    const cells = rectangleCells(w, h);
+    const cells = GridRectangle.cells(w, h);
     const linked = powerLink(state, { col, row, type: buildingType, cells });
     return { ...result, ok: true, code: 'ready', reason: '', cells, linked };
 }
@@ -5760,7 +5760,7 @@ function blastCanHit(rt, origin, target, radius, heightGap, shape) {
     const heightRadius = shape?.heightRadius ?? radius;
     if (heightGap > heightRadius) return false;
     const sliceRadius = blastReach(heightRadius, heightGap);
-    if (shape) return bossStrikeTouches(shape, target, sliceRadius) && canStrike(rt, origin, target, Infinity);
+    if (shape) return BossStrikeShape.touches(shape, target, sliceRadius) && canStrike(rt, origin, target, Infinity);
     return canStrike(rt, origin, target, sliceRadius + (target.isCore ? 0 : target.radius));
 }
 
@@ -5795,7 +5795,7 @@ function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
     const fuse = kind === 'fuse';
     let unitsHit = 0, coreHit = false;
     const launch = fuse || profile.launch === true;
-    const shape = createBossStrikeShape(pattern);
+    const shape = BossStrikeShape.from(pattern);
     const impulseAngle = shape?.shape === 'line' ? shape.angle : undefined;
     queryHostileUnits(rt, source, origin.x, origin.y, (shape?.broadRadius ?? radius) + actorRadiusLimit(state));
     const touches = target => target.hp > 0 && hostile(source, target) &&
@@ -6136,7 +6136,7 @@ function strikeContacts(state,rt,source,pattern,action,from,to) {
     function touch(target,hit=accepts(target)) {
         if (!hit) return;
         const {part}=hit;
-        action.hitIds.push(target.id);
+        BossActionCycle.of(source).recordHit(target.id);
         const origin = pattern.force==='swing' ? source : part;
         giantContact(state,rt,source,target,origin,{...pattern,angle:action.angle});
     }
@@ -6150,11 +6150,11 @@ function strikeContacts(state,rt,source,pattern,action,from,to) {
 function updateBossPatterns(state, rt) {
     for (const unit of rt.bossUnits) {
         if (unit.hp <= 0) {
-            delete unit.bossAction;
+            BossActionCycle.of(unit).cancel();
             continue;
         }
         const mass=impactMass(unit);
-        stepBossPatterns(unit, bossPatternsFor(unit), TIME, {
+        BossActionCycle.of(unit).step( bossPatternsFor(unit), TIME, {
             grounded: !UnitImpactModel.isAirborne(unit),
             targetInReach(range) {
                 return bossPatternTarget(state, rt, unit, range);
@@ -7066,7 +7066,7 @@ function validateFacilityLayout(village, scanned = false) {
             new Set(building.contacts).size !== building.contacts.length
         )) throw new Error('Invalid machine contacts');
         if (def.machine) {
-            const slot = machineSlot(building.type);
+            const slot = MachineMount.slot(building.type);
             if (mounts.has(slot)) throw new Error('기계 장착 위치가 겹칩니다.');
             mounts.add(slot);
         }
@@ -7090,7 +7090,7 @@ function validateFacilityLayout(village, scanned = false) {
             if (!scanned && def.squad &&
                 (building.invested?.parts > def.cost.parts || building.invested?.energy !== def.cost.energy))
                 throw new Error('저장된 병영 누적 비용이 잘못되었습니다.');
-            if (!fitsRectangle(building.type, cells))
+            if (!FacilityRecipe.fits(building.type, cells))
                 throw new Error('저장된 시설 모양이 잘못되었습니다.');
             for (const cell of cells) claim(col + cell.col, row + cell.row);
         } else {
@@ -7525,7 +7525,7 @@ function validateSnapshot(snapshot) {
         if ((unit.boss !== undefined || unit.giant !== undefined || unit.bossAction !== undefined || unit.bossCooldowns !== undefined || unit.exposedMs !== undefined) && (
             unit.boss !== true || !snapshot.openWorld || unit.villageId !== null || unit.factionId !== WILD_FACTION ||
             !GIANTS[unit.giant] || GIANTS[unit.giant].role !== unit.type ||
-            !validBossPatterns(unit, bossPatternsFor(unit), TIME, maxX, maxY)
+            !BossPattern.valid(unit, bossPatternsFor(unit), TIME, maxX, maxY)
         )) throw new Error('저장된 대형 보스가 잘못되었습니다.');
         if (!validChain(unit,chainSpec(unit),maxX,maxY)) throw Error('잘못된 연결 몸체입니다.');
         if (!validLeveledUnit(unit)) throw new Error('저장된 유닛 레벨이 잘못되었습니다.');

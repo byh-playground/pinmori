@@ -2,11 +2,11 @@ import { GameLocaleView } from './game-locale-view.js';
 import { DomValue, GameIcons } from './game-dom.js';
 import { ChallengePanel } from './challenge-ui.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
-import { machineSlot, mountOwner } from './machine-slots.js';
+import { MachineMount } from './machine-slots.js';
 import { GIANTS } from './giants.js';
 import { DebugPanel } from './debug-panel.js';
 import { ChallengeProfile } from './challenge-profile.js';
-import { rectangleBetween, rectangleTypes, rectangleSizes } from './rect-build.js';
+import { rectangleSizes, GridRectangle, FacilityRecipe } from './rect-build.js';
 import { RectPicker } from './rect-picker.js';
 import { VillageJumpInput } from './village-jump-input.js';
 import { VillageJump } from './village-jump.js';
@@ -4392,14 +4392,14 @@ function highlightPatterns(types) {
 }
 
 function tabTypes(w, h) {
-    return rectangleTypes(w, h).filter(type => {
+    return FacilityRecipe.types(w, h).filter(type => {
         const def = CONFIG.buildings[type];
         return referenceTab === (def.squad ? 'barracks' : def.machine ? 'machine' : 'socket');
     });
 }
 
 function slotLabel(type) {
-    switch (machineSlot(type)) {
+    switch (MachineMount.slot(type)) {
         case 'rear': return tr('후면', 'Rear');
         case 'rim': return tr('외곽', 'Rim');
         default: return tr('전면', 'Front');
@@ -4458,7 +4458,7 @@ function updatePatternList() {
             continue;
         }
         const owned = def.unique && state.buildings.some(b => b.type === type);
-        const blocked = !owned && def.machine && mountOwner(state.buildings, type);
+        const blocked = !owned && def.machine && MachineMount.owner(state.buildings, type);
         const status = owned ? 'owned' : blocked ? 'busy' : 'free';
         const price = def.cost.parts;
         if (el.dataset.availability === status && Number(el.dataset.price) === price) continue;
@@ -4838,7 +4838,7 @@ function sampleRectangle(x, y) {
         rectBuild = null;
         return;
     }
-    const { col, row, w, h } = rectangleBetween(dragRect.first, end);
+    const { col, row, w, h } = GridRectangle.between(dragRect.first, end);
     const types = tabTypes(w, h);
     const valid = types.length > 0 &&
         !['bounds', 'occupied', 'inactive'].includes(getRectPreview(state, types[0], col, row, w, h).code);

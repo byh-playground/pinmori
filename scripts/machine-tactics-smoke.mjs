@@ -22,15 +22,15 @@ registerHooks({
 
 const { createBattleWorld, applyCommand, stepGame } = await import('@game/sim');
 const { VillageTactics } = await import('@game/village-tactics');
-const { machineApproach, workingGap } = await import('@game/machine-tactics');
-const { rectangleCells, machinePlans } = await import('@game/rect-build');
+const { MachineApproach } = await import('@game/machine-tactics');
+const { machinePlans, GridRectangle } = await import('@game/rect-build');
 const { VillageFrame } = await import('@game/village-footprint');
 
 function deck(type) {
     const buildings = [{ type: 'core', col: 4, row: 2, count: 0 }];
     if (type) {
         const [w, h] = machinePlans.find(([, , types]) => types.includes(type));
-        buildings.push({ type, col: 0, row: 0, cells: rectangleCells(w * 2, h * 2) });
+        buildings.push({ type, col: 0, row: 0, cells: GridRectangle.cells(w * 2, h * 2) });
     }
     return { cols: 10, rows: 6, buildings };
 }
@@ -70,34 +70,34 @@ for (const type of ['ram', 'saw', 'vertical', 'bar', 'drum', 'hammer', 'claw', '
 
 const charge = encounter('ram', 'hammer');
 const { v, other, view } = charge;
-const flank = machineApproach(v, view, other.base);
+const flank = MachineApproach.target(v, view, other.base);
 assert.notEqual(flank.y, v.base.y, 'a defended nose is approached from the side');
 other.base.heading = 0;
-assert.equal(machineApproach(v, view, other.base).y, v.base.y, 'no detour around an exposed rear');
-assert.equal(machineApproach(v, { ...view, allowed: () => false }, other.base), null);
-assert.equal(machineApproach(v, { ...view, sees: () => false }, other.base), null);
-assert.equal(machineApproach(v, { ...view, cores: [] }, other.base), null);
-assert.equal(machineApproach(v, { ...view, cores: [{ ...view.cores[0], caution: true }] }, other.base), null);
+assert.equal(MachineApproach.target(v, view, other.base).y, v.base.y, 'no detour around an exposed rear');
+assert.equal(MachineApproach.target(v, { ...view, allowed: () => false }, other.base), null);
+assert.equal(MachineApproach.target(v, { ...view, sees: () => false }, other.base), null);
+assert.equal(MachineApproach.target(v, { ...view, cores: [] }, other.base), null);
+assert.equal(MachineApproach.target(v, { ...view, cores: [{ ...view.cores[0], caution: true }] }, other.base), null);
 other.buildings.at(-1).type = 'ring';
-assert.equal(machineApproach(v, view, other.base), null, 'do not ram a spinning rim');
+assert.equal(MachineApproach.target(v, view, other.base), null, 'do not ram a spinning rim');
 other.buildings.at(-1).progress = 0.5;
-assert.equal(machineApproach(v, view, other.base).y, v.base.y, 'unfinished rim does not block the attack');
+assert.equal(MachineApproach.target(v, view, other.base).y, v.base.y, 'unfinished rim does not block the attack');
 v.buildings.at(-1).progress = 0.5;
-assert.equal(machineApproach(v, view, other.base), null, 'finish construction before committing the hull');
+assert.equal(MachineApproach.target(v, view, other.base), null, 'finish construction before committing the hull');
 
 for (const type of ['wire', 'flip']) {
     const { v, view, other } = encounter(type);
     const guard = { x: v.base.x + 550, y: v.base.y + 110, villageId: other.id, type: 'melee' };
     view.enemies = [guard];
-    const point = machineApproach(v, view, other.base);
+    const point = MachineApproach.target(v, view, other.base);
     assert(point.y > v.base.y);
     const spacing = Math.hypot(point.x - guard.x, point.y - guard.y) - VillageFrame.shape(v.base).halfWidth;
-    assert(Math.abs(spacing - workingGap(type, v.base)) < 1e-6);
+    assert(Math.abs(spacing - MachineApproach.workingGap(type, v.base)) < 1e-6);
 }
 const far = encounter('boost', null, 1500);
-assert(machineApproach(far.v, far.view, far.other.base));
+assert(MachineApproach.target(far.v, far.view, far.other.base));
 far.v.buildings.at(-1).type = 'saw';
-assert.equal(machineApproach(far.v, far.view, far.other.base), null);
+assert.equal(MachineApproach.target(far.v, far.view, far.other.base), null);
 console.log('Visible guards, flank, rim avoidance, caution, threat boundaries and boosted approach PASS');
 
 const risky = encounter('ram');

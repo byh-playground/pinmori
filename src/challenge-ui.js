@@ -1,5 +1,5 @@
 import { CHALLENGES, challengeState, isUnlocked } from './challenges.js';
-import { rectangleSizes, rectangleTypes } from './rect-build.js';
+import { rectangleSizes, FacilityRecipe } from './rect-build.js';
 
 const trophy =
     '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v5a6 6 0 0 1-12 0z" fill="#ffda61"/><path d="M6 6H2v1q0 5 6 5m10-6h4v1q0 5-6 5m-4 3v5m-5 1h10"/></svg>';
@@ -12,7 +12,7 @@ const pin =
 
 const types = Object.keys(CHALLENGES);
 const sizes = new Map();
-for (const [w, h] of rectangleSizes) for (const type of rectangleTypes(w, h)) sizes.set(type, w + '×' + h);
+for (const [w, h] of rectangleSizes) for (const type of FacilityRecipe.types(w, h)) sizes.set(type, w + '×' + h);
 
 // The game owns completion and progress. A pinned challenge is a local view
 // preference. It never changes the player's controls, recipes or objectives.

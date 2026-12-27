@@ -1,5 +1,5 @@
 import { VillageMind } from './village-mind.js';
-import { rectangleTypes } from './rect-build.js';
+import { FacilityRecipe } from './rect-build.js';
 import { CONFIG } from './sim.js';
 import { SETTLEMENT_STYLES } from './settlement-profile.js';
 import { SettlementPurchases } from './settlement-layout.js';
@@ -39,7 +39,7 @@ export class VillageAI {
             plan !== undefined &&
             (!cell(plan) ||
                 plan.type !== 'buildRect' ||
-                !rectangleTypes(plan.w, plan.h).includes(plan.buildingType) ||
+                !FacilityRecipe.types(plan.w, plan.h).includes(plan.buildingType) ||
                 plan.col + plan.w > base.cols ||
                 plan.row + plan.h > base.rows)
         )

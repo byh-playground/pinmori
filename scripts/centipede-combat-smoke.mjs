@@ -3,7 +3,7 @@ import './lib/game-imports.mjs';
 
 const { CONFIG, FP, createBattleWorld, restoreGame, snapshotGame, stepGame, TIME } = await import('@game/sim');
 const { ForecastBranch } = await import('@game/forecast');
-const { rectangleCells } = await import('@game/rect-build');
+const { GridRectangle } = await import('@game/rect-build');
 const { VillageFrame, VillageHull } = await import('@game/village-footprint');
 const { chainSpec, contactBodies, initArticulation } = await import('../src/articulated-body.js');
 const { giantEncounter } = await import('../src/debug-campaign.js');
@@ -20,7 +20,7 @@ const stop = [{ type: 'recall' }];
 function encounter(index, { gap = 56, ram = true, angle = -Math.PI / 2 } = {}) {
     const core = { type: 'core', col: 2, row: 1, count: 0 };
     const a = { cols: 6, rows: 4, buildings: [core] };
-    if (ram) a.buildings.push({ type: 'ram', col: 0, row: 0, cells: rectangleCells(2, 2) });
+    if (ram) a.buildings.push({ type: 'ram', col: 0, row: 0, cells: GridRectangle.cells(2, 2) });
     const b = { cols: 6, rows: 4, buildings: [core,
         { type: 'barracks', col: 0, row: 0, count: 1 }] };
     const world = createBattleWorld({ a, b, distance: 1100 });

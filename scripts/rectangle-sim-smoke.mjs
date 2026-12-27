@@ -36,7 +36,7 @@ const {
     forkGame,
 } = await import('../src/sim.js');
 const { completedChallenges } = await import('./lib/unlocked-fixture.mjs');
-const { rectangleSizes, rectangleTypes } = await import('../src/rect-build.js');
+const { rectangleSizes, FacilityRecipe } = await import('../src/rect-build.js');
 const test = createGame({ seed: 271828 });
 const cmd = (buildingType, w, h, col = 0, row = 0) => ({ type: 'buildRect', col, row, w, h, buildingType });
 for (const command of [
@@ -69,7 +69,7 @@ for (let n = 1; n <= 2; n++) {
 // and with enough funds. Only the five player-buildable basics remain open.
 const basics = new Set(['barracks', 'range', 'socket', 'radar', 'generator']);
 for (const [w, h] of rectangleSizes) {
-    for (const type of rectangleTypes(w, h)) {
+    for (const type of FacilityRecipe.types(w, h)) {
         const quote = getRectPreview(state, type, 0, 0, w, h);
         if (basics.has(type)) {
             assert.ok(quote.ok, type);
@@ -93,7 +93,7 @@ assert.equal(getRectPreview(adjacent, 'orbit', 0, 1, 2, 1).code, 'locked');
 completedChallenges(state);
 let count = 0;
 for (const [w, h] of rectangleSizes)
-    for (const type of rectangleTypes(w, h)) {
+    for (const type of FacilityRecipe.types(w, h)) {
         const v = forkGame(state);
         const budget = v.resources.parts;
         const preview = getRectPreview(v, type, 0, 0, w, h);
@@ -120,7 +120,7 @@ for (const [w, h] of rectangleSizes)
 assert.equal(count, 31);
 console.log('All 31 construction choices and campaign saves passed');
 for (const type of ['arm', 'hammer', 'boost', 'wire', 'saw', 'ring', 'range', 'generator', 'radar']) {
-    const [w, h] = rectangleSizes.find(([w, h]) => rectangleTypes(w, h).includes(type));
+    const [w, h] = rectangleSizes.find(([w, h]) => FacilityRecipe.types(w, h).includes(type));
     const v = forkGame(state);
     applyCommand(v, cmd(type, w, h));
     for (let n = 0; n < 5 * CONFIG.tickRate; n++) stepGame(v);
