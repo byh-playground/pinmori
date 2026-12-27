@@ -1,4 +1,4 @@
-import { emitPlayerEvent } from "./player-events.js";
+import { playerEvents } from "./player-events.js";
 
 class ChallengeDefinition {
   static task(ko, en, condition, english, goal = 1, requires = []) {
@@ -233,7 +233,7 @@ export class ChallengeLedger {
     const record = ChallengeLedger.view(this.#village);
     record.unlocked.push(type);
     record.progress[type] = CHALLENGES[type].goal;
-    emitPlayerEvent(this.#village, "challenge", CHALLENGES[type].name[0], {
+    playerEvents.emit(this.#village, "challenge", CHALLENGES[type].name[0], {
       buildingType: type,
     });
     return true;

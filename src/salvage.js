@@ -1,8 +1,6 @@
-// Resource lifecycle is shared by the simulation, render scene and map/UI.
-export function hasSalvage(node) {
-    return !node.delivered && node.parts > 0;
-}
-
-export function presentSalvage(node) {
-    return !node.delivered && (node.parts > 0 || node.deposit !== undefined);
+// Harvestability and visibility intentionally differ for an exhausted deposit.
+export class SalvageSite {
+    static harvestable(node) { return !node.delivered && node.parts > 0; }
+    static visible(node) { return !node.delivered && (node.parts > 0 || node.deposit !== undefined); }
+    static load(node) { return node.coreLoot ? node.parts : 10; }
 }

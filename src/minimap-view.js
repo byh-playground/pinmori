@@ -1,5 +1,5 @@
 import { MinimapSpace } from './minimap-projection.js';
-import { presentSalvage } from './salvage.js';
+import { SalvageSite } from './salvage.js';
 
 export class MinimapView {
     visible = false; board = null; language = null; resources = null; enemyGroup = null;
@@ -45,9 +45,9 @@ export class MinimapView {
         const known = new Set();
         // Preserve exploration across boards; keep delayed removals until their displayed end.
         for (const node of state.nodes)
-            if (previous?.has(node.id) && presentSalvage(node)) known.add(node.id);
+            if (previous?.has(node.id) && SalvageSite.visible(node)) known.add(node.id);
         for (const node of shown.nodes) {
-            if (!presentSalvage(node)) continue;
+            if (!SalvageSite.visible(node)) continue;
             if (previous?.has(node.id) ||
                 (shown.base.x - node.x) ** 2 + (shown.base.y - node.y) ** 2 <= radius ** 2)
                 known.add(node.id);

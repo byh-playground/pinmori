@@ -1,5 +1,5 @@
 import {project} from './art.js';
-import {strikeParts} from './giant-strike.js';
+import { GiantStrikeGeometry } from './giant-strike.js';
 
 // Only outline the actual working surfaces. The inner arc of a ball swing
 // remains empty. A descending weapon's shaft never counts as a strike.
@@ -9,18 +9,18 @@ export function drawToolTell(r,unit,action,pattern) {
     const current=Math.min(1,elapsed/pattern.warningMs);
     const start=pattern.warningMs;
     const finish=start+pattern.activeMs;
-    const end=strikeParts(unit,action,finish);
+    const end=GiantStrikeGeometry.sample(unit,action,finish);
     const zoom=r.camera.zoom;
     const color=current<1?'#ffb75e':'#fff5be';
     const w=2.5/zoom;
     const alpha=r.ctx.globalAlpha;
     r.ctx.globalAlpha=.78+.22*current;
     // Draw start and end, plus the edges of the sweep on the board.
-    let prior=strikeParts(unit,action,start);
+    let prior=GiantStrikeGeometry.sample(unit,action,start);
     const arc=pattern.id==='wreck';
     const n=arc?20:1;
     for(let j=1;j<=n;j++){
-        const next=j===n ? end : strikeParts(unit,action,start+j*pattern.activeMs/n);
+        const next=j===n ? end : GiantStrikeGeometry.sample(unit,action,start+j*pattern.activeMs/n);
         for(let i=0;i<end.length;i++){
             const a=prior[i],b=next[i];
             const len=Math.hypot(b.x-a.x,b.y-a.y);

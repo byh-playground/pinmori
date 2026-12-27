@@ -1,7 +1,7 @@
 import { solveTwoBone } from '@gamekit/kinematics';
 import { project } from './art.js';
 import { strikeParts as cells } from './giant-parts.js';
-import { strikeParts, restingParts } from './giant-strike.js';
+import { GiantStrikeGeometry } from './giant-strike.js';
 
 // Material maps are lit at the articulated part's facing. The pose centre
 // comes from the simulation, never from an animation frame or attack cue.
@@ -42,7 +42,7 @@ export class GiantToolRig {
 
     static fitPinStrike(links, input) {
         if (!input.action || !input.unit) return links;
-        const parts = strikeParts(input.unit, input.action);
+        const parts = GiantStrikeGeometry.sample(input.unit, input.action);
         if (!parts.length) return links;
         return links.map((link) => {
             const legs = link.legs.map((leg, i) => {
@@ -62,7 +62,7 @@ export class GiantToolRig {
     prepare(input, bearing, rig, lighting) {
         const id = this.#id;
         if (!cells[id] || !input.unit) return rig;
-        const attacking = input.action && strikeParts(input.unit, input.action);
+        const attacking = input.action && GiantStrikeGeometry.sample(input.unit, input.action);
         const inMotion = !!attacking?.length;
         if (id === 10) {
             if (inMotion) {
@@ -75,7 +75,7 @@ export class GiantToolRig {
             }
             return rig;
         }
-        const parts = inMotion ? attacking : restingParts(input.unit, id, bearing);
+        const parts = inMotion ? attacking : GiantStrikeGeometry.rest(input.unit, id, bearing);
         const centre = GiantToolRig.#pt(input);
         const steel = lighting.queue('17:5', false);
         const pivot = lighting.queue('17:6', false);

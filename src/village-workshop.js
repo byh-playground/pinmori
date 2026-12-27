@@ -16,6 +16,12 @@ export const CORE_REPAIR_COST = Object.freeze({ parts: 25, energy: 10 });
 export class VillageWorkshop {
     #state; #port;
     constructor(state, port) { this.#state = state; this.#port = port; }
+    clearRadarForTravel() {
+        for (const building of this.#state.buildings) if (building.type === 'radar') {
+            delete building.scan;
+            delete building.nextScanTick;
+        }
+    }
     move(command) {
         const state = this.#state;
         const { getMovePreview, checkPowerChallenge, event } = this.#port;

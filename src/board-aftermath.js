@@ -7,7 +7,7 @@ import { VillageMind } from './village-mind.js';
 import { VillageIntelligence } from './village-news.js';
 import { VillageFrame } from './village-footprint.js';
 import { rulesOf } from './mode-rules.js';
-import { hasSalvage, presentSalvage } from './salvage.js';
+import { SalvageSite } from './salvage.js';
 import { FactionRelations, IC_COLLAPSE } from './content.js';
 import { TIMING, TIME, CONFIG } from './expedition-config.js';
 import { presentationTimelines, battleReports } from './simulation-output.js';
@@ -44,11 +44,11 @@ class BoardAftermath {
         const state = this.#state;
         const exhausted = new Set();
         state.nodes = state.nodes.filter((node) => {
-            if (!hasSalvage(node)) {
+            if (!SalvageSite.harvestable(node)) {
                 exhausted.add(node.id);
                 node.carriers.length = 0;
             }
-            return presentSalvage(node);
+            return SalvageSite.visible(node);
         });
         if (exhausted.size)
             for (const unit of state.units)

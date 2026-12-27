@@ -85,3 +85,7 @@ assert.equal(pointers.size, 0);
 await import('./preview-interaction-smoke.mjs');
 
 await import('./minimap-owner-smoke.mjs');
+
+import './player-settings-smoke.mjs';
+
+await import('./ui-session-smoke.mjs');

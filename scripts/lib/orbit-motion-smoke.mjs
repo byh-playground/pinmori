@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-const { OrbitMotion, orbitGeometry } = await import('@game/orbit');
+const { OrbitMotion, OrbitGeometry } = await import('@game/orbit');
 const { CONFIG, createGame, restoreGame, snapshotGame, stepGame } = await import('@game/sim');
 const weapon = CONFIG.buildings.orbit.weapon;
 const ms = CONFIG.timing.simulationStepMs;
@@ -10,8 +10,8 @@ const step = (base, state, powered, clearance, dt = ms) =>
 const base = { x: 100, y: 200, cols: 6, rows: 4, heading: 0.9 };
 const clearance = weapon.idleClearance;
 const r = OrbitMotion.radius(base, clearance);
-const points = orbitGeometry(base, clearance, 0.31, 6);
-assert.deepEqual(points, orbitGeometry({ ...base, heading: 2.31 }, clearance, 0.31, 6));
+const points = OrbitGeometry.points(base, clearance, 0.31, 6);
+assert.deepEqual(points, OrbitGeometry.points({ ...base, heading: 2.31 }, clearance, 0.31, 6));
 for (let i = 0; i < points.length; i++) {
     const p = points[i], q = points[(i + 1) % points.length];
     assert(Math.abs(Math.hypot(p.x - base.x, p.y - base.y) - r) < 1e-9);
@@ -42,7 +42,7 @@ const enemy = game.units.find(u => u.factionId !== 0);
 assert(enemy);
 
 const current = game.base.orbit;
-const [spot] = orbitGeometry(game.base, current.clearance, current.phase + 0.01, 1);
+const [spot] = OrbitGeometry.points(game.base, current.clearance, current.phase + 0.01, 1);
 Object.assign(enemy, { x: spot.x, y: spot.y, z: 0, hitStopMs: 1000 });
 delete enemy.impact;
 const before = enemy.hp;

@@ -1,6 +1,6 @@
 import { CONFIG, getCampaignBoard } from './sim.js';
 import { rulesOf } from './mode-rules.js';
-import { observedDeck, scannedDeck } from './battle-forecast.js';
+import { DeckObservation } from './battle-forecast.js';
 
 const running = Object.freeze({ status: 'running' });
 const unavailable = Object.freeze({ status: 'unavailable' });
@@ -114,11 +114,11 @@ export class RadarForecastSession {
         if (this.#tick !== state.tick || this.#revision !== state.revision) {
             this.#tick = state.tick;
             this.#revision = state.revision;
-            this.#own = observedDeck(state, state.units, true);
+            this.#own = DeckObservation.observed(state, state.units, true);
             this.#queries = new Map();
         }
         if (!this.#queries.has(reading)) {
-            const scenario = { a: this.#own, b: scannedDeck(reading) };
+            const scenario = { a: this.#own, b: DeckObservation.scanned(reading) };
             this.#queries.set(reading, { scenario, key: JSON.stringify(scenario) });
         }
         const job = this.#queries.get(reading);

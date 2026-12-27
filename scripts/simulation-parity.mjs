@@ -170,17 +170,17 @@ assert.throws(() => new ForecastBranch(createMultiplayerWorld({ seed: 271828, pl
 
 
 // The short forecast is a regular engine world with no outside actors or policy recursion.
-const { runBattle, observedDeck, scannedDeck } = await import('../src/battle-forecast.js');
+const { ForecastBattle, DeckObservation } = await import('../src/battle-forecast.js');
 const { TacticalStudies } = await import('../src/tactical-forecast.js');
 const { BoardPopulation, CampaignBoards, CampaignNeighborhood } = await import('@game/board-runtime');
 const sample = createGame({ seed: 271828 });
-const own = observedDeck(sample, sample.units, true);
+const own = DeckObservation.observed(sample, sample.units, true);
 const home = BoardPopulation.villages(CampaignBoards.record(sample)).find(v => v.villageSlot != null);
 const observation = {
     cols: home.base.cols, rows: home.base.rows, layout: home.buildings,
     resources: { parts: 99999 }, brain: home.brain,
 };
-const enemy = scannedDeck(observation);
+const enemy = DeckObservation.scanned(observation);
 assert.deepEqual(Object.keys(enemy).sort(), ['buildings', 'cols', 'rows']);
 assert(enemy.buildings.every(b => !('id' in b || 'weapon' in b || 'count' in b)));
 const scenario = { a: own, b: enemy };
@@ -189,8 +189,8 @@ const trialWorld = createBattleWorld(scenario);
 assert.equal(trialWorld.villages.length, 2);
 assert.equal(trialWorld.openWorld, undefined);
 assert(!trialWorld.villages.some(v => v.brain));
-const result = runBattle(scenario);
-assert.deepEqual(result, runBattle(scenario));
+const result = new ForecastBattle(scenario).run();
+assert.deepEqual(result, new ForecastBattle(scenario).run());
 assert.deepEqual(scenario, originalInput);
 assert(result.ticks > 0 && result.ticks <= 150);
 for (let i = 0; i < result.ticks; i++) stepGame(trialWorld);

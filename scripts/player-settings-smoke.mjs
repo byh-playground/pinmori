@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { PlayerSettings } from '../src/player-settings.js';
+const preferences = new PlayerSettings(true), other = new PlayerSettings(false);
+const defaults = preferences.snapshot();
+assert.deepEqual(defaults, { volume: 45, musicVolume: 30, muted: false, language: 'ko', reducedMotion: true, guideOff: false });
+const legacy = { volume: 80, muted: true, language: 'en', legacyLabel: 'retained' };
+preferences.restore(legacy);
+assert.equal(preferences.reducedMotion, true);
+assert.equal(preferences.musicVolume, 30);
+preferences.setMusicVolume(0); preferences.setVolume(1); preferences.toggleMute(); preferences.selectLanguage('ko');
+preferences.setGuideOff(true); preferences.setReducedMotion(false);
+assert.deepEqual(preferences.snapshot(), { ...defaults, musicVolume: 0, volume: 1, muted: false, guideOff: true, reducedMotion: false, legacyLabel: 'retained' });
+assert.equal(defaults.volume, 45); assert.equal(legacy.volume, 80); assert.equal(other.volume, 45);
+console.log('Player preference saves: stable defaults, per-client isolation and retained old/external fields.');

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import './lib/game-imports.mjs';
 const {createMultiplayerWorld,multiplayerPlayer,stepGame,getWorldPortals,
     snapshotMultiplayer,restoreMultiplayer} = await import('@game/sim');
-const {gameCommand} = await import('../src/expedition-replay.js');
+const {ReplayEnvelope} = await import('../src/expedition-replay.js');
 const {acceptsExpeditionCommand} = await import('../src/multiplayer-protocol.js');
 const {BoardPopulation, CampaignBoards} = await import('../src/board-runtime.js');
 const playerId = 'tail';
@@ -29,7 +29,7 @@ const tail = boss.chain.at(-1);
 const input = {type:'attack',x:tail.x,y:tail.y,targetId:boss.id,targetPart:6,playerId};
 assert(acceptsExpeditionCommand(input));
 assert(!acceptsExpeditionCommand({...input,targetPart:7}));
-assert.deepEqual(gameCommand(input,playerId),input);
+assert.deepEqual(ReplayEnvelope.command(input,playerId),input);
 stepGame(world,[input]);
 assert.equal(v.order.targetPart,6);
 const restored = restoreMultiplayer(snapshotMultiplayer(world));

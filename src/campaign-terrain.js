@@ -76,72 +76,74 @@ export const ROUTE_SETTLEMENTS = [
     ],
 ].map(points => points.map(([x, y]) => ({ x, y })));
 
-export const terrainRectPolygon = ({ x, y, w, h }) => ({
-    points: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }],
-});
-function onBoard(x, y, size) {
-    return {
-        x: Math.round((x - FRAME.x) * size / FRAME.width),
-        y: Math.round((y - FRAME.y) * size / FRAME.height),
-    };
-}
-function toRect(kind, x, y, right, bottom, size) {
-    const a = onBoard(x, y, size), b = onBoard(right, bottom, size);
-    return { ...a, w: b.x - a.x, h: b.y - a.y, terrainKind: kind };
-}
-export function distanceToTerrainRect(p, rect) {
-    return DMath.hypot(
-        Math.max(0, rect.x - p.x, p.x - rect.x - rect.w),
-        Math.max(0, rect.y - p.y, p.y - rect.y - rect.h),
-    );
-}
-function protectedFrom(obstacle, anchors) {
-    return anchors.every(({ p, radius }) => (
-        obstacle.r
-            ? DMath.hypot(p.x - obstacle.x, p.y - obstacle.y) >= radius + obstacle.r
-            : distanceToTerrainRect(p, obstacle) >= radius
-    ));
-}
-
-export function campaignTerrain(board, size, { start, portals, ecologyAnchors, strongholds }) {
-    // The existing landing search/actual OBB still validates every placement.
-    const anchors = [
-        { p: start, radius: 450 },
-        ...portals.map((p) => ({ p, radius: PORTAL_CLEARANCE })),
-        ...ecologyAnchors.map((p) => ({ p, radius: 500 })),
-        ...strongholds.map((p) => ({ p, radius: 1400 })),
-    ];
-    const walls = WALLS[board].map((args) => toRect(...args, size));
-    const rounds = board === 4 ? CAPACITORS.map(([x, y, r]) => ({
-        ...onBoard(x, y, size), r, terrainKind: 'capacitor',
-    })) : [];
-    const kind = FORKS[board];
-    const solids = walls.filter((wall) => protectedFrom(wall, anchors));
-    const cylinders = rounds.filter((round) => protectedFrom(round, anchors));
-    // Keep the main board clear of the landing. Only these local islands
-    // split the approach, with two sides open around each real collision.
-    for (const portal of portals) {
-        const part = { terrainKind: kind, returnTo: portal.to };
-        if (portal.arrival === 'distributed') {
-            // Keep all four spawn points and the east-west starter lane clear.
-            const side = FORK_SIZE / 2;
-            for (const sign of [-1, 1]) {
-                const corner = sign * (FORK_INSET + side / 2) - side / 2;
-                solids.push({ ...part, x: portal.x + corner, y: portal.y + corner, w: side, h: side });
-            }
-            continue;
-        }
-        const half = FORK_SIZE / 2;
-        // Put the island behind the exit, away from the route to the gate.
-        const gate = SOLO_ROUTES[board].gate;
-        const x = portal.x + Math.sign(portal.x - gate.x) * (FORK_INSET + half);
-        const y = portal.y + Math.sign(portal.y - gate.y) * (FORK_INSET + half);
-        if (kind === 'capacitor') cylinders.push({ ...part, x, y, r: half });
-        else solids.push({ ...part, x: x - half, y: y - half, w: FORK_SIZE, h: FORK_SIZE });
+export class AuthoredTerrain {
+    static polygon({ x, y, w, h }) { return {
+        points: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }],
+    }; }
+    static #point(x, y, size) {
+        return {
+            x: Math.round((x - FRAME.x) * size / FRAME.width),
+            y: Math.round((y - FRAME.y) * size / FRAME.height),
+        };
     }
-    return {
-        walls: solids,
-        rounds: cylinders,
-        bridges: board === 3 ? BRIDGES.map((box) => toRect('bridge', ...box, size)) : [],
-    };
+    static #rect(kind, x, y, right, bottom, size) {
+        const a = AuthoredTerrain.#point(x, y, size), b = AuthoredTerrain.#point(right, bottom, size);
+        return { ...a, w: b.x - a.x, h: b.y - a.y, terrainKind: kind };
+    }
+    static distance(p, rect) {
+        return DMath.hypot(
+            Math.max(0, rect.x - p.x, p.x - rect.x - rect.w),
+            Math.max(0, rect.y - p.y, p.y - rect.y - rect.h),
+        );
+    }
+    static #clear(obstacle, anchors) {
+        return anchors.every(({ p, radius }) => (
+            obstacle.r
+                ? DMath.hypot(p.x - obstacle.x, p.y - obstacle.y) >= radius + obstacle.r
+                : AuthoredTerrain.distance(p, obstacle) >= radius
+        ));
+    }
+
+    static build(board, size, { start, portals, ecologyAnchors, strongholds }) {
+        // The existing landing search/actual OBB still validates every placement.
+        const anchors = [
+            { p: start, radius: 450 },
+            ...portals.map((p) => ({ p, radius: PORTAL_CLEARANCE })),
+            ...ecologyAnchors.map((p) => ({ p, radius: 500 })),
+            ...strongholds.map((p) => ({ p, radius: 1400 })),
+        ];
+        const walls = WALLS[board].map((args) => AuthoredTerrain.#rect(...args, size));
+        const rounds = board === 4 ? CAPACITORS.map(([x, y, r]) => ({
+            ...AuthoredTerrain.#point(x, y, size), r, terrainKind: 'capacitor',
+        })) : [];
+        const kind = FORKS[board];
+        const solids = walls.filter((wall) => AuthoredTerrain.#clear(wall, anchors));
+        const cylinders = rounds.filter((round) => AuthoredTerrain.#clear(round, anchors));
+        // Keep the main board clear of the landing. Only these local islands
+        // split the approach, with two sides open around each real collision.
+        for (const portal of portals) {
+            const part = { terrainKind: kind, returnTo: portal.to };
+            if (portal.arrival === 'distributed') {
+                // Keep all four spawn points and the east-west starter lane clear.
+                const side = FORK_SIZE / 2;
+                for (const sign of [-1, 1]) {
+                    const corner = sign * (FORK_INSET + side / 2) - side / 2;
+                    solids.push({ ...part, x: portal.x + corner, y: portal.y + corner, w: side, h: side });
+                }
+                continue;
+            }
+            const half = FORK_SIZE / 2;
+            // Put the island behind the exit, away from the route to the gate.
+            const gate = SOLO_ROUTES[board].gate;
+            const x = portal.x + Math.sign(portal.x - gate.x) * (FORK_INSET + half);
+            const y = portal.y + Math.sign(portal.y - gate.y) * (FORK_INSET + half);
+            if (kind === 'capacitor') cylinders.push({ ...part, x, y, r: half });
+            else solids.push({ ...part, x: x - half, y: y - half, w: FORK_SIZE, h: FORK_SIZE });
+        }
+        return {
+            walls: solids,
+            rounds: cylinders,
+            bridges: board === 3 ? BRIDGES.map((box) => AuthoredTerrain.#rect('bridge', ...box, size)) : [],
+        };
+    }
 }

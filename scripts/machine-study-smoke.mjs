@@ -21,7 +21,7 @@ registerHooks({
 });
 
 const { createBattleWorld, stepGame } = await import('@game/sim');
-const { beginBattle, observedDeck, battleResult } = await import('../src/battle-forecast.js');
+const { ForecastBattle, DeckObservation } = await import('../src/battle-forecast.js');
 const { TacticalStudies } =
     await import('../src/tactical-forecast.js');
 const { machinePlans, GridRectangle } = await import('../src/rect-build.js');
@@ -41,7 +41,7 @@ assert.equal(gap(TacticalStudies.beginBattle(plain)), 750);
 for (const weapon of ['ram', 'ring', 'saw', 'drum', 'vertical'])
     for (const side of ['a', 'b']) {
         const scenario = { ...plain, [side]: deck(weapon) };
-        const normal = beginBattle(scenario);
+        const normal = new ForecastBattle(scenario);
         const trial = TacticalStudies.beginBattle(scenario);
         assert.equal(gap(normal), 750);
         assert(gap(trial) < 750);
@@ -54,7 +54,7 @@ for (const weapon of ['ram', 'ring', 'saw', 'drum', 'vertical'])
         assert(theirs.base.hp < hp, weapon + ' must hit the opposing core in a short forecast');
         const replay = TacticalStudies.beginBattle(structuredClone(scenario));
         for (let i = 0; i < 36; i++) stepGame(replay.world);
-        assert.deepEqual(battleResult(trial), battleResult(replay));
+        assert.deepEqual(trial.result(), replay.result());
     }
 
 // A booster needs enough room for its actual drive cycle.
@@ -76,7 +76,7 @@ rival.buildings.push(unfinished);
 observe();
 const started = brain.study;
 assert.equal(started.scenario.b.buildings.length, 2);
-assert.deepEqual(started.scenario.b, observedDeck(rival, []));
+assert.deepEqual(started.scenario.b, DeckObservation.observed(rival, []));
 assert(!('energy' in started.scenario.b));
 rival.resources.parts += 1;
 unfinished.progress = 0.75;

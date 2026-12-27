@@ -2,8 +2,7 @@ import { deterministicMath as DMath } from './simulation-sdk.js';
 import { SOLO_ROUTES, STARTER_ROUTE, ENTRY_OFFSET, boardPoint } from './content.js';
 import {
     CAMPAIGN_TERRAIN_GENERATION,
-    campaignTerrain,
-    distanceToTerrainRect,
+    AuthoredTerrain,
     ROUTE_SETTLEMENTS,
 } from './campaign-terrain.js';
 import { OPEN_WORLD as C } from './ecology-settings.js';
@@ -110,14 +109,14 @@ export class CampaignTerrainLayout {
                 scenery.push({ ...p, asset: assets[rng.nextInt(assets.length)], r: C.landmarkRadius, scale: 1.5 });
             }
         const authored = route
-            ? campaignTerrain(boardId, C.boardSize, { start, portals, ecologyAnchors, strongholds })
+            ? AuthoredTerrain.build(boardId, C.boardSize, { start, portals, ecologyAnchors, strongholds })
             : null;
         if (authored) {
             // Decorative parts do not overlap the authored collision surfaces.
             for (let i = scenery.length - 1; i >= 0; i--) {
                 const p = scenery[i];
                 if (
-                    authored.walls.some((wall) => distanceToTerrainRect(p, wall) < p.r) ||
+                    authored.walls.some((wall) => AuthoredTerrain.distance(p, wall) < p.r) ||
                     authored.rounds.some((round) => EcologyGrid.distanceSquared(p, round) < (p.r + round.r) ** 2)
                 )
                     scenery.splice(i, 1);
