@@ -75,17 +75,17 @@ try {
     const sample = await tab.evaluate(
         async ({ endpoint, version, longRun }) => {
             const { ExpeditionClient } = await import('/src/expedition-client.js');
-            const { expeditionMetrics, startExpeditionMetrics } = await import('/src/expedition-metrics.js');
+            const { ExpeditionMetrics } = await import('/src/expedition-metrics.js');
             const { createMetrics, MemoryAdapter } = await import('@gamekit/metrics');
             const { decodeGameReplay } = await import('/sdk/replay.js');
-            if (startExpeditionMetrics({ version, isolated: true }) !== null) throw Error('Unisolated test');
+            if (ExpeditionMetrics.start({ version, isolated: true }) !== null) throw Error('Unisolated test');
             const clients = [],
                 errors = [],
                 pending = [],
                 raw = [];
             const start = () => {
                 const adapter = new MemoryAdapter();
-                const receive = expeditionMetrics(createMetrics({ game: 'pinmori', version, adapter }));
+                const receive = new ExpeditionMetrics(createMetrics({ game: 'pinmori', version, adapter }));
                 const client = new ExpeditionClient({
                     url: endpoint,
                     onWorld() {},
@@ -96,7 +96,7 @@ try {
                     },
                     onReplay(e) {
                         if (e.type === 'region-replay') raw.push(e.replay);
-                        const done = receive(e);
+                        const done = receive.receive(e);
                         if (e.type === 'expedition-ended') pending.push(done);
                     },
                 });
