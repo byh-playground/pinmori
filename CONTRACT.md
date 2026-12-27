@@ -1215,3 +1215,5 @@ EncounterReport owns per-player session-only combat bookkeeping. BattleReportSes
 
 VillageTerrain owns immutable route envelopes and its working MotionResult; TerrainNavigation owns its map-specific path graphs and lazily-created Uint8Array mask. VillageFrame, VillageHull and VillageRoute group coordinate frames, continuous geometry and route selection respectively. Module-private synchronous hull scratch is reused per realm, not serialized or shared across Workers. 0.74.5 changes replay player bytes, not rules/schema.
 - 0.74.6: unit contact/ballistic mutations now live on one body per simulated unit. Save schema 30 and shared simulation 38 are unchanged; the historical replay player remains immutable.
+
+GameKit's named createSimulationRuntime is the sole required factory adapter: it constructs ExpeditionRuntime. That instance owns pump, source lifetime and visibility; ExpeditionConnectionPublisher owns telemetry cadence. ExpeditionPoseCodec and ExpeditionObservation only project versioned presentation data, never change game state.

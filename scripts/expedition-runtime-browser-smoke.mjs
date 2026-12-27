@@ -63,7 +63,7 @@ try {
         const observed = await page.evaluate(async (endpoint) => {
             const { createSimulationHost, workerUrl, runtimeModuleUrl } =
                 await import('/pwa/expedition/index.js');
-            const { EXPEDITION_POSE_BYTES, readExpeditionPoses } =
+            const { EXPEDITION_POSE_BYTES, ExpeditionPoseCodec } =
                 await import('/fixture-poses.js');
             const statuses = [];
             window.events = statuses;
@@ -79,7 +79,7 @@ try {
             window.host = host;
             window.readCurrent = () => {
                 host.readFrame((bytes) => {
-                    const frame = readExpeditionPoses(bytes);
+                    const frame = ExpeditionPoseCodec.read(bytes);
                     window.last = {
                         tick: frame.sequence,
                         count: frame.entities.length,

@@ -63,3 +63,7 @@ jobs:
           npm run test:simulation
       - name: Verify recorded expedition in the game-owned player
         run: PINMORI_CHROMIUM_PATH="$(command -v google-chrome)" npm run smoke:replay
+      - name: Verify expedition Worker and render boundary (SAB, transfer, inline)
+        env:
+          PINMORI_GAMEKIT_DIR: .qa-gamekit
+        run: PINMORI_CHROMIUM_PATH="$(command -v google-chrome)" npm run smoke:expedition-runtime
