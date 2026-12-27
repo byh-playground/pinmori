@@ -64,7 +64,7 @@ import {
     PathGrid, RouteFinder, UNREACHED,
 } from './simulation-sdk.js';
 import { TerrainNavigation } from './terrain-navigation.js';
-import { createUnitImpact } from './unit-impact.js';
+import { UnitImpactModel } from './unit-impact.js';
 import { RADAR_LIMITS, inScanRange, sampleRadar, surveyedDeposits } from './radar.js';
 import { rectangleTypes, rectangleCells, fitsRectangle } from './rect-build.js';
 import { checkVolley, noteDamage, noteOrbit } from './challenge-combat.js';
@@ -177,7 +177,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.74.5',
+    version: '0.74.6',
     villageSpeed: 60,
     units: {
         worker: {
@@ -459,8 +459,8 @@ const COIL = CONFIG.buildings.coilTurret.weapon;
 const PROJECTILE = { speed: 450, radius: 4, durationMs: 1400 };
 const TURRET_PROJECTILE = { diodeSpeed: 1100, radius: 4, flightSlackMs: 600 };
 export const FP = 100;
-const unitImpact = createUnitImpact(FP, TIME, CONFIG.impact, impactMass);
-const { isAirborne } = unitImpact;
+const unitImpact = new UnitImpactModel(FP, TIME, CONFIG.impact, impactMass);
+
 const IMPACT_REMAINDER_SCALE = 10000;
 const FOLLOW = Object.freeze({ arrivalMs: 200, settleDistance: 1, bodyGap: 6, hullClearance: 45, goldenAngle: 2.399963229728653 });
 const ATTACK_ADVANCE = { clearance: 100, startMargin: 25 };
@@ -3048,7 +3048,7 @@ function updatePortalTravel(state) {
     }
     setBaseDestination(state.base);
     if (state.elapsedMs < portal.retryAtMs && portal.waiting) return;
-    if (state.units.some(u => owned(state,u) && (isAirborne(u) || (u.hp <= 0 && awaitingFuseBurst(u))))) return;
+    if (state.units.some(u => owned(state,u) && (UnitImpactModel.isAirborne(u) || (u.hp <= 0 && awaitingFuseBurst(u))))) return;
     if (worldOf(state).multiplayer?.region && !hasMultiplayerRegionAuthority(worldOf(state))) return;
     initializeOpenBoard(worldOf(state), portal.to);
     const army = state.units.filter((u) => owned(state, u) && u.hp > 0);
@@ -3107,7 +3107,7 @@ function relocatePortalArmy(state, army, plan) {
             attackMs: 0,
         });
         delete unit.special;
-        delete unit.impact;
+        unitImpact.body(unit).clear();
         unit.z = 0;
         delete unit.hitStopMs;
         delete unit.hitStopCooldownMs;
@@ -3372,7 +3372,7 @@ function buildSpatial(state, rt) {
     for (let i = 0; i < state.units.length; i++) {
         const unit = state.units[i];
         if (unit.hp <= 0) {
-            if (isAirborne(unit) || (awaitingFuseBurst(unit) && unit.impact)) rt.deadImpacts.push(unit);
+            if (UnitImpactModel.isAirborne(unit) || (awaitingFuseBurst(unit) && unit.impact)) rt.deadImpacts.push(unit);
             continue;
         }
         rt.unitFactions.add(unit.factionId);
@@ -3554,14 +3554,14 @@ function landVillageJump(state, rt, base, nowMs) {
     let enemiesLaunched = 0;
     for (const root of rt.live) {
         const unit = root.chain ? contactBodies(root).reduce((a,b) =>
-            isAirborne(b) || !isAirborne(a) && VillageHull.distance(base,a)-a.radius <= VillageHull.distance(base,b)-b.radius ? a : b) : root;
+            UnitImpactModel.isAirborne(b) || !UnitImpactModel.isAirborne(a) && VillageHull.distance(base,a)-a.radius <= VillageHull.distance(base,b)-b.radius ? a : b) : root;
         const gap = VillageHull.distance(base, unit);
-        if (unit.hp <= 0 || isAirborne(unit) || gap > radius + unit.radius) continue;
+        if (unit.hp <= 0 || UnitImpactModel.isAirborne(unit) || gap > radius + unit.radius) continue;
         const edge = VillageHull.exterior(base, unit);
         if (!rt.field.segmentClear(edge.x, edge.y, unit.x, unit.y, 0, null, true, 0)) continue;
         applyStrikeImpact(unit, CONFIG.impact.referenceDamage * Math.max(0.25, 1 - gap / (radius + unit.radius)),
             base, { kind: 'burst' });
-        if (hostile(base, unit) && (unit.link ? unit.link.vz > 0 : isAirborne(unit))) enemiesLaunched++;
+        if (hostile(base, unit) && (unit.link ? unit.link.vz > 0 : UnitImpactModel.isAirborne(unit))) enemiesLaunched++;
     }
     const { halfWidth, halfHeight } = VillageFrame.shape(base);
     effect(state, 'village-landing', base.x, base.y, {
@@ -4710,7 +4710,7 @@ function portalYieldGoal(state, rt, unit, baseDesired) {
 function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
     const def = CONFIG.units[unit.type];
     // Local hit stop suspends this unit's own action, never the world or passive contacts.
-    if (unit.hitStopMs > 0 || isAirborne(unit)) return unit;
+    if (unit.hitStopMs > 0 || UnitImpactModel.isAirborne(unit)) return unit;
     if (unit.exposedMs) {
         unit.action = 'idle';
         return unit;
@@ -5179,12 +5179,12 @@ function moveBodies(state, rt, dtMs) {
         const unit = movers[i];
         const dead = i >= active.length;
         if (unit.ownerUnit) prepareLink(unit,dtMs/1000,CONFIG.impact.launch.gravity,FP);
-        const inFlight = isAirborne(unit);
+        const inFlight = UnitImpactModel.isAirborne(unit);
         if (inFlight && !unit.ownerUnit) {
             const { z, impact } = unit;
             const vzFP = impact.vzFP;
             if (captureEndpoints && awaitingFuseBurst(unit)) rt.fuseFlightStarts.set(unit.id, { ...unit, impact: { ...impact } });
-            if (unitImpact.advanceHeight(unit, dtMs)) {
+            if (unitImpact.body(unit).advanceHeight(dtMs)) {
                 rt.landedThisTick.add(unit.id);
                 delete unit.deployment;
                 if (captureEndpoints && dead) rt.landings.set(unit.id, { ...unit, z, impact: { ...impact, vzFP } });
@@ -5285,7 +5285,7 @@ function moveBodies(state, rt, dtMs) {
             const cap = lifted ? CONFIG.impact.launch.maxSpeed
                 : unit.special?.phase === 'charge' ? chargeSpeed() : CONFIG.impact.maxSpeed;
             const friction = lifted ? airDecay : rt.ramDrivers[i] ? 1 : decay;
-            unitImpact.storeSolvedVelocity(unit, bodies, i, friction, airDecay, cap);
+            unitImpact.body(unit).storeSolvedVelocity(bodies, i, friction, airDecay, cap);
         }
     }
     const finalHulls = rt.articulated.length ? bases.map(({base},i)=>({...base,...motions[i]})) : null;
@@ -5305,7 +5305,7 @@ function moveBodies(state, rt, dtMs) {
             return dst;
         },(x,y)=>{
             const mass=impactMass(head);
-            unitImpact.applyImpulse(head,{x:x*mass,y:y*mass});
+            unitImpact.body(head).applyImpulse({x:x*mass,y:y*mass});
         });
         rt.spatial.move(rt.bodyIndices.get(head),head.x,head.y);
     }
@@ -5914,7 +5914,7 @@ function applyStrikeImpact(target, amount, source, contact) {
         if (target.isCore) return strength;
         const lift = contact.solvedImpulse * CONFIG.impact.launch.liftRatio;
         if (target.ownerUnit) linkImpulse(target,0,0,lift/impactMass(target),CONFIG.impact.launch.maxSpeed);
-        else if (lift > 0) unitImpact.applyImpulse(target, { x: 0, y: 0, z: lift });
+        else if (lift > 0) unitImpact.body(target).applyImpulse({ x: 0, y: 0, z: lift });
         hitStopUnit(target);
         return strength;
     }
@@ -5964,7 +5964,7 @@ function applyImpulseAlong(unit, angle, impulse, lift = 0) {
         linkImpulse(unit,DMath.cos(angle)*v,DMath.sin(angle)*v,Math.min(v,maxSpeed)*liftRatio*lift,maxSpeed);
         return;
     }
-    unitImpact.applyImpulse(unit, {
+    unitImpact.body(unit).applyImpulse({
         x: DMath.cos(angle) * impulse,
         y: DMath.sin(angle) * impulse,
         z: lift ? Math.min(impulse, impactMass(unit) * maxSpeed) * liftRatio * lift : 0,
@@ -6111,7 +6111,7 @@ function startRamMotion(unit) {
     const attack = unit.special;
     const speed = chargeSpeed();
     const mass = impactMass(unit);
-    unitImpact.applyImpulse(unit, {
+    unitImpact.body(unit).applyImpulse({
         x: mass * (DMath.cos(attack.angle) * speed - (unit.impact?.vxFP ?? 0) / FP),
         y: mass * (DMath.sin(attack.angle) * speed - (unit.impact?.vyFP ?? 0) / FP),
     }, speed);
@@ -6134,7 +6134,7 @@ function beginFuseEntryLeap(state, rt, unit, profile, target) {
     if (reach <= 0 || distance - clearance > profile.leap.maxDistance ||
         !canStrike(rt, unit, target, Infinity)) return false;
     const end = chargeRunEnd(state, rt, unit, direction, reach);
-    if (!unitImpact.launchArc(unit, end.x - unit.x, end.y - unit.y)) return false;
+    if (!unitImpact.body(unit).launchArc(end.x - unit.x, end.y - unit.y)) return false;
     unit.dir = direction;
     unit.fuseEntryLeap = true;
     return true;
@@ -6201,7 +6201,7 @@ function releaseSpecial(state, rt, unit, profile) {
             rt.landings.delete(unit.id);
         }
         // Keep the consumed body's altitude for this tick's defeat effects.
-        delete unit.impact;
+        unitImpact.body(unit).clear();
         return;
     }
     if (profile.kind === 'charger') {
@@ -6302,7 +6302,7 @@ function updateSpecialAttacks(state, rt) {
         if (attack.phase === 'warning' && attack.kind === 'charger' &&
             (attack.originX !== unit.x || attack.originY !== unit.y)) updateChargeLane(state, rt, unit, profile);
         const landingCharge = attack.phase === 'charge' && rt.landedThisTick.has(unit.id);
-        if ((unit.hitStopMs > 0 || isAirborne(unit) || landingCharge) && attack.kind !== 'fuse') {
+        if ((unit.hitStopMs > 0 || UnitImpactModel.isAirborne(unit) || landingCharge) && attack.kind !== 'fuse') {
             continue;
         }
         attack.remaining = TIME.advance(attack.remaining);
@@ -6314,7 +6314,7 @@ function updateSpecialAttacks(state, rt) {
             delete attack.hitIds;
             delete attack.motorStarted;
             specialPhase(unit, 'recover', profile.recoverMs);
-            unitImpact.capGroundVelocity(unit);
+            unitImpact.body(unit).capGroundVelocity();
         } else {
             delete unit.special;
         }
@@ -6323,12 +6323,12 @@ function updateSpecialAttacks(state, rt) {
     for (const unit of state.units) {
         // A voluntary leap only lights its fuse on physical touchdown, even
         // if it lost its target or absorbed a shove or a chain hit in flight.
-        if (!unit.boss && (unit.fuseEntryLeap ? !isAirborne(unit) : unit.fuseQueued))
+        if (!unit.boss && (unit.fuseEntryLeap ? !UnitImpactModel.isAirborne(unit) : unit.fuseQueued))
             beginSpecial(state, rt, unit, CONFIG.units[unit.type].special, null);
     }
     for (const unit of rt.live) {
         const profile = CONFIG.units[unit.type].special;
-        if (unit.boss || !profile || unit.hp <= 0 || unit.special || unit.specialCooldown || staggered(unit) || isAirborne(unit) || unit.hitStopMs > 0 ||
+        if (unit.boss || !profile || unit.hp <= 0 || unit.special || unit.specialCooldown || staggered(unit) || UnitImpactModel.isAirborne(unit) || unit.hitStopMs > 0 ||
             (unit.villageId != null && !TIME.done(villageOf(state, unit).recallRemaining)))
             continue;
         const target = combatTarget(state, rt, unit);
@@ -6383,12 +6383,12 @@ function updateBossPatterns(state, rt) {
         }
         const mass=impactMass(unit);
         stepBossPatterns(unit, bossPatternsFor(unit), TIME, {
-            grounded: !isAirborne(unit),
+            grounded: !UnitImpactModel.isAirborne(unit),
             targetInReach(range) {
                 return bossPatternTarget(state, rt, unit, range);
             },
             hop(speed) {
-                unitImpact.applyImpulse(unit,{x:0,y:0,z:mass*speed});
+                unitImpact.body(unit).applyImpulse({x:0,y:0,z:mass*speed});
             },
             sweep(pattern,action,from,to) {
                 strikeContacts(state,rt,unit,pattern,action,from,to);
@@ -6405,7 +6405,7 @@ function updateBossPatterns(state, rt) {
                 }
                 if (area.drive) {
                     const forward = mass * area.drive;
-                    unitImpact.applyImpulse(unit, {
+                    unitImpact.body(unit).applyImpulse({
                         x: DMath.cos(area.angle) * forward, y: DMath.sin(area.angle) * forward,
                     });
                 }
@@ -6529,7 +6529,7 @@ function updateCombat(state, rt, dtMs) {
     locks.clear();
     for (const unit of rt.live) {
         const stopped = unit.hitStopMs > 0;
-        const stagger = staggered(unit) || isAirborne(unit);
+        const stagger = staggered(unit) || UnitImpactModel.isAirborne(unit);
         if (stopped || stagger) locks.set(unit.id, stopped ? 1 : 2);
     }
     for (const unit of rt.live) {
@@ -6645,7 +6645,7 @@ function awaitingFuseBurst(unit) {
 }
 
 function isAirborneCorpse(unit) {
-    return unit.hp <= 0 && unit.rewarded === true && unit.impact?.vzFP !== undefined && isAirborne(unit);
+    return unit.hp <= 0 && unit.rewarded === true && unit.impact?.vzFP !== undefined && UnitImpactModel.isAirborne(unit);
 }
 
 function pruneSalvage(state) {
@@ -7182,14 +7182,14 @@ function validateEnemyAction(unit, nextId, maxX = CONFIG.worldWidth, maxY = 1500
     if (unit.deployment !== undefined) {
         const d = unit.deployment;
         if (!d || unit.villageId == null || unit.buildingId == null || unit.type === 'worker' ||
-            !isAirborne(unit) || unit.fuseEntryLeap || action) throw new Error('저장된 병영 출격 상태가 잘못되었습니다.');
+            !UnitImpactModel.isAirborne(unit) || unit.fuseEntryLeap || action) throw new Error('저장된 병영 출격 상태가 잘못되었습니다.');
         for (const key of ['x', 'landX']) assertFinite(d[key], 'launch.' + key, 0, maxX);
         for (const key of ['y', 'landY']) assertFinite(d[key], 'launch.' + key, 0, maxY);
         assertFinite(d.z, 'launch.z', 0, 500);
         assertFinite(d.startedMs, 'launch.startedMs', 0, Number.MAX_SAFE_INTEGER);
     }
     if (unit.fuseEntryLeap !== undefined &&
-        (unit.fuseEntryLeap !== true || !profile?.leap || action || !isAirborne(unit) || unit.rewarded))
+        (unit.fuseEntryLeap !== true || !profile?.leap || action || !UnitImpactModel.isAirborne(unit) || unit.rewarded))
         throw new Error('저장된 자폭 도약 상태가 잘못되었습니다.');
     if (unit.fuseQueued !== undefined) {
         if (unit.fuseQueued !== true || profile?.kind !== 'fuse' || action || unit.rewarded)
@@ -7247,7 +7247,7 @@ function validateEnemyAction(unit, nextId, maxX = CONFIG.worldWidth, maxY = 1500
             ![CONFIG.impact.durationMs, CONFIG.impact.contactMs].includes(impact.durationMs)
         )
             throw new Error('저장된 충격 상태가 잘못되었습니다.');
-        const speed = isAirborne(unit) ? CONFIG.impact.launch.maxSpeed
+        const speed = UnitImpactModel.isAirborne(unit) ? CONFIG.impact.launch.maxSpeed
             : action?.phase === 'charge' ? chargeSpeed() : CONFIG.impact.maxSpeed;
         const maximum = speed * FP;
         for (const axis of ['vxFP', 'vyFP']) {
