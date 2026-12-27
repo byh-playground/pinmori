@@ -1,3 +1,4 @@
+import {VillageWallet} from './village-economy.js';
 import { SeededPRNG, statelessRandom } from './simulation-sdk.js';
 import { CombatPower } from './combat-power.js';
 import { rulesOf } from './mode-rules.js';
@@ -257,7 +258,7 @@ function assemble(profile, config, rng, stats) {
         const quote = spot && getRectPreview(state, type, spot.col, spot.row, spot.w, spot.h);
         if (!quote?.ok || stats[type].power + reserve > profile.targetPower)
             throw new Error('Invalid village specialty: ' + type);
-        state.resources.parts -= quote.cost.parts;
+        VillageWallet.for(state.resources).payParts(quote.cost.parts);
         buildings.push({ id: buildings.length, type, col: spot.col, row: spot.row, cells: quote.cells,
             w: 1, h: 1, progress: 1, invested: quote.cost });
     }
@@ -273,7 +274,7 @@ function assemble(profile, config, rng, stats) {
             profile.targetPower - stats.barracks.power, allowance, profile.style, undefined, minArea);
         if (order) {
             const { command, preview } = order;
-            state.resources.parts -= preview.cost.parts;
+            VillageWallet.for(state.resources).payParts(preview.cost.parts);
             buildings.push({ id: buildings.length, type: command.buildingType, col: command.col, row: command.row,
                 w: 1, h: 1, progress: 1, cells: preview.cells, invested: preview.cost });
         }
@@ -284,7 +285,7 @@ function assemble(profile, config, rng, stats) {
         const move = decision(state, profile, rng, stats, biases);
         if (!move) break;
         const { command, cells, cost, power, net } = move;
-        state.resources.parts -= cost.parts;
+        VillageWallet.for(state.resources).payParts(cost.parts);
         buildings.push({ id: buildings.length, type: command.buildingType, cells,
             col: command.col, row: command.row, w: 1, h: 1, progress: 1, invested: cost });
         if (net >= 0 && power >= bestPower && buildings.some(b => config.buildings[b.type].squad)) {

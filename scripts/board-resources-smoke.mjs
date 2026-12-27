@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import './lib/game-imports.mjs';
+const { VillageWallet, VillageEconomy } = await import('../src/village-economy.js');
+const { BoardRuntimeRegistry } = await import('../src/board-physics.js');
+const { HullNavigationAtlas } = await import('../src/hull-navigation.js');
+const result = { resources: {parts: 21, energy: 19}, elapsedMs: 0 };
+const wallet = VillageWallet.for(result.resources);
+assert.equal(VillageWallet.for(result.resources), wallet);
+assert.notEqual(VillageWallet.for(structuredClone(result.resources)), wallet);
+assert.equal(wallet.addEnergy(7,20),1);
+wallet.refund({parts:1,energy:9},20);
+wallet.retain(.75,20);
+assert.deepEqual(result.resources,{parts:16,energy:15});
+const ledger=new VillageEconomy({energySampleMs:1000,energyWindowMs:3000},{
+    readOwner: s=>s.resources, writeOwner:s=>s.resources, hasOutput:s=>!s.forecast
+});
+ledger.spend(result,{parts:2,energy:3},'orbit');
+assert.equal(ledger.rates(result).net,-1);
+assert.deepEqual(result.resources,{parts:14,energy:12});
+const projection={...result,forecast:true};
+ledger.record(projection,'repair',17);
+assert.equal(ledger.rates(result).repair,0);
+result.elapsedMs=3000;
+assert.equal(ledger.rates(result).net,0);
+const registry=new BoardRuntimeRegistry({});
+assert.throws(()=>registry.for({expeditionDisplay:true}),/display/);
+assert.equal(registry.peek(result),undefined);
+assert.equal(registry.invalidate(result),false);
+const atlas=new HullNavigationAtlas({width:300,height:300,landmarks:[]},[],256,24,b=>b.stage);
+const base={ x:140,y:140,stage:0,cols:3,rows:3 };
+const first=atlas.for(base);
+assert.equal(atlas.for(base),first);
+assert.equal(atlas.peek('0:x'),first);
+assert.equal(first.finder,null);
+for(let stage=1;stage<=15;stage++) atlas.for({...base,stage});
+assert.equal(atlas.peek('0:x'),undefined);
+assert.equal(HullNavigationAtlas.axis(base,{x:141,y:144}),'y');
+console.log('Board resource owners: isolated wallets, exact credit/refund/spend expiry, no forecast pollution, read-only display and bounded route cache.');
