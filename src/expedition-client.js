@@ -33,6 +33,7 @@ export function openExpeditionClient({
     onError,
     onEffects,
     onLanded = () => {},
+    onReplay = null,
 }) {
     let host;
     let closed = false;
@@ -53,7 +54,18 @@ export function openExpeditionClient({
         fault = error;
         onError(error);
     };
+    // Replay delivery is ancillary. A failed uploader must not fail a simulation event.
+    function deliver(event) {
+        if (!onReplay) return;
+        try {
+            Promise.resolve(onReplay(event)).catch(() => console.warn('원정 기록 전달 실패'));
+        } catch { console.warn('원정 기록 전달 실패'); }
+    }
+    let finishHost;
     const onEvent = (event) => {
+        // The simulation emits its last confirmed segment before acknowledging shutdown.
+        if (event.type === 'expedition-ended') return finishHost?.();
+        if (event.type === 'region-start' || event.type === 'region-replay') return deliver(event);
         if (closed) return;
         switch (event.type) {
             case 'playable':
@@ -111,7 +123,7 @@ export function openExpeditionClient({
         workerUrl,
         runtimeModuleUrl,
         frameBytes: EXPEDITION_POSE_BYTES,
-        init: { endpoint: url, partySeat, profile, save, hidden: initiallyHidden },
+        init: { endpoint: url, partySeat, profile, save, recordReplay: Boolean(onReplay), hidden: initiallyHidden },
         onEvent,
         onError: reject,
     }).then((active) => {
@@ -260,7 +272,20 @@ export function openExpeditionClient({
             saves.clear();
             const active = host;
             host = null;
-            void active?.close();
+            if (!active || !onReplay) {
+                deliver({ type: 'expedition-ended' });
+                void active?.close();
+                return;
+            }
+            const timeout = setTimeout(() => finishHost?.(), 1500);
+            finishHost = () => {
+                clearTimeout(timeout);
+                finishHost = null;
+                void active.close();
+                deliver({ type: 'expedition-ended' });
+            };
+            try { active.send({ type: 'end-expedition' }); }
+            catch { finishHost?.(); }
         },
     };
     return api;

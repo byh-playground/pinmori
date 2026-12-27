@@ -13,7 +13,7 @@ function digest(bytes) {
 }
 export async function buildExpeditionAssets(
     sdkDir,
-    { includePoseReader = false } = {},
+    { includePoseReader = false, replayOnly = false } = {},
 ) {
     const manifest = await readFile(resolve(sdkDir, 'manifest.json'));
     if (digest(manifest) !== GAMEKIT.manifest) {
@@ -96,6 +96,11 @@ export async function buildExpeditionAssets(
                     entry,
             );
         return outputFiles[0].contents;
+    }
+    if (replayOnly) {
+        const program = new TextDecoder().decode(await bundle('expedition-player'));
+        // The game SDK resolves as local microtasks before the first message task.
+        return '(async()=>{\n' + program + '\n})();';
     }
     return {
         runtime: await bundle('expedition-runtime'),

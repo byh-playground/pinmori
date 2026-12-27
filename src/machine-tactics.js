@@ -1,10 +1,11 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import { machineSlot } from './machine-slots.js';
 import { MACHINE_BUILDINGS } from './machines.js';
 import { horizontal, vertical } from './machine-mounts.js';
 import { hullExterior, localToWorld, villageShape, worldToLocal } from './village-footprint.js';
 
 const mounted = (v, slot) => v.buildings.find((b) => b.progress >= 1 && machineSlot(b.type) === slot)?.type;
-const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const distance = (a, b) => DMath.hypot(a.x - b.x, a.y - b.y);
 const reach = (type) => MACHINE_BUILDINGS[type].machine.reach;
 
 // Aim for the working part of a weapon. A sweep's search radius includes
@@ -25,7 +26,7 @@ export function workingGap(type, base) {
             return 270;
         case 'ring': {
             const { halfWidth, halfHeight } = villageShape(base);
-            return Math.hypot(halfWidth, halfHeight) * 1.12 - halfWidth;
+            return DMath.hypot(halfWidth, halfHeight) * 1.12 - halfWidth;
         }
         default:
             return reach(type) * 0.7;
@@ -45,7 +46,7 @@ function flank(base, foe, front, view) {
     const local = worldToLocal(foe.base, base.x, base.y);
     const { halfHeight, halfWidth } = villageShape(foe.base);
     const own = villageShape(base);
-    const clearance = Math.hypot(own.halfWidth, own.halfHeight) + 30;
+    const clearance = DMath.hypot(own.halfWidth, own.halfHeight) + 30;
     if (local.x < halfWidth || Math.abs(local.y) >= halfHeight + clearance * 0.75) return null;
     const sign = local.y < 0 ? -1 : 1;
     for (const side of [sign, -sign]) {
@@ -93,7 +94,7 @@ export function machineApproach(v, view, target) {
         // require driving through a spinning rim with a shorter weapon.
         if (mounted(foe, 'rim')) {
             const other = villageShape(foe.base);
-            const outer = (Math.hypot(other.halfWidth, other.halfHeight) * 175) / 132;
+            const outer = (DMath.hypot(other.halfWidth, other.halfHeight) * 175) / 132;
             if (gap + distance(surface, foe.base) < outer && !ring) return null;
         }
         if (direct) {

@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 // Campaign ecology is deterministic data, independent of the camera, render rate and combat engine.
 // GameKit provides the PRNG, spatial index and actual collision geometry.
 import { SeededPRNG, statelessRandom, UniformGrid, ObstacleField } from './simulation-sdk.js';
@@ -194,7 +195,7 @@ function starterHomes(seed, boardId, start, portals, strongholds, field, otherSt
     const candidates = [];
     for (const radius of [1500, 1650, 1750, 1400]) for (let i = 0; i < 72; i++) {
         const angle = angleOffset + i * Math.PI / 36;
-        const p = { x: Math.round(start.x + Math.cos(angle) * radius), y: Math.round(start.y + Math.sin(angle) * radius) };
+        const p = { x: Math.round(start.x + DMath.cos(angle) * radius), y: Math.round(start.y + DMath.sin(angle) * radius) };
         if (valid(p, start) && (!otherStart || valid(oppositePoint(p), otherStart))) candidates.push(p);
     }
     const homes = [];
@@ -323,8 +324,8 @@ function assignGuardHomes(def, field) {
             const { point, distance } = targets[i % targets.length];
             const angle = (start + i * 360 / C.attempts) * Math.PI / 180;
             const p = {
-                x: Math.round(point.x + Math.cos(angle) * distance),
-                y: Math.round(point.y + Math.sin(angle) * distance),
+                x: Math.round(point.x + DMath.cos(angle) * distance),
+                y: Math.round(point.y + DMath.sin(angle) * distance),
             };
             if (zoneAt(p.x, p.y) !== group.zoneId || !field.pointClear(p.x, p.y, margin) ||
                 !away(p, def.reserved, C.portalClearance + margin) || !fieldSpawnAllowed(def, group, p))
@@ -339,7 +340,7 @@ function assignGuardHomes(def, field) {
 // second edge, regardless of who entered it or where the armies now stand.
 function regionalDepth({ x, y }, portals) {
     const edge = Math.min(x, y, C.boardSize - x, C.boardSize - y);
-    const portal = Math.min(...portals.map(p => Math.hypot(x - p.x, y - p.y)));
+    const portal = Math.min(...portals.map(p => DMath.hypot(x - p.x, y - p.y)));
     // A portal remains an outer edge a little farther inland than a wall.
     return Math.min(edge, portal * 0.72);
 }
@@ -482,7 +483,7 @@ export function makeBoardDefinition(
             let p;
             for (let attempt = 0; attempt < C.attempts; attempt++) {
                 const angle = ((i + rng.nextInt(1000) / 1000) / count) * Math.PI * 2;
-                const candidate = { x: v.home.x + Math.cos(angle) * 800, y: v.home.y + Math.sin(angle) * 800 };
+                const candidate = { x: v.home.x + DMath.cos(angle) * 800, y: v.home.y + DMath.sin(angle) * 800 };
                 if (field.pointClear(candidate.x, candidate.y, 25) && away(candidate, deposits, 150)) { p = candidate; break; }
             }
             if (!p) throw new Error('World deposit has no safe placement');
@@ -505,7 +506,7 @@ export function makeBoardDefinition(
             } else if (starter && anchor === start) {
                 const angle = rng.nextInt(360) * Math.PI / 180;
                 const radius = int(rng, ...C.starter.depositDistance);
-                p = { x: start.x + Math.cos(angle) * radius, y: start.y + Math.sin(angle) * radius };
+                p = { x: start.x + DMath.cos(angle) * radius, y: start.y + DMath.sin(angle) * radius };
             } else p = anchor ? {
                 x: clamp(anchor.x + int(rng, -600, 600), 100, C.boardSize - 100),
                 y: clamp(anchor.y + int(rng, -600, 600), 100, C.boardSize - 100),
@@ -637,13 +638,13 @@ function starterFormationPoints(home, count, layout, origin) {
     const rows = escorts ? Math.min(Math.ceil(Math.sqrt(escorts)), maxRows) : 0;
     const columns = rows ? Math.ceil(escorts / rows) : 0;
     const span = gap + Math.max(0, rows - 1) * escortSpacing;
-    const distance = Math.hypot(home.x - origin.x, home.y - origin.y);
+    const distance = DMath.hypot(home.x - origin.x, home.y - origin.y);
     const start = clamp(distance - span / 2, min + edge, max - span - edge);
-    const angle = Math.atan2(home.y - origin.y, home.x - origin.x);
+    const angle = DMath.atan2(home.y - origin.y, home.x - origin.x);
     const point = (radius, index, width, spacing) => {
-        const step = 2 * Math.asin(Math.min(1, spacing / (2 * radius)));
+        const step = 2 * DMath.asin(Math.min(1, spacing / (2 * radius)));
         const a = angle + (index - (width - 1) / 2) * step;
-        return { x: origin.x + radius * Math.cos(a), y: origin.y + radius * Math.sin(a) };
+        return { x: origin.x + radius * DMath.cos(a), y: origin.y + radius * DMath.sin(a) };
     };
     return Array.from({ length: count }, (_, i) => {
         if (i < bossCount) return point(start, i, bossCount, bossSpacing);

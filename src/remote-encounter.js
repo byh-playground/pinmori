@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 // Off-screen encounters lease actual existing villages. The stable owner zone
 // travels with both participants across a sealed authority handoff.
 import { chunkAt } from './world-ecology.js';
@@ -6,7 +7,7 @@ import { boardZones } from './multiplayer-grid.js';
 const engagement = 1400;
 const leaseMs = 45000;
 const recoveryMs = 24000;
-const distance = (a, b) => Math.hypot(a.base.x - b.base.x, a.base.y - b.base.y);
+const distance = (a, b) => DMath.hypot(a.base.x - b.base.x, a.base.y - b.base.y);
 
 function selectEncounter(sites, active, lease, slots, now, eligibleOrigin) {
     const previous = lease.encounter;

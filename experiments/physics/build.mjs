@@ -1,6 +1,5 @@
 import { build } from 'esbuild';
-import { mkdir, readFile, cp, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { mkdir, readFile, cp } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
@@ -17,20 +16,9 @@ const verified = new Map(JSON.parse(manifest).modules.map((m) => [m.file, m.sha2
 const source = await readFile(resolve(root, 'index.html'), 'utf8');
 const { imports } = JSON.parse(source.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
 const alias = {};
-// Kinematics was introduced after the campaign SDK. Pin only this standalone
-// math module for the lab and verify the v0.74.0 release digest before bundling.
-const ikFile = resolve(sdk, 'kinematics.js');
-const ikHash = '102882cc9f197e6e0d2df508cc5aa1a7ed59eb9b71b38ebdc72b5107cdb2dbe8';
-if (!existsSync(ikFile)) {
-    const response = await fetch('https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.74.0/kinematics.js', {
-        signal: AbortSignal.timeout(30000),
-    });
-    if (!response.ok) throw Error('GameKit kinematics: HTTP ' + response.status);
-    const data = Buffer.from(await response.arrayBuffer());
-    if (digest(data) !== ikHash) throw Error('Unexpected kinematics release');
-    await writeFile(ikFile, data);
-}
-if (digest(await readFile(ikFile)) !== ikHash) throw Error('GameKit kinematics hash mismatch');
+// The lab and expedition use one verified release.
+if (digest(await readFile(resolve(sdk, 'kinematics.js'))) !== verified.get('kinematics.js'))
+    throw Error('GameKit kinematics hash mismatch');
 for (const [key, url] of Object.entries(imports)) {
     if (key.startsWith('@game/')) alias[key] = resolve(root, url.split('?')[0]);
     if (key.startsWith('@gamekit/')) {

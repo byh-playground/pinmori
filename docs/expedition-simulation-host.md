@@ -30,7 +30,7 @@
 
 ## 분리 런타임 검수
 
-`npm ci` 뒤 검증된 GameKit 0.69.16 배포 파일을 지정해 `PINMORI_GAMEKIT_DIR=/path/to/dist npm run smoke:expedition-runtime`을 실행한다.
+`npm ci` 뒤 검증된 GameKit 0.80.1 배포 파일을 지정해 `PINMORI_GAMEKIT_DIR=/path/to/dist npm run smoke:expedition-runtime`을 실행한다.
 Playwright 기본 Chromium이 없으면 `PINMORI_CHROMIUM_PATH`로 실행 파일을 지정한다. 테스트 페이지는 같은 출처에서 GameKit과 게임 런타임의 해시가 붙은 파일을 읽는다.
 격리 페이지의 공유 메모리, 일반 페이지의 전송 버퍼, Worker가 없는 페이지의 인라인 세 모드에서 같은 로컬 WebSocket 릴레이를 쓴다.
 늦게 들어온 참가자에게 기존 두 마을이 보이고, 사격장 합성 미리보기와 합성이 세 클라이언트에 같게 보이면서 소유자만 합성 이벤트를 받으며, 퇴장 후 권위 참여자 목록에서 해당 참가자만 빠지고 다른 클라이언트의 시뮬이 계속되는지 확인한다. NPC 마을 수는 이 검사의 기준이 아니다.
@@ -50,3 +50,11 @@ GameKit 핀과 정적 배포물의 일치를 확인한다. 생성 자산은 별�
 - NPC 마을의 장기 행동은 두 어댑터가 동일하게 선택한다. 원격 교전은 한 참가자가 한 교전에만 들어가고, 안정 지역 소유자가 다음 확정 틱과 임대 상태를 함께 넘긴다. 현재 맡지 않은 지역의 위치·경제는 다음 권위 확정 전에는 갱신하지 않는다. 한 지역과 인접 지역의 참여자는 양쪽 권위가 한 그룹에 있을 때만 같은 교전에 들어간다.
 - 재건은 같은 반 편제·4초 보호·원자적 배치 규칙을 쓴다. 온라인은 다른 플레이어와 겹치지 않게 권위가 확보된 빈 출발점을 예약한다. 입력·이벤트·지표 중 싱글 저장/일시정지와 온라인 서버 확정/다인 좌석만 어댑터의 책임이다.
 - 실기기 FPS와 장기 전투·재접속은 환경을 구분해 검수한다. 소프트웨어 렌더 검수는 실제 GPU 성능을 보증하지 않는다.
+
+## 월드 리플레이
+
+- `src/multiplayer-net.js`에서 리전의 확정 틱을 적용할 때만 기록한다. `src/expedition-replay.js`는 초기 체크포인트와 입력 변화, 합류·이탈, 마지막 상태 검증값을 수집한다. 서버의 참가자 UUID, 채널, 입장권과 복구 키는 원본에 넣지 않는다. 마을과 병력의 참가자 참조는 구간 내부의 `seat-N`으로 치환하고 접속 프로필은 제외한다.
+- 대표가 구간 시작 때 임의 UUID 하나를 발급한다. 재시도는 같은 GameKit 배치를 사용한다. 한 지역이 계속되면 300틱마다 다음 구간을 연다. 이전 구간은 `interval`, 전환·대표 교체·탭 숨김·복구·오류·일반 종료는 각각 `transition`, `handoff`, `hidden`, `recovery`, `error`, `exit`로 표시한다. 관찰 중·복구 중·숨긴 동안 재생성한 틱은 건너뛴다.
+- 브라우저가 `GameReplayRecorder.prepare`로 압축하고 `recordMatch`로 수집 서버에 전송한다. 일반 공유 원정에서만 사용하며 로컬, 자동화, 디버그, 쇼케이스와 싱글은 운영 수집에서 제외한다. 원본은 비공개 저장소에만 둔다. 압축 상한 초과, 네트워크 차단, 문서가 즉시 사라지는 경우에는 기록이 유실될 수 있다. 게임 시뮬레이션은 수집 완료를 기다리지 않는다.
+- `npm run build:pages`에서 `publishReplay`가 이전 공개 모듈의 해시를 확인하고 `dist/replay/manifest.json`에 이번 버전을 반영한다. 원정과 동일한 소스와 SDK로 묶은 `src/expedition-player.js`를 월드가 인증 후 독립 Worker에서 실행한다. 같은 버전에 다른 바이트를 덮어쓸 수 없다.
+- `npm run prepare:relay`, `npm run expedition:build`, `npm run pwa:build -- --release` 후 `npm run smoke:replay`를 실행한다. 300틱과 남은 틱, 중간·최종 상태, 개인정보 제외, 재시작, 전송 실패, 2인 WebSocket, 시간 탐색과 손상 기록 거부를 검사한다. 별도 Chromium 실행 파일을 `PINMORI_REPLAY_CHROME`에 지정하면 같은 기록을 두 번째 엔진에서도 검증한다.

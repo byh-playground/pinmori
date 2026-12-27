@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import { hullDistance, hullExterior, localToWorld, villageShape } from './village-footprint.js';
 
 export const ORBIT_CLEARANCE_Z = 15;
@@ -7,7 +8,7 @@ const TAU = 2 * Math.PI;
 export class OrbitMotion {
     static radius(base, clearance) {
         const { halfWidth, halfHeight } = villageShape(base);
-        return Math.hypot(halfWidth, halfHeight) + clearance;
+        return DMath.hypot(halfWidth, halfHeight) + clearance;
     }
 
     static advance(base, state, weapon, powered, desiredClearance, dtMs) {
@@ -18,7 +19,7 @@ export class OrbitMotion {
         const damping = 1000 / weapon.radiusResponseMs;
         const error = from - desiredClearance;
         const travel = (state?.radialVelocity ?? 0) + damping * error;
-        const settle = Math.exp(-damping * dt);
+        const settle = DMath.exp(-damping * dt);
         const free = desiredClearance + (error + travel * dt) * settle;
         const clearance = Math.max(weapon.orbRadius, Math.min(weapon.range, free));
         const radialVelocity = clearance === free ? (travel - damping * (error + travel * dt)) * settle : 0;
@@ -27,7 +28,7 @@ export class OrbitMotion {
         const speed = state?.speed ?? weapon.idleSpeed;
         const target = powered ? weapon.activeSpeed : weapon.idleSpeed;
         const response = (powered ? weapon.spinUpMs : weapon.coastMs) / 1000;
-        const alpha = -Math.expm1(-dt / response);
+        const alpha = -DMath.expm1(-dt / response);
         const distance = target * dt + (speed - target) * response * alpha;
         const radius = this.radius(base, (from + clearance) / 2);
         const advance = distance / (TAU * radius);
@@ -39,8 +40,8 @@ export class OrbitMotion {
 
     static point(x, y, radius, phase, out = {}) {
         const angle = phase * TAU;
-        out.x = x + Math.cos(angle) * radius;
-        out.y = y + Math.sin(angle) * radius;
+        out.x = x + DMath.cos(angle) * radius;
+        out.y = y + DMath.sin(angle) * radius;
         return out;
     }
 
@@ -73,7 +74,7 @@ function cornerGap(from, to, shape, point) {
 export function orbitGap(base, enemy, range) {
     if (!enemy.isCore) return hullDistance(base, enemy) - enemy.radius;
     const a = villageShape(base), b = villageShape(enemy);
-    const reach = Math.hypot(a.halfWidth, a.halfHeight) + Math.hypot(b.halfWidth, b.halfHeight) + range;
+    const reach = DMath.hypot(a.halfWidth, a.halfHeight) + DMath.hypot(b.halfWidth, b.halfHeight) + range;
     if ((base.x - enemy.x) ** 2 + (base.y - enemy.y) ** 2 > reach ** 2) return Infinity;
     const point = {};
     return Math.min(cornerGap(base, enemy, a, point), cornerGap(enemy, base, b, point));
@@ -81,5 +82,5 @@ export function orbitGap(base, enemy, range) {
 
 export function orbitTargetClearance(base, enemy) {
     const target = enemy.isCore ? hullExterior(enemy, base) : enemy;
-    return Math.hypot(target.x - base.x, target.y - base.y) - OrbitMotion.radius(base, 0);
+    return DMath.hypot(target.x - base.x, target.y - base.y) - OrbitMotion.radius(base, 0);
 }

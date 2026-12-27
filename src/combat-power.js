@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import { CONFIG } from './sim.js';
 import { UNIT_BASE } from './content.js';
 import { unitLevelOf, unitLevelPower } from './unit-growth.js';
@@ -23,7 +24,7 @@ function reachFactor(range) {
 
 function chainFactor(weapon) {
     let hits = 1;
-    for (let i = 1; i <= (weapon.chainJumps ?? 0); i++) hits += weapon.chainDamageMultiplier ** i;
+    for (let i = 1; i <= (weapon.chainJumps ?? 0); i++) hits += DMath.pow(weapon.chainDamageMultiplier, i);
     return hits;
 }
 

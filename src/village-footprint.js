@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import {
     ContactHit,
     MotionResult,
@@ -44,9 +45,9 @@ const motionHeadingDelta = (from, to) => {
     const heading = villageHeading(from);
     return headingDelta(heading, to.heading ?? heading);
 };
-const cornerRadius = (base) => Math.hypot(deckHalfWidth(base), deckHalfHeight(base));
+const cornerRadius = (base) => DMath.hypot(deckHalfWidth(base), deckHalfHeight(base));
 const rotationSweepPadding = (radius, delta, steps = 1) =>
-    2 * radius * Math.sin(Math.abs(delta) / (4 * steps));
+    2 * radius * DMath.sin(Math.abs(delta) / (4 * steps));
 
 export function turnHeading(from, to, dtMs) {
     const amount = (TURN_RATE * dtMs) / 1000;
@@ -57,7 +58,7 @@ function orientation(base) {
     const heading = villageHeading(base);
     let result = orientations.get(base);
     if (!result || result.heading !== heading) {
-        result = { heading, c: Math.cos(heading), s: Math.sin(heading) };
+        result = { heading, c: DMath.cos(heading), s: DMath.sin(heading) };
         orientations.set(base, result);
     }
     return result;
@@ -93,11 +94,11 @@ export function villageBounds(base) {
 }
 export function hullFarthestDistance(base, point) {
     const p = worldToLocal(base, point.x, point.y);
-    return Math.hypot(Math.abs(p.x) + deckHalfWidth(base), Math.abs(p.y) + deckHalfHeight(base));
+    return DMath.hypot(Math.abs(p.x) + deckHalfWidth(base), Math.abs(p.y) + deckHalfHeight(base));
 }
 export function hullTravelDistance(base, next) {
     return (
-        Math.hypot(next.x - base.x, next.y - base.y) +
+        DMath.hypot(next.x - base.x, next.y - base.y) +
         cornerRadius(base) * Math.abs(motionHeadingDelta(base, next))
     );
 }
@@ -111,7 +112,7 @@ export function interpolateVillageMotion(base, next, t, out = {}) {
 function rectDistance(x, y, halfWidth, halfHeight) {
     const dx = Math.abs(x) - halfWidth;
     const dy = Math.abs(y) - halfHeight;
-    return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0);
+    return DMath.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0);
 }
 
 export function hullDistance(base, point) {
@@ -146,7 +147,7 @@ function projectExterior(x, y, halfWidth, halfHeight, clearance, out) {
     const py = clamp(y, -halfHeight, halfHeight);
     const dx = x - px;
     const dy = y - py;
-    const distance = Math.hypot(dx, dy);
+    const distance = DMath.hypot(dx, dy);
     if (distance) {
         out.x = px + (dx / distance) * clearance;
         out.y = py + (dy / distance) * clearance;
@@ -167,7 +168,7 @@ export function hullExterior(base, point, clearance = 0, out = {}) {
     return localToWorld(base, out.x, out.y, out);
 }
 export function hullRayDistance(base, dx, dy) {
-    const length = Math.hypot(dx, dy);
+    const length = DMath.hypot(dx, dy);
     const { c, s } = orientation(base);
     return length
         ? Math.min(
@@ -198,7 +199,7 @@ export function createVillageTerrain({
     axis = 'x',
 }) {
     const shape = villageShape(base);
-    const radius = Math.hypot(shape.halfWidth, shape.halfHeight);
+    const radius = DMath.hypot(shape.halfWidth, shape.halfHeight);
     // Three immutable route envelopes per grid size. Orientation changes never rebuild a grid.
     const halfWidth = axis === 'wide' ? radius : axis === 'y' ? shape.halfHeight : shape.halfWidth;
     const halfHeight = axis === 'wide' ? radius : axis === 'y' ? shape.halfWidth : shape.halfHeight;
@@ -376,7 +377,7 @@ function resolveLocalMotion(px, py, mx, my, halfWidth, halfHeight, radius, out) 
         projectExterior(px, py, halfWidth, halfHeight, radius, localPoint);
         const nx = localPoint.x - px,
             ny = localPoint.y - py;
-        const n = Math.hypot(nx, ny) || 1;
+        const n = DMath.hypot(nx, ny) || 1;
         out.nx = nx / n;
         out.ny = ny / n;
         px = localPoint.x;
@@ -410,7 +411,7 @@ export function hullUnitMotion(base, nextBasePosition, from, to, radius, out) {
     const w = deckHalfWidth(base),
         h = deckHalfHeight(base);
     const delta = motionHeadingDelta(base, nextBasePosition);
-    const steps = Math.max(1, Math.ceil((Math.hypot(w, h) * Math.abs(delta)) / SWEEP_STEP));
+    const steps = Math.max(1, Math.ceil((DMath.hypot(w, h) * Math.abs(delta)) / SWEEP_STEP));
     const dx = (to.x - from.x) / steps,
         dy = (to.y - from.y) / steps;
     let x = from.x,
@@ -480,7 +481,7 @@ export function hullDetour(base, from, goal, radius, segmentClear) {
     let bestClear = false;
     for (let start = 0; start < corners.length; start++) {
         const first = corners[start];
-        const firstLength = Math.hypot(first.x - from.x, first.y - from.y);
+        const firstLength = DMath.hypot(first.x - from.x, first.y - from.y);
         if (
             firstLength < 1 ||
             !hullSegmentClear(base, from.x, from.y, first.x, first.y, radius) ||
@@ -496,11 +497,11 @@ export function hullDetour(base, from, goal, radius, segmentClear) {
                     corners[(start + direction * offset + corners.length) % corners.length];
                 if (previous !== corner) {
                     if (!segmentClear(previous.x, previous.y, corner.x, corner.y)) break;
-                    length += Math.hypot(corner.x - previous.x, corner.y - previous.y);
+                    length += DMath.hypot(corner.x - previous.x, corner.y - previous.y);
                 }
                 previous = corner;
                 if (!hullSegmentClear(base, corner.x, corner.y, goal.x, goal.y, radius)) continue;
-                const score = length + Math.hypot(goal.x - corner.x, goal.y - corner.y);
+                const score = length + DMath.hypot(goal.x - corner.x, goal.y - corner.y);
                 const clear = segmentClear(corner.x, corner.y, goal.x, goal.y);
                 if ((clear && !bestClear) || (clear === bestClear && score < bestScore)) {
                     best = first;
@@ -530,7 +531,7 @@ function boxAt(base, heading = villageHeading(base), pad = 0) {
     const { c, s } =
         heading === villageHeading(base)
             ? orientation(base)
-            : { c: Math.cos(heading), s: Math.sin(heading) };
+            : { c: DMath.cos(heading), s: DMath.sin(heading) };
     return { c, s, w: deckHalfWidth(base) + pad, h: deckHalfHeight(base) + pad };
 }
 function sweptOverlap(a, b, dx, dy, mx, my) {
@@ -661,21 +662,21 @@ export function planVillageTurnRecovery(base, goal, terrain, otherBases, fixedPo
     const reach = Math.max(villageCellSize(base), radius);
     const round = (value) => Math.round(value * fixedPoint) / fixedPoint;
     const point = (from, angle, distance, facing = angle) => ({
-        x: round(from.x + Math.cos(angle) * distance),
-        y: round(from.y + Math.sin(angle) * distance),
+        x: round(from.x + DMath.cos(angle) * distance),
+        y: round(from.y + DMath.sin(angle) * distance),
         heading: facing,
     });
     const nearby = otherBases.filter(
-        (other) => Math.hypot(other.x - base.x, other.y - base.y) <= 9 * reach + radius + cornerRadius(other),
+        (other) => DMath.hypot(other.x - base.x, other.y - base.y) <= 9 * reach + radius + cornerRadius(other),
     );
     const sweep = (from, to) => {
         const pose = { ...base, ...from };
         return terrain.sweepClear(pose, to) && nearby.every((other) => hullMotionClear(pose, to, other));
     };
     const reconnect = (exit) => {
-        const angle = normalizeHeading(Math.atan2(goal.y - exit.y, goal.x - exit.x));
+        const angle = normalizeHeading(DMath.atan2(goal.y - exit.y, goal.x - exit.x));
         const faced = { ...exit, heading: angle };
-        const distance = Math.min(4 * reach, Math.hypot(goal.x - exit.x, goal.y - exit.y));
+        const distance = Math.min(4 * reach, DMath.hypot(goal.x - exit.x, goal.y - exit.y));
         if (distance < 1 / fixedPoint) return [];
         const next = point(exit, angle, distance);
         return sweep(exit, faced) && sweep(faced, next) ? [faced, next] : null;
@@ -687,8 +688,8 @@ export function planVillageTurnRecovery(base, goal, terrain, otherBases, fixedPo
         for (const scale of candidates) {
             const slide = { ...base, ...point(base, heading, reach * scale, heading) };
             if (scale !== 0 && !sweep(base, slide)) continue;
-            const direct = Math.atan2(goal.y - slide.y, goal.x - slide.x);
-            const remaining = Math.hypot(goal.x - slide.x, goal.y - slide.y);
+            const direct = DMath.atan2(goal.y - slide.y, goal.x - slide.x);
+            const remaining = DMath.hypot(goal.x - slide.x, goal.y - slide.y);
             for (const offset of directions) {
                 const turn = { x: slide.x, y: slide.y, heading: normalizeHeading(direct + offset * Math.PI) };
                 if (offset === 0 && (scale === 0 || Math.abs(headingDelta(heading, turn.heading)) < 0.15))

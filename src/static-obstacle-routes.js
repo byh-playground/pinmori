@@ -1,10 +1,11 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 // Static open boards route around the actual obstacle boundaries. A tiny
 // visibility graph avoids a cold full-board grid/portal rebuild in a sim tick.
 const CLEARANCE = 3;
 const CIRCLE_POINTS = 12;
 const DESTINATION_CACHE_SIZE = 24;
 const STEP_EPSILON = 0.02;
-const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const distance = (a, b) => DMath.hypot(a.x - b.x, a.y - b.y);
 
 class ObstacleGraph {
     constructor(map, field, radius) {
@@ -17,10 +18,10 @@ class ObstacleGraph {
                 this.add(x + dx, y + dy);
         for (const { x, y, r } of map.landmarks) {
             // Circumscribed polygon: its edges, not just vertices, clear the circle.
-            const reach = (r + pad) / Math.cos(Math.PI / CIRCLE_POINTS);
+            const reach = (r + pad) / DMath.cos(Math.PI / CIRCLE_POINTS);
             for (let i = 0; i < CIRCLE_POINTS; i++) {
                 const angle = i * 2 * Math.PI / CIRCLE_POINTS;
-                this.add(x + Math.cos(angle) * reach, y + Math.sin(angle) * reach);
+                this.add(x + DMath.cos(angle) * reach, y + DMath.sin(angle) * reach);
             }
         }
         this.edges = this.points.map(() => []);

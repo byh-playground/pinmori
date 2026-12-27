@@ -1,4 +1,5 @@
 import { machineApproach } from './machine-tactics.js';
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import { considerRival } from './tactical-forecast.js';
 import { statelessRandom } from './simulation-sdk.js';
 import { CONFIG, SALVAGE, hasFacility, hostile } from './sim.js';
@@ -32,7 +33,7 @@ const TACTICS = {
     commitmentMs: 6000,
     recoverMs: 8000,
 };
-const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const distance = (a, b) => DMath.hypot(a.x - b.x, a.y - b.y);
 
 // Use only this village's sources of sight. Other clients or villages waking a
 // chunk must not give the AI knowledge of an unseen player or resource.
@@ -175,10 +176,10 @@ function retreatPoint(v, danger, allowed) {
     if (v.home && distance(v.base, v.home) <= TACTICS.homeLimit && allowed(v.home) &&
         distance(v.home, danger) > distance(v.base, danger))
         return v.home;
-    const away = Math.atan2(v.base.y - danger.y, v.base.x - danger.x);
+    const away = DMath.atan2(v.base.y - danger.y, v.base.x - danger.x);
     for (const offset of [0, Math.PI / 3, -Math.PI / 3]) {
-        const x = v.base.x + TACTICS.regroupRadius * Math.cos(away + offset);
-        const y = v.base.y + TACTICS.regroupRadius * Math.sin(away + offset);
+        const x = v.base.x + TACTICS.regroupRadius * DMath.cos(away + offset);
+        const y = v.base.y + TACTICS.regroupRadius * DMath.sin(away + offset);
         if (allowed({ x, y })) return { x, y };
     }
     return v.base;
@@ -338,6 +339,6 @@ export function tacticalDecision(v, brain, options = {}) {
     const angle = statelessRandom(brain.seed, brain.turn) / 4294967296 * Math.PI * 2;
     const radius = activeRaid ? TACTICS.raidDistance : TACTICS.patrolRadius * traits.aggression;
     const anchor = view.roaming ? v.base : v.home;
-    const point = { x: anchor.x + radius * Math.cos(angle), y: anchor.y + radius * Math.sin(angle) };
+    const point = { x: anchor.x + radius * DMath.cos(angle), y: anchor.y + radius * DMath.sin(angle) };
     return move('patrol', view.allowed(point) ? point : anchor);
 }

@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import { PORTAL, SOLO_ROUTES } from './content.js';
 
 // The approved terrain sketch uses a shared 720 × 390 board frame in its drawings.
@@ -89,7 +90,7 @@ function toRect(kind, x, y, right, bottom, size) {
     return { ...a, w: b.x - a.x, h: b.y - a.y, terrainKind: kind };
 }
 export function distanceToTerrainRect(p, rect) {
-    return Math.hypot(
+    return DMath.hypot(
         Math.max(0, rect.x - p.x, p.x - rect.x - rect.w),
         Math.max(0, rect.y - p.y, p.y - rect.y - rect.h),
     );
@@ -97,7 +98,7 @@ export function distanceToTerrainRect(p, rect) {
 function protectedFrom(obstacle, anchors) {
     return anchors.every(({ p, radius }) => (
         obstacle.r
-            ? Math.hypot(p.x - obstacle.x, p.y - obstacle.y) >= radius + obstacle.r
+            ? DMath.hypot(p.x - obstacle.x, p.y - obstacle.y) >= radius + obstacle.r
             : distanceToTerrainRect(p, obstacle) >= radius
     ));
 }
