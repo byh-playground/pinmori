@@ -1,5 +1,5 @@
 import { walkerParts, strikeBodyFrame } from './giant-parts.js';
-import { prepareTools, drawTools, fitPinStrike } from './giant-tools.js';
+import { GiantToolRig } from './giant-tools.js';
 import { CentipedeMotion } from './centipede-motion.js';
 import { GiantGait } from './giant-gait.js';
 import { GiantSupport } from './giant-support.js';
@@ -112,20 +112,21 @@ export class GiantMotion {
             }
             return;
         }
-        drawTools(r, pose, false);
+        GiantToolRig.draw(r, pose, false);
         if (!rig.legs) {
             drawBody();
-            drawTools(r, pose, true);
+            GiantToolRig.draw(r, pose, true);
             return;
         }
         const front = (leg) => leg.hand || (rig.id === 13 && GiantMotion.#pt(leg.end).depth > rig.depth + 8 * s);
         for (const leg of rig.legs) if (!front(leg)) GiantMotion.#limb(r, leg, rig, s);
         drawBody();
         for (const leg of rig.legs) if (front(leg)) GiantMotion.#limb(r, leg, rig, s);
-        drawTools(r, pose, true);
+        GiantToolRig.draw(r, pose, true);
     }
 
     id;
+    #tools;
     #crawling;
     #walking;
     #rig;
@@ -137,6 +138,7 @@ export class GiantMotion {
         const rig = crawling ? new CentipedeMotion() : walking ? new GiantGait(id) : new GiantSupport(id);
         const phase = 0;
         this.id = id;
+        this.#tools = new GiantToolRig(id);
         this.#crawling = crawling;
         this.#walking = walking;
         this.#rig = rig;
@@ -148,8 +150,7 @@ export class GiantMotion {
         const queue = (i, mirror = !left) => lighting.queue(this.id + ':' + i, mirror);
         const state = this.#rig.update(this.#walking ? { ...input, dir: GiantMotion.#bearing(left) } : input);
         if (!this.#walking && !this.#crawling)
-            return prepareTools(
-                this.id,
+            return this.#tools.prepare(
                 input,
                 GiantMotion.#bearing(left),
                 { id: this.id, ...state, sprite: queue(strikeBodyFrame(this.id, state.frame)) },
@@ -163,7 +164,7 @@ export class GiantMotion {
             pivot: skin(skinId, 6),
         };
         if (this.#crawling) {
-            const links = fitPinStrike(state, input).map((link) =>
+            const links = GiantToolRig.fitPinStrike(state, input).map((link) =>
                 GiantMotion.#chipPose({ ...link, size: link.taper * input.scale }, link.part === 0, queue),
             );
             const head = links[0];
@@ -180,8 +181,7 @@ export class GiantMotion {
         const frame = input.attack
             ? 9 - input.attack
             : sequence[input.reduced ? 0 : Math.floor(this.#phase * sequence.length)];
-        return prepareTools(
-            this.id,
+        return this.#tools.prepare(
             input,
             GiantMotion.#bearing(left),
             {

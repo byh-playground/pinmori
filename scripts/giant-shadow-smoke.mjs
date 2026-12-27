@@ -3,7 +3,7 @@ import './lib/game-imports.mjs';
 
 const { GIANTS } = await import('../src/giants.js');
 const { GiantMotion } = await import('../src/giant-motion.js');
-const { giantShadow } = await import('../src/giant-shadow.js');
+const { GiantShadow } = await import('../src/giant-shadow.js');
 const { project } = await import('../src/art.js');
 
 const lighting = { queue: () => ({}) };
@@ -25,7 +25,7 @@ function sample(id, z = 0, flip = false, tailLift = 0) {
         },
     };
     const pose = { rig, magnitude: actor.scale, flip, sx: ground.x, tilt: 0, squash: 1 };
-    giantShadow(renderer, pose, actor, ground);
+    new GiantShadow(renderer).draw( pose, actor, ground);
     assert.equal(renderer.ctx.globalAlpha, alpha);
     return { rig, ground, calls };
 }
@@ -65,3 +65,5 @@ for (const id of Object.keys(GIANTS).map(Number)) {
     }
 }
 console.log('All 16 giant shadows: contact, independent tail lift, hover, mirroring, altitude and alpha PASS');
+
+await import('./visual-ownership-smoke.mjs');

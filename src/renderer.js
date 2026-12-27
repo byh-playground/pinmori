@@ -31,10 +31,10 @@ import { UnitGrowth } from '@game/unit-growth';
 import { FacilityFacePainter, FacilityProjection } from './facility-face-probe.js';
 import { unitBodyScale } from './campaign-encounters.js';
 import { GiantMotion } from './giant-motion.js';
-import { giantShadow } from './giant-shadow.js';
+import { GiantShadow } from './giant-shadow.js';
 import { giantId } from './giants.js';
 import { drawToolTell } from './giant-tell.js';
-import { drawFieldTell, drawFieldStrike } from './giant-field-art.js';
+import { GiantFieldArt } from './giant-field-art.js';
 import { OPENING_MS, BOSS_PATTERN_EFFECT, BossPattern } from './boss-patterns.js';
 import {
     ART_ATLAS,
@@ -264,6 +264,8 @@ export class GameRenderer {
         this.focusTarget = { ...initialCenter };
         this.renderList = [];
         this.giantMotion = new Map();
+        this.giantShadow = new GiantShadow(this);
+        this.giantFieldArt = new GiantFieldArt(this);
         this.beamTips = new Map();
         this.rolePins = [];
         this.orbitTips = [];
@@ -1023,7 +1025,7 @@ export class GameRenderer {
     // Project the current animation silhouette onto the board. This quad
     // shares both the unit texture and the existing vector submission.
     drawUnitShadow({ pose, p, item }) {
-        if (pose.rig) return giantShadow(this, pose, item, p);
+        if (pose.rig) return this.giantShadow.draw(pose, item, p);
         const { sprite, magnitude, squash } = pose;
         const { matrix, localRects } = this.silhouette;
         const height = Math.max(0, item.z ?? 0);
@@ -1625,7 +1627,7 @@ export class GameRenderer {
         if (area.activeMs) return drawToolTell(this, unit, unit.bossAction, area);
         const point = project(area.x, area.y);
         if (this.visible(point.x, point.y, area.radius + (area.width ?? 0) + 20))
-            drawFieldTell(this, unit, area, phaseProgress(unit.bossAction));
+            this.giantFieldArt.tell(unit, area, phaseProgress(unit.bossAction));
     }
 
     drawBossBurstWarning(point, radius, progress) {
@@ -3949,7 +3951,7 @@ export class GameRenderer {
         const { type, attackKind, x, y, z = 0, dir, radius } = effect;
         if (attackKind === BOSS_PATTERN_EFFECT) {
             const pattern = BossPattern.spec(effect.patternId);
-            if (pattern) drawFieldStrike(this, effect, progress, point, pattern);
+            if (pattern) this.giantFieldArt.strike(effect, progress, point, pattern);
             return;
         }
         if (attackKind === 'fuse') {
