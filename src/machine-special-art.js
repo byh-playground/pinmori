@@ -20,12 +20,11 @@ export function drawSpecial(renderer, player, time, front, g) {
     const team = rival ? '#ef586f' : '#29c7b6',
         glow = rival ? '#ffb69a' : '#92fff3';
     const lamp = ready || t > 0 ? glow : '#5b718d';
-    const paint = renderer.painter;
     function pin(p, r, color = brass) {
-        paint.circle(p.x, p.y, r + 2, ink, 14);
-        paint.circle(p.x, p.y, r, color, 14);
-        paint.circle(p.x, p.y, r * 0.63, inkBlue, 12);
-        paint.circle(p.x - 1, p.y - 1, r * 0.32, chrome, 10);
+        renderer.solidDisc(p.x, p.y, r + 2, ink);
+        renderer.solidDisc(p.x, p.y, r, color);
+        renderer.solidDisc(p.x, p.y, r * 0.63, inkBlue);
+        renderer.solidDisc(p.x - 1, p.y - 1, r * 0.32, chrome);
     }
     function strut(a, b, w, color = steel, trim = ice) {
         stroke(a, b, ink, w + 4);
@@ -72,7 +71,7 @@ export function drawSpecial(renderer, player, time, front, g) {
             const links = Math.ceil(Math.hypot(base.x - end.x, base.y - end.y) / 28);
             for (let i = 0; i < links; i++) {
                 const u = (i + 1 - (renderer.reducedMotion ? 0 : (time * 6) % 1)) / links;
-                paint.circle(lerp(base.x, end.x, u), lerp(base.y, end.y, u), 2.7, brass, 8);
+                renderer.solidDisc(lerp(base.x, end.x, u), lerp(base.y, end.y, u), 2.7, brass);
             }
         }
         for (const sign of [-near, near]) {

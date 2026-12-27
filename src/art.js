@@ -853,7 +853,33 @@ const combatGlyphSprites = Object.fromEntries(Object.entries(COMBAT_GLYPHS).flat
         `combat:${kind}:${glyph}`, [-9, -12, 18, 24, `<text x="0" y="6" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="900" paint-order="stroke" stroke="#152628" stroke-width="2.8" stroke-linejoin="round" fill="${color}">${glyph}</text>`],
     ]),
 ));
+// A 2-cell checker and 3-cell contact pattern coincide every six cells.
+// Bake both pixel densities into the existing atlas to avoid subpixel noise
+// on the small, zoomed-out decks. The construction overlay remains live.
+export const DECK_REPEAT = 6;
+function deckPattern(pixels) {
+    const side = pixels * DECK_REPEAT / 2; // Two atlas pixels per sprite unit.
+    let content = '';
+    for (let y = 0; y < DECK_REPEAT; y++) for (let x = 0; x < DECK_REPEAT; x++) {
+        const color = (x + y) % 2 ? '#546984' : '#5b708b';
+        const dot = (x + y) % 3 === 1 ? oval(CELL.width - 4, CELL.height - 3, .9, .9, '#c9c7aa') : '';
+        content += '<g transform="translate(' + x * CELL.width + ' ' + y * CELL.height + ')">' +
+            box(.9, .9, CELL.width - 1.8, CELL.height - 1.8, 0, color) + dot +
+            '<path d="M4 6V3H9" stroke="#90a2a4" stroke-width=".8" fill="none"/></g>';
+    }
+    return [0, 0, side, side, '<g transform="scale(' + pixels / (2 * CELL.width) + ')">' + content + '</g>'];
+}
+function orbitFace(tint, core) {
+    return [-10,-10,20,20, oval(0,0,9,9,'#14334c') + oval(0,0,7.74,7.74,tint) +
+        oval(0,0,5.13,5.13,core) + oval(-2.34,-2.7,2.43,2.43,'#fff')];
+}
 const SPRITES = {
+    deckSmall: deckPattern(8),
+    deckLarge: deckPattern(34),
+    orbitIdle: orbitFace(CONFIG.buildings.orbit.color, '#325581'),
+    orbitActive: orbitFace(CONFIG.buildings.orbit.color, '#fffcea'),
+    rivalOrbitIdle: orbitFace('#ff677b', '#325581'),
+    rivalOrbitActive: orbitFace('#ff677b', '#fffcea'),
     // Surface mounts use their own world height with the full board projection.
     'surface:fixedChip': [-61, -65, 132, 112, fixedChip(true)],
     'surface:resistor': [-60, -48, 120, 86, resistor(true)],
