@@ -50,7 +50,7 @@ import { updateCombatHUD, renderEncounter } from './combat-hud.js';
 import { boardRecord, isOpenCampaign, simulationChunks } from '@game/board-runtime';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { startExpeditionMetrics } from './expedition-metrics.js';
-import { openExpeditionClient, warmExpeditionAssets } from './expedition-client.js';
+import { ExpeditionClient } from './expedition-client.js';
 import { openParty } from './community/community.generated.js';
 import { bindShowcasePause } from './community/bridge.js';
 import { MULTIPLAYER_PROTOCOL, EXPEDITION_MANAGEMENT_COMMANDS } from './multiplayer-protocol.js';
@@ -1251,7 +1251,7 @@ function beginCampaign(next, guideCompleted = false) {
 function launchCampaign(save, completed = false, scene = null) {
     if (startingCampaign) return;
     const previous = campaignClient;
-    const next = openExpeditionClient({
+    const next = new ExpeditionClient({
         save,
         soloProfile,
         initiallyHidden: document.hidden,
@@ -5405,7 +5405,7 @@ async function joinMultiplayerUI() {
             partySeat = await party.reserve();
             if (attempt !== joinAttempt || community.signal.aborted) return;
         }
-        multiplayer = openExpeditionClient({
+        multiplayer = new ExpeditionClient({
             url: multiplayerEndpoint,
             partySeat,
             onReplay: startExpeditionMetrics({
@@ -6157,7 +6157,7 @@ if (
 ) {
     void import('@game/pwa')
         .then(({ setupPwa }) => setupPwa({
-            tr, notice: toast, warmExpeditionAssets,
+            tr, notice: toast, warmExpeditionAssets: ExpeditionClient.warmAssets,
             safeToReload: () => activeScreen === 'main' && !joinPending && !multiplayer && !modalOpen && !campaign && !startingCampaign && navigator.onLine,
         }))
         .catch((error) => console.warn('[Pinmori PWA]', error));
