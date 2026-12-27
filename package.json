@@ -24,7 +24,7 @@
         "smoke:multiplayer": "node scripts/multiplayer-smoke.mjs",
         "server:multiplayer": "node server/multiplayer-relay.mjs",
         "ai:multiplayer": "node scripts/multiplayer-ai.mjs",
-        "smoke:multiplayer:network": "node scripts/multiplayer-network-smoke.mjs",
+        "smoke:multiplayer:network": "node scripts/relay-owner-smoke.mjs && node scripts/multiplayer-network-smoke.mjs",
         "smoke:multiplayer:browser": "node scripts/multiplayer-browser-smoke.mjs",
         "smoke:multiplayer:region": "node scripts/multiplayer-region-smoke.mjs && node scripts/expedition-encounter-ownership-smoke.mjs",
         "smoke:multiplayer:spatial-network": "node scripts/multiplayer-spatial-network-smoke.mjs",

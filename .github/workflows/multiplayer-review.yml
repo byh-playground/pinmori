@@ -18,6 +18,7 @@ jobs:
       - run: npm ci
       - run: npm run prepare:relay
       - run: node scripts/multiplayer-smoke.mjs
+      - run: node scripts/relay-owner-smoke.mjs
       - run: node scripts/multiplayer-network-smoke.mjs
       - run: node scripts/multiplayer-region-smoke.mjs
       - run: node scripts/multiplayer-spatial-network-smoke.mjs

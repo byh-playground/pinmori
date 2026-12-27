@@ -4,7 +4,7 @@ import { resolve, relative, extname, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { MULTIPLAYER_TICK_MS, SNAPSHOT_LIMIT } from '../src/multiplayer-protocol.js';
-import { createMultiplayerRelayCore } from './region-relay-core.mjs';
+import { MultiplayerRelayCore } from './region-relay-core.mjs';
 import { readMultiplayerHealth } from './multiplayer-health.mjs';
 
 // Local harness serves unchanged Pages source and the same coordinator as Workers.
@@ -15,7 +15,7 @@ export async function startMultiplayerRelay({port=8787,hostname='127.0.0.1',sdkD
     const {createRelayRuntime,createStarRelayClock}=await import(pathToFileURL(resolve(sdkDir,'game-server.js')).href);
     const clock=createStarRelayClock({tickRate:1000/tickMs});
     const runtime=createRelayRuntime({
-        createCore:()=>createMultiplayerRelayCore({clock,sdk,parseGuestProfile,onDiagnostics,qaCommandStream,commandMode,commandOptions,...(seed!==undefined&&{randomSeed:()=>seed>>>0})}),
+        createCore:()=>new MultiplayerRelayCore({clock,sdk,parseGuestProfile,onDiagnostics,qaCommandStream,commandMode,commandOptions,...(seed!==undefined&&{randomSeed:()=>seed>>>0})}),
         tickMs:clock.tickMs,schedule:clock.schedule,cancel:clock.cancel,onError:error=>console.error('Relay failure',error),
     });
     const root=resolve(import.meta.dirname,'..');

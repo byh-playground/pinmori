@@ -4,7 +4,7 @@ import { createCloudflareRelayAdapter } from '../../.qa-gamekit/game-server-clou
 import { createChannelDirectory, createStarRelayClock } from '../../.qa-gamekit/game-server.js';
 import * as sdk from '../../.qa-gamekit/region-sync.js';
 import { parseGuestProfile } from '../../.qa-gamekit/transport.js';
-import { createMultiplayerRelayCore } from '../region-relay-core.mjs';
+import { MultiplayerRelayCore } from '../region-relay-core.mjs';
 import { readMultiplayerHealth } from '../multiplayer-health.mjs';
 import { MULTIPLAYER_PROTOCOL, MULTIPLAYER_CAPACITY, privateExpedition, PINMORI_NETWORK_SETTINGS } from '../../src/multiplayer-protocol.js';
 
@@ -33,7 +33,7 @@ const relay=createCloudflareRelayAdapter({
     schedule:clock.schedule,
     cancel:clock.cancel,
     selectRoom:(_request,env)=>({name:roomName(env),locationHint:locationHint(env)}),
-    createCore:env=>createMultiplayerRelayCore({
+    createCore:env=>new MultiplayerRelayCore({
         clock,sdk,parseGuestProfile,socketAdmission:socket=>socketAdmissions.get(socket),
         qaCommandStream:env.PINMORI_COMMAND_MODE!=='off',
         commandMode:env.PINMORI_COMMAND_MODE==='immediate'?'immediate':'adaptive',
