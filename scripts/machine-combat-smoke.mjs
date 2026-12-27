@@ -45,7 +45,7 @@ for (const [cols, rows, types] of machinePlans)
         assert.deepEqual(restored.buildings.find((b) => b.id === machine.id).cells, machine.cells);
         const target = game.units.find((u) => u.side === 1 && !u.villageId);
         const mount = machineMount(game.base, 'ram');
-        const x = mount.x + (type === 'wire' ? 190 : 42),
+        const x = mount.x + (type === 'wire' ? 190 : type === 'hammer' ? 133 : 42),
             y = mount.y;
         Object.assign(target, { x, y, homeX: x, homeY: y, hp: 5000, maxHp: 5000 });
         const startX = game.base.x;
@@ -56,13 +56,13 @@ for (const [cols, rows, types] of machinePlans)
             Object.assign(target, { x, y });
             startOfTick = game.base.x;
             stepGame(game);
-            effect = game.effects.find((e) => e.type === 'machine' && e.buildingId === machine.id);
+            effect = game.effects.find((e) => e.type === 'machine' && e.buildingId === machine.id && e.ageMs >= (spec.windupMs ?? 0));
         }
         assert.ok(effect, type + ' failed to activate');
         if (type === 'boost')
             assert.ok(game.base.x - startOfTick > (CONFIG.villageSpeed * TIME.stepMs) / 1000);
         else {
-            assert.ok(5000 - target.hp >= spec.damage, type + ' no damage');
+            assert.ok(5000 - target.hp + 1e-9 >= spec.damage, type + ' no damage');
             if (type === 'wire') assert.ok(target.impact.vxFP < 0);
         }
         console.log(type, machine.invested.parts, 5000 - target.hp, game.base.x - startX);

@@ -6,11 +6,13 @@ import { clawMount } from './machine-mounts.js';
 // The lab tools were authored on a starting 6×4 deck. Move their hinges out
 // with the hull as it grows, without changing the length of the blades.
 const startHalfWidth = 113;
-const paired = new Set(['ram', 'saw', 'vertical']);
+const fixedFront = new Set(['ram', 'saw', 'vertical']);
 export function machineDisplay(state, shape, lift, reduced) {
     const { base, effects } = state;
-    let nose, engine, ring;
-    const blades = {};
+    // Rotation follows interpolated simulation time. Contact pulses may start
+    // or expire without stopping the rotor or snapping it back to zero.
+    const time = reduced ? 0 : state.elapsedMs / 1000;
+    let nose, engine, ring, parts;
     const pose = (x) => ({
         ...localToWorld(base, x, 0),
         heading: base.heading ?? 0,
@@ -26,33 +28,33 @@ export function machineDisplay(state, shape, lift, reduced) {
         if (type === 'boost') {
             engine = { ...pose(startHalfWidth - shape.halfWidth), boosting: !!fx };
         } else if (type === 'ring') {
-            ring = { ...pose(0), tool: { kind: type, phase }, ringScale: Math.hypot(shape.halfWidth, shape.halfHeight) / 132 };
+            ring = { ...pose(0), tool: { kind: type, phase, rotorAngle: time * 2.8 },
+                ringScale: Math.hypot(shape.halfWidth, shape.halfHeight) / 132 };
         } else {
-            if (paired.has(type)) blades[type] = true;
-            // One articulated front socket. Prefer the latest actual strike,
-            // keeping the whole static set visible when a saw is in action.
-            if (!nose || (fx ? !nose.fx || fx.ageMs <= nose.fx.ageMs : !nose.fx))
-                nose = { type, phase, fx };
+            nose = { type, phase, fx };
         }
     }
-    const time = reduced ? 0 : state.elapsedMs / 1000;
     const front = pose(shape.halfWidth - startHalfWidth);
-    if (nose && !paired.has(nose.type)) {
+    if (nose && fixedFront.has(nose.type)) {
+        parts = { [nose.type]: true };
+    } else if (nose) {
         const { type: kind, phase, fx } = nose;
         const tool = front.tool = { kind, phase, ready: true };
         const target = fx ? { x: fx.tx, y: fx.ty, z: 12 } : null;
         if (kind === 'wire') tool.anchor = target;
-        if (kind === 'bar') tool.angle = Math.PI / 2 + phase * Math.PI * (reduced ? 2 : 6);
+        // Two opposed tips sweep the whole circle in one 200 ms hit cycle.
+        if (kind === 'bar') tool.angle = Math.PI / 2 + time * Math.PI * 5;
+        if (kind === 'drum') tool.rotorAngle = time * 8;
         if (kind === 'arm') tool.pose = fistPose(front, phase, target);
         if (kind === 'claw') {
-            const close = Math.min(1, phase / .54, (1 - phase) / .32);
+            const close = Math.min(1, (fx?.ageMs ?? 0) / 200, (1 - phase) / .32);
             tool.jawGap = clawMount.h - close * (clawMount.h - clawMount.closed);
         }
     }
     return (renderer, pass) => {
         if (ring) drawGear(renderer, ring, {}, time, pass);
         if (engine) drawGear(renderer, engine, { boost: true }, time, pass);
-        if (nose) drawGear(renderer, front, front.tool ? {} : blades, time, pass);
+        if (nose) drawGear(renderer, front, parts ?? {}, time, pass);
         if (pass === 'front' && front.tool?.kind === 'arm' && front.tool.phase)
             drawGear(renderer, front, {}, time, 'over');
     };

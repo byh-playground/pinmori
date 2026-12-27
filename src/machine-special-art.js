@@ -110,7 +110,7 @@ export function drawSpecial(renderer, player, time, front, g) {
     }
     function drum() {
         const r = 38;
-        const roll = tau * 6 * t;
+        const roll = tool.rotorAngle ?? tau * 6 * t;
         const cyl = (a, y, radius = 30) => point(160 + radius * Math.cos(a), y, 39 + radius * Math.sin(a));
         const bracket = (sign) => {
             const y = sign * 88;
