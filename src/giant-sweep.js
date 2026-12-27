@@ -1,5 +1,5 @@
 import { deterministicMath as D, pointSegmentDistance } from './simulation-sdk.js';
-import { hullDistance, hullSegmentDistance } from './village-footprint.js';
+import { VillageHull } from './village-footprint.js';
 import { VillageJump } from './village-jump.js';
 import { strikeParts } from './giant-strike.js';
 
@@ -41,8 +41,8 @@ function intersects(part,target,position,z) {
     const span=Math.sqrt(Math.max(0,part.radius*part.radius-dz*dz));
     const bar=part.ax!=null;
     if(target.isCore) return (bar
-        ? hullSegmentDistance(position,part.ax,part.ay,part.bx,part.by)
-        : hullDistance(position,part))<=span;
+        ? VillageHull.segmentDistance(position,part.ax,part.ay,part.bx,part.by)
+        : VillageHull.distance(position,part))<=span;
     const distance=bar
         ? pointSegmentDistance(position.x,position.y,part.ax,part.ay,part.bx,part.by)
         : D.hypot(position.x-part.x,position.y-part.y);

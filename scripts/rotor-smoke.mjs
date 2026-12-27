@@ -24,7 +24,7 @@ const { CONFIG, applyCommand, createGame, stepGame, TIME } = await import('@game
 const { completedChallenges } = await import('./lib/unlocked-fixture.mjs');
 const { machinePlans } = await import('../src/rect-build.js');
 const { battleReports } = await import('../src/simulation-output.js');
-const { localToWorld, villageShape } = await import('../src/village-footprint.js');
+const { VillageFrame } = await import('../src/village-footprint.js');
 
 function fixture(type) {
     const game = createGame({ mode: 'campaign', seed: 271828 });
@@ -54,12 +54,12 @@ function fixture(type) {
     delete machine.contacts;
     stepGame(game);
     target.hp = target.maxHp = 100000;
-    const { halfWidth } = villageShape(game.base);
+    const { halfWidth } = VillageFrame.shape(game.base);
     const damage = () => battleReports.read(game)?.damage.get(type) ?? 0;
     function tick(x, y) {
         // Pin the test body before each step to isolate contact cadence
         // from the normal jolt, jumps, and steering away from danger.
-        const point = localToWorld(game.base, halfWidth + x, y);
+        const point = VillageFrame.toWorld(game.base, halfWidth + x, y);
         Object.assign(target, point, { homeX: point.x, homeY: point.y, z: 0 });
         delete target.impact;
         const before = damage();

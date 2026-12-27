@@ -63,7 +63,7 @@ import {
     ContactSolver, ContactEvent, ACTIVE, DYNAMIC, PAIRS, VERTICAL, SEPARATE, PASS, SOFT, SOLID,
     PathGrid, RouteFinder, UNREACHED,
 } from './simulation-sdk.js';
-import { terrainNavigation } from './terrain-navigation.js';
+import { TerrainNavigation } from './terrain-navigation.js';
 import { createUnitImpact } from './unit-impact.js';
 import { RADAR_LIMITS, inScanRange, sampleRadar, surveyedDeposits } from './radar.js';
 import { rectangleTypes, rectangleCells, fitsRectangle } from './rect-build.js';
@@ -80,27 +80,7 @@ import { bossStrikeTouches, createBossStrikeShape } from './boss-pattern-geometr
 
 // Game policy and tuning are local. Shared geometry, timing and spatial algorithms are GameKit.
 import {
-    VILLAGE_CELL,
-    villageCellSize,
-    villageShape,
-    villageBounds,
-    localToWorld,
-    worldToLocal,
-    villageHeading,
-    headingDelta,
-    turnHeading,
-    hullTravelDistance,
-    interpolateVillageMotion,
-    hullMotionClear,
-    planVillageTurnRecovery,
-    hullDistance,
-    hullExterior,
-    hullRayDistance,
-    hullDetour,
-    hullUnitMotion,
-    hullSegmentDistance,
-    hullSeparation,
-    createVillageTerrain,
+    VillageFrame, VillageHull, VillageRoute, VILLAGE_CELL, VillageTerrain,
 } from './village-footprint.js';
 export { VILLAGE_CELL };
 
@@ -197,7 +177,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.74.4',
+    version: '0.74.5',
     villageSpeed: 60,
     units: {
         worker: {
@@ -528,8 +508,8 @@ const ENERGY_SPENDING = new WeakMap();
 const DISTANCE = (a, b) => DMath.hypot(a.x - b.x, a.y - b.y);
 const clamp = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
 export function getBuildingPosition(base, building, output = {}) {
-    const cell = villageCellSize(base);
-    return localToWorld(base,
+    const cell = VillageFrame.cellSize(base);
+    return VillageFrame.toWorld(base,
         (building.col + building.w / 2 - base.cols / 2) * cell,
         (building.row + building.h / 2 - base.rows / 2) * cell, output);
 }
@@ -574,7 +554,7 @@ const energyCapacity = (power) =>
     100 + power.generatorCount * CONFIG.buildings.generator.storageCapacity;
 
 function hullExtent(base, dx, dy) {
-    return hullRayDistance(base, dx || (dy ? 0 : 1), dy);
+    return VillageHull.rayDistance(base, dx || (dy ? 0 : 1), dy);
 }
 export const getVillageLevel = (base) => (base.cols - 4) / 2;
 const gridStage = (base) => getVillageLevel(base) - 1;
@@ -595,7 +575,7 @@ function validVillageGrid(base, large) {
     const level = getVillageLevel(base);
     if (!Number.isSafeInteger(level) || level < 1 || base.rows !== SettlementProfile.grid(level).rows)
         return false;
-    const shape = villageShape(base);
+    const shape = VillageFrame.shape(base);
     return DMath.hypot(shape.halfWidth, shape.halfHeight) <= gridRadiusLimit(large);
 }
 
@@ -628,7 +608,7 @@ export function getVillageExpansion(state) {
     const { terrain } = villageNavigation(rt, base);
     const villages = isOpenCampaign(state) ? savedBoardVillages(boardRecord(state)) : state.villages;
     if (!terrain.poseClear(enlarged) ||
-        villages.some((v) => v.id !== ownerId(state) && v.base.hp > 0 && hullSeparation(enlarged, v.base)))
+        villages.some((v) => v.id !== ownerId(state) && v.base.hp > 0 && VillageHull.separation(enlarged, v.base)))
         return { ...result, code: 'space' };
     return { ...result, ok: true, code: 'ready' };
 }
@@ -653,10 +633,10 @@ function expandVillage(state, expectedLevel) {
     state.base.hp += plan.coreHpGain;
     state.base.stage = Math.min(plan.level, VILLAGE_GROWTH.coreHpGains.length);
     Object.assign(state.base, { cols: plan.nextCols, rows: plan.nextRows, route: null });
-    state.base.radius = villageShape(state.base).halfWidth;
+    state.base.radius = VillageFrame.shape(state.base).halfWidth;
     recoverVillagePosition(state, runtime(state));
     effect(state, 'ring', state.base.x, state.base.y, {
-        radius: villageShape(state.base).halfWidth, durationMs: 1200,
+        radius: VillageFrame.shape(state.base).halfWidth, durationMs: 1200,
     });
     event(state, 'build', `마을 Lv.${plan.level + 1} · +${plan.nextCells - plan.cells}칸`, {
         villageExpanded: true,
@@ -765,7 +745,7 @@ function attachVillage(world, village) {
         ...(village.boardId != null && { boardId: village.boardId }),
         factionId: village.factionId,
         side: village.factionId === 0 ? 0 : 1,
-        radius: villageShape(village.base).halfWidth,
+        radius: VillageFrame.shape(village.base).halfWidth,
         isCore: true,
     });
     return village;
@@ -867,9 +847,9 @@ function canPlaceBirth(state, x, y, radius) {
         DMath.hypot(u.x - x, u.y - y) < u.radius + radius ||
         (u.deployment && DMath.hypot(u.deployment.landX - x, u.deployment.landY - y) < u.radius + radius)
     )) &&
-        !state.villages.some(v => hullDistance(v.base, { x, y }) < radius) &&
+        !state.villages.some(v => VillageHull.distance(v.base, { x, y }) < radius) &&
         (!isOpenCampaign(state) || (
-            !boardRecord(state).ecology.dormantVillages.some(({ village }) => hullDistance(village.base, { x, y }) < radius) &&
+            !boardRecord(state).ecology.dormantVillages.some(({ village }) => VillageHull.distance(village.base, { x, y }) < radius) &&
             !sleepingNear(boardRecord(state).ecology, { x, y }, radius + actorRadiusLimit(state))
                 .some(u => DISTANCE(u, { x, y }) < u.radius + radius)
         ));
@@ -924,10 +904,10 @@ function squadLaunchPlan(state, building, type) {
     if (base.jump) return null;
     const rt = runtime(state), radius = CONFIG.units[type].radius;
     const origin = getBuildingPosition(base, building);
-    const { halfWidth, halfHeight } = villageShape(base);
-    const size = villageCellSize(base);
-    const heading = villageHeading(base);
-    const local = worldToLocal(base, origin.x, origin.y);
+    const { halfWidth, halfHeight } = VillageFrame.shape(base);
+    const size = VillageFrame.cellSize(base);
+    const heading = VillageFrame.heading(base);
+    const local = VillageFrame.toLocal(base, origin.x, origin.y);
     const aim = DMath.hypot(local.x, local.y) >= size / 3 ? DMath.atan2(local.y, local.x) :
         halfWidth < halfHeight ? 0 : Math.PI / 2;
     const z = Math.round((VillageJump.deckHeight(base) +
@@ -948,7 +928,7 @@ function squadLaunchPlan(state, building, type) {
             if (!rt.field.segmentClear(origin.x, origin.y, landX, landY, radius, null, true, 0) ||
                 !canPlaceBirth(state, landX, landY, radius) ||
                 state.villages.some(v => v.base !== base &&
-                    hullSegmentDistance(v.base, origin.x, origin.y, landX, landY) < radius)) continue;
+                    VillageHull.segmentDistance(v.base, origin.x, origin.y, landX, landY) < radius)) continue;
             const impact = unitImpact.roofLaunch(landX - origin.x, landY - origin.y, z,
                 clamp(ActorMotion.jumpHeight(distance), SQUAD_LAUNCH.minRise, SQUAD_LAUNCH.maxRise));
             if (impact) return { ...origin, z, dir, impact, landX, landY };
@@ -1107,7 +1087,7 @@ function soloRebuildPositions(state, definition) {
     const record = boardRecord(state);
     const radius = OPEN_WORLD.starter.protectedRadius;
     const extent = (base) => {
-        const shape = villageShape(base);
+        const shape = VillageFrame.shape(base);
         return DMath.hypot(shape.halfWidth, shape.halfHeight);
     };
     const deck = extent(state.base);
@@ -1276,22 +1256,22 @@ function moveDistantVillage(state, rt, v, ticks) {
     const dt = ticks * TIME.stepMs;
     const desired = baseGoal(v, rt, dt);
     const terrain = villageNavigation(rt, base).terrain;
-    const motion = { x: base.x, y: base.y, heading: villageHeading(base) };
+    const motion = { x: base.x, y: base.y, heading: VillageFrame.heading(base) };
     if (desired.x !== base.x || desired.y !== base.y || desired.turnTo != null) {
-        const heading = turnHeading(motion.heading, desired.turnTo ?? base.dir, dt);
+        const heading = VillageFrame.turnHeading(motion.heading, desired.turnTo ?? base.dir, dt);
         terrain.advancePose(base, { ...desired, heading }, motion);
         const next = { ...base, ...motion };
-        if (savedBoardVillages(boardRecord(state)).some(other => other !== v && hullSeparation(other.base, next))) {
+        if (savedBoardVillages(boardRecord(state)).some(other => other !== v && VillageHull.separation(other.base, next))) {
             motion.x = base.x;
             motion.y = base.y;
-            motion.heading = villageHeading(base);
+            motion.heading = VillageFrame.heading(base);
         }
     }
     const dx = motion.x - base.x, dy = motion.y - base.y;
     base.moving = !!(dx || dy);
     if (base.moving && base.overclock)
         spend(v, { parts: 0, energy: base.overclock * CONFIG.buildings.engine.energyPerSecond * dt / 1000 }, 'engine');
-    if (base.target && !base.moving && motion.heading === villageHeading(base)) {
+    if (base.target && !base.moving && motion.heading === VillageFrame.heading(base)) {
         if (!beginVillageTurnRecovery(v, rt)) stopBlockedVillage(v);
     }
     base.x = motion.x;
@@ -1336,9 +1316,9 @@ function settlementPolicy(v, allowJump = false) {
         jumpAllowed: (landing) => {
             const terrain = villageNavigation(runtime(v), v.base).terrain;
             const facing = { ...v.base, heading: landing.heading };
-            const out = { x: v.base.x, y: v.base.y, heading: villageHeading(v.base) };
+            const out = { x: v.base.x, y: v.base.y, heading: VillageFrame.heading(v.base) };
             terrain.advancePose(v.base, facing, out);
-            if (Math.abs(headingDelta(out.heading, landing.heading)) > 0.01) return false;
+            if (Math.abs(VillageFrame.headingDelta(out.heading, landing.heading)) > 0.01) return false;
             terrain.advancePose(facing, landing, out);
             return DMath.hypot(landing.x - out.x, landing.y - out.y) < 1;
         },
@@ -1551,7 +1531,7 @@ function boardSpawnAdapter(state, definition) {
     const allies = record.units.filter(u => playerIds.has(u.villageId) && u.hp > 0);
     let simulationChunksForSpawn = simulationChunks(state);
     const villages = savedBoardVillages(record);
-    const safe = (point, radius) => players.every(v => hullDistance(v.base, point) - radius >= OPEN_WORLD.exclusion) &&
+    const safe = (point, radius) => players.every(v => VillageHull.distance(v.base, point) - radius >= OPEN_WORLD.exclusion) &&
         allies.every(u => DISTANCE(u, point) >= OPEN_WORLD.exclusion + u.radius + radius);
     const nearby = (point, radius) => {
         index().queryCircle(point.x, point.y, radius, near);
@@ -1567,7 +1547,7 @@ function boardSpawnAdapter(state, definition) {
                     point.y >= zone.y + radius && point.y <= zone.y + zone.h - radius &&
                     definition.reserved.every(p => DISTANCE(p, point) >= OPEN_WORLD.portalClearance + radius) &&
                     safe(point, radius) && rt.field.pointClear(point.x, point.y, radius) &&
-                    villages.every(v => hullDistance(v.base, point) >= radius) &&
+                    villages.every(v => VillageHull.distance(v.base, point) >= radius) &&
                     nearby(point, radius + actorRadiusLimit(state)).every(u => DISTANCE(u, point) >= u.radius + radius);
             },
             create(site, point, generation) {
@@ -1582,7 +1562,7 @@ function boardSpawnAdapter(state, definition) {
                 initArticulation(unit, (p,r,prior) =>
                     rt.field.pointClear(p.x,p.y,r) &&
                     rt.field.segmentClear(prior.x,prior.y,p.x,p.y,r,null,true,0) &&
-                    villages.every(v => hullDistance(v.base,p) >= r));
+                    villages.every(v => VillageHull.distance(v.base,p) >= r));
                 // Real ID and HP exist even when the spawn is outside the active area.
                 if (!simulationChunksForSpawn.has(chunkAt(unit.x, unit.y))) {
                     record.units.pop();
@@ -1594,14 +1574,14 @@ function boardSpawnAdapter(state, definition) {
         village: {
             canPlace(point, profile, zone) {
                 const shape = { ...point, stage: profile.stage, cols: profile.cols, rows: profile.rows, compactGrid: profile.compactGrid };
-                const half = villageShape(shape), radius = DMath.hypot(half.halfWidth, half.halfHeight);
+                const half = VillageFrame.shape(shape), radius = DMath.hypot(half.halfWidth, half.halfHeight);
                 return point.x >= zone.x + radius && point.x <= zone.x + zone.w - radius &&
                     point.y >= zone.y + radius && point.y <= zone.y + zone.h - radius &&
                     (profile.opening ? definition.portals : definition.reserved)
                         .every(p => DISTANCE(p, point) >= OPEN_WORLD.portalClearance + radius) &&
                     safe(point, radius) && villageNavigation(rt, shape).terrain.poseClear(shape) &&
-                    villages.every(v => !hullSeparation(v.base, shape)) &&
-                    nearby(point, radius + actorRadiusLimit(state)).every(u => hullDistance(shape, u) >= u.radius);
+                    villages.every(v => !VillageHull.separation(v.base, shape)) &&
+                    nearby(point, radius + actorRadiusLimit(state)).every(u => VillageHull.distance(shape, u) >= u.radius);
             },
             create(site) {
                 const v = makeSettlement(state, {
@@ -1751,7 +1731,7 @@ function deployBattleDeck(v, deck, x, y, heading) {
     const maxHp = deck.maxHp ?? villageMaxHp(grid.stage);
     const hp = clamp(deck.hp ?? maxHp, 0, maxHp);
     Object.assign(v.base, grid, { x, y, hp, maxHp, heading, dir: heading });
-    v.base.radius = villageShape(v.base).halfWidth;
+    v.base.radius = VillageFrame.shape(v.base).halfWidth;
     Object.assign(v.order, { x, y });
     const roster = [];
     let radius = 0;
@@ -1775,11 +1755,11 @@ function deployBattleDeck(v, deck, x, y, heading) {
     syncStorage(v);
     v.resources.energy = clamp(deck.energy ?? v.energyCap, 0, v.energyCap);
     // A fresh encounter starts in the same formation used by a normal rally.
-    const layout = buildRallySlots(v, roster, villageShape(v.base), radius, FOLLOW);
+    const layout = buildRallySlots(v, roster, VillageFrame.shape(v.base), radius, FOLLOW);
     runtime(v).formationLayouts.set(v.base, layout);
     for (const unit of roster) {
         const offset = layout.offsets.get(unit.id);
-        localToWorld(v.base, offset.x, offset.y, unit);
+        VillageFrame.toWorld(v.base, offset.x, offset.y, unit);
         unit.homeX = unit.x;
         unit.homeY = unit.y;
     }
@@ -1795,7 +1775,7 @@ export function createBattleWorld({ a, b, distance = 750 }) {
     world.villages.push(attachVillage(world, opponent));
     const { width, height } = getWorldMap(world);
     // Short AI trials can start within closing distance of both hulls.
-    const halfWidth = deck => villageShape({ ...SettlementProfile.grid(getVillageLevel(deck)), compactGrid: true }).halfWidth;
+    const halfWidth = deck => VillageFrame.shape({ ...SettlementProfile.grid(getVillageLevel(deck)), compactGrid: true }).halfWidth;
     const gap = clamp(distance, halfWidth(a) + halfWidth(b) + 100, width / 2);
     deployBattleDeck(world.villages[0], a, (width - gap) / 2, height / 2, 0);
     deployBattleDeck(opponent, b, (width + gap) / 2, height / 2, Math.PI);
@@ -1849,7 +1829,7 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
         camp(state, new SeededPRNG(state.seed), 1170, 840, count);
         state.order = { type: 'attack', x: 1200, y: 850, targetId: null };
     }
-    state.base.radius = villageShape(state.base).halfWidth;
+    state.base.radius = VillageFrame.shape(state.base).halfWidth;
 
     return state;
 }
@@ -2225,7 +2205,7 @@ function runtime(state) {
             groups: 2,
             track: 'index',
         }),
-        navigation: terrainNavigation(map, field, NAVIGATION, staticBoard),
+        navigation: TerrainNavigation.forMap(map, field, NAVIGATION, staticBoard),
         nearby: [],
         path: [],
         connectors: [],
@@ -2262,7 +2242,7 @@ function runtime(state) {
 const routeAxis = (base, goal) => Math.abs(goal.x-base.x) >= Math.abs(goal.y-base.y) ? 'x' : 'y';
 function createVillageNavigation(rt, base, blockers = [], axis = 'x') {
     const { map } = rt;
-    const terrain = createVillageTerrain({
+    const terrain = new VillageTerrain({
         width: map.width,
         height: map.height,
         fixedPoint: FP,
@@ -2546,7 +2526,7 @@ function commandDestination(state, { type, x, y }) {
     if (type !== 'move') return rt.field.pointClear(x, y, 12) ? { x, y } : invalid;
     const { terrain } = villageNavigation(rt, state.base);
     if (bridge) {
-        const inset = villageShape(state.base).halfHeight + NAVIGATION.bridgeClearance;
+        const inset = VillageFrame.shape(state.base).halfHeight + NAVIGATION.bridgeClearance;
         const safeX = Math.round(x * FP) / FP;
         const safeY = clamp(
             Math.round(y * FP) / FP,
@@ -2847,9 +2827,9 @@ function portalRoute(state, portal) {
     const rt = runtime(state);
     const blockers = (isOpenCampaign(state) ? savedBoardVillages(boardRecord(state)) : state.villages)
          .filter((v) => v.id !== ownerId(state) && v.base.hp > 0 && boardAt(state, v.base.x) === portal.from &&
-            !hullSeparation(state.base, v.base))
+            !VillageHull.separation(state.base, v.base))
         .map(({ base }) => {
-            const { x, y, halfWidth, halfHeight } = villageBounds(base);
+            const { x, y, halfWidth, halfHeight } = VillageFrame.bounds(base);
             return { x: x - halfWidth, y: y - halfHeight, w: halfWidth * 2, h: halfHeight * 2 };
         });
     const navigation = (axis) => blockers.length
@@ -2936,7 +2916,7 @@ function planLocalArrival(state, exit, army, movingBase = state.base, movingOwne
     const rt = runtime(state), ec = boardRecord(state).ecology;
     const villages = savedBoardVillages(boardRecord(state)).filter(v => v.id !== movingOwner && v.base.hp > 0);
     const terrain = villageNavigation(rt, movingBase).terrain;
-    const shape = villageShape(movingBase), radius = DMath.hypot(shape.halfWidth, shape.halfHeight);
+    const shape = VillageFrame.shape(movingBase), radius = DMath.hypot(shape.halfWidth, shape.halfHeight);
     const grid = createPlacementIndex(state.units.filter(u => u.villageId !== movingOwner), ec);
     const nearby = [];
     const reach = radius + actorRadiusLimit(state);
@@ -2946,8 +2926,8 @@ function planLocalArrival(state, exit, army, movingBase = state.base, movingOwne
     };
     const landing = landingPoints.find((point) => {
         const p = { ...movingBase, ...point };
-        return landingClear(p) && terrain.poseClear(p) && villages.every(v=>!hullSeparation(v.base,p)) &&
-            candidates(p).every(u=>u.hp<=0 || hullDistance(p,u)>=u.radius);
+        return landingClear(p) && terrain.poseClear(p) && villages.every(v=>!VillageHull.separation(v.base,p)) &&
+            candidates(p).every(u=>u.hp<=0 || VillageHull.distance(p,u)>=u.radius);
     });
     if (!landing) return null;
     const base = { ...movingBase, ...landing };
@@ -2967,8 +2947,8 @@ function planLocalArrival(state, exit, army, movingBase = state.base, movingOwne
         let placed;
         while(i<points.length) {
             const p=points[i++];
-            if (!rt.field.pointClear(p.x,p.y,unit.radius) || hullDistance(base,p)<unit.radius ||
-                villages.some(v=>hullDistance(v.base,p)<unit.radius) ||
+            if (!rt.field.pointClear(p.x,p.y,unit.radius) || VillageHull.distance(base,p)<unit.radius ||
+                villages.some(v=>VillageHull.distance(v.base,p)<unit.radius) ||
                 candidates(p).some(u=>u.hp>0&&DISTANCE(u,p)<u.radius+unit.radius)) continue;
             placed=p; break;
         }
@@ -3010,8 +2990,8 @@ function portalPlacement(state, portal, army) {
     const base = exits.map((exit) => ({ ...state.base, ...exit })).find((point) =>
         boardAt(state, point.x) === portal.to &&
         terrain.poseClear(point) &&
-        villages.every((v) => !hullSeparation(v.base, point)) &&
-        enemies.every((u) => hullDistance(point, u) >= u.radius)
+        villages.every((v) => !VillageHull.separation(v.base, point)) &&
+        enemies.every((u) => VillageHull.distance(point, u) >= u.radius)
     );
     if (!base) return null;
 
@@ -3027,8 +3007,8 @@ function portalPlacement(state, portal, army) {
         let placed = null;
         while (index < candidates.length) {
             const point = candidates[index++];
-            if (!rt.field.pointClear(point.x, point.y, unit.radius) || hullDistance(base, point) < unit.radius) continue;
-            if (villages.some((v) => hullDistance(v.base, point) < unit.radius)) continue;
+            if (!rt.field.pointClear(point.x, point.y, unit.radius) || VillageHull.distance(base, point) < unit.radius) continue;
+            if (villages.some((v) => VillageHull.distance(v.base, point) < unit.radius)) continue;
             if (enemies.some((u) => DISTANCE(u, point) < u.radius + unit.radius)) continue;
             placed = { x: point.x, y: point.y };
             break;
@@ -3440,13 +3420,13 @@ function nearestEnemy(state, rt, unit, radius, camp, leash = camp?.leashRadius) 
 
 function distanceToAttackSegment(target, x, y, tx, ty) {
     return target.isCore
-        ? hullSegmentDistance(target, x, y, tx, ty)
+        ? VillageHull.segmentDistance(target, x, y, tx, ty)
         : pointSegmentDistance(target.x, target.y, x, y, tx, ty) - target.radius;
 }
 function canStrike(rt, unit, target, reach) {
-    const point = target.isCore ? hullExterior(target, unit) : target;
+    const point = target.isCore ? VillageHull.exterior(target, unit) : target;
     return (
-        (target.isCore ? hullDistance(target, unit) : DISTANCE(unit, target)) <= reach &&
+        (target.isCore ? VillageHull.distance(target, unit) : DISTANCE(unit, target)) <= reach &&
         rt.field.segmentClear(unit.x, unit.y, point.x, point.y, 0, null, true, 0)
     );
 }
@@ -3544,7 +3524,7 @@ function beginVillageJump(state, heldMs, startedMs = state.elapsedMs) {
     const { base } = state;
     delete base.jumpAim;
     if (!validChargeDuration(heldMs) || !VillageJump.ready(base, state.elapsedMs)) return;
-    const heading = villageHeading(base);
+    const heading = VillageFrame.heading(base);
     const distance = VillageJump.distance(base, heldMs);
     const speed = distance / ActorMotion.airTravel(VillageJump.duration({ distance }), TIME.stepMs);
     const canceledPortal = PORTAL_TRAVEL.delete(portalKey(state));
@@ -3574,16 +3554,16 @@ function landVillageJump(state, rt, base, nowMs) {
     let enemiesLaunched = 0;
     for (const root of rt.live) {
         const unit = root.chain ? contactBodies(root).reduce((a,b) =>
-            isAirborne(b) || !isAirborne(a) && hullDistance(base,a)-a.radius <= hullDistance(base,b)-b.radius ? a : b) : root;
-        const gap = hullDistance(base, unit);
+            isAirborne(b) || !isAirborne(a) && VillageHull.distance(base,a)-a.radius <= VillageHull.distance(base,b)-b.radius ? a : b) : root;
+        const gap = VillageHull.distance(base, unit);
         if (unit.hp <= 0 || isAirborne(unit) || gap > radius + unit.radius) continue;
-        const edge = hullExterior(base, unit);
+        const edge = VillageHull.exterior(base, unit);
         if (!rt.field.segmentClear(edge.x, edge.y, unit.x, unit.y, 0, null, true, 0)) continue;
         applyStrikeImpact(unit, CONFIG.impact.referenceDamage * Math.max(0.25, 1 - gap / (radius + unit.radius)),
             base, { kind: 'burst' });
         if (hostile(base, unit) && (unit.link ? unit.link.vz > 0 : isAirborne(unit))) enemiesLaunched++;
     }
-    const { halfWidth, halfHeight } = villageShape(base);
+    const { halfWidth, halfHeight } = VillageFrame.shape(base);
     effect(state, 'village-landing', base.x, base.y, {
         durationMs: 350, side: base.side, radius: DMath.hypot(halfWidth, halfHeight) + radius,
     });
@@ -3642,7 +3622,7 @@ function playerTarget(state, rt, unit) {
     for (const v of state.villages) {
         const core = v.base;
         if (core.hp <= 0 || !hostile(unit, core)) continue;
-        const distance = hullDistance(core, unit);
+        const distance = VillageHull.distance(core, unit);
         const score = distance - unit.radius - (explicit === v.id ? scanRadius : 0);
         if (distance <= scanRadius && score < best && canStrike(rt, unit, core, scanRadius)) {
             target = core;
@@ -3754,7 +3734,7 @@ function opponentTarget(state, rt, unit, response, groupTarget) {
     const consider = (target, remote = false) => {
         if (!target || target.hp <= 0 || !hostile(unit, target)) return;
         if (target.isCore && unit.boss && giantPattern(unit).force === 'pull') return;
-        const distance = target.isCore ? hullDistance(target, unit) : DISTANCE(target, unit);
+        const distance = target.isCore ? VillageHull.distance(target, unit) : DISTANCE(target, unit);
         if (!remote && distance > scan) return;
         const inRange = distance <= reach + unit.radius + (target.isCore ? 0 : target.radius);
         const directScore =
@@ -3857,17 +3837,17 @@ function pickupPosition(state, rt, node, radius) {
     let point = node;
     for (const v of state.villages) {
         const clearance = radius + 1 / FP;
-        const distance = hullDistance(v.base, point);
+        const distance = VillageHull.distance(v.base, point);
         if (distance >= clearance) continue;
         if (clearance - distance >= SALVAGE.pickupRadius) return null;
-        point = hullExterior(v.base, point, clearance);
+        point = VillageHull.exterior(v.base, point, clearance);
     }
     if (DISTANCE(point, node) >= SALVAGE.pickupRadius) return null;
     if (rt.field.pointClear(point.x, point.y, radius)) return point;
     const acceptable = (x, y) =>
         rt.field.pointClear(x, y, radius) &&
         DISTANCE({ x, y }, node) < SALVAGE.pickupRadius &&
-        state.villages.every((v) => hullDistance(v.base, { x, y }) >= radius);
+        state.villages.every((v) => VillageHull.distance(v.base, { x, y }) >= radius);
     return nearbyPosition(rt, point.x, point.y, radius, SALVAGE.pickupRadius, acceptable)
         ? { x: rt.motion.x, y: rt.motion.y }
         : null;
@@ -3882,8 +3862,8 @@ function approachAroundVillages(state, rt, unit, goal) {
             Math.min(unit.y, goal.y) > base.y + halfHeight + unit.radius ||
             Math.max(unit.y, goal.y) < base.y - halfHeight - unit.radius
         ) continue;
-        if (goal === base || hullDistance(base, goal) < unit.radius) continue;
-        const next = hullDetour(base, unit, goal, unit.radius, clear);
+        if (goal === base || VillageHull.distance(base, goal) < unit.radius) continue;
+        const next = VillageRoute.detour(base, unit, goal, unit.radius, clear);
         if (next !== goal) return next;
     }
     return goal;
@@ -3915,7 +3895,7 @@ function siteAccess(state, rt, node, base = state.base) {
     if (!canReach(rt, { x: node.x, y: node.y, radius: CARGO_RADIUS }, state.base)) return null;
     // A crew can only assemble where its members can physically reach the load.
     for (const v of state.villages)
-        if (hullDistance(v.base, node) + SALVAGE.crewReach <= CONFIG.units.worker.radius)
+        if (VillageHull.distance(v.base, node) + SALVAGE.crewReach <= CONFIG.units.worker.radius)
             return null;
     return node;
 }
@@ -3970,7 +3950,7 @@ function collectMagneticPickup(state, tick) {
     let best = null;
     let nearest = pickupRange;
     const consider = source => {
-        const gap = Math.max(0, hullDistance(state.base, source));
+        const gap = Math.max(0, VillageHull.distance(state.base, source));
         if (gap > nearest || (gap === nearest && best && source.id >= best.id)) return;
         best = source;
         nearest = gap;
@@ -4007,7 +3987,7 @@ function assignWorkers(state, rt) {
     for (const node of state.nodes) {
         // Keep workers on veins instead of chasing loose parts already in magnetic reach.
         if (magnet && node.deposit === undefined && node.force === 1 &&
-            hullDistance(state.base, node) <= CONFIG.buildings.magnet.pickupRange) continue;
+            VillageHull.distance(state.base, node) <= CONFIG.buildings.magnet.pickupRange) continue;
         const point = siteAccess(state, rt, node);
         if (point) sites.set(node.id, { node, point });
     }
@@ -4089,9 +4069,9 @@ function workerGoal(state, rt, unit) {
     }
     if (unit.carry > 0) {
         unit.action = 'haul';
-        if (poweredMagnet(state) && hullDistance(state.base, unit) <= CONFIG.buildings.magnet.pickupRange)
+        if (poweredMagnet(state) && VillageHull.distance(state.base, unit) <= CONFIG.buildings.magnet.pickupRange)
             return unit;
-        if (hullDistance(state.base, unit) <= 35) {
+        if (VillageHull.distance(state.base, unit) <= 35) {
             noteDelivery(state, unit);
             depositParts(state, unit.carry, false);
             clearWorkerCargo(unit);
@@ -4128,7 +4108,7 @@ function workerGoal(state, rt, unit) {
             unit.carry = amount;
             assignWorkerNode(state, unit);
             unit.action = 'haul';
-            return poweredMagnet(state) && hullDistance(state.base, unit) <= CONFIG.buildings.magnet.pickupRange
+            return poweredMagnet(state) && VillageHull.distance(state.base, unit) <= CONFIG.buildings.magnet.pickupRange
                 ? unit : state.base;
         }
     }
@@ -4152,7 +4132,7 @@ function heavyCargo(state, rt, dtMs) {
         const crew = assembledCrew(node, rt.idMap);
         if (!crew) continue;
         const village = villageOf(state, crew[0]);
-        if (hullDistance(village.base, node) <= 45) {
+        if (VillageHull.distance(village.base, node) <= 45) {
             noteDelivery(village, node);
             depositParts(village, node.parts, true);
             node.parts = 0;
@@ -4199,14 +4179,14 @@ function prepareFormationLayouts(state, rt) {
         if (!units.length) continue;
         const { base } = village;
         const previous = rt.formationLayouts.get(base);
-        const layout = buildRallySlots(village, units, villageShape(base), radius, FOLLOW, previous);
+        const layout = buildRallySlots(village, units, VillageFrame.shape(base), radius, FOLLOW, previous);
         if (layout !== previous) rt.formationLayouts.set(base, layout);
     }
 }
 function formationGoal(state, rt, unit) {
     const layout = rt.formationLayouts.get(state.base);
     const offset = layout.offsets.get(unit.id);
-    const goal = localToWorld(state.base, offset.x, offset.y);
+    const goal = VillageFrame.toWorld(state.base, offset.x, offset.y);
     const edge = Math.max(20, unit.radius + 1 / FP);
     const map = getWorldMap(state);
     return {
@@ -4223,7 +4203,7 @@ function settledFormationPosition(state, rt, unit, goal, minDistance) {
     if (
         saved?.baseX === base.x &&
         saved.baseY === base.y &&
-        saved.heading === villageHeading(base) &&
+        saved.heading === VillageFrame.heading(base) &&
         saved.goalX === goal.x &&
         saved.goalY === goal.y &&
         saved.minDistance === minDistance
@@ -4233,7 +4213,7 @@ function settledFormationPosition(state, rt, unit, goal, minDistance) {
     saved = {
         baseX: base.x,
         baseY: base.y,
-        heading: villageHeading(base),
+        heading: VillageFrame.heading(base),
         goalX: goal.x,
         goalY: goal.y,
         minDistance,
@@ -4280,7 +4260,7 @@ function formationStep(state, rt, unit, goal, baseDesired, speed, dtMs) {
     const margin = unit.radius + 1 / FP;
     const minDistance =
         hullExtent(state.base, goal.x - state.base.x, goal.y - state.base.y) + margin;
-    const outsideBase = hullDistance(state.base, goal) >= margin;
+    const outsideBase = VillageHull.distance(state.base, goal) >= margin;
     const onUnlockedBoard = rulesOf(state).expedition
         ? boardAt(state, goal.x) === boardAt(state, state.base.x)
         : boardAt(state, goal.x) <= state.unlockedBoard;
@@ -4337,7 +4317,7 @@ function rangedRetreat(state, rt, unit, target, reach) {
         (unit.villageId != null && playerOwned(state))) return null;
     const minimum = Math.max(reach * COMBAT_AI.retreatFraction,
         (def.special?.minRange ?? 0) + COMBAT_AI.retreatMargin);
-    const gap = target.isCore ? hullDistance(target, unit) : DISTANCE(unit, target);
+    const gap = target.isCore ? VillageHull.distance(target, unit) : DISTANCE(unit, target);
     if (gap >= minimum) return null;
     const away = DMath.atan2(unit.y - target.y, unit.x - target.x);
     const response = combatResponse(state, rt, unit);
@@ -4348,7 +4328,7 @@ function rangedRetreat(state, rt, unit, target, reach) {
         };
         if (!withinCombatArea(state, unit, goal, response) || DISTANCE(goal, target) <= DISTANCE(unit, target)) continue;
         if (!rt.field.segmentClear(unit.x, unit.y, goal.x, goal.y, unit.radius, null, true, 0)) continue;
-        if (worldOf(state).villages.some((v) => hullDistance(v.base, goal) < unit.radius)) continue;
+        if (worldOf(state).villages.some((v) => VillageHull.distance(v.base, goal) < unit.radius)) continue;
         return goal;
     }
     return null;
@@ -4368,7 +4348,7 @@ function combatGoal(state, rt, unit) {
     }
     const playerAssault = state.order.type === 'attack' && playerOwned(state);
     if (unit.villageId != null && state.order.type === 'attack' && rulesOf(state).expedition && !playerAssault &&
-        (state.base.turnRecovery?.steps || hullDistance(state.base, unit) > MARCH.deployment)) {
+        (state.base.turnRecovery?.steps || VillageHull.distance(state.base, unit) > MARCH.deployment)) {
         unit.action = 'return';
         return formationGoal(state, rt, unit);
     }
@@ -4385,7 +4365,7 @@ function combatGoal(state, rt, unit) {
                 return null;
             }
             unit.action='walk';
-            return target.isCore ? hullExterior(target,unit,unit.radius+1) : target;
+            return target.isCore ? VillageHull.exterior(target,unit,unit.radius+1) : target;
         }
         const retreat = rangedRetreat(state, rt, unit, target, reach);
         if (retreat) {
@@ -4398,7 +4378,7 @@ function combatGoal(state, rt, unit) {
         }
         unit.action = 'walk';
         if (def.range > 50) return target;
-        if (target.isCore) return hullExterior(target, unit, unit.radius + 1);
+        if (target.isCore) return VillageHull.exterior(target, unit, unit.radius + 1);
         const angle = DMath.atan2(unit.y - target.y, unit.x - target.x);
         // Tangential access around a large target keeps rear soldiers flowing into contact.
         const spread = ((unit.id % 7) - 3) * 0.08;
@@ -4412,7 +4392,7 @@ function combatGoal(state, rt, unit) {
     if (response && unit.type !== 'repair' && unit.type !== 'worker' && DISTANCE(unit, response.point) > COMBAT_AI.retreatMargin) {
         if (unit.spawnOrigin) { unit.fieldReturning = true; delete unit.roamTarget; }
         unit.action = 'walk';
-        return response.point.isCore ? hullExterior(response.point, unit, unit.radius + 1) : response.point;
+        return response.point.isCore ? VillageHull.exterior(response.point, unit, unit.radius + 1) : response.point;
     }
     if (unit.spawnOrigin) {
         const home={x:unit.homeX,y:unit.homeY};
@@ -4566,7 +4546,7 @@ function beginVillageTurnRecovery(state, rt) {
     const used = base.turnRecovery?.used ?? 0;
     if (used >= MAX_TURN_RECOVERIES) return false;
     const others = state.villages.filter((v) => v.base !== base).map((v) => v.base);
-    const steps = planVillageTurnRecovery(base, base.target, villageNavigation(rt, base).terrain, others, FP);
+    const steps = VillageRoute.turnRecovery(base, base.target, villageNavigation(rt, base).terrain, others, FP);
     if (!steps) return false;
     base.route = null;
     base.turnRecovery = { steps, index: 0, used: used + 1 };
@@ -4585,7 +4565,7 @@ function turnRecoveryStep(base, dtMs) {
             base.moving = true;
             return { ...directStep(base, step.x, step.y, CONFIG.villageSpeed, dtMs, 1 / FP), turnTo: step.heading };
         }
-        if (Math.abs(headingDelta(villageHeading(base), step.heading)) > 1e-5)
+        if (Math.abs(VillageFrame.headingDelta(VillageFrame.heading(base), step.heading)) > 1e-5)
             return { x: base.x, y: base.y, turnTo: step.heading };
         plan.index++;
     }
@@ -4597,11 +4577,11 @@ function canMarch(state, rt, remaining) {
     if (!rulesOf(state).expedition || remaining <= MARCH.approach) return false;
     const { base } = state;
     if (state.villages.some(v => hostile(base, v.base) &&
-        hullDistance(v.base, base) <= base.radius + MARCH.deployment)) return false;
+        VillageHull.distance(v.base, base) <= base.radius + MARCH.deployment)) return false;
     queryHostileUnits(rt, base, base.x, base.y, base.radius + MARCH.deployment);
     for (const i of rt.nearby) {
         const unit = state.units[i];
-        if (unit.type !== 'worker' && hostile(base, unit) && hullDistance(base, unit) <= MARCH.deployment)
+        if (unit.type !== 'worker' && hostile(base, unit) && VillageHull.distance(base, unit) <= MARCH.deployment)
             return false;
     }
     return true;
@@ -4619,7 +4599,7 @@ function baseGoal(state, rt, dtMs) {
         delete base.overclock;
         const dx = base.jumpAim.x - base.x, dy = base.jumpAim.y - base.y;
         return { x: base.x, y: base.y, turnTo: DMath.hypot(dx, dy) < 1 / FP
-            ? villageHeading(base) : DMath.atan2(dy, dx) };
+            ? VillageFrame.heading(base) : DMath.atan2(dy, dx) };
     }
     if (!base.target || portalFor(state)?.held) return { x: base.x, y: base.y };
     if (attacking && !rt.playerCombat.some((u) => owned(state, u))) {
@@ -4632,7 +4612,7 @@ function baseGoal(state, rt, dtMs) {
     if (remaining < BASE_ARRIVAL_DISTANCE) {
         if (remaining > 1 / FP) base.dir = DMath.atan2(base.target.y - base.y, base.target.x - base.x);
         if ((wasMoving || remaining > 1 / FP) &&
-            Math.abs(headingDelta(villageHeading(base), base.dir)) > 1e-5)
+            Math.abs(VillageFrame.headingDelta(VillageFrame.heading(base), base.dir)) > 1e-5)
             return { x: base.x, y: base.y, turnTo: base.dir };
         setBaseDestination(base);
         return { x: base.x, y: base.y };
@@ -4679,7 +4659,7 @@ function baseGoal(state, rt, dtMs) {
     const engine = CONFIG.buildings.engine;
     let boost = 0;
     if (hasFacility(state, 'engine')) {
-        const turn = Math.abs(headingDelta(villageHeading(base), DMath.atan2(goal.y - base.y, goal.x - base.x)));
+        const turn = Math.abs(VillageFrame.headingDelta(VillageFrame.heading(base), DMath.atan2(goal.y - base.y, goal.x - base.x)));
         const ramp = dtMs / engine.rampMs;
         const previous = Math.round((base.overclock ?? 0) / ramp);
         const steps = turn > Math.PI / 3 ? previous - 4 : previous + 1;
@@ -4705,22 +4685,22 @@ function sharesBodyHeight(a, b) {
 function portalYieldGoal(state, rt, unit, baseDesired) {
     const base = state.base;
     const next = { ...base, ...baseDesired };
-    const { halfWidth, halfHeight } = villageShape(base);
-    const local = worldToLocal(base, unit.x, unit.y);
+    const { halfWidth, halfHeight } = VillageFrame.shape(base);
+    const local = VillageFrame.toLocal(base, unit.x, unit.y);
     const clearance = unit.radius + NAVIGATION.smallRadius;
     const x = halfWidth + clearance, y = halfHeight + clearance;
-    const currentGap = hullDistance(base, unit);
+    const currentGap = VillageHull.distance(base, unit);
     const candidates = [
         [-x, -y], [x, -y], [-x, y], [x, y],
         [-x, local.y], [x, local.y],
         [local.x, -y], [local.x, y],
-    ].map(([dx,dy]) => localToWorld(base,dx,dy));
+    ].map(([dx,dy]) => VillageFrame.toWorld(base,dx,dy));
     const clear = (ax, ay, bx, by) => rt.field.segmentClear(ax, ay, bx, by, unit.radius, null, true, 0);
     let best = null, distance = Infinity;
     for (const point of candidates) {
-        if (hullDistance(next, point) < unit.radius ||
+        if (VillageHull.distance(next, point) < unit.radius ||
             !clear(unit.x, unit.y, point.x, point.y) ||
-            hullSegmentDistance(base, unit.x, unit.y, point.x, point.y) < Math.min(currentGap, unit.radius) - 1 / FP)
+            VillageHull.segmentDistance(base, unit.x, unit.y, point.x, point.y) < Math.min(currentGap, unit.radius) - 1 / FP)
             continue;
         const d = DISTANCE(unit, point);
         if (d < distance && d > 1 / FP) { best = point; distance = d; }
@@ -4880,8 +4860,8 @@ function airContactRemainder(rt, body, pose, impulse, sign, ms) {
 function solveAirVillageContact(bases, motions, rt, i, j, nowMs, dtMs, anchor) {
     const a = bases[i].base, b = bases[j].base;
     const na = motions[i], nb = motions[j];
-    if (hullMotionClear(a, na, b, nb) && !hullSeparation(a, b) &&
-        !hullSeparation({ ...a, ...na }, { ...b, ...nb })) return;
+    if (VillageHull.motionClear(a, na, b, nb) && !VillageHull.separation(a, b) &&
+        !VillageHull.separation({ ...a, ...na }, { ...b, ...nb })) return;
     const start = nowMs - dtMs;
     const contact = VillageCollision.firstContact(a, na, b, nb, start, dtMs);
     if (!contact) return;
@@ -4895,8 +4875,8 @@ function solveAirVillageContact(bases, motions, rt, i, j, nowMs, dtMs, anchor) {
         rt.hullHits.push({ a, b, impulse: DMath.hypot(DMath.hypot(impulse.x, impulse.y), impulse.z) });
     applyAirContact(pa, impulse, 1, normal, nowMs, atMs, anchor, !b.jump);
     applyAirContact(pb, impulse, -1, normal, nowMs, atMs, anchor, !a.jump);
-    motions[i] = airContactRemainder(rt, pa, interpolateVillageMotion(a, na, t), impulse, 1, nowMs - atMs);
-    motions[j] = airContactRemainder(rt, pb, interpolateVillageMotion(b, nb, t), impulse, -1, nowMs - atMs);
+    motions[i] = airContactRemainder(rt, pa, VillageFrame.interpolate(a, na, t), impulse, 1, nowMs - atMs);
+    motions[j] = airContactRemainder(rt, pb, VillageFrame.interpolate(b, nb, t), impulse, -1, nowMs - atMs);
 }
 
 function separateVillagePositions(bases, motions, rt, dtMs, nowMs) {
@@ -4909,14 +4889,14 @@ function separateVillagePositions(bases, motions, rt, dtMs, nowMs) {
             solveAirVillageContact(bases, motions, rt, i, j, nowMs, dtMs, anchor);
             continue;
         }
-        const existing=hullSeparation(a,b);
+        const existing=VillageHull.separation(a,b);
         if(existing){
             // Expansion or old saves can begin in contact. Let a separating move
             // finish normally; only correct the actual remaining penetration.
-            const overlap=hullSeparation({...a,...motions[i]},{...b,...motions[j]});
+            const overlap=VillageHull.separation({...a,...motions[i]},{...b,...motions[j]});
             if(!overlap)continue;
             exchangeVillageMomentum(a,b,motions[i],motions[j],dtMs,overlap);
-            const first=hullTravelDistance(a,motions[i])>0?i:j;
+            const first=VillageFrame.travelDistance(a,motions[i])>0?i:j;
             for(const k of [first,first===i?j:i]){
                 const sign=k===i?1:-1,base=bases[k].base;
                 const at=motions[k], next={...at,x:at.x+sign*overlap.x,y:at.y+sign*overlap.y};
@@ -4924,24 +4904,24 @@ function separateVillagePositions(bases, motions, rt, dtMs, nowMs) {
             }
             continue;
         }
-        if(hullMotionClear(a,motions[i],b,motions[j]))continue;
+        if(VillageHull.motionClear(a,motions[i],b,motions[j]))continue;
         const na=motions[i],nb=motions[j];
         let low=0,high=1;
         for(let k=0;k<10;k++){
             const mid=(low+high)/2;
-            if(hullMotionClear(a,interpolateVillageMotion(a,na,mid),b,interpolateVillageMotion(b,nb,mid)))low=mid;
+            if(VillageHull.motionClear(a,VillageFrame.interpolate(a,na,mid),b,VillageFrame.interpolate(b,nb,mid)))low=mid;
             else high=mid;
         }
-        const ca=interpolateVillageMotion(a,na,high), cb=interpolateVillageMotion(b,nb,high);
-        const impulse = exchangeVillageMomentum(a,b,na,nb,dtMs,hullSeparation({...a,...ca},{...b,...cb}));
+        const ca=VillageFrame.interpolate(a,na,high), cb=VillageFrame.interpolate(b,nb,high);
+        const impulse = exchangeVillageMomentum(a,b,na,nb,dtMs,VillageHull.separation({...a,...ca},{...b,...cb}));
         if (impulse && orbitGap(a, b, 0.1) > 0.1) rt.hullHits.push({ a, b, impulse });
-        motions[i]=interpolateVillageMotion(a,na,low);
-        motions[j]=interpolateVillageMotion(b,nb,low);
+        motions[i]=VillageFrame.interpolate(a,na,low);
+        motions[j]=VillageFrame.interpolate(b,nb,low);
     }
     for (const [base, vertical] of anchor) base.jump.vertical = vertical;
 }
 function unitHullContact(rt, base, next, unit, endpoint, bodies, index) {
-    hullUnitMotion(base, next, unit, endpoint, unit.radius, rt.motion);
+    VillageHull.unitMotion(base, next, unit, endpoint, unit.radius, rt.motion);
     if (bodies && bodies.flags[index] & DYNAMIC) {
         const { nx, ny } = rt.motion;
         const inward = bodies.ivx[index] * nx + bodies.ivy[index] * ny;
@@ -4968,21 +4948,21 @@ function limitVillagePush(state, bases, motions, rt, bodies, active) {
         const portal = portalFor(bases[j]);
         const base = bases[j].base;
         let next = motions[j];
-        const travel = hullTravelDistance(base, next);
+        const travel = VillageFrame.travelDistance(base, next);
         if (travel < 1 / FP) continue;
         for (let i = 0; i < active.length; i++) {
             const unit = active[i],
                 endpoint = { x: bodies.x[i] / FP, y: bodies.y[i] / FP };
             if (clearsVillageHeight(rt.movementHulls[j], unit)) continue;
             const reach = unit.radius + DISTANCE(unit, endpoint) + travel;
-            if (hullDistance(base, unit) > reach || rt.field.pointClear(unit.x, unit.y, reach))
+            if (VillageHull.distance(base, unit) > reach || rt.field.pointClear(unit.x, unit.y, reach))
                 continue;
             // Existing contact overlap must not freeze a deck that is moving away.
             // A valid starting contact still cannot become a new overlap.
-            const minimumGap = Math.min(unit.radius, hullDistance(base, unit)) - 1 / FP;
+            const minimumGap = Math.min(unit.radius, VillageHull.distance(base, unit)) - 1 / FP;
             const fits = (position) => {
                 const contact = unitHullContact(rt, base, position, unit, endpoint);
-                return hullDistance({ ...base, ...position }, contact) >= minimumGap;
+                return VillageHull.distance({ ...base, ...position }, contact) >= minimumGap;
             };
             if (fits(next)) continue;
             if (portal && unit.villageId === bases[j].id) portal.yielding.add(unit.id);
@@ -4990,7 +4970,7 @@ function limitVillagePush(state, bases, motions, rt, bodies, active) {
             // last reachable contact, using the same sweep as the final unit placement.
             let low = 0,
                 high = 1;
-            const at = (fraction) => interpolateVillageMotion(base,next,fraction);
+            const at = (fraction) => VillageFrame.interpolate(base,next,fraction);
             while ((high - low) * travel > 1 / FP) {
                 const mid = (low + high) / 2;
                 if (fits(at(mid))) low = mid;
@@ -5011,9 +4991,9 @@ function boundRamByHull(rt, bases, motions, unit, i, dtMs) {
         const { base } = bases[j];
         if (rt.movementHulls[j].liftMin > (unit.z ?? 0) + 2 * unit.radius) continue;
         const next = motions[j];
-        const reach = DISTANCE(unit, end) + unit.radius + hullTravelDistance(base, next);
-        if (hullDistance(base, unit) > reach) continue;
-        hullUnitMotion(base, next, unit, end, unit.radius, rt.motion);
+        const reach = DISTANCE(unit, end) + unit.radius + VillageFrame.travelDistance(base, next);
+        if (VillageHull.distance(base, unit) > reach) continue;
+        VillageHull.unitMotion(base, next, unit, end, unit.radius, rt.motion);
         const { x, y, nx, ny } = rt.motion;
         if (DMath.hypot(x - end.x, y - end.y) < 1 / FP) continue;
         end = { x, y };
@@ -5063,7 +5043,7 @@ function solveRamContact(state, rt, movers, ev) {
     const bx = bodies.x[j] / FP, by = bodies.y[j] / FP;
     // A village has a separate hull sweep from the circular-body solver.
     for (const { base } of state.villages) {
-        if (hullSegmentDistance(base, ax, ay, bx, by) <= 0) return false;
+        if (VillageHull.segmentDistance(base, ax, ay, bx, by) <= 0) return false;
     }
     const restitution = CONFIG.impact.restitution;
     const expected = (1 + restitution) * closing / (1 / bodies.mass[i] + 1 / bodies.mass[j]);
@@ -5155,7 +5135,7 @@ function moveBodies(state, rt, dtMs) {
             if (!pose) rt.orbitStarts.set(base, pose = {});
             pose.x = base.x;
             pose.y = base.y;
-            pose.heading = villageHeading(base);
+            pose.heading = VillageFrame.heading(base);
             pose.lift = VillageJump.lift(base, state.elapsedMs - dtMs);
             pose.cols = base.cols;
             pose.rows = base.rows;
@@ -5166,10 +5146,10 @@ function moveBodies(state, rt, dtMs) {
         const desired = villageMomentum(base, drive, dtMs, state.elapsedMs);
         const terrain = villageNavigation(rt, base).terrain;
         const moving = desired.x !== base.x || desired.y !== base.y;
-        let motion = { x:base.x,y:base.y,heading:villageHeading(base) };
+        let motion = { x:base.x,y:base.y,heading:VillageFrame.heading(base) };
         if (moving || desired.turnTo != null) {
             // Airborne momentum translates the hull; only ground steering can rotate it.
-            const targetHeading = base.jump ? motion.heading : turnHeading(motion.heading, desired.turnTo ?? base.dir, dtMs);
+            const targetHeading = base.jump ? motion.heading : VillageFrame.turnHeading(motion.heading, desired.turnTo ?? base.dir, dtMs);
             terrain.advancePose(base, { ...desired, heading:targetHeading }, motion);
             if (desired.march) motion.march = true;
         }
@@ -5186,7 +5166,7 @@ function moveBodies(state, rt, dtMs) {
         spend(village, { parts: 0, energy }, 'engine');
     }
     rt.movementHulls = bases.map(({ base }) => ({
-        base, ...villageBounds(base),
+        base, ...VillageFrame.bounds(base),
         liftMin: Math.min(VillageJump.lift(base, state.elapsedMs - dtMs), VillageJump.lift(base, state.elapsedMs)),
         liftMax: Math.max(VillageJump.lift(base, state.elapsedMs - dtMs), VillageJump.lift(base, state.elapsedMs)),
     }));
@@ -5255,7 +5235,7 @@ function moveBodies(state, rt, dtMs) {
     rt.solver.end();
     rt.solver.separate();
     limitVillagePush(state, bases, motions, rt, bodies, active);
-    const hullTravel = bases.map(({ base }, i) => hullTravelDistance(base, motions[i]));
+    const hullTravel = bases.map(({ base }, i) => VillageFrame.travelDistance(base, motions[i]));
     for (let i = 0; i < movers.length; i++) {
         const unit = movers[i];
         let endpoint = { x: bodies.x[i] / FP, y: bodies.y[i] / FP };
@@ -5270,7 +5250,7 @@ function moveBodies(state, rt, dtMs) {
             if (
                 Math.abs(unit.x - base.x) > halfWidth + bound ||
                 Math.abs(unit.y - base.y) > halfHeight + bound ||
-                hullDistance(base, unit) > bound
+                VillageHull.distance(base, unit) > bound
             ) continue;
             const free = endpoint;
             endpoint = unitHullContact(rt, base, next, unit, free, bodies, i);
@@ -5316,7 +5296,7 @@ function moveBodies(state, rt, dtMs) {
             for (let j=0;j<bases.length;j++) {
                 if (clearsVillageHeight(rt.movementHulls[j],part)) continue;
                 const at=finalHulls[j];
-                if (hullDistance(at,part)>part.radius+DISTANCE(part,dst)) continue;
+                if (VillageHull.distance(at,part)>part.radius+DISTANCE(part,dst)) continue;
                 dst=unitHullContact(rt,at,at,part,dst);
             }
             const v=rt.contactVelocity.get(part);
@@ -5331,7 +5311,7 @@ function moveBodies(state, rt, dtMs) {
     }
     for (let i = 0; i < bases.length; i++) {
         const v=bases[i],base=v.base,next=motions[i];
-        const travel=hullTravelDistance(base,next);
+        const travel=VillageFrame.travelDistance(base,next);
         if(base.target && !base.jumpAim && !base.jump && travel < 1/FP){
             base.turnBlockedMs=(base.turnBlockedMs??0)+dtMs;
             if(base.turnBlockedMs>=VILLAGE_TURN_STALL_MS){
@@ -5353,7 +5333,7 @@ function moveBodies(state, rt, dtMs) {
         base.moving=travel>1/FP;
         base.x=next.x;
         base.y=next.y;
-        base.heading=next.heading??villageHeading(base);
+        base.heading=next.heading??VillageFrame.heading(base);
         if (base.jump) landVillageJump(state, rt, base, state.elapsedMs);
     }
     // The solver already applied both reactions. Attribute equal damage once
@@ -5514,7 +5494,7 @@ function turretEnemy(state, rt, origin, range, minRange = 0, visited = null, att
     const cluster = splash > 0 ? [] : null;
     function consider(enemy) {
         if (!hostile(attacker, enemy) || enemy.hp <= 0 || visited?.some(other => other.id === enemy.id)) return;
-        const distance = enemy.isCore ? hullDistance(enemy, origin) : DISTANCE(origin, enemy);
+        const distance = enemy.isCore ? VillageHull.distance(enemy, origin) : DISTANCE(origin, enemy);
         if (distance < minRange || distance > range || (accept && !accept(enemy))) return;
         let rank = mode === 'diode' ? enemy.hp : 0;
         if (cluster && !enemy.isCore) {
@@ -5585,7 +5565,7 @@ function fireSwarm(state, rt, building, origin, first, weapon, details) {
         reserved.push(target);
         recordCombatAlert(state, target, origin);
         const start = swarmCell(state.base, building, slot);
-        const aim = target.isCore ? hullExterior(target, start) : target;
+        const aim = target.isCore ? VillageHull.exterior(target, start) : target;
         const delayMs = slot * weapon.staggerMs;
         launchProjectile(state, { ...origin, ...start }, target, weapon.damage, {
             speed: weapon.speed,
@@ -5621,7 +5601,7 @@ function fireTurret(state, rt, building, origin, target, weapon) {
         return;
     }
     recordCombatAlert(state, target, origin);
-    const aim = target.isCore ? hullExterior(target, origin) : target;
+    const aim = target.isCore ? VillageHull.exterior(target, origin) : target;
     effect(state, 'turret-fire', origin.x, origin.y, {
         ...details, tx: aim.x, ty: aim.y,
         ageMs: weapon.chainJumps ? 0 : TIME.stepMs, durationMs: 170,
@@ -5673,7 +5653,7 @@ function orbitHeightBand(enemy, nowMs, radius) {
 
 function orbitThreat(state, rt, weapon) {
     const { base } = state;
-    const { halfWidth, halfHeight } = villageShape(base);
+    const { halfWidth, halfHeight } = VillageFrame.shape(base);
     const radius = DMath.hypot(halfWidth, halfHeight) + weapon.range + actorRadiusLimit(state);
     queryHostileUnits(rt, state, base.x, base.y, radius);
     let threat = null, nearest = weapon.range;
@@ -5773,7 +5753,7 @@ function stepOrbit(state, rt, buildings, powered, threat) {
             if (!contact) return;
             const { low, high, to } = contact;
             // A swept-only contact must not remain latched once it has passed.
-            const gap = enemy.isCore ? hullDistance(enemy, b) : DISTANCE(enemy, b) - enemy.radius;
+            const gap = enemy.isCore ? VillageHull.distance(enemy, b) : DISTANCE(enemy, b) - enemy.radius;
             if (gap <= radius && lift >= low && lift <= high) contacts[i].push(enemy.id);
             if (old?.includes(enemy.id)) return;
             const radial = DMath.atan2(b.y - base.y, b.x - base.x);
@@ -6097,13 +6077,13 @@ function chargeRunEnd(state, rt, unit, angle, distance) {
     // The warning ends at the first contact along the launch direction. The
     // solver will resolve the rebound or tangent motion once it reaches it.
     for (const { base } of state.villages) {
-        const clearance = Math.min(hullDistance(base, unit), radius) - 1 / FP;
-        if (clearance < 0 || hullSegmentDistance(base, x, y, x + dx * end, y + dy * end) >= clearance)
+        const clearance = Math.min(VillageHull.distance(base, unit), radius) - 1 / FP;
+        if (clearance < 0 || VillageHull.segmentDistance(base, x, y, x + dx * end, y + dy * end) >= clearance)
             continue;
         let low = 0, high = end;
         while ((high - low) * distance > 1 / FP) {
             const middle = (low + high) / 2;
-            if (hullSegmentDistance(base, x, y, x + dx * middle, y + dy * middle) < clearance)
+            if (VillageHull.segmentDistance(base, x, y, x + dx * middle, y + dy * middle) < clearance)
                 high = middle;
             else
                 low = middle;
@@ -6144,8 +6124,8 @@ function leapScanReach(unit, profile) {
 }
 
 function beginFuseEntryLeap(state, rt, unit, profile, target) {
-    const distance = target.isCore ? hullDistance(target, unit) : DISTANCE(unit, target);
-    const point = target.isCore ? hullExterior(target, unit) : target;
+    const distance = target.isCore ? VillageHull.distance(target, unit) : DISTANCE(unit, target);
+    const point = target.isCore ? VillageHull.exterior(target, unit) : target;
     const direction = DMath.atan2(point.y - unit.y, point.x - unit.x);
     // Aim beside the current target, not through its body; reserve a full
     // radius along terrain/hulls before handing the launch to unit physics.
@@ -6367,7 +6347,7 @@ function bossPatternTarget(state, rt, unit, range) {
     let distance = range;
     const consider = (target) => {
         if (target.hp <= 0 || !hostile(unit, target)) return;
-        const gap = target.isCore ? hullDistance(target, unit) : DISTANCE(unit, target);
+        const gap = target.isCore ? VillageHull.distance(target, unit) : DISTANCE(unit, target);
         if (gap > distance || (gap === distance && nearest && target.id >= nearest.id)) return;
         if (!withinCombatArea(state, unit, target) || !canStrike(rt, unit, target, range)) return;
         nearest = target;
@@ -6375,7 +6355,7 @@ function bossPatternTarget(state, rt, unit, range) {
     };
     visitWeaponBodies(state, rt, consider);
     if (giantPattern(unit).force !== 'pull') for (const village of state.villages) consider(village.base);
-    return nearest?.isCore ? hullExterior(nearest, unit) : nearest;
+    return nearest?.isCore ? VillageHull.exterior(nearest, unit) : nearest;
 }
 
 function strikeContacts(state,rt,source,pattern,action,from,to) {
@@ -6500,7 +6480,7 @@ function advanceSwarm(state, rt, shot, weapon, dtMs) {
     if (target?.ownerUnit || target?.chain) shot.targetLink = target.linkIndex ?? 0;
     else delete shot.targetLink;
     if (target) {
-        const aim = target.isCore ? hullExterior(target, shot) : target;
+        const aim = target.isCore ? VillageHull.exterior(target, shot) : target;
         shot.tx = aim.x;
         shot.ty = aim.y;
     }
@@ -6630,7 +6610,7 @@ function updateCombat(state, rt, dtMs) {
         projectile.ageMs += dtMs;
         const target = trackedShotTarget(rt, projectile);
         if (target && target.hp > 0) {
-            const aim = target.isCore ? hullExterior(target, projectile) : target;
+            const aim = target.isCore ? VillageHull.exterior(target, projectile) : target;
             projectile.tx = aim.x;
             projectile.ty = aim.y;
         }
@@ -6816,7 +6796,7 @@ function cleanDeaths(state, rt) {
         battleReports.recordDesign(state, v);
         effect(state, 'ic-collapse', v.base.x, v.base.y, {
             durationMs: IC_COLLAPSE.durationMs, side: 1, radius: v.base.radius,
-            dir: villageHeading(v.base), halfHeight: villageShape(v.base).halfHeight,
+            dir: VillageFrame.heading(v.base), halfHeight: VillageFrame.shape(v.base).halfHeight,
         });
         if (rules.dropsVillageLoot(v)) {
             const parts = villageLoot(state, v);

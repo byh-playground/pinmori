@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-const { hullDistance } = await import('@game/village-footprint');
+const { VillageHull } = await import('@game/village-footprint');
 const { tacticalDecision } = await import('@game/village-tactics');
 const { VillageJumpPolicy } = await import('@game/village-jump-policy');
 
@@ -24,7 +24,7 @@ const view = (flags = {}) => ({
     sees: () => true, ...flags,
 });
 const options = { jumpAllowed: () => true,
-    finishShotClear: (origin, target, range) => hullDistance(target, origin) <= range };
+    finishShotClear: (origin, target, range) => VillageHull.distance(target, origin) <= range };
 const aim = 'village-jump-aim';
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 

@@ -2,7 +2,7 @@ import { deterministicMath as DMath } from './simulation-sdk.js';
 import { machineSlot } from './machine-slots.js';
 import { MACHINE_BUILDINGS } from './machines.js';
 import { horizontal, vertical } from './machine-mounts.js';
-import { hullExterior, localToWorld, villageShape, worldToLocal } from './village-footprint.js';
+import { VillageHull, VillageFrame } from './village-footprint.js';
 
 const mounted = (v, slot) => v.buildings.find((b) => b.progress >= 1 && machineSlot(b.type) === slot)?.type;
 const distance = (a, b) => DMath.hypot(a.x - b.x, a.y - b.y);
@@ -25,7 +25,7 @@ export function workingGap(type, base) {
         case 'boost':
             return 270;
         case 'ring': {
-            const { halfWidth, halfHeight } = villageShape(base);
+            const { halfWidth, halfHeight } = VillageFrame.shape(base);
             return DMath.hypot(halfWidth, halfHeight) * 1.12 - halfWidth;
         }
         default:
@@ -43,14 +43,14 @@ function flank(base, foe, front, view) {
         workingGap(front) > reach(theirFront)
     )
         return null;
-    const local = worldToLocal(foe.base, base.x, base.y);
-    const { halfHeight, halfWidth } = villageShape(foe.base);
-    const own = villageShape(base);
+    const local = VillageFrame.toLocal(foe.base, base.x, base.y);
+    const { halfHeight, halfWidth } = VillageFrame.shape(foe.base);
+    const own = VillageFrame.shape(base);
     const clearance = DMath.hypot(own.halfWidth, own.halfHeight) + 30;
     if (local.x < halfWidth || Math.abs(local.y) >= halfHeight + clearance * 0.75) return null;
     const sign = local.y < 0 ? -1 : 1;
     for (const side of [sign, -sign]) {
-        const point = localToWorld(foe.base, halfWidth, side * (halfHeight + clearance));
+        const point = VillageFrame.toWorld(foe.base, halfWidth, side * (halfHeight + clearance));
         if (view.allowed(point) && view.sees(point)) return point;
     }
     return null;
@@ -81,9 +81,9 @@ export function machineApproach(v, view, target) {
             }
         }
     }
-    const surface = aim.isCore ? hullExterior(aim, base) : aim;
+    const surface = aim.isCore ? VillageHull.exterior(aim, base) : aim;
     const range = distance(base, surface);
-    const { halfWidth } = villageShape(base);
+    const { halfWidth } = VillageFrame.shape(base);
     if (range <= 1 || range > halfWidth + (boost ? 1500 : 900)) return null;
     const direct = front && (!aim.isCore || (front !== 'wire' && front !== 'flip'));
     const approach = direct ? front : ring || boost || (front === 'wire' && front);
@@ -93,7 +93,7 @@ export function machineApproach(v, view, target) {
         // Fall back to the troop attack when reaching the target would
         // require driving through a spinning rim with a shorter weapon.
         if (mounted(foe, 'rim')) {
-            const other = villageShape(foe.base);
+            const other = VillageFrame.shape(foe.base);
             const outer = (DMath.hypot(other.halfWidth, other.halfHeight) * 175) / 132;
             if (gap + distance(surface, foe.base) < outer && !ring) return null;
         }

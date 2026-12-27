@@ -4,12 +4,7 @@ import { deterministicMath as DMath } from './simulation-sdk.js';
 import { horizontal, vertical, clawMount, rotorRate } from './machine-mounts.js';
 import { machinePlans } from './rect-build.js';
 import {
-    hullDistance,
-    hullExterior,
-    worldToLocal,
-    localToWorld,
-    villageHeading,
-    villageShape,
+    VillageHull, VillageFrame,
 } from './village-footprint.js';
 
 // Reach starts at the hull, so expanding the deck never buries a front weapon.
@@ -129,8 +124,8 @@ export const MACHINE_BUILDINGS = Object.freeze(
 );
 
 export function machineMount(base, type) {
-    const extent = type === 'ring' ? 0 : villageShape(base).halfWidth * (type === 'boost' ? -1 : 1);
-    return { ...localToWorld(base, extent, 0), dir: villageHeading(base) };
+    const extent = type === 'ring' ? 0 : VillageFrame.shape(base).halfWidth * (type === 'boost' ? -1 : 1);
+    return { ...VillageFrame.toWorld(base, extent, 0), dir: VillageFrame.heading(base) };
 }
 
 function signal(state, hooks, building, origin, point, ageMs = 0) {
@@ -154,12 +149,12 @@ function targets(state, rt, hooks, type, origin, visit) {
     const c = DMath.cos(origin.dir),
         s = DMath.sin(origin.dir);
     const ring = type === 'ring';
-    const { halfWidth, halfHeight } = villageShape(base);
+    const { halfWidth, halfHeight } = VillageFrame.shape(base);
     const inner = DMath.hypot(halfWidth, halfHeight);
     const outer = (inner * 175) / 132;
     const radius =
         (ring ? outer : spec.reach) + (spec.rotor || type === 'hammer' ? hooks.actorRadiusLimit(state) : 0);
-    const at = (x, y = 0) => localToWorld(base, halfWidth + x - nose, y);
+    const at = (x, y = 0) => VillageFrame.toWorld(base, halfWidth + x - nose, y);
     const pair = type === 'saw' && [at(saw.x, saw.offset), at(saw.x, -saw.offset)];
     const roller = type === 'drum' ? drum : type === 'vertical' ? vertical : null;
     const head = roller
@@ -171,10 +166,10 @@ function targets(state, rt, hooks, type, origin, visit) {
             : null;
     const visited = [];
     let first;
-    const contact = (enemy) => (enemy.isCore ? hullExterior(enemy, origin) : enemy);
+    const contact = (enemy) => (enemy.isCore ? VillageHull.exterior(enemy, origin) : enemy);
     function gap(enemy, center) {
         return enemy.isCore
-            ? hullDistance(enemy, center)
+            ? VillageHull.distance(enemy, center)
             : DMath.hypot(enemy.x - center.x, enemy.y - center.y) - enemy.radius;
     }
     function accepts(enemy) {
@@ -186,16 +181,16 @@ function targets(state, rt, hooks, type, origin, visit) {
             const distance = gap(enemy, origin);
             if (distance > outer) return false;
             if (!enemy.isCore) return distance + 2 * enemy.radius >= inner;
-            const far = worldToLocal(enemy, base.x, base.y);
-            const size = villageShape(enemy);
+            const far = VillageFrame.toLocal(enemy, base.x, base.y);
+            const size = VillageFrame.shape(enemy);
             return DMath.hypot(Math.abs(far.x) + size.halfWidth, Math.abs(far.y) + size.halfHeight) >= inner;
         }
         if (pair) return gap(enemy, pair[0]) <= saw.r || gap(enemy, pair[1]) <= saw.r;
         if (type === 'bar') return gap(enemy, head) <= bar.r;
         if (type === 'hammer') return gap(enemy, head) <= spec.splash;
         if (roller) {
-            if (enemy.isCore && hullDistance(enemy, head) === 0) return true;
-            const point = enemy.isCore ? hullExterior(enemy, head) : enemy;
+            if (enemy.isCore && VillageHull.distance(enemy, head) === 0) return true;
+            const point = enemy.isCore ? VillageHull.exterior(enemy, head) : enemy;
             const x = point.x - head.x,
                 y = point.y - head.y;
             const forward = Math.max(0, Math.abs(x * c + y * s) - roller.r);
@@ -225,7 +220,7 @@ function targets(state, rt, hooks, type, origin, visit) {
             // body receives only one impulse even if both blades hit it.
             const side = pair ? Math.sign(gap(target, pair[1]) - gap(target, pair[0])) : 1;
             const hub = pair ? pair[side < 0 ? 1 : 0] : head ?? origin;
-            const edge = target.isCore ? hullExterior(target, hub) : point;
+            const edge = target.isCore ? VillageHull.exterior(target, hub) : point;
             const x = edge.x - hub.x, y = edge.y - hub.y;
             const distance = DMath.hypot(x, y);
             const radius = roller ? roller.r : pair ? saw.r : ring ? inner : Math.min(bar.r, distance + (target.isCore ? 0 : target.radius));
@@ -260,7 +255,7 @@ export function machineDrive(state, rt, hooks, desired, dtMs) {
     const dx = desired.x - base.x,
         dy = desired.y - base.y;
     const length = DMath.hypot(dx, dy);
-    const heading = villageHeading(base);
+    const heading = VillageFrame.heading(base);
     if (!length || dx * DMath.cos(heading) + dy * DMath.sin(heading) < length * 0.8) return desired;
     let speedGain = 0, boosted = false;
     for (const b of state.buildings) {

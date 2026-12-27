@@ -4,7 +4,7 @@ import './lib/game-imports.mjs';
 const { CONFIG, FP, createBattleWorld, restoreGame, snapshotGame, stepGame, TIME } = await import('@game/sim');
 const { createForecast } = await import('@game/forecast');
 const { rectangleCells } = await import('@game/rect-build');
-const { villageShape, hullDistance } = await import('@game/village-footprint');
+const { VillageFrame, VillageHull } = await import('@game/village-footprint');
 const { chainSpec, contactBodies, initArticulation } = await import('../src/articulated-body.js');
 const { giantEncounter } = await import('../src/debug-campaign.js');
 const { GIANTS, giantId } = await import('../src/giants.js');
@@ -26,7 +26,7 @@ function encounter(index, { gap = 56, ram = true, angle = -Math.PI / 2 } = {}) {
     const world = createBattleWorld({ a, b, distance: 1100 });
     const boss = world.units[0];
     const dx = Math.cos(angle) * stride, dy = Math.sin(angle) * stride;
-    const x = world.base.x + villageShape(world.base).halfWidth + gap + dx * index;
+    const x = world.base.x + VillageFrame.shape(world.base).halfWidth + gap + dx * index;
     const y = world.base.y + dy * index;
     const hp = GIANTS[5].hp;
     Object.assign(boss, { type: 'charger', boss: true, giant: 5, x, y, homeX: x, homeY: y, dir: angle,
@@ -48,7 +48,7 @@ function strike(index) {
     const { world, boss, x } = encounter(index);
     assert.equal(contactBodies(boss).length, 7);
     if (index === 6)
-        assert(hullDistance(world.base, boss) > CONFIG.buildings.ram.machine.reach,
+        assert(VillageHull.distance(world.base, boss) > CONFIG.buildings.ram.machine.reach,
             'the head must be out of reach during a tail strike');
     stepGame(world, move(world));
     const loss = boss.maxHp - boss.hp;
@@ -131,7 +131,7 @@ for (let index = 0; index <= 6; index++) strike(index);
     for (let i = 0; i < 5; i++) stepGame(world);
     const tail = contactBodies(boss).at(-1);
     assert(tail.x > before, 'bare hull passes through the tail');
-    assert(hullDistance(world.base, tail) >= tail.radius - 0.1, 'tail left embedded in moving deck');
+    assert(VillageHull.distance(world.base, tail) >= tail.radius - 0.1, 'tail left embedded in moving deck');
 }
 
 // Restore a real habitat giant in motion and advance all three copies independently.

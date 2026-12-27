@@ -3,7 +3,7 @@ import { machineDisplay } from './machine-display.js';
 import { CombatLabelMotion, COMBAT_GLYPH_ADVANCE, COMBAT_LABELS, CombatLabelTracks } from './combat-labels.js';
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
 import { VillageJumpPolicy } from './village-jump-policy.js';
-import { createVillageTerrain, hullSeparation } from '@game/village-footprint';
+import { VillageHull, VillageTerrain, VillageFrame } from '@game/village-footprint';
 import { makeTerrainPresentation, terrainTile } from './campaign-terrain-render.js';
 import { distanceToTerrainRect } from './campaign-terrain.js';
 import { CameraViewport, OrthographicProjection } from '@gamekit/camera';
@@ -16,7 +16,7 @@ import { OPEN_WORLD } from '@game/world-ecology';
 import { rulesOf } from './mode-rules.js';
 import { VillageIdentity } from './village-identity.js';
 import { powerConnection, getChargingPad, getCircuitLane, getVillagePath, getCombatAlert } from '@game/sim';
-import { hullDistance, hullRayDistance } from '@game/village-footprint';
+
 import { boardDefinition, isOpenCampaign } from '@game/board-runtime';
 import { BoardLighting } from './board-lighting.js';
 import { SurfaceDetails, surfaceDetailClearings } from '@game/world-scenery';
@@ -26,7 +26,7 @@ import { occupiesCell } from './grid-patterns.js';
 import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGeometry } from './orbit.js';
 import { DEPOSITS, IC_COLLAPSE, MULTIPLAYER_PLAYER_FACTIONS, PORTAL } from '@game/content';
 import { UnitGrowth } from '@game/unit-growth';
-import { villageCellSize, villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
+
 import { createFacePainter, projectedAxes, visibleSides } from './facility-face-probe.js';
 import { unitBodyScale } from './campaign-encounters.js';
 import { createGiantMotion, drawRig } from './giant-motion.js';
@@ -53,11 +53,11 @@ import {
 } from '@game/art';
 
 const TAU = Math.PI * 2;
-const facilityScale = (base) => villageCellSize(base) / CELL.width;
+const facilityScale = (base) => VillageFrame.cellSize(base) / CELL.width;
 const CARDINAL_EDGES = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 function buildCell(base, point) {
-    const size = villageCellSize(base);
-    const local = worldToLocal(base, point.x, point.y);
+    const size = VillageFrame.cellSize(base);
+    const local = VillageFrame.toLocal(base, point.x, point.y);
     const col = Math.floor((local.x + (base.cols * size) / 2) / size);
     const row = Math.floor((local.y + (base.rows * size) / 2) / size);
     return { col, row, inBounds: col >= 0 && row >= 0 && col < base.cols && row < base.rows };
@@ -598,14 +598,14 @@ export class GameRenderer {
     // Match picking to the displayed deck, even while the simulation turns.
     buildRectBounds(state, rect) {
         const { view, base, z } = this.buildView(state);
-        const size = villageCellSize(base);
+        const size = VillageFrame.cellSize(base);
         const x = (rect.col - base.cols / 2) * size;
         const y = (rect.row - base.rows / 2) * size;
         const point = {};
         let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
         for (const dx of [0, rect.w * size]) {
             for (const dy of [0, rect.h * size]) {
-                const world = localToWorld(base, x + dx, y + dy);
+                const world = VillageFrame.toWorld(base, x + dx, y + dy);
                 view.worldToScreenInto(world.x, world.y, z, point);
                 view.screenToClientInto(point.x, point.y, point);
                 left = Math.min(left, point.x);
@@ -629,7 +629,7 @@ export class GameRenderer {
         if (!state) return;
         state = this.displaySource === state && this.displayState?.base ? this.displayState : state;
         const { base } = state;
-        const shape = villageBounds(base);
+        const shape = VillageFrame.bounds(base);
         const width = area?.width || this.viewport.width;
         const height = area?.height || this.viewport.height;
         const centerX = (area?.left || 0) + width / 2;
@@ -969,7 +969,7 @@ export class GameRenderer {
             let lead = this.narrow ? 112 : 240;
             if (this.narrow && state.base.compactGrid) {
                 // Give the growing deck the horizontal space previously used for look-ahead.
-                const { halfWidth, halfHeight } = villageShape(state.base);
+                const { halfWidth, halfHeight } = VillageFrame.shape(state.base);
                 const room = this.viewport.width / (2 * this.camera.zoom) - Math.hypot(halfWidth, halfHeight);
                 lead = clamp(room / YAW_COS, -10, lead);
             }
@@ -1932,31 +1932,31 @@ export class GameRenderer {
 
     drawJumpAim(state, heldMs) {
         const { base } = this.displaySource;
-        const { halfWidth: w, halfHeight: h } = villageShape(base);
+        const { halfWidth: w, halfHeight: h } = VillageFrame.shape(base);
         const map = this.map;
         const cached = this.jumpTerrain;
         if (cached?.map !== map || cached.w !== w || cached.h !== h) {
-            this.jumpTerrain = { map, w, h, terrain: createVillageTerrain({
+            this.jumpTerrain = { map, w, h, terrain: new VillageTerrain({
                 width: map.width, height: map.height, landmarks: map.landmarks,
                 blockedRects: map.terrainWalls ?? [], fixedPoint: FP, base,
             }) };
         }
         // Predict free flight up to static contact. Moving villages can still deflect a jump.
         const distance = VillageJump.distance(base, heldMs);
-        const heading = villageHeading(base);
-        const target = { ...localToWorld(base, distance, 0), heading };
+        const heading = VillageFrame.heading(base);
+        const target = { ...VillageFrame.toWorld(base, distance, 0), heading };
         const end = this.jumpTerrain.terrain.advancePose(base, target, {});
         const landing = { ...base, ...end };
         const travel = Math.hypot(end.x - base.x, end.y - base.y);
         const nearby = state.villages.filter(v => v.id !== state.localVillageId && v.base.hp > 0);
-        const blocked = travel < distance - 1 || nearby.some(v => hullSeparation(landing, v.base));
+        const blocked = travel < distance - 1 || nearby.some(v => VillageHull.separation(landing, v.base));
         const threatened = blocked || VillageJumpPolicy.clearance(landing, {
             enemies: state.units.filter(unit => unit.side === 1), fortifications: nearby,
         }) <= 0;
         const color = threatened ? danger : this.campaignVisibility.sees(end) ? cyan : sunlight;
         const shade = threatened ? '#681732' : '#143949';
         const stroke = 1 / this.camera.zoom;
-        const pose = villageTransform(landing);
+        const pose = VillageFrame.transform(landing);
         const pt = (x, y) => this.deckProject(pose, end.x + x, end.y + y);
         const rim = [pt(-w,-h), pt(w,-h), pt(w,h), pt(-w,h)];
         this.fill(rim, threatened ? 'rgba(255,87,92,.21)' : 'rgba(104,245,238,.16)');
@@ -1985,7 +1985,7 @@ export class GameRenderer {
             let count = 0;
             for (const u of state.units) {
                 if (u.side !== 1 || u.hp <= 0 || u.z > 0 || !this.campaignVisibility.sees(u) ||
-                    hullDistance(landing, u) > VILLAGE_JUMP.landingMargin + u.radius) continue;
+                    VillageHull.distance(landing, u) > VILLAGE_JUMP.landingMargin + u.radius) continue;
                 count++;
                 const p = project(u.x, u.y, 42);
                 const arrow = (x,y) => ({x:p.x+x*stroke, y:p.y+y*stroke});
@@ -2009,7 +2009,7 @@ export class GameRenderer {
         for (let i = 1; i <= 18; i++) {
             const t = duration * i / 18;
             const stride = distance * VillageJump.horizontalSeconds(jump, 0, t, step) / total;
-            const p = localToWorld(base, Math.min(stride, travel), 0);
+            const p = VillageFrame.toWorld(base, Math.min(stride, travel), 0);
             const dot = project(p.x, p.y, VillageJump.offset(jump, t));
             const r = (i === 18 ? 6 : 2.5) * stroke;
             this.painter.ellipse(dot.x, dot.y, r + stroke, r + stroke, shade, 12);
@@ -2208,7 +2208,7 @@ export class GameRenderer {
 
     villageBarOffset(village) {
         // Clear the entire swept deck and flag, even while an expanded IC turns.
-        const { halfWidth, halfHeight } = villageShape(village.base);
+        const { halfWidth, halfHeight } = VillageFrame.shape(village.base);
         return Math.hypot(halfWidth, halfHeight) * PITCH_SIN + (this.getDeckHeight(village) + 85) * PITCH_COS;
     }
 
@@ -2216,10 +2216,10 @@ export class GameRenderer {
         const base = state.base;
         const hostile = (state.factionId ?? 0) !== 0;
         const trim = state.crest?.color ?? factionColor(state.factionId);
-        const shape = villageShape(base);
+        const shape = VillageFrame.shape(base);
         const { x, y, halfWidth, halfHeight } = shape;
         const lift = this.villageLift(state);
-        const pose = { ...villageTransform(base), lift };
+        const pose = { ...VillageFrame.transform(base), lift };
         const heading=pose.heading, axes=projectedAxes(heading,project);
         const deckProject=(x,y,z=0)=>this.deckProject(pose,x,y,z);
         const poly=(points,color)=>this.polyWorld(points,color,pose);
@@ -2301,7 +2301,7 @@ export class GameRenderer {
         rect(left + 6, back + 6, right - 6, front - 6, deck + 0.1, '#c8a575');
         rect(left + 8, back + 8, right - 8, front - 8, deck + 0.15, '#101d34');
         rect(left + 12, back + 10, right - 12, front - 10, deck + 0.2, '#354259');
-        const size = villageCellSize(base);
+        const size = VillageFrame.cellSize(base);
         const scale = facilityScale(base);
         const gridLeft = x - (base.cols * size) / 2;
         const gridTop = y - (base.rows * size) / 2;
@@ -2373,7 +2373,7 @@ export class GameRenderer {
             facilities.push({ building, wx, wy, depth: project(wx, wy).depth });
             for (let i = 1; i < (building.cells?.length ?? 0); i++) {
                 const offset = building.cells[i];
-                const point = localToWorld(base, (building.col + offset.col + .5 - base.cols / 2) * size,
+                const point = VillageFrame.toWorld(base, (building.col + offset.col + .5 - base.cols / 2) * size,
                     (building.row + offset.row + .5 - base.rows / 2) * size);
                 facilities.push({ building, wx: point.x, wy: point.y, offset, slot: i, depth: project(point.x, point.y).depth });
             }
@@ -2498,7 +2498,7 @@ export class GameRenderer {
                 [-halfWidth + 21, halfHeight - 17],
                 [halfWidth - 22, -halfHeight + 18],
             ]) {
-                const tree = localToWorld(base, ox, oy);
+                const tree = VillageFrame.toWorld(base, ox, oy);
                 if (!facilities.some(({ wx, wy }) => Math.hypot(wx - tree.x, wy - tree.y) < 32)) {
                     this.drawDeckTree(x + ox, y + oy, deck + 1, pose, axes);
                 }
@@ -2642,7 +2642,7 @@ export class GameRenderer {
 
     drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, axes) {
         const { base } = state;
-        const size = villageCellSize(base);
+        const size = VillageFrame.cellSize(base);
         const scale = facilityScale(base);
         const inset = 0.9 * scale;
         const ctx = this.ctx;
@@ -3000,7 +3000,7 @@ export class GameRenderer {
         const pins = this.rolePins;
         if (!icon || unit.side || unit.hp <= 0 || pins.length >= 16) return;
         // A squad on the march is already identified by its rooftop emblem.
-        if (unit.action !== 'attack' && hullDistance(base, unit) < CELL.width * 3) return;
+        if (unit.action !== 'attack' && VillageHull.distance(base, unit) < CELL.width * 3) return;
         const zoom = this.camera.zoom;
         const x = pose.sx;
         const y = pose.sy - ((SPECIAL_ART[unit.type]?.top ?? 46) + 6) * pose.magnitude - 11 / zoom;
@@ -3026,7 +3026,7 @@ export class GameRenderer {
         const hit = base.hitMs > 0;
         const point = project(base.x, base.y, this.getDeckHeight(state));
         const invZoom = 1 / this.camera.zoom;
-        const { halfWidth, halfHeight } = villageShape(base);
+        const { halfWidth, halfHeight } = VillageFrame.shape(base);
         const radius = Math.hypot(halfWidth, halfHeight);
         if (!this.visible(point.x, point.y, radius + 50 * invZoom)) return;
         if (base.hp < base.maxHp) {
@@ -3043,7 +3043,7 @@ export class GameRenderer {
         const dy = strike ? Math.sin(strike.dir) : threat.y - base.y;
         const distance = Math.hypot(dx, dy);
         if (!distance) return;
-        const offset = (hullRayDistance(base, dx, dy) + 22 * invZoom) / distance;
+        const offset = (VillageHull.rayDistance(base, dx, dy) + 22 * invZoom) / distance;
         const edge = project(dx * offset, dy * offset);
         const x = point.x + edge.x, y = point.y + edge.y;
         const angle = Math.atan2(edge.y, edge.x);
@@ -4100,9 +4100,9 @@ export class GameRenderer {
             .map((entry) => {
                 const village = entry.kind === 'base' ? state : entry.item;
                 const base = village.base;
-                return {depth:entry.p.depth,base,shape:villageBounds(base),own:villageShape(base),
+                return {depth:entry.p.depth,base,shape:VillageFrame.bounds(base),own:VillageFrame.shape(base),
                     deckZ:this.getDeckHeight(village),
-                    axes:projectedAxes(villageHeading(base),project)};
+                    axes:projectedAxes(VillageFrame.heading(base),project)};
             });
         if (!villages.length) return;
         for (const entry of list) {
@@ -4113,7 +4113,7 @@ export class GameRenderer {
                 const { x, y, halfWidth, halfHeight } = shape;
                 if (Math.abs(actor.x - x) > halfWidth + reach ||
                     Math.abs(actor.y - y) > halfHeight + reach) continue;
-                const local=worldToLocal(base,actor.x,actor.y);
+                const local=VillageFrame.toLocal(base,actor.x,actor.y);
                 const front=(Math.abs(axes.du)>1e-9&&local.x*axes.du>own.halfWidth*Math.abs(axes.du))||
                     (Math.abs(axes.dv)>1e-9&&local.y*axes.dv>own.halfHeight*Math.abs(axes.dv));
                 const gap = entry.p.depth - depth;
@@ -4318,7 +4318,7 @@ export class GameRenderer {
             cols: base.cols,
             rows: base.rows,
             compactGrid: base.compactGrid,
-            heading: villageHeading(base),
+            heading: VillageFrame.heading(base),
             deckZ: this.getDeckHeight(state) + 0.2,
         });
         this.stats = { ...deviceStats, visibleUnits, visibleActors: list.length,

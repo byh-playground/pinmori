@@ -1,4 +1,4 @@
-import { localToWorld } from '@game/village-footprint';
+import { VillageFrame } from '@game/village-footprint';
 import { drawGear } from './machine-gear.js';
 import { fistPose } from './machine-fist.js';
 import { clawMount, rotorRate } from './machine-mounts.js';
@@ -14,7 +14,7 @@ export function machineDisplay(state, shape, lift, reduced) {
     const time = reduced ? 0 : state.elapsedMs / 1000;
     let nose, engine, ring, parts;
     const pose = (x) => ({
-        ...localToWorld(base, x, 0),
+        ...VillageFrame.toWorld(base, x, 0),
         heading: base.heading ?? 0,
         factionId: state.factionId,
         z: lift,

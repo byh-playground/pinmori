@@ -1,5 +1,5 @@
 import { ActorMotion } from './actor-motion.js';
-import { villageShape } from './village-footprint.js';
+import { VillageFrame } from './village-footprint.js';
 
 export const VILLAGE_JUMP = Object.freeze({
     minChargeMs: 200,
@@ -18,7 +18,7 @@ export class VillageJump {
     }
 
     static distance(base, heldMs) {
-        return 2 * villageShape(base).halfWidth * VILLAGE_JUMP.fullHullLengths * this.charge(heldMs);
+        return 2 * VillageFrame.shape(base).halfWidth * VILLAGE_JUMP.fullHullLengths * this.charge(heldMs);
     }
 
     static deckHeight(base) {

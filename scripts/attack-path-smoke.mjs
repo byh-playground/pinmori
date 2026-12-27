@@ -22,7 +22,7 @@ registerHooks({
 
 const { applyCommand, createGame, getWorldMap, stepGame } = await import('@game/sim');
 const { ObstacleField } = await import('@gamekit/geometry');
-const { terrainNavigation } = await import('../src/terrain-navigation.js');
+const { TerrainNavigation } = await import('../src/terrain-navigation.js');
 
 const fixture = () => {
     const game = createGame({ mode: 'campaign', seed: 271828 });
@@ -40,7 +40,7 @@ const polygons = map.terrainWalls.map(({ x, y, w, h }) => ({
 }));
 const field = new ObstacleField({ width: map.width, height: map.height, fixedPoint: 1024,
     polygons, circles: map.landmarks });
-const nav = terrainNavigation(map, field, { cellSize:40, largeRadius:110 }, true);
+const nav = TerrainNavigation.forMap(map, field, { cellSize:40, largeRadius:110 }, true);
 const grid = nav.graphFor(12).grid;
 assert.equal(grid.isOpen(grid.cellAt(wall.x + wall.w / 2, wall.y + wall.h / 2)), false);
 const right = wall.x + wall.w, bottom = wall.y + wall.h;

@@ -1,7 +1,7 @@
 import { deterministicMath as DMath } from './simulation-sdk.js';
 import { CONFIG, getBuildingPosition } from './sim.js';
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
-import { headingDelta, hullDistance, hullSeparation, villageHeading } from './village-footprint.js';
+import { VillageFrame, VillageHull } from './village-footprint.js';
 
 const SAFETY_GAP = 55;
 const SUPPORT_RADIUS = 300;
@@ -26,13 +26,13 @@ export class VillageJumpPolicy {
             if (!VillageJumpPolicy.#isCombatant(enemy) || (!def.damage && !def.special?.damage)) continue;
             const reach = Math.max(def.range,
                 (def.special?.range ?? 0) + (def.special?.blastRadius ?? 0));
-            nearest = Math.min(nearest, hullDistance(pose, enemy) - reach - enemy.radius);
+            nearest = Math.min(nearest, VillageHull.distance(pose, enemy) - reach - enemy.radius);
         }
         for (const village of view.fortifications) {
             for (const building of village.buildings) {
                 const weapon = VillageJumpPolicy.#weapon(building);
                 if (weapon) nearest = Math.min(nearest,
-                    hullDistance(pose, getBuildingPosition(village.base, building)) - weapon.range);
+                    VillageHull.distance(pose, getBuildingPosition(village.base, building)) - weapon.range);
             }
         }
         return nearest;
@@ -41,8 +41,8 @@ export class VillageJumpPolicy {
     static #isClearLanding(v, view, landing, options) {
         if (!view.allowed(landing) || !view.sees(landing) || !options.jumpAllowed(landing)) return false;
         return !v.villages.some(other => other !== v && other.base !== v.base && other.base.hp > 0 &&
-            view.sees(other.base) && hullSeparation(landing, other.base)) &&
-            !view.reports.some(({ target }) => hullDistance(landing, target) <= SUPPORT_RADIUS);
+            view.sees(other.base) && VillageHull.separation(landing, other.base)) &&
+            !view.reports.some(({ target }) => VillageHull.distance(landing, target) <= SUPPORT_RADIUS);
     }
 
     // Both policies produce the normal human aim command; all turn, sweep, air
@@ -51,7 +51,7 @@ export class VillageJumpPolicy {
         const { base } = v;
         if (typeof options.jumpAllowed !== 'function' || base.jumpAim || !VillageJump.ready(base, v.elapsedMs))
             return null;
-        const turn = Math.abs(headingDelta(villageHeading(base), heading));
+        const turn = Math.abs(VillageFrame.headingDelta(VillageFrame.heading(base), heading));
         const minimum = Math.max(VILLAGE_JUMP.minChargeMs, turn * 1000 / (Math.PI * 0.8));
         const step = CONFIG.timing.simulationStepMs;
         for (let heldMs = Math.ceil(minimum / step) * step; heldMs <= maxMs; heldMs += step) {
@@ -73,7 +73,7 @@ export class VillageJumpPolicy {
         return VillageJumpPolicy.#candidate(v, view, options, heading, 850, (landing, time, stride) => {
             if (stride > range || VillageJumpPolicy.clearance(landing, view) < SAFETY_GAP) return false;
             const shelter = (v.home && VillageJumpPolicy.#distance(landing, v.home) + SAFETY_GAP < VillageJumpPolicy.#distance(v.base, v.home)) ||
-                view.allies.some(u => VillageJumpPolicy.#isCombatant(u) && hullDistance(landing, u) <= SUPPORT_RADIUS &&
+                view.allies.some(u => VillageJumpPolicy.#isCombatant(u) && VillageHull.distance(landing, u) <= SUPPORT_RADIUS &&
                     VillageJumpPolicy.#distance(landing, u) < VillageJumpPolicy.#distance(v.base, u));
             if (!shelter) return false;
             // Favor walking by giving it an unobstructed, boosted estimate.
@@ -98,17 +98,17 @@ export class VillageJumpPolicy {
             const weapon = VillageJumpPolicy.#weapon(b);
             return weapon && (weapon.kind === 'diode' || weapon.kind === 'coil') &&
                 v.resources.energy >= weapon.energy && weapon.damage >= target.hp &&
-                hullDistance(target, getBuildingPosition(v.base, b)) > weapon.range;
+                VillageHull.distance(target, getBuildingPosition(v.base, b)) > weapon.range;
         });
         if (!finishers.length) return null;
         return VillageJumpPolicy.#candidate(v, view, options, DMath.atan2(awayY, awayX), 950, (landing, time) => {
             if (VillageJumpPolicy.clearance(landing, view) < SAFETY_GAP ||
-                view.enemies.some(u => VillageJumpPolicy.#isCombatant(u) && hullDistance(landing, u) <= SUPPORT_RADIUS) ||
-                !view.allies.some(u => VillageJumpPolicy.#isCombatant(u) && hullDistance(landing, u) <= SUPPORT_RADIUS)) return false;
+                view.enemies.some(u => VillageJumpPolicy.#isCombatant(u) && VillageHull.distance(landing, u) <= SUPPORT_RADIUS) ||
+                !view.allies.some(u => VillageJumpPolicy.#isCombatant(u) && VillageHull.distance(landing, u) <= SUPPORT_RADIUS)) return false;
             const stride = Math.min(goalDistance, CONFIG.villageSpeed * 2 * time);
             const expected = { ...target, x: target.x + moveX * stride / goalDistance,
                 y: target.y + moveY * stride / goalDistance };
-            if (hullSeparation(landing, target) || hullSeparation(landing, expected)) return false;
+            if (VillageHull.separation(landing, target) || VillageHull.separation(landing, expected)) return false;
             return finishers.some(b => {
                 const origin = getBuildingPosition(landing, b);
                 const range = CONFIG.buildings[b.type].weapon.range - SAFETY_GAP;

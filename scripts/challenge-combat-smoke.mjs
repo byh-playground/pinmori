@@ -24,7 +24,7 @@ const { createGame, createBattleWorld, applyCommand, stepGame } = await import('
 const { createChallenges } = await import('../src/challenges.js');
 const { noteOrbit } = await import('../src/challenge-combat.js');
 const { rectangleCells, rectangleSizes, rectangleTypes } = await import('../src/rect-build.js');
-const { localToWorld, villageShape } = await import('../src/village-footprint.js');
+const { VillageFrame } = await import('../src/village-footprint.js');
 const { OrbitMotion } = await import('../src/orbit.js');
 
 function fixture(type) {
@@ -68,13 +68,13 @@ function fixture(type) {
 // projectile, impulse and award paths from a particular steering pattern.
 function strike(type, reward, offsets) {
     const { game, tracker, enemies } = fixture(type);
-    const { halfWidth } = villageShape(game.base);
+    const { halfWidth } = VillageFrame.shape(game.base);
     assert(!tracker.unlocked.includes(reward));
     for (let n = 0; n < 48 && !tracker.unlocked.includes(reward); n++) {
         for (const [i, [dx, dy]] of offsets.entries()) {
             const [x, y] =
                 type === 'orbit' ? [dx * OrbitMotion.radius(game.base, 35), 0] : [halfWidth + dx, dy];
-            const point = localToWorld(game.base, x, y);
+            const point = VillageFrame.toWorld(game.base, x, y);
             const enemy = enemies[i];
             Object.assign(enemy, point, { homeX: point.x, homeY: point.y, z: 0 });
             delete enemy.impact;
@@ -121,10 +121,10 @@ strike('claw', 'crusher', [
 // Touching two enemies repeatedly on the same blade is still only one side.
 {
     const { game, tracker, enemies } = fixture('saw');
-    const { halfWidth } = villageShape(game.base);
+    const { halfWidth } = VillageFrame.shape(game.base);
     for (let i = 0; i < 9; i++) {
         for (const [index, y] of [35, 65].entries()) {
-            const p = localToWorld(game.base, halfWidth + 42, y);
+            const p = VillageFrame.toWorld(game.base, halfWidth + 42, y);
             Object.assign(enemies[index], p, { homeX: p.x, homeY: p.y, z: 0 });
             delete enemies[index].impact;
         }
@@ -137,7 +137,7 @@ strike('claw', 'crusher', [
 {
     const { game, tracker, enemies } = fixture('orbit');
     const v = game.villages[0];
-    const p = (sign) => localToWorld(game.base, sign * 200, 0);
+    const p = (sign) => VillageFrame.toWorld(game.base, sign * 200, 0);
     noteOrbit(v, enemies[0], p(1));
     noteOrbit(v, enemies[0], p(-1));
     assert(!tracker.unlocked.includes('ring'));
@@ -177,7 +177,7 @@ for (const lethalWire of [false, true]) {
         tracker,
         enemies: [enemy],
     } = fixture('wire');
-    const point = localToWorld(game.base, villageShape(game.base).halfWidth + 240, 0);
+    const point = VillageFrame.toWorld(game.base, VillageFrame.shape(game.base).halfWidth + 240, 0);
     const ally = game.units.find((u) => u.type === 'melee' && u.villageId === 0);
     Object.assign(enemy, point, { homeX: point.x, homeY: point.y, hp: lethalWire ? 1 : 5000 });
     for (let n = 0; n < 18 && !enemy.lastWire && enemy.hp > 0; n++) {
@@ -218,7 +218,7 @@ for (const type of ['ram', 'hammer']) {
     enemy.hp = 1;
     for (let n = 0; n < 18 && enemy.hp > 0; n++) {
         const dx = type === 'ram' ? 42 : 133;
-        const point = localToWorld(game.base, villageShape(game.base).halfWidth + dx, 0);
+        const point = VillageFrame.toWorld(game.base, VillageFrame.shape(game.base).halfWidth + dx, 0);
         Object.assign(enemy, point, { homeX: point.x, homeY: point.y });
         stepGame(game);
     }

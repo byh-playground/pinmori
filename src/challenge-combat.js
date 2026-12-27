@@ -1,6 +1,6 @@
 import { award, challengeState, progress } from './challenges.js';
 import { markRecovery, markSiege } from './challenge-field.js';
-import { worldToLocal } from './village-footprint.js';
+import { VillageFrame } from './village-footprint.js';
 
 // Only the highest count from a single action is progress. Separate volleys,
 // machines and villages never pool enemies towards a simultaneous hit.
@@ -54,7 +54,7 @@ export function noteOrbit(v, enemy, point) {
     if (!tracked || enemy.isCore || tracked.unlocked.includes('ring')) return;
     // Use the hull's heading at the hit. A lateral brush or one enemy
     // carried around to the other side is not a two-front defense.
-    const { x, y } = worldToLocal(v.base, point.x, point.y);
+    const { x, y } = VillageFrame.toLocal(v.base, point.x, point.y);
     if (Math.abs(x) < Math.abs(y)) return;
     const { memory } = tracked;
     const opposite = memory[x > 0 ? 'orbitBack' : 'orbitFront'];

@@ -24,7 +24,7 @@ const {
     applyCommand, capacity, CONFIG, createBattleWorld, createGame, getRectPreview, getBuildingAtCell,
     isOutdatedCampaignSave, restoreGame, snapshotGame, stepGame,
 } = await import('@game/sim');
-const { hullDistance } = await import('@game/village-footprint');
+const { VillageHull } = await import('@game/village-footprint');
 const { rectangleCells } = await import('../src/rect-build.js');
 
 const roles = [
@@ -156,7 +156,7 @@ for (const [type, hall, start, lowerRange, damage] of [
     let cue;
     for (let i = 0; i < 24 && enemy.hp === enemy.maxHp; i++) {
         stepGame(battle);
-        if (cue == null && actor.special) cue = hullDistance(enemy, actor);
+        if (cue == null && actor.special) cue = VillageHull.distance(enemy, actor);
     }
     assert.ok(cue >= lowerRange);
     assert.equal(enemy.maxHp - enemy.hp, damage);

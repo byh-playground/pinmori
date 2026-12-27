@@ -24,7 +24,7 @@ const { createBattleWorld, applyCommand, stepGame } = await import('@game/sim');
 const { tacticalDecision } = await import('@game/village-tactics');
 const { machineApproach, workingGap } = await import('@game/machine-tactics');
 const { rectangleCells, machinePlans } = await import('@game/rect-build');
-const { villageShape } = await import('@game/village-footprint');
+const { VillageFrame } = await import('@game/village-footprint');
 
 function deck(type) {
     const buildings = [{ type: 'core', col: 4, row: 2, count: 0 }];
@@ -91,7 +91,7 @@ for (const type of ['wire', 'flip']) {
     view.enemies = [guard];
     const point = machineApproach(v, view, other.base);
     assert(point.y > v.base.y);
-    const spacing = Math.hypot(point.x - guard.x, point.y - guard.y) - villageShape(v.base).halfWidth;
+    const spacing = Math.hypot(point.x - guard.x, point.y - guard.y) - VillageFrame.shape(v.base).halfWidth;
     assert(Math.abs(spacing - workingGap(type, v.base)) < 1e-6);
 }
 const far = encounter('boost', null, 1500);
