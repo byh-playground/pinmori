@@ -139,17 +139,11 @@ try {
         assert.equal(await page.locator('#rect-picker [data-place-type]').count(),1);
         assert.equal(await page.evaluate(type => window.__pinVillage.diagnostics().facilities.includes(type),expected),false);
         if (touch) {
-            // Keep both gestures in the same emulated device. Wait for the
-            // composited frame so the second touch hits the new menu.
-            await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-            const box = await option(expected).boundingBox();
+            // The build picker follows the board as the camera settles. A previously
+            // sampled bounding-box center may now hit the canvas. Use a real touch
+            // at the visible, hit-testable option (not a DOM click or force action).
             assert.ok(await option(expected).isEnabled());
-            await touch.send('Input.dispatchTouchEvent', {
-                type:'touchStart',
-                touchPoints:[{x:box.x+box.width/2, y:box.y+box.height/2}],
-            });
-            await page.evaluate(() => new Promise(done => requestAnimationFrame(done)));
-            await touch.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+            await option(expected).tap();
             await touch.detach();
         } else await option(expected).click();
         await page.locator('#rect-picker').waitFor({state:'hidden'});
