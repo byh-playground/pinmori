@@ -88,8 +88,10 @@ function woodpecker(root, t, attack) {
     const green = 0x7baa18, lime = 0xb9de33;
     const hips = group(g, 0, 1.24 + 0.055 * Math.sin(2 * t), 0);
     for (const s of sides) {
+        if (root.userData.chassis) continue;
         const knee = [s * 0.55, 0.68 + 0.06 * Math.cos(t), -0.05];
         const foot = group(g, s * 0.57, 0.18 + Math.max(0, s * Math.sin(t)) * 0.2, 0.28 + s * Math.sin(t) * 0.25);
+        if (s > 0) foot.name = 'shoe';
         rod(g, iron, [s * 0.52, hips.position.y, 0.26], knee, 0.174);
         cyl(g, steel, ...knee, 0.183, 0.325, 'x');
         rod(g, silver, knee, foot.position.toArray(), 0.111);
@@ -209,7 +211,7 @@ function scorpion(g, t, attack) {
     box(shell, red, 0, 0.424, 1.254, 0.96, 0.23, 0.71, 0.104);
 
     for (const side of sides) {
-        for (let i = 0; i < 3; ++i) {
+        if (!g.userData.chassis) for (let i = 0; i < 3; ++i) {
             const z = -0.96 + i * 0.543;
             const angle = t + Math.PI * i + side * Math.PI / 2;
             const knee = [side * (1.157 + i * 0.084), 0.848, z + 0.15 * Math.sin(angle)];

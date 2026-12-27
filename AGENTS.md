@@ -2,7 +2,7 @@
 
 작업 전에 [BLOOM 공통 개발 규칙](https://github.com/byh-playground/bloom-reference/blob/main/AGENTS.md)을 전체 읽고, [GameKit 모듈 색인](https://github.com/byh-playground/bloom-gamekit#하려는-일--모듈)을 확인한다. 이 문서는 핀모리 고유 사항만 기록한다.
 
-- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.70.1`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
+- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.71.0`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
 - 권위 상태와 게임 규칙은 `src/sim.js`, 콘텐츠 수치 및 병종 기준/역할 배율(`UNIT_BASE`/`UNIT_STATS`)은 `src/content.js`, 마을 외곽 계산은 `src/village-footprint.js`가 각각 소유한다. AI-008에 따라 확정된 수치와 내부 물리 정밀도를 보존하고, 사용자 표시 반올림을 시뮬레이션에 적용하지 않는다. 입력과 렌더는 판정을 중복하지 않는다.
 - 실행 원본은 루트 `index.html`, `src/`, `assets/`다. GitHub Pages의 게시 소스는 GitHub Actions다. [Pages 워크플로](.github/workflows/pages.yml)가 PM-016에 따라 `npm run build:pages`에서 GameKit 브라우저 빌드 및 PWA 검사를 마친 dist만 게시한다. 공유 원정의 전용 Worker 런타임과 매칭된 GameKit 어댑터만 npm run expedition:build로 불변 자산을 생성해 함께 커밋한다. [PWA.md](PWA.md)의 `npm run pwa:build` 및 `npm run pwa:check`는 PWA 메타·아이콘·worker만 생성·대조한다.
 - 외부 GameKit은 루트 `index.html` import map의 **버전 태그 고정**(`@0.80.1`, PM-015)을 사용한다. 커밋 해시·브랜치 주소로 바꾸지 않는다. SDK 검증값의 원본은 [src/gamekit-release.js](src/gamekit-release.js)다.
@@ -43,6 +43,10 @@
 - 첫 원정 FTUE 및 시작 필드 분포는 CONTRACT.md 0.13.0을 따른다. 0.53.0부터 새 싱글 원정에 생성 버전 11과 고밀도 마을 격자를 쓴다. 이전 캠페인 저장은 비호환으로 안내하며 자동 삭제·변환하지 않는다.
 
 - 마을 회전과 회전기 공통 궤도는 `village-footprint.js`의 로컬↔월드 변환과 OBB 권위 판정을 공유한다. 판의 로컬 +X는 정면이다. 시설 면 투영을 기존 아틀라스/스트림에 제출하며 회전 때문에 개별 드로우콜을 만들지 않는다. 검수: [마을 회전](docs/village-rotation-0.14.0.md).
+
+## 거대 보스 동작
+
+- GameKit 0.80.1의 procedural-motion과 kinematics를 사용한다. 발 위치와 연결 마디는 화면에 보이는 개체별로 보간된 원정 시간을 따라가며, 전투 판정이나 저장 상태에 쓰지 않는다. 부품 슬롯은 src/giant-parts.js를 기준으로 하고 변경 후 npm run art:giants와 npm run test:motion을 실행한다.
 
 ## 접촉과 피해
 

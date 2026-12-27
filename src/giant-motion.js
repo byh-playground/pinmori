@@ -1,0 +1,136 @@
+import { walkerParts } from './giant-parts.js';
+import { createCentipede } from './centipede-motion.js';
+import { createGiantGait } from './giant-gait.js';
+import { createGiantSupport } from './giant-support.js';
+import { project, PITCH_COS } from './art.js';
+
+// Horizontal 3/4-facing silhouettes in the same orthographic view as the
+// original model. Limb endpoints remain in board space until submission.
+const bearing = (left) => Math.PI * .75 + (left ? .50 : -.50);
+const pt = a => project(a.x,a.y,a.z);
+
+function chipPose(link,head,queue) {
+    const {x,y} = project(Math.cos(link.dir),Math.sin(link.dir));
+    const flip = head || y<=0 ? x>0 : x<0;
+    // The terminal plates are symmetric. Select the closest authored
+    // yaw, then rotate the remaining fraction of the projected angle.
+    const yaw = Math.atan2(Math.abs(x),-y/PITCH_COS);
+    const bin = Math.round((head ? yaw : Math.min(yaw, Math.PI-yaw))*4/Math.PI);
+    const frame = (head ? 1 : 6) + bin;
+    const sourceAngle = Math.atan2(-Math.cos(bin*Math.PI/4)*PITCH_COS, -Math.sin(bin*Math.PI/4));
+    const destAngle = Math.atan2(head ? y : -Math.abs(y), -Math.abs(x));
+    const delta = destAngle-sourceAngle;
+    const angle = (flip ? -1 : 1) * (head ? Math.atan2(Math.sin(delta), Math.cos(delta)) :
+        Math.atan2(Math.sin(2*delta),Math.cos(2*delta))/2);
+    return { ...pt(link), sprite:queue(frame,flip), scale:link.size*(head ? .59 : .44), angle, link, head };
+}
+
+export function createGiantMotion(id) {
+    const crawling = id===5, walking = walkerParts[id];
+    const rig = crawling ? createCentipede() : walking ? createGiantGait(id) : createGiantSupport(id);
+    let last, phase=0;
+    function pose(input,left,lighting) {
+        const queue = (i, mirror=!left)=>lighting.queue(id+':'+i,mirror);
+        const state = rig.update(walking ? {...input,dir:bearing(left)} : input);
+        if (!walking && !crawling) return { id, ...state, sprite:queue(state.frame) };
+        const skin = (base,n) => lighting.queue(base+':'+n,false);
+        const skinId = crawling ? 17 : walking.shared ?? id;
+        const joints = {
+            upper:skin(skinId, crawling?5:4), lower:skin(skinId,5),
+            pivot:skin(skinId,6),
+        };
+        if (crawling) {
+            const links = state.map((link,i)=>chipPose({...link,size:link.taper*input.scale},i===0,queue));
+            const head = links[0];
+            links.sort((a,b)=>a.depth-b.depth);
+            return { id, sprite:head.sprite, head, links, joints };
+        }
+        if (last && input.now>=last.now && input.now-last.now<350 && !input.airborne) {
+            const d = Math.hypot(input.x-last.x,input.y-last.y)/input.scale;
+            phase = (phase+(id===7 ? (input.now-last.now)/680 : Math.min(d,16)/22))%1;
+        } else phase=0;
+        last = input;
+        const sequence = walking.cycle;
+        const frame = input.attack ? 9-input.attack : sequence[input.reduced ? 0 : Math.floor(phase*sequence.length)];
+        return { id, sprite:queue(frame), legs:state.legs, joints,
+            bob:state.bob*PITCH_COS + walking.elevation*input.scale,
+            shoe:walking.shoe && queue(2), fist:walking.fists && queue(3) };
+    }
+    return { id, pose };
+}
+
+function pad(r,p,width) {
+    const alpha = r.ctx.globalAlpha;
+    r.ctx.globalAlpha = alpha*.88;
+    r.sprite('shadow',p.x,p.y,width/60,width/85);
+    r.ctx.globalAlpha = alpha;
+}
+export function giantShadow(r,pose) {
+    const { rig, magnitude }=pose;
+    if (rig.links) {
+        for (const {link} of rig.links) {
+            const ground = project(link.x,link.y);
+            pad(r,ground,link.size*24);
+            for(const leg of link.legs) if(leg.end.z < link.size) pad(r,pt(leg.end),link.size*5);
+        }
+    }
+    if (rig.legs) for (const {end,hand} of rig.legs)
+        if(end.z<3*magnitude) pad(r,project(end.x,end.y),magnitude*(hand?18:9));
+}
+function strut(r,a,b,width,sprite) {
+    const length = Math.hypot(a.x-b.x,a.y-b.y);
+    const angle = Math.atan2(a.x-b.x,b.y-a.y);
+    r.sprite(sprite,(a.x+b.x)/2,(a.y+b.y)/2,width/sprite.w,(length+width*.32)/sprite.h,false,angle);
+}
+function limb(r,leg,rig,s) {
+    const {id,joints}=rig;
+    const a=pt(leg.root),b=pt(leg.joint),d=pt(leg.end);
+    const pin=id===5;
+    const w=s*(pin?2.15:leg.hand?9:id===13?6.4:id===6?4.2:3.8);
+    const shoe=leg.hand ? rig.fist : rig.shoe;
+    const size=s*(leg.hand ? 18 : walkerParts[id]?.shoe || 0);
+    if (shoe) d.y-=size*.2;
+    if(id===2) {
+        // The damper follows the solved knee and the spring covers its piston.
+        strut(r,a,b,w,joints.upper);
+        strut(r,b,d,w,joints.upper);
+        strut(r,a,d,w*1.9,joints.lower);
+    } else {
+        strut(r,a,b,w,joints.upper);
+        strut(r,b,d,w*.9,joints.lower);
+        r.sprite(joints.pivot,b.x,b.y,w*(pin ? .86 : 1.27)/joints.pivot.w);
+    }
+    if(shoe) {
+        const factor = size / Math.max(shoe.w,shoe.h);
+        r.sprite(shoe,d.x,d.y-shoe.h*factor*.26,factor);
+    } else {
+        r.sprite(joints.lower,d.x,d.y,w*1.27/joints.lower.w,w*.86/joints.lower.h);
+    }
+}
+
+// Near-side knees overlap the chassis; the far side disappears behind it.
+export function drawRig(r,pose,drawBody) {
+    const {rig, magnitude:s} = pose;
+    if (rig.links) {
+        for (const seg of rig.links) {
+            for (const leg of seg.link.legs) if (pt(leg.end).depth<seg.depth)
+                limb(r,leg,rig,seg.link.size);
+        }
+        for (const seg of rig.links) {
+            const {link, sprite, x, y, scale, angle}=seg;
+            r.sprite(sprite,x,y-(seg.head ? scale*6 : 0),scale,scale,false,angle);
+            if (r.ctx.forceColor === null && r.ctx.filter === 'none')
+                r.reflectFlash(seg,link.z,r.spriteQuad);
+        }
+        for (const seg of rig.links) {
+            for (const leg of seg.link.legs) if (pt(leg.end).depth>=seg.depth)
+                limb(r,leg,rig,seg.link.size);
+        }
+        return;
+    }
+    if (!rig.legs) return drawBody();
+    const front = leg => leg.hand || (rig.id === 13 && pt(leg.end).depth > rig.depth + 8*s);
+    for (const leg of rig.legs) if (!front(leg)) limb(r,leg,rig,s);
+    drawBody();
+    for (const leg of rig.legs) if (front(leg)) limb(r,leg,rig,s);
+}

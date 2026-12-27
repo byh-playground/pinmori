@@ -1,4 +1,5 @@
 import { loadPbrMaps } from '@gamekit/rendering';
+import { giantPart } from './giant-parts.js';
 import { GIANTS } from './giants.js';
 import { machineIcons } from './machine-icons.js';
 import { COMBAT_GLYPHS } from './combat-labels.js';
@@ -1260,8 +1261,9 @@ function createGiantFrames(device, textures, debug) {
     const frames = {};
     for (const [row, id] of ids.entries()) {
         for (let i = 0; i < 10; i++) {
+            const part = giantPart(Number(id), i);
             frames[id + ':' + i] = {
-                left: -30, top: -49, w: 60, h: 60, source: [i * side, row * side, side, side],
+                left: -30, top: part ? -30 : -49, w: 60, h: 60, source: [i * side, row * side, side, side],
             };
         }
     }
