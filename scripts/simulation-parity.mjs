@@ -1,4 +1,3 @@
-import { CampaignNeighborhood } from '../src/board-runtime.js';
 // Reuse the GameKit pin verified by npm run prepare:relay.
 import assert from 'node:assert/strict';
 import './lib/game-imports.mjs';
@@ -173,7 +172,7 @@ assert.throws(() => createForecast(createMultiplayerWorld({ seed: 271828, player
 // The short forecast is a regular engine world with no outside actors or policy recursion.
 const { runBattle, observedDeck, scannedDeck } = await import('../src/battle-forecast.js');
 const { stepStudy, considerRival } = await import('../src/tactical-forecast.js');
-const {BoardPopulation, CampaignBoards} = await import('@game/board-runtime');
+const { BoardPopulation, CampaignBoards, CampaignNeighborhood } = await import('@game/board-runtime');
 const sample = createGame({ seed: 271828 });
 const own = observedDeck(sample, sample.units, true);
 const home = BoardPopulation.villages(CampaignBoards.record(sample)).find(v => v.villageSlot != null);
@@ -703,7 +702,7 @@ await import('./expedition-goal-smoke.mjs');
 
 {
     const { villageRespawnRange, villageDeath, serviceVillages } = await import('@game/world-ecology');
-    const {BoardPopulation, CampaignBoards} = await import('@game/board-runtime');
+    const { BoardPopulation, CampaignBoards, CampaignNeighborhood } = await import('@game/board-runtime');
     const { joinMultiplayer, TIME } = await import('@game/sim');
     for (const [age, range] of [
         [0, [100000, 200000]],
@@ -763,7 +762,7 @@ await import('./expedition-goal-smoke.mjs');
 {
     const { TIME } = await import('@game/sim');
     const { OPEN_WORLD, survivalWait } = await import('@game/world-ecology');
-    const {BoardPopulation, CampaignBoards} = await import('@game/board-runtime');
+    const { BoardPopulation, CampaignBoards, CampaignNeighborhood } = await import('@game/board-runtime');
     const { raidIntervalMs } = OPEN_WORLD.villagePressure;
     assert.deepEqual([0, 150000, 300000, 600000].map(age => survivalWait(raidIntervalMs, age)),
         [120000, 90000, 60000, 60000]);
