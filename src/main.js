@@ -3393,7 +3393,7 @@ function updateMapPortalControls() {
     const selected = chooseMapPortal(portals);
     const panel = $('map-portal-controls');
     panel.hidden = false;
-    for (const [id,value] of [['map-legend-self',tr('아군','Allies')],['map-legend-portal',tr('포털','Portal')],['map-legend-enemy',tr('적 병력·마을','Enemy forces')],['map-legend-resource',tr('광맥','Deposit')],['map-connected-heading',portals.length ? tr('연결된 기판','Connected boards') : tr('주변에 포털 없음','No portal in range')],['map-home',tr('내 위치','My location')]]) setText($(id),value);
+    for (const [id,value] of [['map-legend-self',tr('아군','Allies')],['map-legend-portal',tr('포털','Portal')],['map-legend-enemy',tr('적 병력·마을','Enemy forces')],['map-legend-resource',tr('광맥','Deposit')],['map-legend-boss',tr('보스 서식지','Boss habitat')],['map-legend-gate',tr('관문 마을','Gate stronghold')],['map-connected-heading',portals.length ? tr('연결된 기판','Connected boards') : tr('주변에 포털 없음','No portal in range')],['map-home',tr('내 위치','My location')]]) setText($(id),value);
     const key = [minimap.portalBoard,settings.language,portals.map(p=>p.to+':'+p.locked).join(',')].join('/');
     const list = $('map-portal-list');
     if (minimap.portalKey !== key) {
@@ -3492,6 +3492,7 @@ function buildMinimap(map) {
             <path data-scan-villages fill="#f0a279"/>
             <path data-scan-alerts fill="#ff665e" stroke="#ffd6b1" stroke-width=".6" vector-effect="non-scaling-stroke"/>
             <path data-scan-bosses fill="#fc6ea7" stroke="#fff" stroke-width=".9" vector-effect="non-scaling-stroke"/>
+            <path data-scan-bosses-dormant fill="#fc6ea7" opacity=".35" stroke="#fff" stroke-width=".9" vector-effect="non-scaling-stroke"/>
             <circle data-scan-selected fill="none" stroke="#fff7ad" stroke-width="1.8" vector-effect="non-scaling-stroke"/>
         </g>
         <g data-map-resources></g><g data-map-enemies></g>
@@ -3703,7 +3704,7 @@ function drawFieldVillages(layer, villages, expanded) {
 function drawRadarSignals(radar, snapshot, reading, expanded) {
     const { space, scale, dotScale } = minimap;
     const size = dotScale * (expanded ? 1 : 0.4);
-    const radii = { vein: 1.9, rich: 2.6, pad: 3, village: 3, threat: 2.1, boss: 3.4 };
+    const radii = { vein: 1.9, rich: 2.6, pad: 3, village: 3, threat: 2.1, boss: 5 };
     const symbol = ({ x, y }, marker) => {
         const point = space.point(x, y);
         const r = radii[marker] * size;
@@ -3729,7 +3730,8 @@ function drawRadarSignals(radar, snapshot, reading, expanded) {
     path('villages', snapshot ? [] : reading?.villages ?? [], 'village');
     if (snapshot) drawFieldVillages(radar.villages, snapshot.villages, expanded);
     path('alerts', threats.filter(t => !t.boss), 'threat');
-    path('bosses', threats.filter(t => t.boss), 'boss');
+    path('bosses', threats.filter(t => t.boss && !t.dormant), 'boss');
+    path('bosses-dormant', threats.filter(t => t.boss && t.dormant), 'boss');
     if (!reading) return;
     for (const ring of [radar.range, radar.wave]) {
         setAttribute(ring, 'cx', reading.x / scale);
@@ -3770,7 +3772,9 @@ function mapContacts(snapshot, reading, objective) {
 function contactName({ kind, point }) {
     if (kind === 'village') return fieldICName(point, false);
     if (kind === 'pad') return tr('ϟ 충전소', 'ϟ Charger');
-    if (kind === 'threat') return point.boss ? '▲ ' + tr(GIANTS[point.giant].name, GIANTS[point.giant].en) : tr('▲ 적 병력', '▲ Enemy forces');
+    if (kind === 'threat') return point.boss
+        ? '▲ ' + tr(GIANTS[point.giant].name, GIANTS[point.giant].en) + (point.dormant ? tr(' · 리스폰 대기', ' · Respawning') : '')
+        : tr('▲ 적 병력', '▲ Enemy forces');
     const name = point.large ? tr('■ 대형 광맥', '■ Rich deposit') : tr('■ 광맥', '■ Deposit');
     return name + (point.parts == null ? '' : ' · ' + Math.floor(point.parts).toLocaleString());
 }

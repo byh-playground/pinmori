@@ -2830,6 +2830,8 @@ body.map-open #hud .minimap-wrap:has(#map-radar:not([hidden])) > p { display: no
 .map-dot.portal { background: #b0ecff; border-color: #407b90; }
 .map-dot.enemy { background: #f0a279; border-color: #985d47; }
 .map-dot.resource { border-radius: 1px; background: #7ff0d6; border-color: #448f81; }
+.map-dot.boss { border-radius: 0; background: #fc6ea7; border-color: #fff; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.map-dot.gate { border-radius: 1px; background: #b86b22; border-color: #fff1aa; transform: rotate(45deg); }
 .map-route-heading { display: flex; align-items: center; justify-content: space-between; font-size: 12px; gap: 6px; }
 #map-home { min-height: 44px; padding: 0 9px; font-size: 12px; border: 1px solid var(--line); border-radius: 9px; }
 .map-portal-list { display: grid; gap: 5px; margin-top: 3px; }
