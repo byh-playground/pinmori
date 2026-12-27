@@ -13,14 +13,11 @@ import { VillageWallet, VillageEconomy } from './village-economy.js';
 import { BoardRuntimeRegistry } from './board-physics.js';
 import { HullNavigationAtlas } from './hull-navigation.js';
 import { emitPlayerEvent } from './player-events.js';
-import { createChallenges, isUnlocked, progress, validChallenges, validCombatMarks } from './challenges.js';
+import { ChallengeLedger, ChallengeSaveContract } from './challenges.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
 import { MachineMount } from './machine-slots.js';
 import { COMBAT_LABELS } from './combat-labels.js';
-import {
-    crateOrigin, noteConquest, noteDelivery, noteFieldKill, noteLanding, notePickup, noteRepair,
-    resetFieldLife, validCargoMarks, validFieldMemory,
-} from './challenge-field.js';
+import { CargoChallengeMark, FieldChallengeTracker, FieldChallengeContract } from './challenge-field.js';
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
 import { VillageCollision } from './village-collision.js';
 import { ActorMotion } from './actor-motion.js';
@@ -71,7 +68,7 @@ import {
 import { UnitImpactModel } from './unit-impact.js';
 import { RADAR_LIMITS, inScanRange, sampleRadar, surveyedDeposits } from './radar.js';
 import { FacilityRecipe, GridRectangle } from './rect-build.js';
-import { checkVolley, noteDamage, noteOrbit } from './challenge-combat.js';
+import { CombatChallengeTracker } from './challenge-combat.js';
 import { stepMachines, machineDrive } from './machines.js';
 import { FacilityCells } from './grid-patterns.js';
 import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGap, orbitGeometry, orbitTargetClearance } from './orbit.js';
@@ -740,7 +737,7 @@ function rebuild(state) {
             soloRebuildPositions(state, definition)));
     const start = definition ? plan?.base : { x: 400, y: 850 };
     if (!start) { event(state, 'warning', '재건할 안전 지점이 없습니다.'); return; }
-    resetFieldLife(state);
+    FieldChallengeTracker.of(state).reset();
     VillageWallet.for(state.resources).retain(0.75,state.energyCap);
     for (const unit of state.units)
         if (owned(state, unit) && unit.type === 'worker') dropWorkerCargo(state, unit);
@@ -1436,7 +1433,7 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
 
 const STARTING_BUILDINGS = [['core', 2, 1], ['barracks', 5, 1]];
 function installStartingBuildings(v) {
-    if (rulesOf(v).challenges) v.stats.challenges = createChallenges();
+    if (rulesOf(v).challenges) v.stats.challenges = ChallengeLedger.empty();
     for (const [type, col, row] of STARTING_BUILDINGS) {
         const building = makeBuilding(v, type, col, row);
         if (type === 'barracks') building.cells = [{ col: 0, row: 0 }];
@@ -2090,13 +2087,13 @@ export function powerConnection(a, b) {
     return a.cells.some(cell => FacilityCells.touches(b, a.col + cell.col, a.row + cell.row));
 }
 function checkPowerChallenge(v) {
-    if (isUnlocked(v, 'coilTurret')) return;
+    if (ChallengeLedger.unlocked(v, 'coilTurret')) return;
     for (const generator of v.buildings) {
         if (generator.type !== 'generator' || generator.progress < 1) continue;
         let links = 0;
         for (const other of v.buildings)
             if (powerConnection(generator, other)) links++;
-        if (progress(v, 'coilTurret', links)) break;
+        if (ChallengeLedger.of(v).progress('coilTurret', links)) break;
     }
 }
 function powerLink(state, building) {
@@ -2139,7 +2136,7 @@ export function getRectPreview(state, buildingType, col, row, w, h) {
         return { ...result, code: 'bounds', reason: '격자 안에 시설 전체가 들어가야 합니다.' };
     if (findBuildingOverlap(state, col, row, w, h))
         return { ...result, code: 'occupied', reason: '다른 시설과 겹칩니다.' };
-    if (!isUnlocked(state, buildingType))
+    if (!ChallengeLedger.unlocked(state, buildingType))
         return { ...result, code: 'locked', reason: '도전 과제 달성 후 건설할 수 있습니다.' };
     if (def.unique && state.buildings.some(b => b.type === buildingType))
         return { ...result, code: 'unique', reason: '이미 설치됨' };
@@ -2211,16 +2208,14 @@ function restoreWorkerAssignments(state) {
 }
 function clearWorkerCargo(unit) {
     unit.carry = 0;
-    delete unit.riskyPickup;
-    delete unit.coreSourceId;
-    delete unit.coreWinnerId;
+    CargoChallengeMark.of(unit).clear();
     if (unit.coreLoot) delete unit.coreLoot;
 }
 
 function dropWorkerCargo(state, unit) {
     if (unit.carry > 0)
         addNode(state, unit.x, unit.y, unit.carry, 1, {
-            ...(unit.coreLoot && { coreLoot: true }), ...crateOrigin(unit),
+            ...(unit.coreLoot && { coreLoot: true }), ...CargoChallengeMark.origin(unit),
         });
     clearWorkerCargo(unit);
     assignWorkerNode(state, unit);
@@ -2669,7 +2664,7 @@ export function applyCommand(state, command) {
         }
         villageEconomy.spend(state, cost, 'repair');
         state.base.hp = Math.min(state.base.maxHp, state.base.hp + CORE_REPAIR_HP);
-        noteRepair(state);
+        FieldChallengeTracker.of(state).repair();
         event(state, 'repair', '코어 수리 완료');
     }
 }
@@ -2976,7 +2971,7 @@ function landVillageJump(state, rt, base, nowMs) {
     });
     event(state, 'hit', '', { x: base.x, y: base.y });
     const landed = state.villages.find(v => v.base === base && playerOwned(v));
-    if (landed) noteLanding(landed, enemiesLaunched, distance === VillageJump.distance(base,VILLAGE_JUMP.maxChargeMs));
+    if (landed) FieldChallengeTracker.of(landed).landing(enemiesLaunched, distance === VillageJump.distance(base,VILLAGE_JUMP.maxChargeMs));
     if (landed) event(state.multiplayer ? landed : state, 'jump-landed', '', {});
 }
 
@@ -3339,7 +3334,7 @@ function transferParts(state, magnet, source, amount) {
     const { energyPerPickup, effectMs } = CONFIG.buildings.magnet;
     const destination = getBuildingPosition(state.base, magnet);
     villageEconomy.spend(state, { parts: 0, energy: energyPerPickup }, 'magnet');
-    noteDelivery(state, source);
+    FieldChallengeTracker.of(state).delivery(source);
     depositParts(state, amount, false);
     effect(state, 'magnet', source.x, source.y, {
         buildingId: magnet.id,
@@ -3479,7 +3474,7 @@ function workerGoal(state, rt, unit) {
         if (poweredMagnet(state) && VillageHull.distance(state.base, unit) <= CONFIG.buildings.magnet.pickupRange)
             return unit;
         if (VillageHull.distance(state.base, unit) <= 35) {
-            noteDelivery(state, unit);
+            FieldChallengeTracker.of(state).delivery(unit);
             depositParts(state, unit.carry, false);
             clearWorkerCargo(unit);
         }
@@ -3510,7 +3505,7 @@ function workerGoal(state, rt, unit) {
             }
             const amount = Math.min(node.parts, workerLoad(node));
             if (node.coreLoot) unit.coreLoot = true;
-            if (!mining) notePickup(state, unit, node);
+            if (!mining) FieldChallengeTracker.of(state).pickup(unit, node);
             node.parts -= amount;
             unit.carry = amount;
             assignWorkerNode(state, unit);
@@ -3540,7 +3535,7 @@ function heavyCargo(state, rt, dtMs) {
         if (!crew) continue;
         const village = villageOf(state, crew[0]);
         if (VillageHull.distance(village.base, node) <= 45) {
-            noteDelivery(village, node);
+            FieldChallengeTracker.of(village).delivery(node);
             depositParts(village, node.parts, true);
             node.parts = 0;
             node.delivered = true;
@@ -4776,7 +4771,7 @@ function damage(state, target, amount, source, contact = null) {
     const impactStrength = actual > 0 ? applyStrikeImpact(target, amount, source, contact) : 0;
     const owner = target.ownerUnit ?? target;
     owner.hp -= actual;
-    noteDamage(state, owner, source, contact, actual);
+    CombatChallengeTracker.of(state).damage(owner, source, contact, actual);
     owner.lastHitFaction = source?.factionId ?? source?.side ?? 0;
     if (owner.hp <= 0 && owner.special?.kind !== 'fuse') {
         delete owner.special;
@@ -4950,7 +4945,7 @@ function chainTurretShot(state, rt, origin, first, weapon, details) {
         if (hop < weapon.chainJumps)
             target = turretEnemy(state, rt, source, weapon.chainRadius, 0, visited, origin);
     }
-    if (details.turret === 'coilTurret') checkVolley(state, 'electricHall', enemiesHit);
+    if (details.turret === 'coilTurret') CombatChallengeTracker.of(state).volley('electricHall', enemiesHit);
     const report = battleReports.forFaction(state, origin.factionId ?? origin.side);
     report?.chain(visited.length);
 }
@@ -5167,7 +5162,7 @@ function stepOrbit(state, rt, buildings, powered, threat) {
                 impulseAngle: radial + DMath.atan2(speed, Math.max(0, speed + radialVelocity)),
             });
             if (enemy.hp >= before) return;
-            noteOrbit(state, enemy, b);
+            CombatChallengeTracker.of(state).orbit(enemy, b);
             effect(state, 'orbit-hit', b.x, b.y, {
                 tx: enemy.x, ty: enemy.y, z: ORBIT_CLEARANCE_Z + previousLift + (lift - previousLift) * to,
                 side: base.side, durationMs: 300, buildingId: buildings[device].id,
@@ -5219,7 +5214,7 @@ function updateTurrets(state, rt) {
             diodeTargets.set(target.id, (diodeTargets.get(target.id) ?? 0) + 1);
         }
     }
-    if (diodeTargets) checkVolley(state, 'capacitorTurret', Math.max(...diodeTargets.values()));
+    if (diodeTargets) CombatChallengeTracker.of(state).volley('capacitorTurret', Math.max(...diodeTargets.values()));
     if (orbits) stepOrbit(state, rt, orbits, powered, threat);
     else delete state.base.orbit;
 }
@@ -5446,7 +5441,7 @@ function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
     }, origin, touches);
     if (source.turret === 'capacitorTurret' && unitsHit) {
         const owner = state.villages.find(v => v.factionId === source.factionId);
-        if (owner) checkVolley(owner, 'artilleryHall', unitsHit);
+        if (owner) CombatChallengeTracker.of(owner).volley('artilleryHall', unitsHit);
     }
     for (const v of state.villages) {
         const heightGap = blastHeightGap(origin, v.base);
@@ -6154,7 +6149,7 @@ function cleanDeaths(state, rt) {
         if (victim) victim.stats.losses++;
         if (killer) {
             killer.stats.kills++;
-            noteFieldKill(killer, unit, origin, TIME.stepMs);
+            FieldChallengeTracker.of(killer).kill(unit, origin, TIME.stepMs);
         }
         if (loot) dropUnitLoot(state, unit);
         effect(state, 'kill', unit.x, unit.y, {
@@ -6178,7 +6173,7 @@ function cleanDeaths(state, rt) {
     if (rules.perPlayerState) for (const fallen of state.villages) {
         if (fallen.base.hp > 0 || fallen.status === 'defeat' || !playerOwned(fallen)) continue;
         const victor = state.villages.find(other => other.factionId === fallen.base.lastHitFaction && hostile(other,fallen));
-        if (victor) noteConquest(victor, fallen);
+        if (victor) FieldChallengeTracker.of(victor).conquest(fallen);
     }
     if (rules.judgeOutcome(state)) return;
     for (const v of state.villages.filter(v => !playerOwned(v))) {
@@ -6190,7 +6185,7 @@ function cleanDeaths(state, rt) {
         }
         const victor = state.villages.find(other =>
             other.factionId === v.base.lastHitFaction && hostile(other, v));
-        if (victor) noteConquest(victor, v);
+        if (victor) FieldChallengeTracker.of(victor).conquest(v);
         noteVillageDefeat(state, v, event);
         battleReports.recordDesign(state, v);
         effect(state, 'ic-collapse', v.base.x, v.base.y, {
@@ -6564,10 +6559,10 @@ class CampaignSave {
             if (!validOwner || factions.has(id) || village.base?.factionId !== id)
                 throw new Error('저장된 마을 소속이 잘못되었습니다.');
             factions.add(id);
-            if (players.has(village.id) ? !validChallenges(village.stats?.challenges, world.tick) :
+            if (players.has(village.id) ? !ChallengeSaveContract.valid(village.stats?.challenges, world.tick) :
                 village.stats?.challenges !== undefined) throw new Error('도전 과제 기록이 잘못되었습니다.');
             FacilitySave.layout(village);
-            if (village.stats?.challenges && !validFieldMemory(village.stats.challenges.memory))
+            if (village.stats?.challenges && !FieldChallengeContract.memory(village.stats.challenges.memory))
                 throw new Error('Invalid field challenge memory');
             DeckSave.motion(village, players.has(village.id));
             if (players.has(village.id) ? village.brain !== undefined : !VillageAI.validBrain(village.brain, village.base))
@@ -6579,7 +6574,7 @@ class CampaignSave {
             for (const building of village.buildings) {
                 if (!Number.isSafeInteger(building.id) || building.id <= 0 || facilities.has(building.id))
                     throw new Error('저장된 시설 정보가 잘못되었습니다.');
-                if (!isUnlocked(village, building.type)) throw new Error('아직 해금되지 않은 시설입니다.');
+                if (!ChallengeLedger.unlocked(village, building.type)) throw new Error('아직 해금되지 않은 시설입니다.');
                 FacilitySave.state(building);
                 FacilitySave.scan(building, board, world, village);
                 if (building.lastPickupTick !== undefined && (building.type !== 'magnet' || building.progress !== 1 ||
@@ -6622,7 +6617,7 @@ class CampaignSave {
         let deposits;
         for (const unit of units) {
             if (!ArticulatedBody.valid(unit,ArticulatedBody.spec(unit),OPEN_WORLD.boardSize,OPEN_WORLD.boardSize)) throw Error('잘못된 연결 몸체입니다.');
-            if (!validCombatMarks(unit,world.tick)) throw new Error('도전 과제 전투 기록이 잘못되었습니다.');
+            if (!ChallengeSaveContract.validCombatMarks(unit,world.tick)) throw new Error('도전 과제 전투 기록이 잘못되었습니다.');
             if (!CampaignSave.faction(unit.factionId, board) || unit.side !== (unit.factionId === 0 ? 0 : 1))
                 throw new Error('저장된 유닛 소속이 잘못되었습니다.');
             if (unit.miningAcc !== undefined) {
@@ -6760,7 +6755,7 @@ class CampaignSave {
             }
         }
         for (const unit of snapshot.units) {
-            if (!validCargoMarks(unit)) throw new Error('Invalid challenge cargo');
+            if (!FieldChallengeContract.cargo(unit)) throw new Error('Invalid challenge cargo');
             if (unit.coreLoot !== undefined && (unit.coreLoot !== true || unit.type !== 'worker' || unit.carry <= 0))
                 throw new Error('저장된 코어 운반 정보가 잘못되었습니다.');
             if (!Number.isInteger(unit.fireAcc)) throw new Error('저장된 공격 주기가 잘못되었습니다.');
@@ -6768,7 +6763,7 @@ class CampaignSave {
                 SaveNumbers.finite(unit[key], `unit.${key}`, key === 'dir' ? -100 : 0, 1000000);
         }
         for (const node of snapshot.nodes) {
-            if (!validCargoMarks(node)) throw new Error('Invalid challenge crate');
+            if (!FieldChallengeContract.cargo(node)) throw new Error('Invalid challenge crate');
             if (node.fallenId !== undefined && (!node.coreLoot || !Number.isSafeInteger(node.fallenId) ||
                 node.fallenId <= 0 || node.fallenId >= node.id))
                 throw new Error('격파된 마을의 기록을 확인할 수 없어요.');

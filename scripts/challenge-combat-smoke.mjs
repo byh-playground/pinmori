@@ -21,8 +21,8 @@ registerHooks({
 });
 
 const { createGame, createBattleWorld, applyCommand, stepGame } = await import('@game/sim');
-const { createChallenges } = await import('../src/challenges.js');
-const { noteOrbit } = await import('../src/challenge-combat.js');
+const { ChallengeLedger } = await import('../src/challenges.js');
+const { CombatChallengeTracker } = await import('../src/challenge-combat.js');
 const { rectangleSizes, GridRectangle, FacilityRecipe } = await import('../src/rect-build.js');
 const { VillageFrame } = await import('../src/village-footprint.js');
 const { OrbitMotion } = await import('../src/orbit.js');
@@ -138,13 +138,13 @@ strike('claw', 'crusher', [
     const { game, tracker, enemies } = fixture('orbit');
     const v = game.villages[0];
     const p = (sign) => VillageFrame.toWorld(game.base, sign * 200, 0);
-    noteOrbit(v, enemies[0], p(1));
-    noteOrbit(v, enemies[0], p(-1));
+    CombatChallengeTracker.of(v).orbit(enemies[0], p(1));
+    CombatChallengeTracker.of(v).orbit(enemies[0], p(-1));
     assert(!tracker.unlocked.includes('ring'));
     for (let i = 0; i < 21; i++) stepGame(game);
-    noteOrbit(v, enemies[1], p(1));
+    CombatChallengeTracker.of(v).orbit(enemies[1], p(1));
     assert(!tracker.unlocked.includes('ring'));
-    noteOrbit(v, enemies[2], p(-1));
+    CombatChallengeTracker.of(v).orbit(enemies[2], p(-1));
     assert(tracker.unlocked.includes('ring'));
 }
 
@@ -159,7 +159,7 @@ function ramCore(boost, distance, expected) {
     const b = { cols: 10, rows: 6, buildings: [core] };
     const game = createBattleWorld({ a, b, distance });
     const [v, rival] = game.villages;
-    const tracker = (v.stats.challenges = createChallenges());
+    const tracker = (v.stats.challenges = ChallengeLedger.empty());
     applyCommand(v, { type: 'move', x: rival.base.x, y: rival.base.y });
     for (let i = 0; i < 80 && !tracker.unlocked.includes('engine'); i++) stepGame(game);
     assert(rival.base.hp < rival.base.maxHp);

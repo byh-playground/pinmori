@@ -1,4 +1,4 @@
-import { CHALLENGES, challengeState, isUnlocked } from './challenges.js';
+import { CHALLENGES, ChallengeLedger } from './challenges.js';
 import { rectangleSizes, FacilityRecipe } from './rect-build.js';
 
 const trophy =
@@ -117,13 +117,13 @@ export class ChallengePanel {
     }
 
     static locked(v, type) {
-        return Boolean(CHALLENGES[type] && challengeState(v) && !isUnlocked(v, type));
+        return Boolean(CHALLENGES[type] && ChallengeLedger.view(v) && !ChallengeLedger.unlocked(v, type));
     }
 
     #count(type) {
         const goal = CHALLENGES[type].goal;
         return ChallengePanel.locked(this.#state, type)
-            ? Math.min(goal, challengeState(this.#state).progress[type] ?? 0)
+            ? Math.min(goal, ChallengeLedger.view(this.#state).progress[type] ?? 0)
             : goal;
     }
 
@@ -174,7 +174,7 @@ export class ChallengePanel {
     }
 
     show(type) {
-        if (!challengeState(this.#state)) return;
+        if (!ChallengeLedger.view(this.#state)) return;
         this.#focused = type ?? null;
         this.#current = type ? this.#describe(type).tab : this.#category();
         if (!this.#dialog.open) {
@@ -371,7 +371,7 @@ export class ChallengePanel {
 
     sync(v, screen, language) {
         this.#state = v;
-        const enabled = !!challengeState(v) && (screen === 'play' || screen === 'build') && v.status === 'playing';
+        const enabled = !!ChallengeLedger.view(v) && (screen === 'play' || screen === 'build') && v.status === 'playing';
         this.#opener.hidden = !enabled || screen !== 'play';
         this.#build.hidden = !enabled || screen !== 'build';
         if (!enabled) {
@@ -383,7 +383,7 @@ export class ChallengePanel {
             this.#notice.hidden = true;
             return;
         }
-        const record = challengeState(v);
+        const record = ChallengeLedger.view(v);
         const total = record.unlocked.length;
         const landing = record.progress.ram ?? 0;
         if (

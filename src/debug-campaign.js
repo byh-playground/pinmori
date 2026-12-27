@@ -1,5 +1,5 @@
 import {VillageWallet} from './village-economy.js';
-import { CHALLENGES } from './challenges.js';
+import { ChallengeLedger } from './challenges.js';
 import { GIANTS, GIANT_HABITATS, giantId } from './giants.js';
 import { BoardPopulation, CampaignBoards } from './board-runtime.js';
 import { CONFIG, applyCommand, createGame, getVillageExpansion, getWorldMap, getWorldPortals, stepGame, snapshotGame } from './sim.js';
@@ -40,7 +40,7 @@ export function createDebugSave({ seed = CONFIG.seed, parts = 100_000, level = 1
     integer(level, 1, 5, 'level');
     checkedParts(parts);
     const state = createGame({ mode: 'campaign', seed });
-    state.stats.challenges.unlocked = Object.keys(CHALLENGES);
+    ChallengeLedger.of(state).unlockForPreview();
     for (let n = 1; n < level; n++) expand(state, n);
     VillageWallet.for(state.resources).setParts(parts);
     return snapshotGame(state);
@@ -86,7 +86,7 @@ export function giantEncounter(id) {
             map.terrainWalls?.some(w=>x>w.x-gap && x<w.x+w.w+gap && y>w.y-gap && y<w.y+w.h+gap) ||
             map.landmarks.some(p=>Math.hypot(x-p.x,y-p.y)<p.r+gap)) continue;
         relocate({x,y});
-        state.stats.challenges.unlocked = Object.keys(CHALLENGES);
+        ChallengeLedger.of(state).unlockForPreview();
         VillageWallet.for(state.resources).setParts(100000);
         stepGame(state,[{type:'recall'}]);
         if (!state.units.includes(boss)) throw Error('Giant did not wake');

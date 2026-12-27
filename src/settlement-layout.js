@@ -8,7 +8,7 @@ import { CORE_REPAIR_COST, getRectPreview, getVillageExpansion } from './sim.js'
 import { rectangleSizes, FacilityRecipe } from './rect-build.js';
 import { EquipmentPolicy } from './equipment-policy.js';
 import { MachineMount } from './machine-slots.js';
-import { isUnlocked } from './challenges.js';
+import { ChallengeLedger } from './challenges.js';
 
 const recipes = rectangleSizes.flatMap(([w, h]) => FacilityRecipe.types(w, h).map((type) => ({ type, w, h })));
 const ordinary = recipes.filter(({ type }) => !MachineMount.slot(type));
@@ -178,7 +178,7 @@ export class SettlementPlanner {
         let total = 0;
         for (const { type, w, h } of ordinary) {
             const def = config.buildings[type];
-            if (!isUnlocked(state, type) || (def.unique && counts[type])) continue;
+            if (!ChallengeLedger.unlocked(state, type) || (def.unique && counts[type])) continue;
             if (!attackers && (!def.squad || config.units[def.squad.type].heal)) continue;
             const cost = def.cost.parts;
             const remaining = state.resources.parts - cost;
@@ -242,7 +242,7 @@ export class SettlementPlanner {
             ({ type, w, h }) =>
                 w * h >= minArea &&
                 !occupiedSlots.has(MachineMount.slot(type)) &&
-                isUnlocked(state, type) &&
+                ChallengeLedger.unlocked(state, type) &&
                 config.buildings[type].cost.parts <= budget &&
                 stats[type].power <= headroom,
         );
