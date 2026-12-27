@@ -1,3 +1,5 @@
+import { GameLocaleView } from './game-locale-view.js';
+import { DomValue, GameIcons } from './game-dom.js';
 import { installChallengeUI } from './challenge-ui.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
 import { machineSlot, mountOwner } from './machine-slots.js';
@@ -87,7 +89,7 @@ import { createLoop } from '@gamekit/simloop';
 import { ActionState, createDOMInput } from '@gamekit/input';
 import { createSave, indexedDbAdapter, memoryAdapter, SaveError } from '@gamekit/save';
 import { AudioPlayer } from '@gamekit/audio';
-import { PresentationEventQueue } from '@gamekit/presentation-events';
+import { ExpeditionCueTrack } from './expedition-cues.js';
 import { createNavigation } from '@gamekit/navigation';
 import { createScenario } from '@gamekit/scenario';
 import { FrameMetrics, copyDiagnostic, installDebugHost } from '@gamekit/debug-tools';
@@ -102,59 +104,6 @@ for (const element of document.querySelectorAll('[data-version-note]')) {
     element.textContent = 'Pinmori ' + CONFIG.version + ' · BLOOM GameKit ' + SDK_VERSION;
 }
 const $ = (id) => document.getElementById(id);
-function setText(element, value) {
-    const text = String(value);
-    if (element.textContent !== text) element.textContent = text;
-}
-function setAttribute(element, name, value) {
-    const text = String(value);
-    if (element.getAttribute(name) !== text) element.setAttribute(name, text);
-}
-const ICONS = {
-    map: '<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15"/>',
-    chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4"/><path d="M10 10h4v4h-4z"/>',
-    swarm: '<rect x="8" y="3" width="8" height="8" rx="2"/><path d="M10.5 6h.01M13.5 6h.01"/><rect x="2" y="13" width="8" height="8" rx="2"/><rect x="14" y="13" width="8" height="8" rx="2"/><path d="M4.5 16h.01M7.5 16h.01m9 0h.01m3 0h.01"/>',
-    parts: '<path d="m12 2 3 2v3l3 2 3-1 1 4-3 2v3l-3 3-3-1-3 2-3-3v-3l-4-1 1-4 3-1 1-4 4-3Z"/><circle cx="12" cy="12" r="3"/>',
-    energy: '<path d="m14 2-9 12h6l-1 8 9-13h-6l1-7Z"/>',
-    sprout: '<path d="M12 21v-9M12 15C4 15 3 9 3 5c7 0 10 4 9 10ZM12 12c0-7 4-9 9-9 0 6-3 9-9 9Z"/>',
-    sword: '<path d="m5 19 3-3M4 15l5 5M8 16l10-10 3-3-1 7L10 18M6 18l-3 3"/>',
-    move: '<path d="m12 3 7 17-7-4-7 4L12 3Z"/><path d="M12 9v7"/>',
-    return: '<path d="M5 10h10a6 6 0 0 1 0 12M5 10l5-5M5 10l5 5" transform="translate(0 -3)"/>',
-    arrow: '<path d="M4 12h15m-5-5 5 5-5 5"/>',
-    focus: '<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><circle cx="12" cy="12" r="4"/>',
-    threat: '<path d="M10.4 4.3 2.9 18a1.8 1.8 0 0 0 1.6 2.7h15a1.8 1.8 0 0 0 1.6-2.7L13.6 4.3a1.8 1.8 0 0 0-3.2 0Z"/><path d="M12 9v4m0 3h.01"/>',
-    build: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 17.5h7m-3.5-3.5v7"/>',
-    repair: '<path d="M14 3a6 6 0 0 0-7 7l-4 4a3 3 0 1 0 4 4l4-4a6 6 0 0 0 7-7l-4 4-3-3 3-5Z"/>',
-    shield: '<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/>',
-    pause: '<path d="M8 5v14M16 5v14" stroke-width="3"/>',
-    play: '<path d="m8 4 13 8-13 8V4Z"/>',
-    plus: '<path d="M12 5v14M5 12h14"/>',
-    minus: '<path d="M5 12h14"/>',
-    close: '<path d="m6 6 12 12M18 6 6 18"/>',
-    chevron: '<path d="m8 10 4 4 4-4"/>',
-    settings:
-        '<path d="m9 3-1 3-3 1v4l3 1 1 3h4l1-3 3-1V7l-3-1-1-3H9Z" transform="translate(1 3)"/><circle cx="12" cy="12" r="3"/>',
-    help: '<circle cx="12" cy="12" r="9"/><path d="M9 8a3 3 0 1 1 5 3c-2 1-2 2-2 3m0 3h.01"/>',
-    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/>',
-    pointer: '<path d="m5 3 3 18 4-7 7-3L5 3Z"/><path d="m13 15 4 5"/>',
-    volume: '<path d="M3 9h4l5-5v16l-5-5H3V9Zm13-2a7 7 0 0 1 0 10m3-13a11 11 0 0 1 0 16"/>',
-    mute: '<path d="M3 9h4l5-5v16l-5-5H3V9Zm13-1 6 8m0-8-6 8"/>',
-    home: '<path d="m3 11 9-8 9 8M5 9v12h14V9M9 21v-7h6v7"/>',
-    download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
-    flag: '<path d="M5 22V3c5-4 9 4 14 0v12c-5 4-9-4-14 0"/>',
-    lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4m-4 5v2"/>',
-};
-function icon(name) {
-    return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.chip}</svg>`;
-}
-function hydrateIcons(root = document) {
-    root.querySelectorAll('[data-icon]').forEach((el) => {
-        el.innerHTML = icon(el.dataset.icon);
-    });
-}
-function setIcon(id, name) {
-    $(id).innerHTML = icon(name);
-}
 const EN = {
     multiplayer: 'Multiplayer',
     battlefield: 'Circuit board battlefield',
@@ -212,11 +161,7 @@ const EN = {
     cancel: 'Cancel',
     confirm: 'Confirm',
 };
-const originalText = new Map();
-const translatedAttributes = [
-    { selector: '[data-aria-key]', key: 'ariaKey', name: 'aria-label', original: new WeakMap() },
-    { selector: '[data-title-key]', key: 'titleKey', name: 'title', original: new WeakMap() },
-];
+const gameLocale = new GameLocaleView(EN);
 let settings = {
     volume: 45,
     musicVolume: 30,
@@ -323,24 +268,7 @@ function descFor(id, def) {
     return tr(def.description, englishDescriptions[id] || def.description);
 }
 function translate() {
-    document.documentElement.lang = settings.language;
-    document.querySelectorAll('[data-t]').forEach((el) => {
-        if (community && el.dataset.t === 'backMenu') {
-            el.textContent = tr('대기방으로', 'Return to hall');
-            return;
-        }
-        if (!originalText.has(el)) originalText.set(el, el.innerHTML);
-        el.innerHTML =
-            settings.language === 'en'
-                ? EN[el.dataset.t] || originalText.get(el)
-                : originalText.get(el);
-    });
-    for (const { selector, key, name, original } of translatedAttributes) {
-        for (const element of document.querySelectorAll(selector)) {
-            if (!original.has(element)) original.set(element, element.getAttribute(name));
-            setAttribute(element, name, tr(original.get(element), EN[element.dataset[key]]));
-        }
-    }
+    gameLocale.render(document, settings.language, Boolean(community), tr);
     $('lang-ko').classList.toggle('active', settings.language === 'ko');
     $('lang-en').classList.toggle('active', settings.language === 'en');
     syncSaveNotice();
@@ -350,24 +278,24 @@ function translate() {
     $('demo-badge').textContent = tr('전투 체험 · 저장 안 함', 'Battle demo · not saved');
     $('parts-info').setAttribute('aria-label', tr('부품 획득 경로 보기', 'Show parts sources'));
     $('energy-info').setAttribute('aria-label', tr('전류 수급 보기', 'Show power balance'));
-    setAttribute($('cmd-attack'), 'aria-label', tr('진격', EN.attack));
-    setAttribute(
+    DomValue.setAttribute($('cmd-attack'), 'aria-label', tr('진격', EN.attack));
+    DomValue.setAttribute(
         $('cmd-attack'),
         'title',
         tr('전투 유닛을 먼저 보냅니다 (1)', 'Send combat units ahead (1)'),
     );
-    setAttribute($('cmd-move'), 'aria-label', tr('마을 이동', 'Move village'));
-    setAttribute($('cmd-move'), 'title', tr('마을 직접 이동 (2)', 'Move village directly (2)'));
-    setAttribute($('cmd-recall'), 'aria-label', tr('집결', 'Rally'));
-    setAttribute($('sheet-recall'), 'aria-label', tr('집결', 'Rally'));
-    setAttribute($('sheet-recall'), 'title', tr('집결', 'Rally'));
-    setAttribute(
+    DomValue.setAttribute($('cmd-move'), 'aria-label', tr('마을 이동', 'Move village'));
+    DomValue.setAttribute($('cmd-move'), 'title', tr('마을 직접 이동 (2)', 'Move village directly (2)'));
+    DomValue.setAttribute($('cmd-recall'), 'aria-label', tr('집결', 'Rally'));
+    DomValue.setAttribute($('sheet-recall'), 'aria-label', tr('집결', 'Rally'));
+    DomValue.setAttribute($('sheet-recall'), 'title', tr('집결', 'Rally'));
+    DomValue.setAttribute(
         $('cmd-recall'),
         'title',
         tr('유닛을 마을로 불러옵니다 (3)', 'Recall units to the village (3)'),
     );
     buildConstructionUI();
-    setAttribute($('growth-button'), 'aria-label', tr('건설', 'Build'));
+    DomValue.setAttribute($('growth-button'), 'aria-label', tr('건설', 'Build'));
     updateHelp();
     updateHUD();
     updatePause();
@@ -1517,67 +1445,7 @@ function handleEvents(current, events = current.events.splice(0)) {
     }
     if (bulletin) notifyVillage(current, bulletin);
 }
-const EFFECT_SOUND = {
-    'turret-arc': 'arc',
-    'turret-fire': 'shoot',
-    'turret-impact': 'spark',
-    'special-launch': 'shoot',
-    'special-impact': 'hit',
-    'shield-block': 'hit',
-    pierce: 'shoot',
-    'ic-collapse': 'collapse',
-    'orbit-hit': 'rotorContact',
-    hit: 'hit',
-    kill: 'kill',
-};
-function effectSound(effect) {
-    if (effect.type === 'turret-fire' && effect.turret === 'missileTurret') return 'ignition';
-    if (effect.type === 'special-impact') {
-        if (effect.attackKind === 'missile') return 'detonation';
-        if (effect.attackKind === 'artillery') return 'bombardment';
-    }
-    return EFFECT_SOUND[effect.type];
-}
-
-let cueOwner = null, cueQueue = null, cueStepPhase = -1;
-function playWorldCues(current, shown, frame) {
-    if (activeScreen === 'main' || debugMode || document.hidden) {
-        cueQueue?.setPresentationActive(false);
-        return;
-    }
-    const owner = multiplayer ?? current;
-    const stepMs = CONFIG.timing.simulationStepMs;
-    if (owner !== cueOwner || !cueQueue) {
-        cueQueue?.dispose();
-        cueOwner = owner;
-        cueStepPhase = -1;
-        cueQueue = new PresentationEventQueue({
-            display: { stepMs, maxLatenessMs: stepMs * 2 },
-            adapters: { sound: { start: (event) => audio.play(event.payload.sound, 0.68) } },
-        });
-    }
-    cueQueue.setPresentationActive(true);
-    const confirmed = current.tick;
-    // Only visible, confirmed effects enter the one-shot journal. Predicted sounds cannot be unplayed.
-    if (confirmed >= 0) {
-        for (const effect of shown.effects) {
-            const sound = effectSound(effect);
-            if (!sound || effect.ageMs > stepMs * 2) continue;
-            const tick = Math.max(0, Math.round((frame.timeMs - effect.ageMs) / stepMs));
-            if (tick > confirmed) continue;
-            cueQueue.emit({
-                tick, sequence: 0, entityId: effect.id, generation: 0,
-                kind: 'sound', payload: { sound }, durationMs: 0,
-            });
-        }
-        cueQueue.confirmThrough(Math.max(confirmed, cueQueue.confirmedTick));
-        cueQueue.present(frame);
-    }
-    // Footsteps are continuous cosmetic feedback, using the same displayed stride phase as the pins.
-    const phase = Math.floor(frame.timeMs / (109 * Math.PI) + 0.5);
-    if (shown.base.moving && phase !== cueStepPhase) audio.play('step', 0.52);
-    cueStepPhase = phase;
-}
+const worldCues = new ExpeditionCueTrack(audio, CONFIG.timing.simulationStepMs);
 function eventEnglish(event) {
     if (event.code === 'repair-cost') return `Repair needs ${CORE_REPAIR_COST.parts} parts and ${CORE_REPAIR_COST.energy} power.`;
     if (event.code === 'unique') return 'Only one ' + socketLabel(event.buildingType) + ' per village.';
@@ -1620,9 +1488,9 @@ function updateCommandBar() {
     document.querySelectorAll('[data-command]').forEach((el) => {
         const selected = el.dataset.command === selectedCommand;
         el.classList.toggle('selected', selected);
-        if (el.dataset.command !== 'recall') setAttribute(el, 'aria-pressed', selected);
+        if (el.dataset.command !== 'recall') DomValue.setAttribute(el, 'aria-pressed', selected);
     });
-    setText($('speed-button'), `${speed}×`);
+    DomValue.setText($('speed-button'), `${speed}×`);
 }
 function acceptFieldTap(x, y) {
     if (defeatCinematic.active || modalOpen || document.hidden || document.elementFromPoint(x, y) !== $('world'))
@@ -1914,7 +1782,7 @@ function updatePause() {
         ? tr('원정 계속', 'Resume expedition')
         : tr('일시정지', 'Pause expedition');
     for (const id of ['pause-button', 'sheet-pause']) {
-        setIcon(id, paused ? 'play' : 'pause');
+        GameIcons.set($(id), paused ? 'play' : 'pause');
         $(id).title = label;
         $(id).setAttribute('aria-label', label);
     }
@@ -2181,14 +2049,14 @@ function updateBattleView() {
     if (!hud.hidden) {
         const name = encounterName(target);
         const label = $('battle-name');
-        setText(label, name);
+        DomValue.setText(label, name);
         const description = target.identity ? name + ' · ' + villageRecord(target) : name;
-        setAttribute(label, 'title', description);
-        setAttribute(label, 'aria-label', description);
+        DomValue.setAttribute(label, 'title', description);
+        DomValue.setAttribute(label, 'aria-label', description);
         label.style.color = target.identity ? VillageIdentity.insignia(target.identity).color : '';
-        setText($('battle-health'), Math.ceil(target.hp).toLocaleString() + ' / ' + target.maxHp.toLocaleString());
+        DomValue.setText($('battle-health'), Math.ceil(target.hp).toLocaleString() + ' / ' + target.maxHp.toLocaleString());
         $('battle-bar').style.width = Math.max(0, 100 * target.hp / target.maxHp) + '%';
-        setText($('battle-focus'), tr('전투 보기', 'View fight'));
+        DomValue.setText($('battle-focus'), tr('전투 보기', 'View fight'));
     }
     if (!playing || !raidView) return;
     if (target?.id === raidView.id) {
@@ -2215,8 +2083,8 @@ function updateVillageStatus() {
     const critical = hp < 0.3 || surge;
     document.querySelector('.village-status').classList.toggle('core-surge', surge);
     const hpLabel = $('core-hp');
-    setText(hpLabel, critical ? '! ' + health : health);
-    setAttribute(hpLabel, 'aria-label', critical ? tr('위험 · ', 'Danger · ') + health : health);
+    DomValue.setText(hpLabel, critical ? '! ' + health : health);
+    DomValue.setAttribute(hpLabel, 'aria-label', critical ? tr('위험 · ', 'Danger · ') + health : health);
     const bar = $('core-bar').style;
     const width = hp * 100 + '%';
     const background = critical ? 'var(--danger)' : 'var(--success)';
@@ -2224,7 +2092,7 @@ function updateVillageStatus() {
     if (bar.backgroundColor !== background) bar.backgroundColor = background;
     // 수리 버튼은 코어가 다쳤을 때만 보인다.
     if ($('repair-button').hidden !== hp >= 1) $('repair-button').hidden = hp >= 1;
-    setAttribute(
+    DomValue.setAttribute(
         $('repair-button'),
         'title',
         tr(`부품 ${CORE_REPAIR_COST.parts} · 전류 ${CORE_REPAIR_COST.energy} → 체력 최대 +${CORE_REPAIR_HP}`,
@@ -2262,14 +2130,14 @@ function updateHUD() {
     updateMapPortalControls();
     discoverMapResources();
 
-    setText($('population'), view.population);
-    setText($('population-cap'), ` / ${view.cap}`);
-    setText($('parts'), Math.floor(state.resources.parts).toLocaleString());
-    setText($('energy'), Math.floor(state.resources.energy).toLocaleString());
-    setText($('energy-cap'), ` / ${state.energyCap}`);
+    DomValue.setText($('population'), view.population);
+    DomValue.setText($('population-cap'), ` / ${view.cap}`);
+    DomValue.setText($('parts'), Math.floor(state.resources.parts).toLocaleString());
+    DomValue.setText($('energy'), Math.floor(state.resources.energy).toLocaleString());
+    DomValue.setText($('energy-cap'), ` / ${state.energyCap}`);
     updateResourceUI(view);
     const board = state.openWorld ? getCampaignBoard(state) : state.unlockedBoard;
-    setText($('map-region'), boardName(CONFIG.boards[board]));
+    DomValue.setText($('map-region'), boardName(CONFIG.boards[board]));
     updateVillageStatus();
     updateBattleView();
     const incoming = state.openWorld && rulesOf(state).localRadar && exploration(state).incoming;
@@ -2329,9 +2197,9 @@ function updateCombatPower(power) {
     if (button.hidden === Boolean(power)) button.hidden = !power;
     if (!power) return;
     const current = displayForce(power.current);
-    setText($('combat-value'), current);
-    setAttribute(button, 'aria-label', tr(`전투력 ${current} · 부대 구성 보기`, `Strength ${current} · Show squads`));
-    setAttribute(button, 'title', tr('마을 전투력 보기', 'Show combat strength'));
+    DomValue.setText($('combat-value'), current);
+    DomValue.setAttribute(button, 'aria-label', tr(`전투력 ${current} · 부대 구성 보기`, `Strength ${current} · Show squads`));
+    DomValue.setAttribute(button, 'title', tr('마을 전투력 보기', 'Show combat strength'));
 }
 
 function updateResourceUI(view) {
@@ -2339,15 +2207,15 @@ function updateResourceUI(view) {
     updateCombatPower(power);
     const economy = view.economy;
     const full = state.resources.energy >= state.energyCap;
-    setText(
+    DomValue.setText(
         $('workers-source'),
         tr(`일꾼 ${economy.workersTotal}기`, `${economy.workersTotal} workers`),
     );
-    setText(
+    DomValue.setText(
         $('parts-source'),
         tr(`일꾼 운반 ${economy.partsInTransit}`, `${economy.partsInTransit} in transit`),
     );
-    setText(
+    DomValue.setText(
         $('energy-source'),
         full
             ? tr('저장 가득 참', 'Storage full')
@@ -2370,46 +2238,46 @@ function updateResourceUI(view) {
     }
     if (resourceFocus === 'combat') {
         if (!power) return closeResourceDetails();
-        setText($('detail-combat-current'), displayForce(power.current));
-        setText($('detail-combat-full'), displayForce(power.full));
-        setText($('detail-combat-roles'), power.roles.map(({ type, currentCount, count }) =>
+        DomValue.setText($('detail-combat-current'), displayForce(power.current));
+        DomValue.setText($('detail-combat-full'), displayForce(power.full));
+        DomValue.setText($('detail-combat-roles'), power.roles.map(({ type, currentCount, count }) =>
             unitName(type) + ' ' + currentCount + '/' + count,
         ).join(' · ') || tr('전투 부대 없음', 'No combat squads'));
     } else if (resourceFocus === 'parts') {
-        setText($('detail-parts-in-transit'), economy.partsInTransit);
+        DomValue.setText($('detail-parts-in-transit'), economy.partsInTransit);
         const linked = hasFacility(state, 'magnet');
-        setText($('detail-hauling'), linked ? tr('전자석 회수', 'Magnet') : tr('일꾼 운반', 'Hauling'));
-        setText($('detail-mining'), linked
+        DomValue.setText($('detail-hauling'), linked ? tr('전자석 회수', 'Magnet') : tr('일꾼 운반', 'Hauling'));
+        DomValue.setText($('detail-mining'), linked
             ? tr('회수 범위 안에서는 일꾼이 계속 채굴해요. 전류가 부족하거나 범위를 벗어나면 직접 운반해요.',
                 'Workers keep mining while the magnet collects. Out of power or out of range, workers haul the parts home.')
             : tr('코어에서 일꾼을 ' + CONFIG.buildings.core.workers.capacity + '명까지 충원해요. 일꾼은 광맥에서 부품을 캐고 마을에 가져와요.',
                 'The core provides up to ' + CONFIG.buildings.core.workers.capacity + ' workers. They mine the deposits and haul parts home.'));
 
-        setText($('detail-working-workers'), `${economy.workingWorkers} / ${economy.workersTotal}`);
+        DomValue.setText($('detail-working-workers'), `${economy.workingWorkers} / ${economy.workersTotal}`);
     } else {
         const status = full ? tr('저장 가득 참', 'Storage full')
             : paused ? tr('일시정지', 'Paused')
             : tr(`저장 ${Math.floor(state.resources.energy)}/${state.energyCap}`,
                 `Stored ${Math.floor(state.resources.energy)}/${state.energyCap}`);
-        setText($('detail-power-status'), status);
-        setText($('detail-power-supply'), powerRate(economy.powerPerSecond));
+        DomValue.setText($('detail-power-status'), status);
+        DomValue.setText($('detail-power-supply'), powerRate(economy.powerPerSecond));
         if (!$('resource-power-diagnostics').open) return;
         const recent = economy.recentRates;
         const windowSeconds = economy.recentEnergyWindowMs / 1000;
-        setText($('detail-power-total'), powerRate(economy.powerPerSecond));
-        setText($('detail-power-spent'), powerRate(economy.recentEnergySpentPerSecond));
-        setText($('detail-power-window'), tr(`최근 ${windowSeconds}초`, `Last ${windowSeconds}s`));
-        setText($('detail-power-net'), `${recent.net >= 0 ? '+' : ''}${powerRate(recent.net)}`);
-        setText(
+        DomValue.setText($('detail-power-total'), powerRate(economy.powerPerSecond));
+        DomValue.setText($('detail-power-spent'), powerRate(economy.recentEnergySpentPerSecond));
+        DomValue.setText($('detail-power-window'), tr(`최근 ${windowSeconds}초`, `Last ${windowSeconds}s`));
+        DomValue.setText($('detail-power-net'), `${recent.net >= 0 ? '+' : ''}${powerRate(recent.net)}`);
+        DomValue.setText(
             $('detail-power-generation'),
             tr(
                 `실제 충전 ${powerRate(recent.generation)}`,
                 `Added ${powerRate(recent.generation)}`,
             ),
         );
-        setText($('detail-actual-sources'), powerBySource(recent));
-        setText($('detail-power-demand'), powerRate(paused ? 0 : economy.demandPerSecond));
-        setText(
+        DomValue.setText($('detail-actual-sources'), powerBySource(recent));
+        DomValue.setText($('detail-power-demand'), powerRate(paused ? 0 : economy.demandPerSecond));
+        DomValue.setText(
             $('detail-power-sources'),
             tr(
                 `코어 ${powerRate(economy.corePowerPerSecond)} · 발전소 ${economy.generatorCount}개 ${powerRate(economy.generatorPowerPerSecond)}` +
@@ -2418,14 +2286,14 @@ function updateResourceUI(view) {
                     (economy.padPowerPerSecond ? ' · Pad +' + powerRate(economy.padPowerPerSecond) : ''),
             ),
         );
-        setText($('detail-demand-sources'), paused ? tr('일시정지', 'Paused') : powerBySource({
+        DomValue.setText($('detail-demand-sources'), paused ? tr('일시정지', 'Paused') : powerBySource({
             ...recent,
             turret: economy.turretDemandPerSecond,
             orbit: economy.orbitDemandPerSecond,
             engine: economy.engineDemandPerSecond,
         }));
         const capacity = $('detail-turret-capacity');
-        setText(
+        DomValue.setText(
             capacity,
             tr(
                 `완공된 포탑 ${economy.turretCount}기 · 최대 ${powerRate(economy.turretCapacityPerSecond)}`,
@@ -2438,7 +2306,7 @@ function updateResourceUI(view) {
 function buildResourceDetails(kind) {
     $('locate-resource').parentElement.hidden = kind === 'combat';
     if (kind === 'combat') {
-        setText($('resource-title'), tr('마을 전투력', 'Combat strength'));
+        DomValue.setText($('resource-title'), tr('마을 전투력', 'Combat strength'));
         $('resource-body').innerHTML = `
             <div class="resource-facts">
                 <span>${tr('현재 전투력', 'Current strength')}<b id="detail-combat-current"></b></span>
@@ -2453,13 +2321,13 @@ function buildResourceDetails(kind) {
         return;
     }
     const parts = kind === 'parts';
-    setText(
+    DomValue.setText(
         $('resource-title'),
         parts
             ? tr('부품 채굴과 회수', 'Mining and collection')
             : tr('전류 수급', 'Power balance'),
     );
-    setText(
+    DomValue.setText(
         $('locate-resource'),
         parts
             ? tr('가까운 부품 보기', 'Show nearby salvage')
@@ -2467,7 +2335,7 @@ function buildResourceDetails(kind) {
     );
     $('resource-body').innerHTML = parts
         ? `
-        <div class="resource-flow"><span>${icon('parts')}<b>${tr('채굴·전리품', 'Mine & loot')}</b></span><i>›</i><span>${icon('swarm')}<b id="detail-hauling"></b></span><i>›</i><span>${icon('chip')}<b>${tr('마을 입고', 'Delivery')}</b></span></div>
+        <div class="resource-flow"><span>${GameIcons.svg('parts')}<b>${tr('채굴·전리품', 'Mine & loot')}</b></span><i>›</i><span>${GameIcons.svg('swarm')}<b id="detail-hauling"></b></span><i>›</i><span>${GameIcons.svg('chip')}<b>${tr('마을 입고', 'Delivery')}</b></span></div>
         <div class="resource-facts"><span>${tr('운반 중', 'In transit')}<b id="detail-parts-in-transit"></b></span><span>${tr('회수 중인 일꾼', 'Working workers')}<b id="detail-working-workers"></b></span></div>
         <details><summary>${tr('일꾼·회수 방식', 'Workers and collection')}</summary>
         <p id="detail-mining" class="resource-note"></p></details>`
@@ -2949,9 +2817,9 @@ function renderTrackerAction(button, content) {
         guideFocus = () => visibleElement(target)?.click();
     }
     button.hidden = !guideFocus;
-    setText(button, label);
-    setAttribute(button, 'data-action', action ?? '');
-    if (label) setAttribute(button, 'aria-label', label + ' · ' + content.title);
+    DomValue.setText(button, label);
+    DomValue.setAttribute(button, 'data-action', action ?? '');
+    if (label) DomValue.setAttribute(button, 'aria-label', label + ' · ' + content.title);
 }
 
 let inspectedSite = null;
@@ -3045,13 +2913,13 @@ function updateFieldSights() {
         if (button.dataset.tag !== tag) {
             button.dataset.tag = tag;
             button.dataset.kind = kind;
-            button.innerHTML = '<span>' + icon(kind === 'mine' || kind === 'haul' ? 'parts' : 'sword') +
-                '<b></b>' + (guard ? icon('threat') : '') + '</span>' + icon('arrow');
+            button.innerHTML = '<span>' + GameIcons.svg(kind === 'mine' || kind === 'haul' ? 'parts' : 'sword') +
+                '<b></b>' + (guard ? GameIcons.svg('threat') : '') + '</span>' + GameIcons.svg('arrow');
         }
         const title = joinStatus(sightName(site), guard && sightName(guard));
-        setAttribute(button, 'aria-label', tr('둘러보기 · ', 'Look at ') + title);
-        setAttribute(button, 'title', title);
-        setText(button.querySelector('b'), kind === 'mine' ? Math.floor(point.parts)
+        DomValue.setAttribute(button, 'aria-label', tr('둘러보기 · ', 'Look at ') + title);
+        DomValue.setAttribute(button, 'title', title);
+        DomValue.setText(button.querySelector('b'), kind === 'mine' ? Math.floor(point.parts)
             : kind === 'giant' ? tr('보스', 'Boss') : site.crest?.mark ?? tr('마을', 'IC'));
         const transform = `translate(${edge.x}px,${edge.y}px) translate(-50%,-50%)`;
         if (button.style.transform !== transform) button.style.transform = transform;
@@ -3102,24 +2970,24 @@ function renderGuide() {
     const { title, detail, target, point, enemyPoint, growthRoute } = content;
     guidedGrowthRoute = growthRoute ?? null;
     renderTrackerAction(locate, content);
-    setText($('guide-title'), title);
+    DomValue.setText($('guide-title'), title);
     const guideDetail = $('guide-detail');
-    setText(guideDetail, detail ?? '');
+    DomValue.setText(guideDetail, detail ?? '');
     guideDetail.hidden = !detail;
     const count = $('guide-count');
     count.hidden = !teaching;
     if (teaching) {
-        setText(count, `${step + 1}/${GUIDE_STEPS.length}`);
-        setAttribute(count, 'aria-label', tr(`튜토리얼 ${GUIDE_STEPS.length}단계 중 ${step + 1}단계`,
+        DomValue.setText(count, `${step + 1}/${GUIDE_STEPS.length}`);
+        DomValue.setAttribute(count, 'aria-label', tr(`튜토리얼 ${GUIDE_STEPS.length}단계 중 ${step + 1}단계`,
             `Tutorial step ${step + 1} of ${GUIDE_STEPS.length}`));
     }
     $('guide-skip').hidden = !teaching && !looking;
-    setText($('guide-skip'), looking ? tr('복귀', 'Back') : tr('건너뛰기', 'Skip'));
-    setAttribute($('guide-skip'), 'aria-label', looking ? tr('내 마을로 복귀', 'Back to village') : tr('튜토리얼 건너뛰기', 'Skip tutorial'));
+    DomValue.setText($('guide-skip'), looking ? tr('복귀', 'Back') : tr('건너뛰기', 'Skip'));
+    DomValue.setAttribute($('guide-skip'), 'aria-label', looking ? tr('내 마을로 복귀', 'Back to village') : tr('튜토리얼 건너뛰기', 'Skip tutorial'));
     const enemyLabel = $('guide-enemy');
     enemyLabel.hidden = !enemyPoint;
     if (enemyPoint) {
-        setText(enemyLabel.lastElementChild, teaching && id !== 'scout-fight' ? tr('약한 적 마을', 'Weak enemy village') : '');
+        DomValue.setText(enemyLabel.lastElementChild, teaching && id !== 'scout-fight' ? tr('약한 적 마을', 'Weak enemy village') : '');
         const x = Math.round(enemyPoint.x);
         const y = Math.round(enemyPoint.y - 8);
         enemyLabel.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
@@ -3132,7 +3000,7 @@ function renderGuide() {
     const aim = id === 'jump' && Boolean(point);
     if (ring.classList.contains('jump-aim') !== aim) {
         ring.classList.toggle('jump-aim', aim);
-        ring.innerHTML = aim ? icon('pointer') : '';
+        ring.innerHTML = aim ? GameIcons.svg('pointer') : '';
     }
     ring.hidden = !box;
     if (!box) return;
@@ -3165,7 +3033,7 @@ function updateWorldLabels() {
                 name.dir = 'auto';
                 element.append(name, document.createElement('b'));
                 name.hidden = !marker.profile.nickname;
-            } else element.innerHTML = icon(marker.kind === 'stronghold' ? 'flag' : marker.kind === 'portal' ? 'focus' : marker.kind === 'enemy-level' ? 'sword' : marker.kind === 'energy' ? 'energy' : 'parts') + '<b></b>';
+            } else element.innerHTML = GameIcons.svg(marker.kind === 'stronghold' ? 'flag' : marker.kind === 'portal' ? 'focus' : marker.kind === 'enemy-level' ? 'sword' : marker.kind === 'energy' ? 'energy' : 'parts') + '<b></b>';
             label = { element, text: element.lastElementChild };
             worldLabels.elements.set(marker.id, label);
             root.append(element);
@@ -3185,17 +3053,17 @@ function updateWorldLabels() {
                 label.color = crest.color;
                 label.element.style.setProperty('--crest', crest.color);
             }
-            setText(mark, crest.mark);
-            setText(name, VillageIdentity.nameOf(identity, settings.language));
-            setText(label.text, [title, count].filter(Boolean).join(' '));
+            DomValue.setText(mark, crest.mark);
+            DomValue.setText(name, VillageIdentity.nameOf(identity, settings.language));
+            DomValue.setText(label.text, [title, count].filter(Boolean).join(' '));
             label.element.classList.toggle('rival', identity.rivalry > 0);
             continue;
         }
         if (marker.kind === 'player-tag') {
             const name = label.element.firstElementChild;
             name.hidden = !marker.profile.nickname;
-            setText(name, marker.profile.nickname);
-            setText(label.text, marker.profile.tag);
+            DomValue.setText(name, marker.profile.nickname);
+            DomValue.setText(label.text, marker.profile.tag);
             continue;
         }
         const text = marker.kind === 'stronghold' ? strongholdLabel(marker) : marker.kind === 'enemy-level' ? marker.exposed ? tr('빈틈! 피해 ×2', 'Open! Damage ×2') : marker.skill ? tr(GIANTS[marker.giant].skill, GIANTS[marker.giant].en) : (marker.giant ? tr(GIANTS[marker.giant].name, GIANTS[marker.giant].en) : unitName(marker.type))+' · Lv.'+marker.level : marker.kind === 'portal'
@@ -3209,7 +3077,7 @@ function updateWorldLabels() {
                   : marker.kind === 'carry'
                     ? tr(`운반 ${marker.amount}`, `Hauling ${marker.amount}`)
                     : String(marker.amount);
-        setText(label.text, text);
+        DomValue.setText(label.text, text);
         const full = Boolean(marker.full);
         if (label.full !== full) {
             label.full = full;
@@ -3284,7 +3152,7 @@ function updateStrongholdControls() {
     button.hidden = !campaignPlay;
     const advance = $('map-advance');
     advance.hidden = !campaignPlay || target.cleared || !rulesOf(state).localRadar;
-    if (!advance.hidden) setText(advance, tr('진격', EN.attack));
+    if (!advance.hidden) DomValue.setText(advance, tr('진격', EN.attack));
     if (!campaignPlay || !renderer) {
         $('gate-layout').hidden = true;
         return;
@@ -3296,21 +3164,21 @@ function updateStrongholdControls() {
     if (target.power) {
         const summary = [fieldICName(target), squadSummary(target.power), facilitySummary(target), contactActivity(target),
             target.interception && tr('⚠ 다른 마을 개입 주의', '⚠ Other villages nearby')];
-        setText(analysis, summary.filter(Boolean).join(' · '));
+        DomValue.setText(analysis, summary.filter(Boolean).join(' · '));
     }
     showForecast($('gate-forecast'), target.power && minimap.radar?.forecasts.get(target));
     if (!target.layout || layout.dataset.village !== String(target.id)) layout.hidden = true;
     if (!layout.hidden) renderLayout(layout, target);
-    setAttribute(button, 'aria-expanded', !layout.hidden);
+    DomValue.setAttribute(button, 'aria-expanded', !layout.hidden);
     const direction = worldDirection(target);
     const status = target.cleared ? tr('격파 완료', 'Defeated') : direction.label + ' · ' + direction.distance.toLocaleString();
     const inspect = target.layout ? layout.hidden ? tr(' · 배치 보기', ' · Layout') : tr(' · 접기', ' · Hide') : '';
     const tracked = rulesOf(state).localRadar && expeditionGoal().kind === 'gate';
-    setAttribute(button, 'data-tracked', tracked);
-    if (minimap.stronghold) setAttribute(minimap.stronghold, 'data-tracked', tracked);
-    setText($('map-stronghold-name'), '◆ ' + name + inspect);
-    setText($('map-stronghold-status'), target.cleared ? status : status + ' · ' + gateReward(target));
-    setAttribute(button, 'data-cleared', target.cleared);
+    DomValue.setAttribute(button, 'data-tracked', tracked);
+    if (minimap.stronghold) DomValue.setAttribute(minimap.stronghold, 'data-tracked', tracked);
+    DomValue.setText($('map-stronghold-name'), '◆ ' + name + inspect);
+    DomValue.setText($('map-stronghold-status'), target.cleared ? status : status + ' · ' + gateReward(target));
+    DomValue.setAttribute(button, 'data-cleared', target.cleared);
 }
 function advanceOnGate() {
     const target = exploration(state).stronghold;
@@ -3378,8 +3246,8 @@ function updateMapPortalControls() {
     if (!lastVictory || layout.dataset.village !== String(lastVictory.id)) layout.hidden = true;
     if (lastVictory) {
         const label = lastVictory.stronghold ? strongholdLabel(lastVictory) : compactVillageName(lastVictory);
-        setText(archive, tr('최근 격파 설계도 · ', 'Last defeated · ') + label);
-        setAttribute(archive, 'aria-expanded', !layout.hidden);
+        DomValue.setText(archive, tr('최근 격파 설계도 · ', 'Last defeated · ') + label);
+        DomValue.setAttribute(archive, 'aria-expanded', !layout.hidden);
         if (!layout.hidden) renderLayout(layout, lastVictory);
     }
     const travel = getPortalTravel(state);
@@ -3392,7 +3260,7 @@ function updateMapPortalControls() {
     const selected = chooseMapPortal(portals);
     const panel = $('map-portal-controls');
     panel.hidden = false;
-    for (const [id,value] of [['map-legend-self',tr('아군','Allies')],['map-legend-portal',tr('포털','Portal')],['map-legend-enemy',tr('적 병력·마을','Enemy forces')],['map-legend-resource',tr('광맥','Deposit')],['map-legend-boss',tr('보스 서식지','Boss habitat')],['map-legend-gate',tr('관문 마을','Gate stronghold')],['map-connected-heading',portals.length ? tr('연결된 기판','Connected boards') : tr('주변에 포털 없음','No portal in range')],['map-home',tr('내 위치','My location')]]) setText($(id),value);
+    for (const [id,value] of [['map-legend-self',tr('아군','Allies')],['map-legend-portal',tr('포털','Portal')],['map-legend-enemy',tr('적 병력·마을','Enemy forces')],['map-legend-resource',tr('광맥','Deposit')],['map-legend-boss',tr('보스 서식지','Boss habitat')],['map-legend-gate',tr('관문 마을','Gate stronghold')],['map-connected-heading',portals.length ? tr('연결된 기판','Connected boards') : tr('주변에 포털 없음','No portal in range')],['map-home',tr('내 위치','My location')]]) DomValue.setText($(id),value);
     const key = [minimap.portalBoard,settings.language,portals.map(p=>p.to+':'+p.locked).join(',')].join('/');
     const list = $('map-portal-list');
     if (minimap.portalKey !== key) {
@@ -3423,18 +3291,18 @@ function updateMapPortalControls() {
         const chosen = selected?.to === portal.to;
         row.dataset.selected = String(chosen);
         const roster = portal.to === minimap.selectedTo ? ' · ' + WORLD_ROSTERS[portal.to].map(unitName).join(' / ') : '';
-        setText(row.firstElementChild.lastElementChild, d.label+' · '+d.distance.toLocaleString()+
+        DomValue.setText(row.firstElementChild.lastElementChild, d.label+' · '+d.distance.toLocaleString()+
             (state.openedRegions.includes(portal.to)?' · '+tr('방문','Visited'):'') + roster);
         const go = row.lastElementChild;
-        setText(go, moving && travel.held ? tr('계속 이동', 'Resume') :
+        DomValue.setText(go, moving && travel.held ? tr('계속 이동', 'Resume') :
             moving ? (travel.waiting?tr('대기 중','Waiting'):tr('이동 중','Travelling')) : tr('이동','Go'));
         go.disabled = portal.locked || (moving && !travel.held);
-        setAttribute(go,'aria-label',boardName(CONFIG.boards[portal.to])+' '+go.textContent);
+        DomValue.setAttribute(go,'aria-label',boardName(CONFIG.boards[portal.to])+' '+go.textContent);
     }
     for (const marker of $('minimap').querySelectorAll('[data-portal-to]')) {
         const chosen = Number(marker.dataset.portalTo)===selected?.to;
-        setAttribute(marker,'stroke',chosen?'#fff1aa':'#edfaff');
-        setAttribute(marker,'stroke-width',chosen?'1.4':'.7');
+        DomValue.setAttribute(marker,'stroke',chosen?'#fff1aa':'#edfaff');
+        DomValue.setAttribute(marker,'stroke-width',chosen?'1.4':'.7');
     }
 }
 function buildMinimap(map) {
@@ -3450,7 +3318,7 @@ function buildMinimap(map) {
     const space = (minimap.space = createMinimapSpace(renderer.viewport.projection, scale, {
         x: bounds.x, y: bounds.y ?? 0, w: bounds.w, h: bounds.h,
     }));
-    setAttribute(map, 'viewBox', minimapViewBox(space.full));
+    DomValue.setAttribute(map, 'viewBox', minimapViewBox(space.full));
     const markerScale = (minimap.markerScale = Math.max(1, Math.max(space.full.width, space.full.height) / (Math.max(bounds.w, bounds.h) / scale)));
     let labels = '';
     for (const board of local ? [local] : worldMap.boards) {
@@ -3680,23 +3548,23 @@ function drawFieldVillages(layer, villages, expanded) {
         labelPositions.set(point, pos);
         const dx = (origin.x - pos.x) / size, dy = (origin.y - pos.y) / size;
         const length = Math.hypot(dx, dy);
-        setAttribute(marker.children[5], 'd', length > 10
+        DomValue.setAttribute(marker.children[5], 'd', length > 10
             ? `M${dx * 10 / length} ${dy * 10 / length}L${dx} ${dy}` : '');
-        setAttribute(marker, 'transform', `translate(${pos.x} ${pos.y}) scale(${size})`);
-        setAttribute(marker, 'data-field-ic', point.id);
-        setAttribute(marker, 'data-risk', point.risk);
-        setText(marker.firstElementChild, [fieldICName(point), villageRecord(point), contactActivity(point)].filter(Boolean).join(' · '));
+        DomValue.setAttribute(marker, 'transform', `translate(${pos.x} ${pos.y}) scale(${size})`);
+        DomValue.setAttribute(marker, 'data-field-ic', point.id);
+        DomValue.setAttribute(marker, 'data-risk', point.risk);
+        DomValue.setText(marker.firstElementChild, [fieldICName(point), villageRecord(point), contactActivity(point)].filter(Boolean).join(' · '));
         const crest = expanded && point.identity && VillageIdentity.insignia(point.identity);
-        setText(marker.children[3], crest ? crest.mark : '');
-        if (crest) setAttribute(marker.children[3], 'fill', crest.color);
+        DomValue.setText(marker.children[3], crest ? crest.mark : '');
+        if (crest) DomValue.setAttribute(marker.children[3], 'fill', crest.color);
         const badge = marker.children[2];
-        setAttribute(badge, 'x', expanded ? 10 : 5);
-        setAttribute(badge, 'y', expanded ? -4 : -1);
-        setText(badge, point.approach ? '!' : point.fighting ? '×' : '');
-        setAttribute(marker.children[1], 'd', expanded
+        DomValue.setAttribute(badge, 'x', expanded ? 10 : 5);
+        DomValue.setAttribute(badge, 'y', expanded ? -4 : -1);
+        DomValue.setText(badge, point.approach ? '!' : point.fighting ? '×' : '');
+        DomValue.setAttribute(marker.children[1], 'd', expanded
             ? 'M-10 -4 L0 -9 L10 -4 V7 H-10 Z'
             : 'M-4 -1 L0 -5 L4 -1 V4 H-4 Z');
-        setText(marker.children[4], expanded ? Math.round(point.power.full) : '');
+        DomValue.setText(marker.children[4], expanded ? Math.round(point.power.full) : '');
     });
     while (layer.children.length > villages.length) layer.lastElementChild.remove();
 }
@@ -3715,7 +3583,7 @@ function drawRadarSignals(radar, snapshot, reading, expanded) {
             return `M${point.x} ${point.y - r}l${r} ${r}v${r}h${-2 * r}v${-r}Z`;
         return `M${point.x} ${point.y - r}l${r} ${2 * r}h${-2 * r}Z`;
     };
-    const path = (tag, points, marker) => setAttribute(
+    const path = (tag, points, marker) => DomValue.setAttribute(
         radar.layer.querySelector('[data-scan-' + tag + ']'),
         'd', points.map(point => symbol(point, marker)).join(''),
     );
@@ -3733,10 +3601,10 @@ function drawRadarSignals(radar, snapshot, reading, expanded) {
     path('bosses-dormant', threats.filter(t => t.boss && t.dormant), 'boss');
     if (!reading) return;
     for (const ring of [radar.range, radar.wave]) {
-        setAttribute(ring, 'cx', reading.x / scale);
-        setAttribute(ring, 'cy', reading.y / scale);
+        DomValue.setAttribute(ring, 'cx', reading.x / scale);
+        DomValue.setAttribute(ring, 'cy', reading.y / scale);
     }
-    setAttribute(radar.range, 'r', CONFIG.buildings.radar.scanRadius / scale);
+    DomValue.setAttribute(radar.range, 'r', CONFIG.buildings.radar.scanRadius / scale);
 }
 function contactKey(kind, point) {
     if (kind === 'village') return kind + '/' + point.id;
@@ -3821,9 +3689,9 @@ function showBoardNews(radar, snapshot) {
     if (radar.latestNews === events[0]) return;
     radar.latestNews = events[0];
     const [summary, list] = panel.children;
-    setText(summary.firstElementChild, tr('기판 소식', 'Board news') + ' ' + events.length);
-    setText(summary.lastElementChild, newsText(events[0], settings.language));
-    setAttribute(list, 'aria-label', tr('최근 소식부터', 'Most recent first'));
+    DomValue.setText(summary.firstElementChild, tr('기판 소식', 'Board news') + ' ' + events.length);
+    DomValue.setText(summary.lastElementChild, newsText(events[0], settings.language));
+    DomValue.setAttribute(list, 'aria-label', tr('최근 소식부터', 'Most recent first'));
     list.replaceChildren(...events.map(event => {
         const item = document.createElement('li');
         const symbol = document.createElement('b');
@@ -3874,12 +3742,12 @@ function showForecast(element, result) {
     element.hidden = !result;
     if (!result) {
         element.removeAttribute('data-forecast');
-        setText(element, '');
+        DomValue.setText(element, '');
         return;
     }
     const code = result.status === 'ready' ? result.verdict : result.status;
-    setAttribute(element, 'data-forecast', code);
-    setText(element, tr('단기 모의전 · ', 'Opening simulation · ') + tr(...forecastLabels[code]));
+    DomValue.setAttribute(element, 'data-forecast', code);
+    DomValue.setText(element, tr('단기 모의전 · ', 'Opening simulation · ') + tr(...forecastLabels[code]));
 }
 function contactRow(contact) {
     const row = document.createElement('div');
@@ -3928,8 +3796,8 @@ function updateContactList(radar) {
     const more = $('contact-more');
     const extra = radar.contacts.length - featured.length;
     more.hidden = !extra;
-    setText(more, radar.showAll ? tr('접기', 'Show less') : tr('더 보기', 'Show more') + '  +' + extra);
-    setAttribute(more, 'aria-expanded', Boolean(radar.showAll));
+    DomValue.setText(more, radar.showAll ? tr('접기', 'Show less') : tr('더 보기', 'Show more') + '  +' + extra);
+    DomValue.setAttribute(more, 'aria-expanded', Boolean(radar.showAll));
     const visible = radar.showAll ? radar.contacts : featured;
     // Reuse buttons while distance and stock change. Never retarget a held tap.
     const rows = new Map(Array.from(list.children, row => [row.dataset.key, row]));
@@ -3943,60 +3811,60 @@ function updateContactList(radar) {
         let detail = direction;
         if (village) {
             const { power, loot, risk, identity } = contact.point;
-            setAttribute(row, 'data-risk', risk);
+            DomValue.setAttribute(row, 'data-risk', risk);
             const record = preview.children[7];
             record.hidden = !identity;
             if (identity) {
                 const { color, mark, tier } = VillageIdentity.insignia(identity);
-                setAttribute(preview.firstElementChild, 'data-mark', mark);
+                DomValue.setAttribute(preview.firstElementChild, 'data-mark', mark);
                 preview.style.setProperty('--crest-color', color);
-                setAttribute(preview, 'data-tier', tier);
-                setText(record, villageRecord(contact.point));
+                DomValue.setAttribute(preview, 'data-tier', tier);
+                DomValue.setText(record, villageRecord(contact.point));
             }
-            setText(preview.children[1], squadSummary(power) || tr('수비대 없음', 'No squads'));
-            setText(preview.children[2], facilitySummary(contact.point));
+            DomValue.setText(preview.children[1], squadSummary(power) || tr('수비대 없음', 'No squads'));
+            DomValue.setText(preview.children[2], facilitySummary(contact.point));
             preview.children[2].hidden = !contact.point.facilities.length;
             const change = preview.children[3];
             const summary = scoutingChange(contact.point, radar.baseline.get(contact.point.id));
             change.hidden = !summary;
-            if (summary) setText(change, summary);
+            if (summary) DomValue.setText(change, summary);
             showForecast(preview.children[5], radar.forecasts.get(contact.point));
             const activity = preview.children[6];
             const pulse = contactActivity(contact.point);
             activity.hidden = !pulse;
-            if (pulse) setText(activity, pulse);
+            if (pulse) DomValue.setText(activity, pulse);
             const warning = preview.children[4];
             const panel = row.lastElementChild;
             panel.hidden = contact !== selected;
             if (!panel.hidden) renderLayout(panel, contact.point);
             const inspect = row.querySelector('.ic-preview');
-            setText(inspect, panel.hidden ? tr('배치 보기', 'Layout') : tr('접기', 'Hide'));
-            setAttribute(inspect, 'aria-expanded', !panel.hidden);
+            DomValue.setText(inspect, panel.hidden ? tr('배치 보기', 'Layout') : tr('접기', 'Hide'));
+            DomValue.setAttribute(inspect, 'aria-expanded', !panel.hidden);
             const warnings = [
                 contact.point.interception && tr('다른 마을 개입 주의', 'Other villages nearby'),
                 contact.point.artilleryWarning && tr('곡사포에 취약', 'Vulnerable to artillery'),
             ].filter(Boolean);
             warning.hidden = !warnings.length;
-            if (!warning.hidden) setText(warning, '⚠ ' + warnings.join(' · '));
+            if (!warning.hidden) DomValue.setText(warning, '⚠ ' + warnings.join(' · '));
             detail += ' · ' + tr('부품 ', 'Parts ') + loot.toLocaleString();
         }
-        setText(preview.firstElementChild, name);
-        setText(preview.lastElementChild, detail);
-        setAttribute(preview, 'aria-pressed', contact === selected);
-        setText(go, village || contact.kind === 'threat' ? tr('진격', EN.attack) : tr('이동', 'Move'));
-        setAttribute(go, 'aria-label', name + ' ' + detail + ' ' + go.textContent);
+        DomValue.setText(preview.firstElementChild, name);
+        DomValue.setText(preview.lastElementChild, detail);
+        DomValue.setAttribute(preview, 'aria-pressed', contact === selected);
+        DomValue.setText(go, village || contact.kind === 'threat' ? tr('진격', EN.attack) : tr('이동', 'Move'));
+        DomValue.setAttribute(go, 'aria-label', name + ' ' + detail + ' ' + go.textContent);
         go.disabled = scenePaused();
         if (list.children[index] !== row) list.insertBefore(row, list.children[index] ?? null);
     });
     while (list.children.length > visible.length) list.lastElementChild.remove();
     if (!selected) radar.selectedKey = null;
     const highlighted = selected ?? recommended;
-    setAttribute(radar.selected, 'visibility', highlighted ? 'visible' : 'hidden');
+    DomValue.setAttribute(radar.selected, 'visibility', highlighted ? 'visible' : 'hidden');
     if (!highlighted) return;
     const pos = labelPosition(highlighted.point);
-    setAttribute(radar.selected, 'cx', pos.x);
-    setAttribute(radar.selected, 'cy', pos.y);
-    setAttribute(radar.selected, 'r', (highlighted.kind === 'village' ? 13 : 5) * minimap.dotScale);
+    DomValue.setAttribute(radar.selected, 'cx', pos.x);
+    DomValue.setAttribute(radar.selected, 'cy', pos.y);
+    DomValue.setAttribute(radar.selected, 'r', (highlighted.kind === 'village' ? 13 : 5) * minimap.dotScale);
 }
 function updateRadar(snapshot, expanded) {
     const radar = minimap.radar;
@@ -4023,11 +3891,11 @@ function updateRadar(snapshot, expanded) {
         }
     }
     $('minimap').classList.toggle('first-scan', state === campaign && minimap.firstScan?.startedMs != null);
-    setAttribute(radar.layer, 'visibility', snapshot || reading ? 'visible' : 'hidden');
-    setAttribute(radar.layer, 'opacity', stale ? 0.55 : 1);
-    setAttribute(radar.villages, 'opacity', stale ? 0.55 : 1);
-    setAttribute(radar.range, 'visibility', reading ? 'visible' : 'hidden');
-    if (!reading) setAttribute(radar.wave, 'visibility', 'hidden');
+    DomValue.setAttribute(radar.layer, 'visibility', snapshot || reading ? 'visible' : 'hidden');
+    DomValue.setAttribute(radar.layer, 'opacity', stale ? 0.55 : 1);
+    DomValue.setAttribute(radar.villages, 'opacity', stale ? 0.55 : 1);
+    DomValue.setAttribute(radar.range, 'visibility', reading ? 'visible' : 'hidden');
+    if (!reading) DomValue.setAttribute(radar.wave, 'visibility', 'hidden');
     if (snapshot || reading !== radar.reading || expanded !== radar.expanded) {
         drawRadarSignals(radar, snapshot, reading, expanded);
     }
@@ -4037,14 +3905,14 @@ function updateRadar(snapshot, expanded) {
         radar.objective = null;
         radar.showAll = false;
         radar.selectedKey = null;
-        setAttribute(radar.selected, 'visibility', 'hidden');
+        DomValue.setAttribute(radar.selected, 'visibility', 'hidden');
         return;
     }
     // Preserve order while the map is open, even as the village and enemies move.
     showBoardNews(radar, snapshot);
     radar.objective = snapshot && forecastObjective(radar, snapshot, stale);
     const goal = radar.objective?.kind;
-    setAttribute($('map-details'), 'data-goal', goal ?? '');
+    DomValue.setAttribute($('map-details'), 'data-goal', goal ?? '');
     const comparison = $('radar-comparison');
     comparison.hidden = !snapshot || (!snapshot.villages.length && !snapshot.stronghold?.power && goal !== 'build');
     if (!comparison.hidden) {
@@ -4055,7 +3923,7 @@ function updateRadar(snapshot, expanded) {
         const caveat = radar.forecasts.size
             ? tr(`\n평지 최대 ${seconds}초 · 추가 건설·수리 명령 제외`,
                 `\nUp to ${seconds}s on open ground · no build or repair orders`) : '';
-        setText(comparison, message + caveat);
+        DomValue.setText(comparison, message + caveat);
     }
     const previous = new Map(radar.contacts.map((c, i) => [c.key, i]));
     const rank = c => previous.get(c.key) ?? previous.size;
@@ -4063,8 +3931,8 @@ function updateRadar(snapshot, expanded) {
     const status = !facility ? tr('현재 시야', 'In sight')
         : !reading ? tr('탐지 대기', 'Waiting')
         : stale ? tr('지난 탐지', 'Last scan') : tr('레이더', 'Radar');
-    setText($('radar-radius'), status + ' · ' + radar.contacts.length);
-    setText($('radar-threat'), !facility ? tr('레이더 미설치', 'No radar installed')
+    DomValue.setText($('radar-radius'), status + ' · ' + radar.contacts.length);
+    DomValue.setText($('radar-threat'), !facility ? tr('레이더 미설치', 'No radar installed')
         : !reading ? tr('필요 전류 ', 'Power needed ') + CONFIG.buildings.radar.energyPerScan
         : stale ? tr('전류 부족', 'Low power')
         : !snapshot && reading.threats.length ? tr('적 신호 ', 'Threats ') + reading.threats.length
@@ -4081,12 +3949,12 @@ function drawRadarWave(shown) {
     const age = shown.elapsedMs - (start ?? radar.reading.tick * CONFIG.timing.simulationStepMs);
     const progress = age / (period / 2);
     if (settings.reducedMotion || progress < 0 || progress >= 1) {
-        setAttribute(radar.wave, 'visibility', 'hidden');
+        DomValue.setAttribute(radar.wave, 'visibility', 'hidden');
         return;
     }
-    setAttribute(radar.wave, 'visibility', 'visible');
-    setAttribute(radar.wave, 'r', progress * CONFIG.buildings.radar.scanRadius / minimap.scale);
-    setAttribute(radar.wave, 'opacity', 1 - progress);
+    DomValue.setAttribute(radar.wave, 'visibility', 'visible');
+    DomValue.setAttribute(radar.wave, 'r', progress * CONFIG.buildings.radar.scanRadius / minimap.scale);
+    DomValue.setAttribute(radar.wave, 'opacity', 1 - progress);
 }
 function selectMapContact(event) {
     const radar = minimap.radar;
@@ -4170,7 +4038,7 @@ function updateVisibleTerrain(chunks) {
         path += 'M' + x + ' ' + y + 'h' + size + 'v' + size + 'h-' + size + 'z';
     }
     minimap.discoveryKey = key;
-    setAttribute(minimap.discovered, 'd', path);
+    DomValue.setAttribute(minimap.discovered, 'd', path);
 }
 function updatePortalMarkers(portals) {
     const key = portals.map(p => p.to + ':' + p.locked).join('/');
@@ -4217,11 +4085,11 @@ function drawMinimapResources(shown, snapshot) {
         }
         const size = (node.force > 1 || deposit ? 4 : 2.5) * (local ? .4 : 1) * minimap.dotScale;
         const p = minimap.space.point(node.x, node.y);
-        setAttribute(mark, 'x', p.x - size / 2);
-        setAttribute(mark, 'y', p.y - size / 2);
-        setAttribute(mark, 'width', size);
-        setAttribute(mark, 'height', size);
-        setAttribute(mark, 'fill', deposit ? '#7ff0d6' : '#ebdba5');
+        DomValue.setAttribute(mark, 'x', p.x - size / 2);
+        DomValue.setAttribute(mark, 'y', p.y - size / 2);
+        DomValue.setAttribute(mark, 'width', size);
+        DomValue.setAttribute(mark, 'height', size);
+        DomValue.setAttribute(mark, 'fill', deposit ? '#7ff0d6' : '#ebdba5');
     }
     while (group.children.length > index) group.lastElementChild.remove();
 }
@@ -4261,7 +4129,7 @@ function updateMinimap() {
                     if(!visited&&start>=0){segments.push('M'+start+' '+y+'h'+(x-start)+'v1h-'+(x-start)+'z');start=-1;}
                 }
             }
-            setAttribute(minimap.discovered,'d',segments.join(''));
+            DomValue.setAttribute(minimap.discovered,'d',segments.join(''));
         }
     }
     discoverMapResources(shown);
@@ -4278,11 +4146,11 @@ function updateMinimap() {
             group.append(dot);
         }
         const p = minimap.space.point(x, y);
-        setAttribute(dot, 'cx', p.x);
-        setAttribute(dot, 'cy', p.y);
-        setAttribute(dot, 'r', radius * minimap.dotScale * (local ? .4 : 1));
-        setAttribute(dot, 'fill', fill);
-        setAttribute(dot, 'opacity', opacity);
+        DomValue.setAttribute(dot, 'cx', p.x);
+        DomValue.setAttribute(dot, 'cy', p.y);
+        DomValue.setAttribute(dot, 'r', radius * minimap.dotScale * (local ? .4 : 1));
+        DomValue.setAttribute(dot, 'fill', fill);
+        DomValue.setAttribute(dot, 'opacity', opacity);
     };
     const hostileChunks = !snapshot && CampaignBoards.isOpen(state) ? new Map() : null;
     if (!snapshot) for (const unit of shown.units) {
@@ -4325,7 +4193,7 @@ function updateStrongholdMarker(box, expanded) {
     if (!marker) return;
     const target = minimap.snapshot ? minimap.snapshot.stronghold : getRegionalStronghold(state);
     if (!target) {
-        setAttribute(marker, 'visibility', 'hidden');
+        DomValue.setAttribute(marker, 'visibility', 'hidden');
         return;
     }
     const point = minimap.space.point(target.x, target.y);
@@ -4337,17 +4205,17 @@ function updateStrongholdMarker(box, expanded) {
         Math.max(0, box.height / 2 - margin) / Math.abs(dy));
     const outside = t < 1;
     if (target.cleared && outside && !expanded) {
-        setAttribute(marker, 'visibility', 'hidden');
+        DomValue.setAttribute(marker, 'visibility', 'hidden');
         return;
     }
     const x = cx + dx * t, y = cy + dy * t;
-    setAttribute(marker, 'visibility', 'visible');
-    setAttribute(marker, 'transform', `translate(${x} ${y}) scale(${scale})`);
-    setAttribute(marker, 'data-offscreen', outside);
-    setAttribute(marker, 'data-cleared', target.cleared);
-    setAttribute(marker.firstElementChild, 'fill', target.cleared ? '#278b65' : '#b86b22');
-    setAttribute(marker.children[1], 'visibility', target.cleared ? 'visible' : 'hidden');
-    setText(marker.lastElementChild, strongholdLabel(target) + (target.cleared ? tr(' · 격파 완료', ' · Defeated') : ''));
+    DomValue.setAttribute(marker, 'visibility', 'visible');
+    DomValue.setAttribute(marker, 'transform', `translate(${x} ${y}) scale(${scale})`);
+    DomValue.setAttribute(marker, 'data-offscreen', outside);
+    DomValue.setAttribute(marker, 'data-cleared', target.cleared);
+    DomValue.setAttribute(marker.firstElementChild, 'fill', target.cleared ? '#278b65' : '#b86b22');
+    DomValue.setAttribute(marker.children[1], 'visibility', target.cleared ? 'visible' : 'hidden');
+    DomValue.setText(marker.lastElementChild, strongholdLabel(target) + (target.cleared ? tr(' · 격파 완료', ' · Defeated') : ''));
 }
 function updateMinimapPose(shown, updateView = false) {
     if (!minimap.visible || activeScreen === 'main' || !shown?.base) return;
@@ -4360,12 +4228,12 @@ function updateMinimapPose(shown, updateView = false) {
     drawRadarWave(shown);
     const space = minimap.space;
     const p = space.point(shown.base.x, shown.base.y);
-    setAttribute(minimap.village, 'transform', `translate(${p.x.toFixed(4)} ${p.y.toFixed(4)})`);
+    DomValue.setAttribute(minimap.village, 'transform', `translate(${p.x.toFixed(4)} ${p.y.toFixed(4)})`);
     const heading=VillageFrame.heading(shown.base);
     const q=space.point(shown.base.x+Math.cos(heading)*100,shown.base.y+Math.sin(heading)*100);
     const angle=Math.atan2(q.y-p.y,q.x-p.x)*180/Math.PI;
     const markerSize=(document.body.classList.contains('map-open')?4.5:2)*minimap.dotScale;
-    setAttribute(minimap.village.children[2],'transform',`rotate(${angle}) translate(${markerSize} 0) scale(${markerSize*.75})`);
+    DomValue.setAttribute(minimap.village.children[2],'transform',`rotate(${angle}) translate(${markerSize} 0) scale(${markerSize*.75})`);
     const expanded = document.body.classList.contains('map-open');
     if (updateView && usesBoardMinimap()) {
         // Focus the local search area so nearby contacts remain legible and tappable.
@@ -4373,16 +4241,16 @@ function updateMinimapPose(shown, updateView = false) {
         const box = minimap.snapshot
             ? space.compact(shown.base, minimap.span)
             : expanded ? space.full : space.compact(center, OPEN_WORLD.activeRadius * 4);
-        setAttribute($('minimap'), 'viewBox', minimapViewBox(box));
+        DomValue.setAttribute($('minimap'), 'viewBox', minimapViewBox(box));
         updateStrongholdMarker(box, expanded);
         for (const portal of $('minimap').querySelectorAll('[data-portal-to]'))
-            setAttribute(portal, 'r', (expanded ? 3.5 : 1.25) * minimap.dotScale);
+            DomValue.setAttribute(portal, 'r', (expanded ? 3.5 : 1.25) * minimap.dotScale);
         const marker = minimap.village.children;
-        setAttribute(marker[0], 'r', (expanded ? 4.5 : 2) * minimap.dotScale);
-        setAttribute(marker[1], 'r', (expanded ? 2.5 : 1.15) * minimap.dotScale);
+        DomValue.setAttribute(marker[0], 'r', (expanded ? 4.5 : 2) * minimap.dotScale);
+        DomValue.setAttribute(marker[1], 'r', (expanded ? 2.5 : 1.15) * minimap.dotScale);
     }
     const points = space.cameraPoints(renderer.viewport);
-    setAttribute(minimap.camera, 'points', points.map(({ x, y }) => x.toFixed(4) + ',' + y.toFixed(4)).join(' '));
+    DomValue.setAttribute(minimap.camera, 'points', points.map(({ x, y }) => x.toFixed(4) + ',' + y.toFixed(4)).join(' '));
 }
 function observeMinimap() {
     // The stylesheet controls when the map is visible. The HUD never queries layout.
@@ -4539,8 +4407,8 @@ function updatePatternList() {
         displayedPatterns = referenceTab;
         const barracks = referenceTab === 'barracks';
         const machine = referenceTab === 'machine';
-        setText($('pattern-title'), tr('필요한 공간', 'Deck cells'));
-        setText($('pattern-note'), machine
+        DomValue.setText($('pattern-title'), tr('필요한 공간', 'Deck cells'));
+        DomValue.setText($('pattern-note'), machine
             ? tr('2×2 단위 · 위치별 1개', '2×2 units · One per mount')
             : barracks
               ? tr('부품 · ×부대 인원', 'Parts · ×Squad size')
@@ -4578,11 +4446,11 @@ function updatePatternList() {
             el.setAttribute('role', 'button');
             el.setAttribute('aria-haspopup', 'dialog');
             el.tabIndex = 0;
-            el.querySelector('small').innerHTML = icon('lock') + meter;
+            el.querySelector('small').innerHTML = GameIcons.svg('lock') + meter;
             const name = def.squad ? unitName(def.squad.type) : socketLabel(type);
             const text = [name, challengeUI.name(type), challengeUI.condition(type), meter].join(' · ');
             el.title = text;
-            setAttribute(el, 'aria-label', text);
+            DomValue.setAttribute(el, 'aria-label', text);
             continue;
         }
         const owned = def.unique && state.buildings.some(b => b.type === type);
@@ -4598,9 +4466,9 @@ function updatePatternList() {
         el.classList.toggle('owned', owned);
         const note = owned ? tr('보유 1/1', 'Owned') : blocked ? tr('전면 사용 중', 'Front busy') : '';
         const role = def.machine ? ' ' + slotLabel(type) : def.unique ? ' ★' : def.squad ? ' · ×' + def.squad.capacity : '';
-        el.querySelector('small').innerHTML = note || icon('parts') + price + role;
+        el.querySelector('small').innerHTML = note || GameIcons.svg('parts') + price + role;
         el.title = el.dataset.info.replace('{cost}', price);
-        setAttribute(el, 'aria-label', el.title + (note ? ' · ' + note : ''));
+        DomValue.setAttribute(el, 'aria-label', el.title + (note ? ' · ' + note : ''));
     }
 }
 
@@ -4621,20 +4489,20 @@ function updateVillageExpansion() {
     const button = $('village-expand');
     if (!plan) {
         button.disabled = true;
-        setText($('village-expand-label'), tr('확장 확인 중', 'Checking expansion'));
+        DomValue.setText($('village-expand-label'), tr('확장 확인 중', 'Checking expansion'));
         return;
     }
     const added = plan.nextCells - plan.cells;
-    setText($('village-grid-level'), tr(`마을 Lv.${plan.level}`, `Village Lv.${plan.level}`));
-    setText($('village-grid-usage'), tr(`${plan.cols}×${plan.rows} · ${plan.used}/${plan.cells}칸`,
+    DomValue.setText($('village-grid-level'), tr(`마을 Lv.${plan.level}`, `Village Lv.${plan.level}`));
+    DomValue.setText($('village-grid-usage'), tr(`${plan.cols}×${plan.rows} · ${plan.used}/${plan.cells}칸`,
         `${plan.cols}×${plan.rows} · ${plan.used}/${plan.cells} cells`));
     const price = plan.cost.parts.toLocaleString(settings.language);
     const unavailable = plan.code === 'limit' || plan.code === 'inactive';
     button.disabled = !plan.ok || pending.some((command) => command.type === 'expand-village');
     button.dataset.level = String(plan.level);
-    setText($('village-expand-label'), unavailable ? tr('확장 한계', 'Grid limit') :
+    DomValue.setText($('village-expand-label'), unavailable ? tr('확장 한계', 'Grid limit') :
         tr(`확장 +${added}칸`, `Expand +${added}`));
-    setText($('village-expand-cost'), unavailable ? '—' : tr(`부품 ${price}`, `${price} parts`));
+    DomValue.setText($('village-expand-cost'), unavailable ? '—' : tr(`부품 ${price}`, `${price} parts`));
     const bonus = plan.coreHpGain ? tr(`코어 체력 +${plan.coreHpGain}`, `Core HP +${plan.coreHpGain}`) : '';
     button.title = bonus;
     const note = plan.code === 'space'
@@ -4645,7 +4513,7 @@ function updateVillageExpansion() {
           : '';
     $('village-expand-note').hidden = !note && !bonus;
     $('village-expand-note').classList.toggle('bonus', !note);
-    setText($('village-expand-note'), note || bonus);
+    DomValue.setText($('village-expand-note'), note || bonus);
 }
 
 function updateFacilityBrowser() {
@@ -4681,14 +4549,14 @@ function inspectBuilding(building) {
 function updateFacilityMode() {
     const editing = facilityMode === 'manage' || facilityMode === 'move';
     $('growth-panel').dataset.facilityMode = facilityMode;
-    $('facility-mode-build').innerHTML = icon('swarm') + tr('병종', 'Units');
-    $('facility-mode-utility').innerHTML = icon('build') + tr('건물', 'Buildings');
-    $('facility-mode-machine').innerHTML = icon('chip') + tr('기계', 'Machines');
-    $('facility-mode-manage').innerHTML = icon('settings') + tr('관리', 'Manage');
-    setAttribute($('facility-mode-build'), 'aria-pressed', !editing && referenceTab === 'barracks');
-    setAttribute($('facility-mode-utility'), 'aria-pressed', !editing && referenceTab === 'socket');
-    setAttribute($('facility-mode-machine'), 'aria-pressed', !editing && referenceTab === 'machine');
-    setAttribute($('facility-mode-manage'), 'aria-pressed', editing);
+    $('facility-mode-build').innerHTML = GameIcons.svg('swarm') + tr('병종', 'Units');
+    $('facility-mode-utility').innerHTML = GameIcons.svg('build') + tr('건물', 'Buildings');
+    $('facility-mode-machine').innerHTML = GameIcons.svg('chip') + tr('기계', 'Machines');
+    $('facility-mode-manage').innerHTML = GameIcons.svg('settings') + tr('관리', 'Manage');
+    DomValue.setAttribute($('facility-mode-build'), 'aria-pressed', !editing && referenceTab === 'barracks');
+    DomValue.setAttribute($('facility-mode-utility'), 'aria-pressed', !editing && referenceTab === 'socket');
+    DomValue.setAttribute($('facility-mode-machine'), 'aria-pressed', !editing && referenceTab === 'machine');
+    DomValue.setAttribute($('facility-mode-manage'), 'aria-pressed', editing);
 }
 
 function turretStatsText(weapon) {
@@ -4728,13 +4596,13 @@ function updateTurretDetails(building) {
                     active: tr('교전 중', 'Engaged'),
                 }[code];
     const orbit = weapon.kind === 'orbit' && !paused && code !== 'building';
-    setText($('build-selection').children[1], orbit
+    DomValue.setText($('build-selection').children[1], orbit
         ? code === 'active' ? tr('고속 회전', 'Boosted')
             : code === 'no-power' ? tr('전류 부족 · 저속', 'Low power · Idle') : tr('저속 회전', 'Slow spin')
         : status);
 
     const description = descFor(building.type, CONFIG.buildings[building.type]);
-    setText(
+    DomValue.setText(
         $('build-reason'),
         code === 'building'
             ? `${Math.floor(building.progress * 100)}% · ${description}`
@@ -4752,12 +4620,12 @@ function updateSquadDetails(building) {
     const status = !ready ? tr('공사 중', 'Building')
         : squad.count >= squad.capacity ? tr('완편', 'Full')
         : tr(`충원 ${Math.floor(squad.progress * 100)}%`, `Filling ${Math.floor(squad.progress * 100)}%`);
-    setText($('build-selection').children[1], `${unitName(squad.type)} ${squad.count}/${squad.capacity} · ${status}`);
+    DomValue.setText($('build-selection').children[1], `${unitName(squad.type)} ${squad.count}/${squad.capacity} · ${status}`);
     if (building.cells) {
         const label = tr(`${building.cells.length}칸`, `${building.cells.length} cells`);
-        setText($('build-selection').children[0], nameFor(building.type, CONFIG.buildings[building.type]) + ' · ' + label);
+        DomValue.setText($('build-selection').children[0], nameFor(building.type, CONFIG.buildings[building.type]) + ' · ' + label);
     }
-    setText($('build-reason'), squadBenefit(squad));
+    DomValue.setText($('build-reason'), squadBenefit(squad));
 }
 function updateFacilityPlanning() {
     const managing = facilityMode === 'manage';
@@ -4771,7 +4639,7 @@ function updateFacilityPlanning() {
     const grouped = Boolean(inspected?.cells);
     $('build-placement').classList.toggle('group-actions', grouped);
     const selection = $('build-selection');
-    setText(selection.children[0], nameFor(type, def));
+    DomValue.setText(selection.children[0], nameFor(type, def));
     if (!inspected || !def.weapon) selection.classList.remove('power-shortage');
     if (facilityMode === 'place') {
         buildConstructionUI();
@@ -4780,20 +4648,20 @@ function updateFacilityPlanning() {
     }
     $('facility-manage-selection').hidden = !inspected || grouped;
     $('move-facility').hidden = !grouped || inspected.progress < 1;
-    setText($('move-facility'), tr('재배치', 'Move'));
-    setText($('facility-manage-selection'), tr('선택 해제', 'Deselect'));
+    DomValue.setText($('move-facility'), tr('재배치', 'Move'));
+    DomValue.setText($('facility-manage-selection'), tr('선택 해제', 'Deselect'));
     const demolish = $('demolish-building');
     demolish.hidden = !inspected;
     if (inspected) {
         const preview = getDemolitionPreview(state, inspected.id);
         demolish.disabled = !preview.ok;
-        setText(
+        DomValue.setText(
             demolish,
             preview.ok
                 ? tr(`철거 +${preview.refund.parts}`, `Remove +${preview.refund.parts}`)
                 : tr('철거 불가', 'Protected'),
         );
-        setAttribute(
+        DomValue.setAttribute(
             demolish,
             'aria-label',
             preview.ok
@@ -4804,25 +4672,25 @@ function updateFacilityPlanning() {
     const stats = $('build-turret-stats');
     stats.hidden = !(inspected && def.weapon);
     if (managing && !inspected) {
-        setText(selection.children[0], tr('시설 관리', 'Manage facilities'));
-        setText(selection.children[1], tr('선택 없음', 'No selection'));
+        DomValue.setText(selection.children[0], tr('시설 관리', 'Manage facilities'));
+        DomValue.setText(selection.children[1], tr('선택 없음', 'No selection'));
         $('build-reason').classList.remove('invalid');
-        setText($('build-reason'), tr('마을에서 관리할 시설을 직접 누르세요.', 'Select a facility on your village.'));
+        DomValue.setText($('build-reason'), tr('마을에서 관리할 시설을 직접 누르세요.', 'Select a facility on your village.'));
         return;
     }
     if (inspected) {
         if (def.weapon) {
-            setText(stats, turretStatsText(getTurretStatus(state, inspected.id).weapon));
+            DomValue.setText(stats, turretStatsText(getTurretStatus(state, inspected.id).weapon));
             updateTurretDetails(inspected);
         } else {
-            setText(
+            DomValue.setText(
                 selection.children[1],
                 inspected.progress >= 1
                     ? tr('설치 완료', 'Built')
                     : tr(`건설 중 ${Math.floor(inspected.progress * 100)}%`, `Building ${Math.floor(inspected.progress * 100)}%`),
             );
             $('build-reason').classList.remove('invalid');
-            setText(
+            DomValue.setText(
                 $('build-reason'),
                 inspected.type === 'core'
                     ? tr('코어에서 일꾼을 ' + CONFIG.buildings.core.workers.capacity + '명까지 충원해요.', 'The core replenishes up to ' + CONFIG.buildings.core.workers.capacity + ' workers.')
@@ -4830,25 +4698,25 @@ function updateFacilityPlanning() {
             );
         }
         if (def.unique) {
-            if (inspected.progress >= 1) setText(selection.children[1], utilityStatus(inspected));
-            setText($('build-reason'), facilityEffect(type));
+            if (inspected.progress >= 1) DomValue.setText(selection.children[1], utilityStatus(inspected));
+            DomValue.setText($('build-reason'), facilityEffect(type));
         }
         if (grouped && !isBarracks(type))
-            setText(selection.children[0], socketLabel(type) + tr(' · ' + inspected.cells.length + '칸', ' · ' + inspected.cells.length + ' cells'));
+            DomValue.setText(selection.children[0], socketLabel(type) + tr(' · ' + inspected.cells.length + '칸', ' · ' + inspected.cells.length + ' cells'));
         if (isBarracks(type)) updateSquadDetails(inspected);
         return;
     }
     if (moving) {
-        setText(selection.children[1], tr('무료 재배치', 'Free move'));
+        DomValue.setText(selection.children[1], tr('무료 재배치', 'Free move'));
         if (hoveredCell) previewCell(hoveredCell.col, hoveredCell.row);
-        else setText($('build-reason'), tr('첫 칸을 놓을 곳을 누르세요. 모양은 그대로 유지돼요.', 'Tap a destination for the first cell. The shape stays intact.'));
+        else DomValue.setText($('build-reason'), tr('첫 칸을 놓을 곳을 누르세요. 모양은 그대로 유지돼요.', 'Tap a destination for the first cell. The shape stays intact.'));
         return;
     }
-    setText(selection.children[0], rectBuild ? rectangleTitle() : tr('건설','Build'));
-    setText(selection.children[1], '');
+    DomValue.setText(selection.children[0], rectBuild ? rectangleTitle() : tr('건설','Build'));
+    DomValue.setText(selection.children[1], '');
     const reason = $('build-reason');
     reason.classList.toggle('invalid', Boolean(rectBuild && !rectBuild.valid));
-    setText(reason, rectBuild ? rectangleMessage() : tr('빈칸을 누르거나 사각형으로 드래그하세요', 'Tap or drag a rectangle on empty cells'));
+    DomValue.setText(reason, rectBuild ? rectangleMessage() : tr('빈칸을 누르거나 사각형으로 드래그하세요', 'Tap or drag a rectangle on empty cells'));
     highlightPatterns(rectBuild ? tabTypes(rectBuild.w, rectBuild.h) : []);
 }
 function buildCheckReason(check) {
@@ -4883,7 +4751,7 @@ function previewCell(col, row) {
     hoveredCell = { col, row };
     const check = getMovePreview(state, inspectedBuildingId, col, row);
     $('build-reason').classList.toggle('invalid', !check.ok);
-    setText($('build-reason'),check.ok ? tr('이 칸으로 재배치', 'Move to this cell') : buildCheckReason(check));
+    DomValue.setText($('build-reason'),check.ok ? tr('이 칸으로 재배치', 'Move to this cell') : buildCheckReason(check));
     return check;
 }
 function frameVillageInPanel() {
@@ -5035,7 +4903,7 @@ function updateHelp() {
         ]],
     ];
     $('help-content').innerHTML = groups.map(([glyph, title, rows]) =>
-        `<details class="help-section" name="pinmori-help"><summary>${icon(glyph)} ${title}</summary><dl>${rows.map(([action, hint]) => `<dt>${action}</dt><dd>${hint}</dd>`).join('')}</dl></details>`
+        `<details class="help-section" name="pinmori-help"><summary>${GameIcons.svg(glyph)} ${title}</summary><dl>${rows.map(([action, hint]) => `<dt>${action}</dt><dd>${hint}</dd>`).join('')}</dl></details>`
     ).join('');
 }
 function syncSettings() {
@@ -5043,14 +4911,14 @@ function syncSettings() {
     $('music-volume').value = settings.musicVolume;
     $('motion-toggle').checked = settings.reducedMotion;
     $('guide-toggle').checked = !settings.guideOff;
-    setIcon('mute-button', settings.muted ? 'mute' : 'volume');
+    GameIcons.set($('mute-button'), settings.muted ? 'mute' : 'volume');
     $('mute-button').setAttribute(
         'aria-label',
         settings.muted
             ? tr('전체 소리 켜기', 'Unmute all sound')
             : tr('전체 소리 끄기', 'Mute all sound'),
     );
-    setAttribute($('mute-button'), 'aria-pressed', settings.muted);
+    DomValue.setAttribute($('mute-button'), 'aria-pressed', settings.muted);
 }
 function syncAudio() {
     for (const [name, category] of Object.entries(soundCategories))
@@ -5129,11 +4997,11 @@ function updateBattleReport() {
         tr('까지 ', ' · ') + distance + tr(' 남음', ' left') : board;
     const highlights = battleHighlights(state);
     const score = highlights.length ? tr('이번 접속 · ', 'Session · ') + highlights.join(' · ') : '';
-    setText($('result-kicker'), route);
-    setText($('result-cause'), cause);
-    setText($('result-tip'), tip);
-    setText($('result-highlights'), score);
-    setText($('result-download'), tr('전적 내려받기', 'Save report'));
+    DomValue.setText($('result-kicker'), route);
+    DomValue.setText($('result-cause'), cause);
+    DomValue.setText($('result-tip'), tip);
+    DomValue.setText($('result-highlights'), score);
+    DomValue.setText($('result-download'), tr('전적 내려받기', 'Save report'));
     const totals = [
         tr('누적 처치 ', 'Total kills ') + state.stats.kills,
         tr('부대 충원 ', 'Reinforcements ') + state.stats.produced,
@@ -5191,7 +5059,7 @@ function showResult() {
     $('toasts').replaceChildren();
     modalOpen = true;
     resetInput();
-    setIcon('result-symbol', 'chip');
+    GameIcons.set($('result-symbol'), 'chip');
     $('result-kicker').textContent = tr('재건', 'REBUILD');
     $('result-title').textContent = tr('마을 코어가 파괴됐어요', 'Your core was destroyed');
     updateBattleReport();
@@ -5264,7 +5132,7 @@ function renderMultiplayerEntry() {
     if (buildDebug) { button.hidden = notice.hidden = true; return; }
     button.disabled = !availability?.canJoin || joinPending;
     notice.hidden = !!availability?.canJoin;
-    setText(notice, notice.hidden ? '' : multiplayerAvailabilityLabel(availability?.status));
+    DomValue.setText(notice, notice.hidden ? '' : multiplayerAvailabilityLabel(availability?.status));
 }
 function syncMultiplayerEntry() {
     if (!community && activeScreen === 'main' && !document.hidden && $('multiplayer-lobby').hidden && !debugMode)
@@ -5278,10 +5146,10 @@ function showMultiplayerJoinStatus(message, retry = false) {
     $('home').inert = true;
     $('world').inert = true;
     $('multiplayer-lobby').hidden = false;
-    setText($('multiplayer-title'), tr('멀티 원정', 'Multiplayer expedition'));
-    setText($('multiplayer-status'), message);
-    setText($('multiplayer-retry'), tr('다시 시도', 'Try again'));
-    setText($('multiplayer-close'), retry ? tr('닫기', 'Close') : tr('취소', 'Cancel'));
+    DomValue.setText($('multiplayer-title'), tr('멀티 원정', 'Multiplayer expedition'));
+    DomValue.setText($('multiplayer-status'), message);
+    DomValue.setText($('multiplayer-retry'), tr('다시 시도', 'Try again'));
+    DomValue.setText($('multiplayer-close'), retry ? tr('닫기', 'Close') : tr('취소', 'Cancel'));
     $('multiplayer-retry').hidden = !retry;
     if (opening || retry) $(retry ? 'multiplayer-retry' : 'multiplayer-close').focus();
     syncMultiplayerEntry();
@@ -5306,8 +5174,8 @@ function syncMultiplayerReturnOverlay() {
         return;
     }
     if (!dialog.open) {
-        setText($('multiplayer-return-mode'), tr('멀티 원정', 'Multiplayer expedition'));
-        setText($('multiplayer-return-title'), tr('현재 시점으로 복귀 중', 'Returning to the live world'));
+        DomValue.setText($('multiplayer-return-mode'), tr('멀티 원정', 'Multiplayer expedition'));
+        DomValue.setText($('multiplayer-return-title'), tr('현재 시점으로 복귀 중', 'Returning to the live world'));
         dialog.showModal();
     }
     const captions = {
@@ -5317,14 +5185,14 @@ function syncMultiplayerReturnOverlay() {
         applying: tr('최근 변경사항을 적용하고 있어요.', 'Applying recent changes.'),
         finalizing: tr('복귀를 마무리하고 있어요.', 'Finishing synchronization.'),
     };
-    setText($('multiplayer-return-phase'), captions[progress.phase]);
+    DomValue.setText($('multiplayer-return-phase'), captions[progress.phase]);
     const meter = $('multiplayer-return-progress');
     const label = $('multiplayer-return-percent');
     label.hidden = progress.percent === null;
     if (progress.percent === null) meter.removeAttribute('value');
     else {
         if (meter.getAttribute('value') !== String(progress.percent)) meter.value = progress.percent;
-        setText(label, progress.percent + '%');
+        DomValue.setText(label, progress.percent + '%');
     }
 }
 let lastMultiplayerNetwork=null;
@@ -5430,7 +5298,7 @@ async function joinMultiplayerUI() {
                 if (multiplayer?.player === state && guideState === state) guide.jumped = true;
             },
             onEffects: handleEvents,
-            onStatus: value => { if (captions[value]) setText($('multiplayer-status'), captions[value]); },
+            onStatus: value => { if (captions[value]) DomValue.setText($('multiplayer-status'), captions[value]); },
             onError: multiplayerJoinFailure,
         });
     } catch (error) {
@@ -5540,7 +5408,7 @@ function bindButtons() {
             renderLayout(layout, lastVictory);
             layout.scrollIntoView({ block: 'nearest' });
         }
-        setAttribute($('last-victory'), 'aria-expanded', !layout.hidden);
+        DomValue.setAttribute($('last-victory'), 'aria-expanded', !layout.hidden);
     };
     $('battle-focus').onclick = () => {
         const target = battleTarget(state);
@@ -5784,7 +5652,7 @@ function render(frameTimeMs) {
     debugPanel?.frame($('world'));
     frameMetrics.stage('draw', performance.now() - started);
     if (presented) {
-        playWorldCues(state, renderer.displayState, presented);
+        worldCues.present(state, renderer.displayState, presented, multiplayer ?? state, activeScreen !== 'main' && !debugMode && !document.hidden);
         const poseStarted = performance.now();
         updateMinimapPose(renderer.displayState);
         frameMetrics.stage('minimapPose', performance.now() - poseStarted);
@@ -5825,7 +5693,7 @@ function updateDiagnostics(view) {
             'position:fixed;left:8px;bottom:8px;z-index:99;background:#102d27dd;color:#d6efb1;font:10px monospace;padding:8px;pointer-events:none;max-width:320px;white-space:pre-wrap';
         document.body.append(el);
     }
-    setText(
+    DomValue.setText(
         el,
         JSON.stringify(
             {
@@ -5956,7 +5824,7 @@ function frameShowcase() {
 }
 
 async function boot() {
-    hydrateIcons();
+    GameIcons.hydrate();
     try {
         await storage.load();
         outdatedSave = isOutdatedCampaignSave(storage.data.campaign);

@@ -6,6 +6,12 @@ on:
     paths:
       - 'server/**'
       - 'src/multiplayer-*.js'
+      - 'src/main.js'
+      - 'src/renderer.js'
+      - 'src/game-dom.js'
+      - 'src/game-locale-view.js'
+      - 'src/expedition-cues.js'
+      - 'src/scene-presentation.js'
       - 'scripts/relay-owner-smoke.mjs'
       - '.github/workflows/multiplayer-review.yml'
   workflow_dispatch:
