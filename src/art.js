@@ -1,3 +1,4 @@
+import { GIANTS } from './giants.js';
 import { machineIcons } from './machine-icons.js';
 import { COMBAT_GLYPHS } from './combat-labels.js';
 import { UnitLighting } from './unit-lighting.js';
@@ -18,7 +19,7 @@ const UNIT_PARTS = Object.fromEntries(
 );
 
 export const CELL = VILLAGE_CELL;
-export const ART_ATLAS = Object.freeze({ width: 1664, height: 2560, layers: 2 });
+export const ART_ATLAS = Object.freeze({ width: 1664, height: 2560, layers: 3 });
 const YAW = (45 * Math.PI) / 180;
 const PITCH = (45 * Math.PI) / 180;
 export const YAW_COS = Math.cos(YAW);
@@ -1216,6 +1217,20 @@ export async function menuPictures() {
     return { units, buildings };
 }
 
+// Eight motion poses plus windup and strike, retained for WebGL restoration.
+export const GIANT_ATLAS_URL = new URL('../assets/giants.webp', import.meta.url).href;
+async function createGiantFrames(device) {
+    const image = await decoded(GIANT_ATLAS_URL);
+    const ids = Object.keys(GIANTS);
+    const side = image.width / 10;
+    if (side * ids.length !== image.height) throw Error('Invalid giant atlas');
+    const region = device.textureAtlas.allocate(image.width, image.height);
+    device.textureAtlas.upload(region, image);
+    return Object.fromEntries(ids.map((id, row) => [id, Array.from({ length: 10 }, (_, frame) => ({
+        region, left: -30, top: -49, w: 60, h: 60, source: [frame * side, row * side, side, side],
+    }))]));
+}
+
 export async function createArt(device) {
     // The small showcase boards now share the campaign material atlases.
     const [sheet, unitLighting] = await Promise.all([
@@ -1223,7 +1238,8 @@ export async function createArt(device) {
         createUnitFrames(device),
     ]);
     const facilityFaces = await createFacilityFaces(device);
-    return { ...sheet, unitLighting, facilityFaces };
+    const giantFrames = await createGiantFrames(device);
+    return { ...sheet, unitLighting, facilityFaces, giantFrames };
 }
 
 // The common facility authoring primitives are the single art source for menu and world.

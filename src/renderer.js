@@ -28,6 +28,7 @@ import { unitLevelOf, unitLevelSize } from '@game/unit-growth';
 import { villageCellSize, villageShape, villageBounds, villageHeading, villageTransform, worldToLocal, localToWorld } from '@game/village-footprint';
 import { createFacePainter, projectedAxes, visibleSides } from './facility-face-probe.js';
 import { unitBodyScale } from './campaign-encounters.js';
+import { giantId } from './giants.js';
 import { BOSS_PATTERN_EFFECT, bossPatternGeometry, bossPatternSpec } from './boss-patterns.js';
 import {
     ART_ATLAS,
@@ -96,7 +97,7 @@ const UNIT_FRAME_KEYS = Object.fromEntries(Object.keys(CONFIG.units).map(type =>
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const phaseProgress = ({ remainingMs, durationMs }) => clamp(1 - remainingMs / durationMs, 0, 1);
 const airborne = (unit) => unit.z > 0 || unit.impact?.vzFP > 0;
-const unitScale = (unit) => (CONFIG.units[unit.type].renderScale ?? SPECIAL_ART[unit.type]?.scale ?? BASE_UNIT_ART_SCALE) *
+const unitScale = (unit) => (unit.boss ? 0.86 : CONFIG.units[unit.type].renderScale ?? SPECIAL_ART[unit.type]?.scale ?? BASE_UNIT_ART_SCALE) *
     unitBodyScale(unitLevelOf(unit), unit.boss);
 const groundThreat = (special) =>
     special?.phase === 'warning' && (special.kind === 'charger' || special.kind === 'fuse');
@@ -766,7 +767,7 @@ export class GameRenderer {
             const hostile = shown.units.find((unit) => unit.side === 1 && unit.hp > 0 && unit.id === state.order.targetId);
             if (hostile) {
                 const p = this.worldToScreen(hostile.x, hostile.y, (hostile.z ?? 0) + 64 * unitBodyScale(unitLevelOf(hostile), hostile.boss));
-                if (inside(p)) markers.push({ id: 'enemy:' + hostile.id, kind: 'enemy-level', ...p, type: hostile.type, level: unitLevelOf(hostile) });
+                if (inside(p)) markers.push({ id: 'enemy:' + hostile.id, kind: 'enemy-level', ...p, type: hostile.type, giant: hostile.boss ? giantId(hostile) : null, level: unitLevelOf(hostile) });
             }
         }
         return markers;
@@ -996,7 +997,7 @@ export class GameRenderer {
         const height = Math.max(0, item.z ?? 0);
         const scale = magnitude * squash;
         const sy = magnitude / squash;
-        matrix[0] = scale;
+        matrix[0] = item.boss && !pose.flip ? -scale : scale;
         matrix[1] = 0;
         matrix[2] = -0.42 * sy;
         matrix[3] = -0.28 * sy;
@@ -2804,7 +2805,10 @@ export class GameRenderer {
                 ? clamp(unit.hitMs / 120, 0, 1)
                 : 0;
         const squash = 1 + 0.085 * recoil;
-        const dir = charging ? Math.atan2(vyFP, vxFP) : Number.isFinite(unit.dir) ? unit.dir : 0;
+        const aim = unit.bossAction;
+        const dir = charging ? Math.atan2(vyFP, vxFP)
+            : aim?.angle ?? (aim?.x != null ? Math.atan2(aim.y - unit.y, aim.x - unit.x)
+                : Number.isFinite(unit.dir) ? unit.dir : 0);
         const heading = project(Math.cos(dir), Math.sin(dir), 0, this.actorDirection);
         if (charging && !this.reducedMotion)
             tilt += heading.x * 0.16 * (chargeTrailLength(velocity) / 37);
@@ -2812,9 +2816,17 @@ export class GameRenderer {
         const stride = lunge - recoil * 2.5;
         const sx = point.x + heading.x * stride;
         const sy = (height > 0 ? point.y - height * PITCH_COS : point.y) + heading.y * stride;
-        const asset = this.unitFrame(unit, walking || charging, attack, hit, now + phase * 97, flying);
         const flip = heading.x < -0.24;
-        const sprite = this.art.unitLighting.queue(asset, flip);
+        let sprite;
+        if (unit.boss) {
+            const action = unit.bossAction;
+            const motion = this.reducedMotion ? 0 : Math.floor(now / (walking ? 85 : 140) + phase) % 8;
+            const frame = action || windup ? 8 : attack || charging ? 9 : motion;
+            sprite = this.art.giantFrames[giantId(unit)][frame];
+        } else {
+            const asset = this.unitFrame(unit, walking || charging, attack, hit, now + phase * 97, flying);
+            sprite = this.art.unitLighting.queue(asset, flip);
+        }
         if (sprite.tip) {
             const x = sprite.tip.x * (flip ? -1 : 1) * magnitude * squash;
             const y = sprite.tip.y * magnitude / squash;
@@ -2877,7 +2889,7 @@ export class GameRenderer {
         const specialArt = SPECIAL_ART[unit.type];
         if (!unit.z) this.drawUnitGroundMarks(unit, point, 0, specialArt, magnitude);
         if (unit.hp <= 0) this.ctx.globalAlpha = 0.58;
-        this.sprite(sprite, sx, sy, magnitude * squash, magnitude / squash, false, tilt);
+        this.sprite(sprite, sx, sy, magnitude * squash, magnitude / squash, unit.boss && !flip, tilt);
         if (this.ctx.forceColor === null && this.ctx.filter === 'none')
             this.reflectFlash(point, unit.z ?? 0, this.spriteQuad);
         if (hit && unit.hp > 0 && !this.reducedMotion)
@@ -2892,7 +2904,7 @@ export class GameRenderer {
             if (!this.quietLoot) this.sprite('partsMark', sx, sy - 41, 0.56);
         }
         if (unit.boss && unit.hp > 0) {
-            this.drawBossHealth(sx, sy - (specialArt?.top ?? 46) * magnitude - 17, unit.hp / unit.maxHp);
+            this.drawBossHealth(sx, sy - 49 * magnitude - 10, unit.hp / unit.maxHp);
         } else if (
             unit.hp > 0 &&
             unit.hp < unit.maxHp &&

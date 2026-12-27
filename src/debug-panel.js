@@ -1,5 +1,7 @@
 import { CONFIG, restoreGame } from './sim.js';
-import { createDebugSave, withDebugParts } from './debug-campaign.js';
+import { GIANTS } from './giants.js';
+import { GIANT_ATLAS_URL } from './art.js';
+import { createDebugSave, giantEncounter, withDebugParts } from './debug-campaign.js';
 
 const format = 'pinmori-debug-1';
 function download(blob, filename) {
@@ -19,6 +21,8 @@ export function installDebugPanel(api, params) {
         <dialog aria-label="핀모리 디버그">
             <header><strong>원정 디버그</strong><button data-act="close" aria-label="닫기">×</button></header>
             <p id="debug-current"></p>
+            <button data-act="gallery">거대 보스 16종 보기</button>
+            <div class="giant-lineup"></div>
             <fieldset><legend>환경 설정</legend>
                 <label>부품<input type="number" name="parts" min="0" max="9999999" required></label>
                 <button data-act="fund">현재 부품 변경</button>
@@ -38,6 +42,31 @@ export function installDebugPanel(api, params) {
     document.body.append(root);
     const select = (q) => root.querySelector(q);
     const dialog = select('dialog');
+    const gallery = select('.giant-lineup');
+    const entries = Object.entries(GIANTS);
+    for (const [row,[id,giant]] of entries.entries()) {
+        const button = document.createElement('button');
+        button.dataset.act = 'giant';
+        button.dataset.giant = id;
+        button.innerHTML = '<small>' + id.padStart(2,'0') + '</small><i></i><b>' + giant.name + '</b><span>' + giant.skill + '</span>';
+        const sprite = button.querySelector('i');
+        sprite.style.backgroundImage = 'url("' + GIANT_ATLAS_URL + '")';
+        sprite.style.backgroundPositionY = (100 * row / (entries.length-1)) + '%';
+        gallery.append(button);
+    }
+    function showGallery(value) {
+        dialog.classList.toggle('giant-view',value);
+        select('header strong').textContent = value ? '거대 보스 · 16종' : '원정 디버그';
+        select('[data-act=gallery]').textContent = value ? '← 디버그 설정' : '거대 보스 16종 보기';
+        status(value ? '보스를 선택하면 해당 무리 앞에서 새 테스트 원정이 일시정지 상태로 열립니다.' : '');
+        dialog.scrollTop = 0;
+    }
+    function encounter(id) {
+        const scene = giantEncounter(id);
+        scene.camera.zoom = Math.min(1.2, innerWidth / 660, innerHeight / 540);
+        load(scene);
+    }
+    let initial = params.get('giant');
     const opener = select('#debug-open');
     opener.hidden = true;
     const seed = select('[name=seed]'),
@@ -64,6 +93,11 @@ export function installDebugPanel(api, params) {
         return { parts: parts.valueAsNumber, seed: seed.valueAsNumber, level: Number(level.value) };
     }
     function start() {
+        if (initial && Object.hasOwn(GIANTS, initial)) {
+            const id = Number(initial);
+            initial = null;
+            return encounter(id);
+        }
         const config = values();
         if (!config) return;
         load({ save: createDebugSave(config), build: true, paused: false });
@@ -87,6 +121,7 @@ export function installDebugPanel(api, params) {
             slot ? '기억한 장면 · 틱 ' + slot.save.tick : '파일에 저장하면 새로고침 후에도 불러올 수 있어요.',
         );
         dialog.showModal();
+        if (dialog.classList.contains('giant-view')) showGallery(true);
     }
     function close() {
         dialog.close();
@@ -106,6 +141,8 @@ export function installDebugPanel(api, params) {
     }
     async function action(key) {
         switch (key) {
+            case 'gallery':
+                return showGallery(!dialog.classList.contains('giant-view'));
             case 'close':
                 return close();
             case 'pause':
@@ -176,7 +213,8 @@ export function installDebugPanel(api, params) {
         if (busy) return;
         busy = true;
         try {
-            await action(key);
+            if (typeof key === 'number') encounter(key);
+            else await action(key);
         } catch (error) {
             console.warn(error);
             status(
@@ -190,7 +228,9 @@ export function installDebugPanel(api, params) {
     }
     opener.onclick = open;
     dialog.onclick = (e) => {
-        const key = e.target.closest('button')?.dataset.act;
+        const button = e.target.closest('button');
+        if (button?.dataset.giant) return void run(Number(button.dataset.giant));
+        const key = button?.dataset.act;
         if (key) void run(key);
     };
     dialog.oncancel = (e) => {
@@ -214,6 +254,11 @@ export function installDebugPanel(api, params) {
         start,
         frame(canvas) {
             if (opener.hidden === api.available()) opener.hidden = !opener.hidden;
+            if (initial === 'all' && !opener.hidden) {
+                initial = null;
+                open();
+                showGallery(true);
+            }
             if (!capturing) return;
             capturing = false;
             const tick = api.state().tick;

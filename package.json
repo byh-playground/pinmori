@@ -2,6 +2,7 @@
     "name": "pinmori-pwa-tools",
     "private": true,
     "scripts": {
+        "art:giants": "node tools/giants/bake.mjs",
         "build:pages": "node scripts/check-coplanar.mjs && node scripts/check-community-actions.mjs && node scripts/stage-pages.mjs && node experiments/physics/build.mjs",
         "lab": "node experiments/physics/build.mjs --serve",
         "pwa:build": "node scripts/pwa.mjs",
@@ -13,7 +14,7 @@
         "metrics:campaign": "node scripts/campaign-metrics.mjs",
         "smoke:battle-worker": "node scripts/battle-worker-smoke.mjs",
         "test:fast": "node scripts/fast-expedition.mjs",
-        "test:simulation": "node scripts/fast-expedition.mjs --verify && node scripts/landing-guide-smoke.mjs && node scripts/challenge-parity-smoke.mjs && node scripts/challenge-combat-smoke.mjs && node scripts/challenge-field-smoke.mjs && node scripts/ai-challenge-smoke.mjs && node scripts/debug-campaign-smoke.mjs && node scripts/rectangle-sim-smoke.mjs && node scripts/guide-rectangle-smoke.mjs && node scripts/rotor-smoke.mjs && node scripts/physical-contact-smoke.mjs && node scripts/ai-rectangle-smoke.mjs && node scripts/machine-tactics-smoke.mjs && node scripts/machine-study-smoke.mjs && node scripts/machine-combat-smoke.mjs && node scripts/simulation-parity.mjs && node scripts/troop-balance-smoke.mjs && node scripts/combat-labels-smoke.mjs && node scripts/attack-path-smoke.mjs && node scripts/squad-launch-smoke.mjs && node scripts/defeat-cinematic-smoke.mjs",
+        "test:simulation": "node scripts/fast-expedition.mjs --verify && node scripts/landing-guide-smoke.mjs && node scripts/challenge-parity-smoke.mjs && node scripts/challenge-combat-smoke.mjs && node scripts/challenge-field-smoke.mjs && node scripts/ai-challenge-smoke.mjs && node scripts/debug-campaign-smoke.mjs && node scripts/rectangle-sim-smoke.mjs && node scripts/guide-rectangle-smoke.mjs && node scripts/rotor-smoke.mjs && node scripts/physical-contact-smoke.mjs && node scripts/giant-combat-smoke.mjs && node scripts/giant-scenes-smoke.mjs && node scripts/ai-rectangle-smoke.mjs && node scripts/machine-tactics-smoke.mjs && node scripts/machine-study-smoke.mjs && node scripts/machine-combat-smoke.mjs && node scripts/simulation-parity.mjs && node scripts/troop-balance-smoke.mjs && node scripts/combat-labels-smoke.mjs && node scripts/attack-path-smoke.mjs && node scripts/squad-launch-smoke.mjs && node scripts/defeat-cinematic-smoke.mjs",
         "smoke:startup": "node scripts/startup-smoke.mjs",
         "smoke:showcase-zero": "node scripts/showcase-zero-size-smoke.mjs",
         "smoke:challenges": "node scripts/challenge-profile-smoke.mjs && node scripts/construction-browser-smoke.mjs",
@@ -36,7 +37,8 @@
         "esbuild": "0.28.2",
         "eslint": "10.13.0",
         "eslint-plugin-sonarjs": "4.2.1",
-        "playwright": "1.63.0"
+        "playwright": "1.63.0",
+        "three": "0.180.0"
     },
     "type": "module",
     "dependencies": {

@@ -112,3 +112,63 @@
         font-size: 12px;
     }
 }
+
+#debug-workbench [data-act="gallery"] {
+    display: block;
+    width: 100%;
+    background: #d7f3ee;
+    color: #046656;
+    border-color: #a8ded5;
+}
+#debug-workbench .giant-lineup { display:none }
+#debug-workbench .giant-view {
+    width: min(1060px, 96vw);
+    max-height: 96dvh;
+    background: #073f37;
+    color: white;
+}
+#debug-workbench .giant-view :is(fieldset, .debug-actions, #debug-current),
+#debug-workbench .giant-view > small { display: none }
+#debug-workbench .giant-view header { margin-bottom: 8px }
+#debug-workbench .giant-view [role=status] { color:#cdebe2; margin:8px 0 0; text-align:center }
+#debug-workbench .giant-view [data-act=gallery] {
+    position:absolute; top:12px; right:76px; width:auto; padding-inline:14px;
+}
+#debug-workbench .giant-view .giant-lineup {
+    display:grid;
+    gap:6px;
+    grid-template-columns:repeat(4, minmax(0,1fr));
+}
+#debug-workbench .giant-lineup button {
+    position:relative;
+    display:grid;
+    gap:2px;
+    align-content:center;
+    justify-items:center;
+    background:radial-gradient(ellipse at 50% 40%,#228165,#0c5a47);
+    border:1px solid #4b947e;
+    padding:4px;
+    color:#fff;
+}
+#debug-workbench .giant-lineup button:is(:hover,:focus-visible) {
+    border-color:#ffdc71;
+    box-shadow:inset 0 0 0 1px #ffdc71;
+}
+#debug-workbench .giant-lineup small {
+    position:absolute; top:6px; left:6px; color:#fff;
+    padding:2px 6px; border-radius:5px; background:#082934;
+}
+#debug-workbench .giant-lineup i {
+    width:clamp(75px, calc(24dvh - 92px),152px);
+    aspect-ratio:1;
+    background-size:1000% 1600%;
+    filter:drop-shadow(0 4px 3px #04272090);
+    pointer-events:none;
+}
+#debug-workbench .giant-lineup span { color:#c2ebde; font-size:12px }
+#debug-workbench .giant-lineup button:is(:hover,:focus-visible) i { background-position-x:100% }
+@media(max-width:740px){
+    #debug-workbench .giant-view .giant-lineup { grid-template-columns:repeat(2,minmax(0,1fr)) }
+    #debug-workbench .giant-view [data-act=gallery] { position:static; width:100%; margin-bottom:8px }
+    #debug-workbench .giant-lineup i { width:min(31vw,136px) }
+}
