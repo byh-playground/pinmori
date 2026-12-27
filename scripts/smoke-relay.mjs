@@ -26,7 +26,7 @@ registerHooks({
         return next(spec, context);
     },
 });
-const { connectMultiplayer } = await import('../src/multiplayer-net.js');
+const { MultiplayerSession } = await import('../src/multiplayer-net.js');
 
 async function checkMismatch() {
     const socket = new WebSocket(url);
@@ -51,7 +51,7 @@ class ProbeSocket extends WebSocket {
         closed = new Promise(resolve => this.addEventListener('close', resolve, { once: true }));
     }
 }
-const client = connectMultiplayer({ url, WebSocketClass: ProbeSocket });
+const client = new MultiplayerSession({ url, WebSocketClass: ProbeSocket });
 try {
     const signal = AbortSignal.timeout(30000);
     while (!client.connected || client.world.tick < 4) {

@@ -1,6 +1,6 @@
 import { getCampaignBoard } from '@game/sim';
 import { boardDefinition } from '@game/board-runtime';
-import { connectMultiplayer } from './multiplayer-net.js';
+import { MultiplayerSession } from './multiplayer-net.js';
 import { LocalExpedition } from './expedition-local-provider.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { writeExpeditionPoses } from './expedition-poses.js';
@@ -49,7 +49,7 @@ export function createSimulationRuntime(
         onApplied: applyEvents,
     };
     const net = endpoint
-        ? connectMultiplayer({
+        ? new MultiplayerSession({
               url: endpoint,
               partySeat,
               profile,
