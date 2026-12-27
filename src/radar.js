@@ -6,7 +6,7 @@ import { CombatPower } from './combat-power.js';
 import { SettlementProfile } from './settlement-profile.js';
 import { BoardPopulation, CampaignBoards } from './board-runtime.js';
 import { OPEN_WORLD, WorldEcology } from './world-ecology.js';
-import { ownsRegion } from './multiplayer-region.js';
+import { RegionAuthority } from './multiplayer-region.js';
 import { RegionGrid } from './multiplayer-grid.js';
 import { VillageIntelligence } from './village-news.js';
 
@@ -56,7 +56,7 @@ export class RadarSurvey {
         const board = CampaignBoards.record(state, boardId);
         const { x, y } = state.base;
         const radius = CONFIG.buildings.radar.scanRadius;
-        const local = (p) => ownsRegion(state.world ?? state, RegionGrid.at(boardId, p.x, p.y));
+        const local = (p) => RegionAuthority.owns(state.world ?? state, RegionGrid.at(boardId, p.x, p.y));
         const rules = rulesOf(state);
         const detailed = rules.localRadar;
 
