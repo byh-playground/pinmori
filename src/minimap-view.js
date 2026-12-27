@@ -54,16 +54,20 @@ export class MinimapView {
         }
         this.#resources.set(state, known);
     }
-    frame(snapshot, expanded, scanRadius, world) {
+    frame(snapshot, expanded, scanRadius, world, boardMap = false) {
         this.snapshot = snapshot;
         const [xx, , xy] = this.space.matrix;
         const projectedDiameter = 2 * scanRadius * Math.hypot(xx, xy);
         this.span = snapshot?.reading
             ? projectedDiameter / ((Math.abs(xx) + Math.abs(xy)) * 0.82)
             : world.activeRadius * 3;
-        this.dotScale = this.markerScale * (snapshot
-            ? this.span / (expanded ? world.boardSize : world.activeRadius * 4)
-            : 1);
+        // Open board map is a whole-board overview, so markers use the
+        // full-board scale; the closed minimap keeps its local scale.
+        this.dotScale = expanded && boardMap
+            ? this.markerScale
+            : this.markerScale * (snapshot
+                ? this.span / (world.activeRadius * 4)
+                : 1);
 
     }
     observeFirstScan(facility, reading, stale, elapsedMs, intervalMs) {

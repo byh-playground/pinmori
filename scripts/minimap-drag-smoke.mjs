@@ -1,5 +1,6 @@
-// Minimap control regression: the closed minimap must drag-pan and tap-jump
-// the camera (desktop mouse and real touch), the open map must drag too, and
+// Minimap control regression: the closed minimap is a local view that must
+// drag-pan and tap-jump the camera (desktop mouse and real touch); the open
+// circuit map is a whole-board overview whose drag reaches the far side;
 // closing the map must not leave the gate card squeezed in the minimap wrap.
 // Run: npm run smoke:minimap   (PINMORI_CAPTURE_DIR=<dir> also saves captures)
 import assert from 'node:assert/strict';
@@ -107,6 +108,12 @@ try {
         // Closed minimap: press-drag pans the camera live.
         const box = await page.locator('#minimap').boundingBox();
         assert.ok(box && box.width > 40, name + ' closed minimap visible');
+        const closedView = await page.evaluate(() => {
+            const v = document.querySelector('#minimap').viewBox.baseVal;
+            return { width: v.width, height: v.height };
+        });
+        console.log(name, 'closed minimap viewBox', closedView);
+        assert.ok(closedView.width < 120, name + ' closed minimap stays a local view');
         const before = await camera(page);
         const from = { x: box.x + box.width * 0.35, y: box.y + box.height * 0.4 };
         const to = { x: box.x + box.width * 0.8, y: box.y + box.height * 0.75 };
@@ -146,13 +153,35 @@ try {
         assert.ok(gate.advW < 130 && gate.advH < 90, name + ' advance button is normal size');
         if (captureDir) await page.screenshot({ path: resolve(captureDir, name + '-map-open.png') });
 
+        // Open map: whole-board overview — all four habitats and the gate
+        // landmark are on it without radar.
+        const overview = await page.evaluate(() => {
+            const map = document.querySelector('#minimap');
+            const v = map.viewBox.baseVal;
+            const triangles = (sel) => (map.querySelector(sel).getAttribute('d')?.match(/M/g) ?? []).length;
+            return {
+                viewWidth: v.width, viewHeight: v.height,
+                bosses: triangles('[data-scan-bosses]') + triangles('[data-scan-bosses-dormant]'),
+                gate: map.querySelector('[data-map-stronghold]').getAttribute('visibility'),
+                cameraMark: map.querySelector('[data-map-camera]').getAttribute('points')?.length > 0,
+            };
+        });
+        console.log(name, 'open-map overview', overview);
+        assert.ok(overview.viewWidth > 200, name + ' open map shows the whole board');
+        assert.equal(overview.bosses, 4, name + ' all four habitats on the open map');
+        assert.equal(overview.gate, 'visible', name + ' gate landmark on the open map');
+        assert.ok(overview.cameraMark, name + ' camera viewport marked on the open map');
+
+        // Open map drag: from one side of the board to the opposite side.
         const bigBox = await page.locator('#minimap').boundingBox();
         const bigBefore = await camera(page);
         const big = await drag(page, mobile,
-            { x: bigBox.x + bigBox.width * 0.4, y: bigBox.y + bigBox.height * 0.45 },
-            { x: bigBox.x + bigBox.width * 0.65, y: bigBox.y + bigBox.height * 0.6 });
-        console.log(name, 'open-map drag camera', bigBefore, '->', big.endCamera);
-        assert.ok(dist(bigBefore, big.endCamera) > 100, name + ' open map drag pans camera');
+            { x: bigBox.x + bigBox.width * 0.15, y: bigBox.y + bigBox.height * 0.5 },
+            { x: bigBox.x + bigBox.width * 0.85, y: bigBox.y + bigBox.height * 0.5 });
+        console.log(name, 'open-map drag camera', bigBefore, '-> mid', big.midCamera, '->', big.endCamera);
+        assert.ok(dist(bigBefore, big.midCamera) > 1000, name + ' open map camera follows during drag');
+        assert.ok(dist(bigBefore, big.endCamera) > 20000,
+            name + ' open map drag reaches the far side, moved ' + Math.round(dist(bigBefore, big.endCamera)));
 
         // Close: no gate card leaking onto the field screen.
         const close = await page.locator('#map-close').boundingBox();
