@@ -1,3 +1,4 @@
+import { VillageMind } from './village-mind.js';
 import {VillageWallet} from './village-economy.js';
 import { SeededPRNG, statelessRandom } from './simulation-sdk.js';
 import { CombatPower } from './combat-power.js';
@@ -340,30 +341,14 @@ function committedPower(buildings, stats) {
     return buildings.reduce((total, b) => total + (stats[b.type]?.power ?? 0), 0);
 }
 
-function clearSavings(brain) {
-    delete brain.plan;
-    delete brain.savingLevel;
-    delete brain.savingParts;
-    delete brain.savingSinceMs;
-}
-
-function trackSavings(brain, parts, nowMs) {
-    if (brain.savingParts === undefined || parts > brain.savingParts) brain.savingSinceMs = nowMs;
-    brain.savingParts = parts;
-}
-
-function startBuild(brain, command) {
-    clearSavings(brain);
-    return command;
-}
-
 export function economyCommand(village, config, brain, { threat, retreat, view }) {
     const { base, resources, buildings, elapsedMs } = village;
+    const intent = VillageMind.of(brain).budget;
     const damaged = base.hp < base.maxHp;
     const urgent = retreat || base.hp < base.maxHp * economy.repairHealth;
     if (damaged && (urgent || !threat) && elapsedMs >= (brain.repairAtMs ?? 0) &&
         resources.parts >= CORE_REPAIR_COST.parts && resources.energy >= CORE_REPAIR_COST.energy) {
-        brain.repairAtMs = elapsedMs + economy.repairCooldownMs;
+        intent.repairAfter(elapsedMs + economy.repairCooldownMs);
         return { type: 'repair' };
     }
     if (retreat || resources.parts < config.buildings.barracks.cost.parts) return null;
@@ -371,7 +356,7 @@ export function economyCommand(village, config, brain, { threat, retreat, view }
     const stats = attributes(config);
     const power = committedPower(buildings, stats);
     if (power >= brain.limit) {
-        clearSavings(brain);
+        intent.clear();
         return null;
     }
     if (!village.stronghold &&
@@ -386,20 +371,20 @@ export function economyCommand(village, config, brain, { threat, retreat, view }
         const budget = saving ? Math.max(resources.parts, config.buildings[goal].cost.parts) : resources.parts;
         const order = machineOrder(village, config, stats, brain.seed, brain.limit - power, budget, brain.style, view);
         if (order?.preview.ok) {
-            clearSavings(brain);
+            intent.clear();
             return order.command;
         }
         // A growing village needs several hauls to afford its first machine.
         // Release the reserve as soon as income dries up or an enemy approaches.
         if (order && saving) {
-            trackSavings(brain, resources.parts, elapsedMs);
+            intent.track(resources.parts, elapsedMs);
             if (elapsedMs - brain.savingSinceMs < economy.incomeTimeoutMs) return null;
         }
     }
 
     // Keep a worthwhile project through normal deliveries. A depleted source
     // or a new threat allows an affordable alternative on this turn.
-    if (brain.plan || brain.savingLevel) trackSavings(brain, resources.parts, elapsedMs);
+    if (brain.plan || brain.savingLevel) intent.track(resources.parts, elapsedMs);
     const stalled = brain.savingSinceMs != null &&
         elapsedMs - brain.savingSinceMs >= economy.incomeTimeoutMs;
     const canSave = !threat && !stalled;
@@ -407,9 +392,9 @@ export function economyCommand(village, config, brain, { threat, retreat, view }
         const { buildingType, col, row, w, h } = brain.plan;
         const check = getRectPreview(village, buildingType, col, row, w, h);
         if (check.ok && power + stats[buildingType].power <= brain.limit + 1e-8)
-            return startBuild(brain, brain.plan);
+            return intent.startBuild(brain.plan);
         if (check.code === 'parts' && canSave) return null;
-        clearSavings(brain);
+        intent.clear();
     }
 
     if (canSave && brain.limit - power >= stats.barracks.power) {
@@ -418,17 +403,16 @@ export function economyCommand(village, config, brain, { threat, retreat, view }
         const { investment } = SettlementProfile.traitsOf(brain.style);
         if (brain.savingLevel === expansion.level || fill * investment >= economy.expansionFill) {
             if (expansion.ok) {
-                clearSavings(brain);
+                intent.clear();
                 return { type: 'expand-village', level: expansion.level };
             }
             if (expansion.code === 'parts') {
-                brain.savingLevel = expansion.level;
-                trackSavings(brain, resources.parts, elapsedMs);
+                intent.reserveExpansion(expansion.level, resources.parts, elapsedMs);
                 return null;
             }
         }
     }
-    clearSavings(brain);
+    intent.clear();
 
     const rng = new SeededPRNG(statelessRandom(brain.seed, brain.turn));
     const state = { config, buildings, base, resources, status: village.status, stats: village.stats };
@@ -437,9 +421,8 @@ export function economyCommand(village, config, brain, { threat, retreat, view }
         preferences(rng), { threat, canSave, view, energyFloor: village.energyCap * economy.reserveEnergy });
     if (!move) return null;
     if (move.cost.parts > resources.parts) {
-        brain.plan = move.command;
-        trackSavings(brain, resources.parts, elapsedMs);
+        intent.reserveFacility(move.command, resources.parts, elapsedMs);
         return null;
     }
-    return startBuild(brain, move.command);
+    return intent.startBuild(move.command);
 }

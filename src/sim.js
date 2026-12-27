@@ -24,7 +24,8 @@ import {
     hasOutput, suppressOutput, advanceEffects, presentationTimelines, battleReports,
 } from './simulation-output.js';
 export { battleReports, presentationTimelines } from './simulation-output.js';
-import { createBrain, validBrain, villageCommands } from './village-ai.js';
+import { VillageAI } from './village-ai.js';
+import { VillageMind } from './village-mind.js';
 import { validPart } from './body-layout.js';
 import { initArticulation, chainSpec, contactBodies, closestBody, prepareLink, finishLink, linkImpulse, coupleChain, validChain } from './articulated-body.js';
 import { CAMPAIGN_TERRAIN_GENERATION } from './campaign-terrain.js';
@@ -756,7 +757,7 @@ function growthLimit(profile, style, guard) {
 function settlementBrain(profile, style, guard) {
     // A group's preference is stable even when a later upgrade changes its map label.
     const identity = style === 'mixed' ? profile.style : style;
-    return createBrain(identity, profile.layoutSeed, growthLimit(profile, identity, guard));
+    return VillageMind.record(identity, profile.layoutSeed, growthLimit(profile, identity, guard));
 }
 
 function villageMaxHp(stage) {
@@ -1297,7 +1298,7 @@ function settlementPolicy(v, allowJump = false) {
             return DMath.hypot(landing.x - out.x, landing.y - out.y) < 1;
         },
     } : undefined;
-    for (const command of villageCommands(v, v.brain, options)) {
+    for (const command of VillageAI.commands(v, v.brain, options)) {
         applyCommand(v, command);
         if (command.type === 'buildRect') {
             v.style = SettlementProfile.styleOf(v.buildings, v.brain.style);
@@ -6502,7 +6503,7 @@ function scheduleVillageRaids(state) {
             nearest = d;
         }
         if (!chosen) continue;
-        chosen.brain.pressureRaid = { targetId: player.id, untilMs: now + raidIntervalMs };
+        VillageMind.of(chosen.brain).combat.assignRaid(player.id, now + raidIntervalMs);
         occupied.add(player.id);
     }
 }
@@ -7349,7 +7350,7 @@ function validateSquads(villages, units, shots, board, world, partialBoard = fal
         if (village.stats?.challenges && !validFieldMemory(village.stats.challenges.memory))
             throw new Error('Invalid field challenge memory');
         validateVillageMotion(village, players.has(village.id));
-        if (players.has(village.id) ? village.brain !== undefined : !validBrain(village.brain, village.base))
+        if (players.has(village.id) ? village.brain !== undefined : !VillageAI.validBrain(village.brain, village.base))
             throw new Error('저장된 마을 AI 정보가 잘못되었습니다.');
         if (village.brain?.study !== undefined &&
             (!rulesOf(world).fieldStudy || !validStudy(village.brain.study, world, validateStudyDeck)))

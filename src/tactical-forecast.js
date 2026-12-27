@@ -1,3 +1,4 @@
+import { VillageMind } from './village-mind.js';
 import { CONFIG, stepGame } from './sim.js';
 import { beginBattle, battleResult, observedDeck } from './battle-forecast.js';
 import { UnitGrowth } from './unit-growth.js';
@@ -9,7 +10,7 @@ import { UnitGrowth } from './unit-growth.js';
 const horizon = 36;
 const lifetimeMs = 8000;
 const maxActors = 140;
-const trials = new WeakMap();
+
 
 function withinBudget({ a, b }) {
     let actors = 0;
@@ -45,26 +46,46 @@ function loadout(village) {
     return key;
 }
 
+// One live scratch world per active persisted trial. Cloning a save creates a
+// new study identity; the next tick rebuilds that same bounded prefix.
+class TacticalTrial {
+    static #trials = new WeakMap();
+    #study;
+    #trial;
+    constructor(study) {
+        this.#study = study;
+        this.#trial = beginStudyBattle(study.scenario);
+    }
+    static of(study) {
+        let owner = TacticalTrial.#trials.get(study);
+        if (!owner) {
+            owner = new TacticalTrial(study);
+            TacticalTrial.#trials.set(study, owner);
+        }
+        return owner;
+    }
+    advance() {
+        const study = this.#study;
+        const world = this.#trial.world;
+        study.cursor++;
+        while (world.status === 'playing' && world.tick < study.cursor) stepGame(world);
+        if (study.cursor >= horizon || world.status !== 'playing') {
+            study.verdict = battleResult(this.#trial).verdict;
+            delete study.scenario;
+            TacticalTrial.#trials.delete(study);
+        }
+    }
+}
+
 export function stepStudy(brain, now) {
     const study = brain?.study;
     if (!study) return;
     if (study.expires <= now) {
-        delete brain.study;
+        VillageMind.of(brain).combat.retireStudy();
         return;
     }
     if (!study.scenario) return;
-    let trial = trials.get(study);
-    if (!trial) {
-        trial = beginStudyBattle(study.scenario);
-        trials.set(study, trial);
-    }
-    study.cursor++;
-    while (trial.world.status === 'playing' && trial.world.tick < study.cursor) stepGame(trial.world);
-    if (study.cursor >= horizon || trial.world.status !== 'playing') {
-        study.verdict = battleResult(trial).verdict;
-        delete study.scenario;
-        trials.delete(study);
-    }
+    TacticalTrial.of(study).advance();
 }
 
 export function stepFieldStudy(state) {
@@ -75,7 +96,7 @@ export function stepFieldStudy(state) {
         const study = v.brain?.study;
         if (!study) continue;
         if (busy && study.scenario) {
-            delete v.brain.study;
+            VillageMind.of(v.brain).combat.retireStudy();
             continue;
         }
         if (study.scenario) busy = true;
@@ -95,7 +116,7 @@ export function considerRival(v, brain, view) {
             if (current.verdict === 'unfavorable') contact.caution = true;
             return;
         }
-        delete brain.study;
+        VillageMind.of(brain).combat.retireStudy();
     }
     if (!view.power.current || !view.cores.length) return;
     if (v.villages.some(other => other.brain?.study?.scenario)) return;
@@ -109,10 +130,10 @@ export function considerRival(v, brain, view) {
     const other = v.villages.find(enemy => enemy.id === rival.target.id);
     const scenario = { a: observedDeck(v, view.allies, true), b: observedDeck(other, view.enemies) };
     if (!withinBudget(scenario)) return;
-    brain.study = {
+    VillageMind.of(brain).combat.beginStudy({
         targetId: other.id, expires: v.elapsedMs + lifetimeMs, cursor: 0, scenario,
         loadout: loadout(v) + '|' + loadout(other),
-    };
+    });
 }
 
 export function validStudy(study, world, checkLayout) {

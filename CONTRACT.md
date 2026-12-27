@@ -1241,3 +1241,4 @@ GameKit's named createSimulationRuntime is the sole required factory adapter: it
 GiantMotion owns one interpolated gait, suspension or centipede rig per displayed giant. Pose history, planted contacts and reset handling live on that rig, never in authoritative or replay state.
 
 0.74.11: RegionConnectivity owns its transient disjoint-set forest; RegionGrid defines the spatial contract shared by server and client. ExpeditionValuation retains a single observed actor context for attack, gather, and interference estimates. No save schema, shared simulation, balance or network-protocol changes.
+VillageMind binds a fresh controller to each restored AI record. Budget reservations, tactical/raid state, and speculative trial scratch have explicit owners; serialization still contains data only.
