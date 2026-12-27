@@ -123,7 +123,7 @@ try {
                 () => b.player?.tick >= 6 && a.player.multiplayer.players.length === 2 && !b.transitioning,
             );
             const tick = b.player.tick;
-            b.command({ type: 'buildRect', buildingType: 'orbit', col: 0, row: 0, w: 2, h: 1 });
+            b.command({ type: 'buildRect', buildingType: 'range', col: 0, row: 0, w: 2, h: 1 });
             b.command({ type: 'move', x: b.player.base.x + 175, y: b.player.base.y, ignored: 'never-upload' });
             await until(() => a.player.tick > tick + (longRun ? 155 : 6));
             b.close();
@@ -156,7 +156,7 @@ try {
     assert.ok(sample.decoded.changes.some((c) => c.join));
     assert.ok(sample.decoded.changes.some((c) => c.leave));
     assert.ok(sample.decoded.changes.some((c) => c.commands?.some((cmd) => cmd.type === 'move')));
-    assert.ok(sample.decoded.changes.some((c) => c.commands?.some((cmd) => cmd.buildingType === 'orbit')));
+    assert.ok(sample.decoded.changes.some((c) => c.commands?.some((cmd) => cmd.buildingType === 'range')));
     const expected = ['timeline', 'ready', 'frame', 'frame'];
     assert.deepEqual(await tab.evaluate(play, { record: sample.record, code: player }), {
         types: expected,

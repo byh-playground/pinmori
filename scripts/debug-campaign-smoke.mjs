@@ -18,7 +18,7 @@ const { applyCommand, createGame, restoreGame, snapshotGame, stepGame } = await 
 
 for (const options of [{ seed: -1 }, { level: 6 }, { parts: 0.5 }, { parts: 10_000_000 }])
     assert.throws(() => createDebugSave(options), RangeError);
-assert.throws(() => withDebugParts({ mode: 'duel' }, 10), TypeError);
+assert.throws(() => withDebugParts({ mode: 'multiplayer' }, 10), TypeError);
 assert.equal(restoreGame(createDebugSave()).resources.parts, 100_000);
 for (const [seed, level, parts] of [
     [0, 1, 0],

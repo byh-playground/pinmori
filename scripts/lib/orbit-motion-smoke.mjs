@@ -32,8 +32,10 @@ const retarget = step(base, outward, true, weapon.orbRadius, 1);
 assert(retarget.radialVelocity > 0, 'retargeting does not reverse radial velocity instantly');
 
 const game = createGame({ seed: 271828 });
+const { completedChallenges } = await import('./unlocked-fixture.mjs');
+completedChallenges(game);
 game.resources.parts = 20000;
-stepGame(game, [0, 1].map(col => ({ type: 'build', buildingType: 'socket', col, row: 0 })));
+stepGame(game, [{ type: 'buildRect', buildingType: 'orbit', col: 0, row: 0, w: 2, h: 1 }]);
 for (let i = 0; i < 55; i++) stepGame(game);
 assert(game.base.orbit?.count === 2);
 const enemy = game.units.find(u => u.factionId !== 0);

@@ -6,8 +6,7 @@ import { CONFIG, SALVAGE, hasFacility, hostile } from './sim.js';
 import { expeditionValue } from './expedition-value.js';
 import { boardRecord, playerNeighborhood } from './board-runtime.js';
 import { chunkAt } from './world-ecology.js';
-import { visibleInDuel } from './duel-rules.js';
-import { hullDistance, hullExterior, hullFarthestDistance } from './village-footprint.js';
+import { hullDistance, hullExterior } from './village-footprint.js';
 import { escapeJump, finishJump } from './village-jump-policy.js';
 import { unitLevelPower } from './unit-growth.js';
 import { combatPower } from './combat-power.js';
@@ -37,21 +36,17 @@ const distance = (a, b) => DMath.hypot(a.x - b.x, a.y - b.y);
 
 // Use only this village's sources of sight. Other clients or villages waking a
 // chunk must not give the AI knowledge of an unseen player or resource.
-function observations(v, options) {
+function observations(v) {
     const allies = v.units.filter(u => u.villageId === v.id && u.hp > 0);
     const rules = rulesOf(v);
-    const chunks = !rules.sight && playerNeighborhood(v.base, allies, v.id);
-    const sees = rules.sight
-        ? point => visibleInDuel(point, v, allies)
-        : point => chunks.has(chunkAt(point.x, point.y));
+    const chunks = playerNeighborhood(v.base, allies, v.id);
+    const sees = point => chunks.has(chunkAt(point.x, point.y));
     const roaming = rules.roamingVillages && v.villageSlot != null;
     const radar = roaming && v.buildings.find(b => b.type === 'radar' && b.progress === 1);
     const scan = radar?.scan && radar.scan.boardId === v.boardId &&
         (v.tick - radar.scan.tick) * CONFIG.timing.simulationStepMs < CONFIG.buildings.radar.scanIntervalMs
         ? radar.scan : null;
-    const allowed = point =>
-        (roaming || !v.home || distance(v.home, point) <= TACTICS.homeLimit) &&
-        (!options.center || hullFarthestDistance({ ...v.base, x: point.x, y: point.y }, options.center) <= options.center.radius);
+    const allowed = point => roaming || !v.home || distance(v.home, point) <= TACTICS.homeLimit;
     const fighting = id => roaming && recentlyFighting(boardRecord(v), id, v.elapsedMs);
 
     const enemies = [];
@@ -103,7 +98,7 @@ function observations(v, options) {
         power: combatPower(v, allies) };
 }
 
-function chooseRival(v, view, traits, options, remembered, rush, harvestValue) {
+function chooseRival(v, view, traits, remembered, rush, harvestValue) {
     if (!view.allies.some(u => CONFIG.units[u.type].damage || CONFIG.units[u.type].special) &&
         !v.buildings.some(b => b.progress >= 1 && CONFIG.buildings[b.type].machine?.damage > 0)) return null;
     const reach = rush ? TACTICS.raidDistance : TACTICS.pursuit * traits.aggression;
@@ -111,15 +106,14 @@ function chooseRival(v, view, traits, options, remembered, rush, harvestValue) {
     for (const contact of view.rivals) {
         const { target, gap, strength, caution } = contact;
         if (!view.allowed(target)) continue;
-        const main = target.id === options.opponentId;
         const committed = target.id === remembered;
-        if (!view.roaming && !main && gap > reach && !committed) continue;
+        if (!view.roaming && gap > reach && !committed) continue;
         if (view.roaming && view.closest && gap > TACTICS.dangerRange) continue;
         const advantage = view.power.current * traits.aggression * (caution ? 0.75 : 1) / Math.max(1, strength);
         if (advantage < (committed ? 0.65 : 0.9) && gap > TACTICS.regroupRadius) continue;
         const score = view.roaming
             ? view.value.attack(contact) * (committed ? 1.25 : 1)
-            : (main ? 2 : 1) * (committed ? 1.5 : 1) * Math.min(2, advantage)
+            : (committed ? 1.5 : 1) * Math.min(2, advantage)
                 / (1 + Math.max(0, gap) / TACTICS.pursuit);
         if (score > bestScore) {
             best = target;
@@ -136,15 +130,10 @@ function chooseRival(v, view, traits, options, remembered, rush, harvestValue) {
     return unit && view.allowed(unit) ? unit : null;
 }
 
-function harvest(v, view, remembered, options, traits) {
+function harvest(v, view, remembered, traits) {
     let best = null, bestScore = 0;
     for (const node of view.sites) {
         const range = distance(v.base, node);
-        if (options.center && options.leaveOpening && !node.coreLoot) {
-            // Don't turn back for a depleted starting vein when the circle closes.
-            if (node.deposit != null && node.parts < CONFIG.buildings.barracks.cost.parts) continue;
-            if (distance(node, options.center) > distance(v.base, options.center) + SALVAGE.searchRadius) continue;
-        }
         // A tempting deposit can sit just behind an enemy turret. Judge the
         // guarded site using observed defenders before committing the deck.
         if (view.cores.some(({ target, strength }) =>
@@ -190,8 +179,8 @@ export function tacticalDecision(v, brain, options = {}) {
     const prior = brain.tactics;
     const committed = prior && now < prior.untilMs;
     const traits = aiTraits(brain.style);
-    const view = observations(v, options);
-    if (options.duel || rulesOf(v).fieldStudy) considerRival(v, brain, view, options.duel);
+    const view = observations(v);
+    if (rulesOf(v).fieldStudy) considerRival(v, brain, view);
     const threat = !!view.closest;
     const activeRaid = hasFacility(v, 'orbit') && hasFacility(v, 'engine');
     const respond = (intent, point, targetId, command, duration = TACTICS.commitmentMs, tolerance = TACTICS.movementTolerance) => {
@@ -201,7 +190,7 @@ export function tacticalDecision(v, brain, options = {}) {
             intent, targetId, x: point.x, y: point.y,
             untilMs: same ? prior.untilMs : now + duration,
         };
-        return { command, threat, view, outfitting: options.outfitting && !options.atRisk, retreat: intent === 'recover' || intent === 'return' };
+        return { command, threat, view, retreat: intent === 'recover' || intent === 'return' };
     };
     const move = (intent, point, id = null, duration) => {
         const alreadyThere = distance(v.base, point) <= TACTICS.movementTolerance;
@@ -211,10 +200,6 @@ export function tacticalDecision(v, brain, options = {}) {
             ? (v.order.type === 'attack' || v.base.target ? { type: 'recall' } : null)
             : { type: 'move', x: point.x, y: point.y });
         return respond(intent, point, id, command, duration);
-    };
-    const center = () => {
-        const command = options.advanceToCenter();
-        return respond('center', command?.type === 'move' ? command : v.base, null, command, 0);
     };
     const gather = node => {
         const range = distance(v.base, node);
@@ -243,19 +228,6 @@ export function tacticalDecision(v, brain, options = {}) {
                 TACTICS.commitmentMs, v.base.target ? tolerance : 0);
         }
     };
-    if (options.atRisk) return center();
-    if (options.outfitting && !threat && options.transit && options.center) {
-        const remaining = distance(v.base, options.center);
-        view.sites = v.nodes.filter(n => n.parts > 0 && view.sees(n) && view.allowed(n) &&
-            distance(n, options.center) <= remaining + SALVAGE.searchRadius / 2 && hasSalvage(n));
-        const stop = harvest(v, view, prior?.targetId, options, traits);
-        if (stop) {
-            const gathering = gather(stop);
-            if (gathering) return gathering;
-        }
-    }
-    if (options.transit && !view.cores.some(c => c.target.id === options.opponentId) &&
-        !view.enemies.some(u => u.villageId === options.opponentId)) return center();
     if (!view.roaming && v.home && distance(v.base, v.home) > TACTICS.homeLimit) return move('return', v.home);
 
     const hp = v.base.hp / v.base.maxHp;
@@ -302,8 +274,8 @@ export function tacticalDecision(v, brain, options = {}) {
         const stop = v.order.type === 'attack' || v.base.target;
         return respond('gather', v.base, null, stop ? { type: 'move', x: v.base.x, y: v.base.y } : null);
     }
-    const haul = securing ? harvest(v, view, remembered, options, traits) : null;
-    const target = !haul?.coreLoot && chooseRival(v, view, traits, options, remembered, activeRaid,
+    const haul = securing ? harvest(v, view, remembered, traits) : null;
+    const target = !haul?.coreLoot && chooseRival(v, view, traits, remembered, activeRaid,
         haul ? view.value.gather(haul) : 0);
     if (target) {
         // Once per opponent in this engagement, and never as an opener.
@@ -321,24 +293,21 @@ export function tacticalDecision(v, brain, options = {}) {
             const point = hullExterior(target, v.base, v.base.radius + TACTICS.safetyGap);
             if (view.allowed(point)) return move('attack', point, target.id);
         }
-        const targetId = options.duel ? target.id : null;
-        const current = v.order.type === 'attack' &&
-            (targetId != null ? v.order.targetId === targetId : distance(v.order, target) < TACTICS.movementTolerance);
+        const current = v.order.type === 'attack' && distance(v.order, target) < TACTICS.movementTolerance;
         return respond('attack', target, target.id, current ? null
-            : { type: 'attack', x: target.x, y: target.y, targetId });
+            : { type: 'attack', x: target.x, y: target.y, targetId: null });
     }
     if (v.order.type === 'attack' && !haul?.coreLoot)
         return respond('hold', v.base, null, { type: 'recall' });
-    const node = securing ? haul : harvest(v, view, remembered, options, traits);
+    const node = securing ? haul : harvest(v, view, remembered, traits);
     if (node && (view.roaming || !activeRaid || node.coreLoot || !v.home)) {
         const gathering = gather(node);
         if (gathering) return gathering;
     }
-    if (options.duel) return center();
     if (prior?.intent === 'patrol' && committed) return move('patrol', prior);
     const angle = statelessRandom(brain.seed, brain.turn) / 4294967296 * Math.PI * 2;
     const radius = activeRaid ? TACTICS.raidDistance : TACTICS.patrolRadius * traits.aggression;
-    const anchor = view.roaming ? v.base : v.home;
+    const anchor = view.roaming ? v.base : v.home ?? v.base;
     const point = { x: anchor.x + radius * DMath.cos(angle), y: anchor.y + radius * DMath.sin(angle) };
     return move('patrol', view.allowed(point) ? point : anchor);
 }

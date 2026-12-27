@@ -1,45 +1,5 @@
-import { UniformGrid } from '@gamekit/spatial';
-import { DUEL, visibleInDuel } from '@game/duel-rules';
 import { chunkAt, onBoard } from '@game/world-ecology';
 import { playerNeighborhood } from '@game/board-runtime';
-
-// Keep the authority's exact circular sight rule, using the positions in one
-// presentation frame. Hidden actors retain their interpolation tracks.
-export class DuelFrameVisibility {
-    constructor({ width, height }) {
-        this.grid = new UniformGrid({
-            width, height, cellSize: DUEL.unitSight, outside: 'clamp',
-        });
-        this.viewer = { id: 0, base: null };
-        this.observers = [];
-        this.nearby = [];
-        this.candidates = [];
-    }
-
-    begin(id, base, units) {
-        this.viewer.id = id;
-        this.viewer.base = base;
-        this.observers.length = 0;
-        this.nearby.length = 0;
-        this.candidates.length = 0;
-        this.grid.clear();
-        for (const unit of units) {
-            if (unit.villageId !== id || unit.hp <= 0) continue;
-            const index = this.observers.length;
-            this.observers.push(unit);
-            this.grid.insert(index, unit.x, unit.y);
-        }
-    }
-
-    sees(point) {
-        if (!this.viewer.base) return false;
-        if (point.villageId === this.viewer.id || visibleInDuel(point, this.viewer, [])) return true;
-        this.grid.queryCircle(point.x, point.y, DUEL.unitSight, this.nearby);
-        this.candidates.length = 0;
-        for (const index of this.nearby) this.candidates.push(this.observers[index]);
-        return visibleInDuel(point, this.viewer, this.candidates);
-    }
-}
 
 // Use the same neighborhood as the authority, but with interpolated actor
 // positions. Discovery history never depends on camera motion.

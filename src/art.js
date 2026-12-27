@@ -4,7 +4,6 @@ import { UnitLighting } from './unit-lighting.js';
 import { unitMaterials } from './unit-materials.js';
 import { CONFIG } from '@game/sim';
 import { SQUAD_BUILDINGS, squadRoofHeight } from '@game/content';
-import { SOCKET_SHAPES } from './sockets.js';
 import { drawUnitPose, frameTimes, MOTIONS, RIG_WORLD, UNIT_RIGS } from '@game/unit-rig';
 import { VILLAGE_CELL } from '@game/village-footprint';
 
@@ -924,14 +923,6 @@ const SPRITES = {
         sprites['machine:' + type] = [-24, -21, 48, 42, '<g transform="translate(-24 -21)" fill="none" stroke-linecap="round" stroke-linejoin="round">' + icon + '</g>'];
         return sprites;
     }, {}),
-    // Bake compact socket previews into the existing sprite batch before play.
-    // Like their menu counterparts, they use the actual anchor artwork.
-    ...Object.fromEntries(Object.keys(SOCKET_SHAPES).filter(type => type !== 'socket').map(type => {
-        const h = TURRET_ART[type]?.muzzleHeight ?? FACILITY_HEIGHTS[type];
-        const top = Math.ceil((h + (type === 'generator' ? 20 : 0)) * PITCH_COS) +
-            (socketAttachments[type] ? 34 : 10);
-        return ['hint:' + type, [-21, -top, 42, top + 17, facilityArt(type)]];
-    })),
 };
 
 function svg(w, h, viewBox, defs, content) {

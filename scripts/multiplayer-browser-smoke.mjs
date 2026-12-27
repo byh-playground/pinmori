@@ -34,7 +34,6 @@ async function open(viewport,mobile){
     await page.goto(url,{waitUntil:'domcontentloaded'});
     await page.waitForFunction(()=>(window.__pinVillageReady&&window.__pinVillage)||document.querySelector('#fatal')?.hidden===false,null,{timeout:45000});
     assert.equal(await page.locator('#fatal').isVisible(),false,await page.locator('#fatal-message').textContent());
-    assert.equal(await page.locator('#duel-lobby').count(),0);
     return page;
 }
 async function wait(page,predicate,arg){
@@ -58,6 +57,20 @@ try {
     if(process.env.PINMORI_TAG_QA_SCREENSHOT)await b.screenshot({path:process.env.PINMORI_TAG_QA_SCREENSHOT});
     for (const page of [a, b]) {
         assert.equal(await page.evaluate(() => window.__pinVillage.diagnostics().multiplayerSimulationAdapter), 'transfer');
+    }
+    // Each participant starts with the complete challenge catalogue and
+    // without unlocks from that browser's single-player campaign.
+    for (const page of [a,b]) {
+        await page.locator('#challenge-open').click();
+        await page.locator('#challenge-dialog').waitFor({ state: 'visible' });
+        assert.equal(await page.locator('#challenge-list [data-challenge]').count(),26);
+        assert.equal(await page.locator('#challenge-list .achieved').count(),0);
+        for (const type of ['ram','hammer','arm']) {
+            const card = page.locator('[data-challenge="' + type + '"]');
+            assert.equal(await card.count(),1);
+            assert.doesNotMatch(await card.innerText(),/원정 전용|Expedition only/);
+        }
+        await page.locator('#challenge-close').click();
     }
     async function fieldCommand(type) {
         await a.locator('[data-command="' + type + '"]').click();
@@ -92,7 +105,7 @@ try {
         if ((await page.locator('#growth-panel').getAttribute('data-facility-mode')) !== 'place')
             await page.locator('#facility-place').click();
     }
-    async function placePair(page, other, expected) {
+    async function placeOpening(page, other, expected) {
         await openPlacement(page);
         const unit = expected === 'range';
         await page.locator(unit ? '#facility-mode-build' : '#facility-mode-utility').click();
@@ -114,7 +127,15 @@ try {
             await page.mouse.up();
         }
         const option = type => page.locator('#rect-picker [data-place-type="' + type + '"]');
+        if (!unit) {
+            await option('orbit').waitFor({state:'visible'});
+            assert.equal(await option('orbit').getAttribute('data-locked'), 'true');
+            await page.keyboard.press('Escape');
+            await page.locator('#rect-picker').waitFor({state:'hidden'});
+            await page.mouse.click(start.x,start.y);
+        }
         await option(expected).waitFor({state:'visible'});
+        assert.notEqual(await option(expected).getAttribute('data-locked'), 'true');
         assert.equal(await page.locator('#rect-picker [data-place-type]').count(),1);
         assert.equal(await page.evaluate(type => window.__pinVillage.diagnostics().facilities.includes(type),expected),false);
         if (touch) {
@@ -127,6 +148,7 @@ try {
                 type:'touchStart',
                 touchPoints:[{x:box.x+box.width/2, y:box.y+box.height/2}],
             });
+            await page.evaluate(() => new Promise(done => requestAnimationFrame(done)));
             await touch.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
             await touch.detach();
         } else await option(expected).click();
@@ -134,9 +156,9 @@ try {
         await wait(page,type=>window.__pinVillage.diagnostics().facilities.includes(type),expected);
         assert.equal(await other.evaluate(type=>window.__pinVillage.diagnostics().facilities.includes(type),expected),false);
     }
-    // Identical gestures in different tabs, independent choices and wallets.
-    await placePair(b,a,'range');
-    await placePair(a,b,'orbit');
+    // Touch builds a ranged squad. Mouse discovers the locked orbit and builds a diode.
+    await placeOpening(b,a,'range');
+    await placeOpening(a,b,'socket');
     assert.equal(await b.evaluate(()=>window.__pinVillage.diagnostics().facilities.includes('range')),true);
     const before=await a.evaluate(()=>window.__pinVillage.diagnostics().tick);
     if(await b.locator('#result-overlay').isVisible())await b.locator('#result-menu').click();

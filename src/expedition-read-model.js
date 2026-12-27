@@ -64,6 +64,7 @@ export class ExpeditionReadModel {
         this.resources.parts = view.hud.parts;
         this.resources.energy = view.hud.energy;
         this.stats.kills = view.hud.kills;
+        this.stats.challenges = view.hud.challenges;
         this.stats.produced = view.hud.produced;
         this.defeatedBy = view.hud.defeatedBy;
         this.energyCap = view.hud.energyCap;

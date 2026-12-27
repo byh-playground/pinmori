@@ -11,14 +11,26 @@ registerHooks({resolve(spec,context,next) {
 }});
 const {CONFIG,createGame,createMultiplayerWorld,joinMultiplayer,leaveMultiplayer,multiplayerPlayer,stepGame,
     snapshotMultiplayer,restoreMultiplayer,snapshotGame,getView,getMovePreview,getRectPreview,applyCommand,multiplayerRegionReport}=await import('../src/sim.js');
-const { acceptsBattleCommand, acceptsExpeditionCommand, EXPEDITION_MANAGEMENT_COMMANDS } = await import('../src/multiplayer-protocol.js');
+const { acceptsExpeditionCommand: accepts, EXPEDITION_MANAGEMENT_COMMANDS } = await import('../src/multiplayer-protocol.js');
 const { zonesAround } = await import('../src/multiplayer-grid.js');
+const { completedChallenges } = await import('./lib/unlocked-fixture.mjs');
+const { CHALLENGES, isUnlocked } = await import('../src/challenges.js');
+const checkOpening = village => {
+    assert.deepEqual(village.stats.challenges.unlocked, []);
+    assert.equal(Object.keys(CHALLENGES).length, 26);
+    for (const type of Object.keys(CHALLENGES)) assert.equal(isUnlocked(village,type),false,type);
+    for (const type of ['core','barracks','range','socket','generator','radar'])
+        assert.equal(isUnlocked(village,type),true,type);
+};
 const squads = player => player.buildings.filter(hall => hall.cells && CONFIG.buildings[hall.type].squad);
 const world=createMultiplayerWorld({seed:271828,playerId:'a'});
 joinMultiplayer(world,'b');joinMultiplayer(world,'c');
 const a=multiplayerPlayer(world,'a'),b=multiplayerPlayer(world,'b'),c=multiplayerPlayer(world,'c');
 assert.equal(world.multiplayer.players.length,3);
+assert.notEqual(a.stats.challenges,b.stats.challenges);
+assert.notEqual(a.stats.challenges.unlocked,b.stats.challenges.unlocked);
 for(const v of [a,b,c]) {
+    checkOpening(v);
     assert.deepEqual(v.buildings.map(b=>b.type).sort(),['barracks','core']);
     assert.deepEqual(v.units.filter(u=>u.villageId===v.id).map(u=>u.type).sort(),[...Array(5).fill('melee'),...Array(3).fill('worker')]);
     const core = v.buildings.find(hall => hall.type === 'core');
@@ -30,22 +42,23 @@ for(const v of [a,b,c]) {
 assert.equal(new Set([a.factionId,b.factionId,c.factionId]).size,3);
 const rect = (buildingType, col, row, w = 1, h = 1) => ({ type:'buildRect', buildingType, col, row, w, h });
 assert.ok(EXPEDITION_MANAGEMENT_COMMANDS.has('buildRect'));
-assert.ok(!EXPEDITION_MANAGEMENT_COMMANDS.has('build'));
-for (const accepts of [acceptsBattleCommand, acceptsExpeditionCommand]) {
-    assert.ok(accepts(rect('range',4,1,1,2)));
-    assert.ok(accepts(rect('ram',1,1,2,2)));
-    assert.ok(accepts(rect('arm',0,0,6,4)));
-    assert.ok(!accepts(rect('ram',1,1)));
-    assert.ok(!accepts(rect('saw',0,0,2,2)));
-    assert.ok(!accepts(rect('range',0,1,2.5,1)));
-    assert.ok(!accepts(rect('orbit',-1,0,2,1)));
-    assert.ok(!accepts(rect('core',0,0,2,2)));
-    assert.ok(!accepts({...rect('barracks',0,0),type:'build'}));
-}
+assert.ok(!EXPEDITION_MANAGEMENT_COMMANDS.has('move'));
+assert.ok(accepts(rect('range',4,1,1,2)));
+assert.ok(accepts(rect('ram',1,1,2,2)));
+assert.ok(accepts(rect('arm',0,0,6,4)));
+assert.ok(!accepts(rect('ram',1,1)));
+assert.ok(!accepts(rect('saw',0,0,2,2)));
+assert.ok(!accepts(rect('range',0,1,2.5,1)));
+assert.ok(!accepts(rect('orbit',-1,0,2,1)));
+assert.ok(!accepts(rect('core',0,0,2,2)));
+assert.ok(!accepts({...rect('barracks',0,0),type:'unknown'}));
 const [original] = squads(b);
 const roster = () => b.units.filter(unit => unit.buildingId === original.id);
 const soldiers = roster().map(unit => unit.id);
 b.resources.parts=CONFIG.buildings.shieldHall.cost.parts;
+assert.equal(getRectPreview(b,'shieldHall',4,0,1,3).code,'locked');
+completedChallenges(b);
+assert.equal(getRectPreview(a,'shieldHall',4,0,1,3).code,'locked');
 stepGame(world,[{playerId:'b', ...rect('shieldHall',4,0,1,3)}]);
 const shieldGroup = b.buildings.find(x=>x.type==='shieldHall');
 assert.ok(shieldGroup && shieldGroup.id!==original.id);
@@ -68,14 +81,14 @@ console.log('3 players, independent adjacent squads and checkpoint restore: PASS
 // cannot partially reserve a footprint or spend the second building price.
 const orders = [
     {playerId:'a', ...rect('range',4,1,1,2)},
-    {playerId:'a', ...rect('orbit',4,2,2,1)},
+    {playerId:'a', ...rect('socket',4,2)},
     {playerId:'c', ...rect('barracks',4,1)},
     {playerId:'c', ...rect('barracks',4,2)},
 ];
 stepGame(world,orders);stepGame(copy,orders);
 assert.deepEqual(snapshotMultiplayer(world),snapshotMultiplayer(copy),'Ordered placement checkpoint parity');
 assert.deepEqual(squads(a).map(hall=>hall.type), ['barracks','range']);
-assert.equal(a.buildings.some(hall=>hall.type==='orbit'),false);
+assert.equal(a.buildings.some(hall=>hall.type==='socket'),false);
 assert.deepEqual(squads(c).map(hall=>hall.type), ['barracks','barracks','barracks']);
 console.log('Per-player rectangle choice and checkpoint parity: PASS');
 const respawns=[];
@@ -182,13 +195,21 @@ const equipment = CONFIG.buildings.ram;
 const builder = multiplayerPlayer(workshop, 'builder');
 const rival = multiplayerPlayer(workshop, 'rival');
 builder.resources.parts = rival.resources.parts = equipment.cost.parts * 2;
+assert.equal(getRectPreview(builder,'ram',0,1,2,2).code,'locked');
+assert.equal(getRectPreview(rival,'ram',0,1,2,2).code,'locked');
+completedChallenges(builder);
+const cost = getRectPreview(builder,'ram',0,1,2,2).cost.parts;
+assert.ok(cost > 0);
+assert.equal(getRectPreview(rival,'ram',0,1,2,2).code,'locked');
+completedChallenges(rival);
+builder.resources.parts = rival.resources.parts = cost * 2;
 const ram = {playerId:'builder', ...rect('ram',0,1,2,2)};
 stepGame(workshop, [ram, {...ram,col:4,row:2}, {...ram,playerId:'rival'}]);
 for (const player of [builder, rival]) {
     const machines = player.buildings.filter(b=>b.type==='ram');
     assert.equal(machines.length, 1);
     assert.equal(machines[0].cells.length, 4);
-    assert.equal(player.resources.parts, equipment.cost.parts);
+    assert.equal(player.resources.parts, cost);
 }
 const replica = restoreMultiplayer(snapshotMultiplayer(workshop));
 for (let tick = 0; tick < equipment.buildMs * CONFIG.tickRate / 1000; tick++) {

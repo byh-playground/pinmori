@@ -22,22 +22,26 @@ registerHooks({
 
 const { CONFIG, createGame, applyCommand, getRectPreview, stepGame, TIME, snapshotGame, restoreGame } =
     await import('@game/sim');
+const { completedChallenges } = await import('./lib/unlocked-fixture.mjs');
 const { machinePlans } = await import('../src/rect-build.js');
 const { machineMount, machineDrive } = await import('../src/machines.js');
 
 for (const [cols, rows, types] of machinePlans)
     for (const type of types) {
         const game = createGame({ mode: 'campaign', seed: 271828 });
+        completedChallenges(game);
         game.resources.parts = 100000;
         for (const level of [1, 2]) applyCommand(game, { type: 'expand-village', level });
         assert.equal(game.base.cols, 10);
         const w = cols * 2,
             h = rows * 2;
         assert.equal(getRectPreview(game, type, 0, 0, cols, rows).code, 'shape');
+        const price = getRectPreview(game, type, 0, 0, w, h).cost.parts;
+        assert.ok(price > 0);
         applyCommand(game, { type: 'buildRect', buildingType: type, col: 0, row: 0, w, h });
         const machine = game.buildings.at(-1);
         assert.equal(machine.type, type);
-        assert.equal(machine.invested.parts, w * h * 200);
+        assert.equal(machine.invested.parts, price);
         const spec = CONFIG.buildings[type].machine;
         for (let i = 0; i < CONFIG.buildings[type].buildMs / TIME.stepMs; i++) stepGame(game);
         assert.equal(machine.progress, 1);
@@ -79,18 +83,21 @@ assert.ok(machineDrive(owner, {}, hooks, step, TIME.stepMs).x > step.x);
 base.jump = {};
 assert.equal(machineDrive(owner, {}, hooks, step, TIME.stepMs), step);
 
-const { duelPlayer } = await import('@game/sim');
+const { createMultiplayerWorld, multiplayerPlayer } = await import('@game/sim');
 const { settlementProfile } = await import('../src/settlement-profile.js');
 const { settlementLayout, economyCommand } = await import('../src/settlement-layout.js');
 const { combatPower } = await import('../src/combat-power.js');
-const { createDuelAI } = await import('../src/duel-ai.js');
 const profile = settlementProfile(5,2,2,271828);
 const layout = settlementLayout(profile,CONFIG);
 assert.ok(layout.some(b=>CONFIG.buildings[b.type].machine));
 assert.ok(layout.reduce((n,b)=>n+b.invested.parts,0)<=profile.partsBudget);
 assert.ok(combatPower({buildings:layout},[]).full<=profile.targetPower+1e-8);
-const world = createGame({mode:'duel',seed:271828});
-const ai = duelPlayer(world,1);
+// Run the common settlement economy on a shared seat, charging the
+// chosen recipe through the normal owner-scoped expedition command.
+const world = createMultiplayerWorld({playerId:'builder',seed:271828});
+const ai = multiplayerPlayer(world,'builder');
+assert.equal(getRectPreview(ai,'ram',0,0,2,2).code,'locked');
+completedChallenges(ai);
 ai.resources.parts=10000;
 applyCommand(ai,{type:'expand-village',level:1});
 const before = ai.resources.parts;
@@ -100,10 +107,12 @@ assert.equal(economyCommand(ai,CONFIG,brain,{}),null);
 assert.equal(brain.savingParts,150);
 assert.ok(!ai.buildings.some(b=>CONFIG.buildings[b.type].machine));
 ai.resources.parts = before;
-const orders = createDuelAI()(world);
-assert.ok(orders.some(c=>c.type==='buildRect'));
-stepGame(world,orders.map(c=>({...c,playerIndex:1})));
+const purchase = economyCommand(ai,CONFIG,brain,{});
+assert.equal(purchase?.type,'buildRect');
+const quote = getRectPreview(ai,purchase.buildingType,purchase.col,purchase.row,purchase.w,purchase.h);
+assert.ok(quote.ok && quote.cost.parts > 0);
+stepGame(world,[{...purchase,playerId:'builder'}]);
 const fitted = ai.buildings.find(b=>CONFIG.buildings[b.type].machine);
 assert.ok(fitted);
-assert.equal(before-ai.resources.parts,CONFIG.buildings[fitted.type].cost.parts);
+assert.equal(before-ai.resources.parts,quote.cost.parts);
 console.log('AI machine tests passed');

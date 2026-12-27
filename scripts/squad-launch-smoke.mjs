@@ -21,17 +21,17 @@ registerHooks({
 });
 
 const { applyCommand, createGame, createMultiplayerWorld, multiplayerPlayer, getBuildingAtCell, getBuildingPosition,
-    getBuildPreview, stepGame, snapshotGame, restoreGame, CONFIG } = await import('@game/sim');
+    getRectPreview, stepGame, snapshotGame, restoreGame, CONFIG } = await import('@game/sim');
 const { hullDistance } = await import('@game/village-footprint');
 const { collectWorldPoses } = await import('../src/world-pose-source.js');
 const step = CONFIG.timing.simulationStepMs;
-const build = { type: 'build', buildingType: 'barracks', col: 0, row: 0 };
+const build = { type: 'buildRect', buildingType: 'barracks', col: 0, row: 0, w: 1, h: 1 };
 const owned = (state, id) => state.units.filter(u => u.buildingId === id);
 function prepared(multiplayer = false) {
     const world = multiplayer ? createMultiplayerWorld({ seed:271828, playerId:'a' }) :
         createGame({ mode:'campaign', seed:271828 });
     const seat = multiplayer ? multiplayerPlayer(world,'a') : world;
-    assert.ok(getBuildPreview(seat, build.buildingType, build.col, build.row).ok);
+    assert.ok(getRectPreview(seat, build.buildingType, build.col, build.row, build.w, build.h).ok);
     applyCommand(seat, build);
     return { world, seat, facility: getBuildingAtCell(seat, build.col, build.row) };
 }
@@ -82,6 +82,6 @@ for (let i=0; i<18; i++) {
 assert.ok(landed);
 assert.ok(heights.some((z,i)=>i>0&&z>heights[i-1])&&heights.some((z,i)=>i>0&&z<heights[i-1]));
 assert.ok(landed.every(u=>hullDistance(one.seat.base,u)>=u.radius-0.03));
-// Save writers still use the original schema; leaving the launch segment does not alter the roster.
-assert.equal(snapshotGame(one.world).schema,25);
+// Leaving the launch segment does not alter the roster.
+assert.equal(snapshotGame(one.world).schema,26);
 console.log('Roof origin, upward velocity, separate outward landing sites, real gravity and identical local/online/restored flight PASS',heights);

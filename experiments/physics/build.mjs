@@ -3,7 +3,7 @@ import { mkdir, readFile, cp } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
-import { PINMORI_GAMEKIT } from '../../scripts/lib/gamekit-release.mjs';
+import { PINMORI_GAMEKIT } from '../../src/gamekit-release.js';
 
 const root = resolve(import.meta.dirname, '../..');
 const local = process.argv.includes('--serve');

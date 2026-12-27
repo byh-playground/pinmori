@@ -19,6 +19,7 @@ const { settlementProfile, settlementLoot } = await import('../src/settlement-pr
 const { settlementLayout, economyCommand } = await import('../src/settlement-layout.js');
 const { rectangleSizes, rectangleTypes, fitsRectangle } = await import('../src/rect-build.js');
 const { createBrain, validBrain } = await import('../src/village-ai.js');
+const { completedChallenges } = await import('./lib/unlocked-fixture.mjs');
 
 const ordinary = rectangleSizes
     .flatMap(([w, h]) => rectangleTypes(w, h))
@@ -79,6 +80,7 @@ console.log('AI setup: 432 field and 144 gate layouts at player prices, heavy ma
 // Keep the same board, money, personality and RNG sequence. Only the observed
 // enemy composition or finished equipment changes between these samples.
 const v = createGame({ mode: 'campaign', seed: 271828 });
+completedChallenges(v);
 v.resources.parts = 750;
 function choices(enemies = [], hardware = []) {
     const samples = [];
@@ -144,6 +146,7 @@ for (const row of Object.values(matchupGains)) {
 
 // Identical resources, board and personality, different observed threats.
 const large = createGame({ mode: 'campaign', seed: 271828 });
+completedChallenges(large);
 large.resources.parts = 150000;
 for (let level = 1; level < 5; level++) applyCommand(large, { type: 'expand-village', level });
 const buy = (type, seed = 1, style = 'mixed', progress = 1) => {
@@ -170,8 +173,10 @@ const slots = new Set();
 for (let i = 0; i < 3; i++) {
     const c = buy('barracks');
     const before = large.resources.parts;
+    const quote = getRectPreview(large, c.buildingType, c.col, c.row, c.w, c.h);
+    assert.ok(quote.ok && quote.cost.parts > 0);
     applyCommand(large, c);
-    assert.equal(large.resources.parts, before - CONFIG.buildings[c.buildingType].cost.parts);
+    assert.equal(large.resources.parts, before - quote.cost.parts);
     slots.add(machineSlot(c.buildingType));
 }
 assert.deepEqual(slots, new Set(['front', 'rear', 'rim']));

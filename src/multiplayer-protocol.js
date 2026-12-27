@@ -2,7 +2,7 @@ import { rectangleTypes } from './rect-build.js';
 
 // Game control and state-transfer envelope; command sequencing is GameKit's responsibility.
 export const PINMORI_NETWORK_SETTINGS = Object.freeze({
-    protocol:'pinmori-expedition-31',
+    protocol:'pinmori-expedition-32',
     tickRate:10,
     topology:'star-command',
     profile:'interpolated',
@@ -33,26 +33,22 @@ export const LIVE_JOIN_CAPTURE_MS = 6000;
 
 // Filter submissions and received payloads alike. The simulation still checks
 // ownership, capacity and placement against the state at the command's tick.
-const battleCommands = new Set([
+const expeditionCommands = new Set([
     'move', 'attack', 'recall', 'demolish', 'moveFacility',
-    'expand-village', 'repair',
+    'expand-village', 'repair', 'portal', 'rebuild', 'village-jump-aim', 'village-jump', 'village-jump-cancel',
 ]);
 
-export function acceptsBattleCommand(command) {
+export function acceptsExpeditionCommand(command) {
     if (command?.type === 'buildRect') {
         const { col, row, w, h, buildingType } = command;
         return Number.isSafeInteger(col) && col >= 0 && Number.isSafeInteger(row) && row >= 0 &&
             rectangleTypes(w, h).includes(buildingType);
     }
-    return battleCommands.has(command?.type);
+    return expeditionCommands.has(command?.type);
 }
 
-export function acceptsExpeditionCommand(command) {
-    return acceptsBattleCommand(command) || command?.type === 'rebuild' || command?.type === 'portal' || JUMP_INTENTS.has(command?.type);
-}
 
 // Local and relay intents are checked here, not separately in menu/worker code.
 export const EXPEDITION_MANAGEMENT_COMMANDS = new Set([
     'buildRect', 'demolish', 'expand-village', 'moveFacility', 'repair',
 ]);
-const JUMP_INTENTS = new Set(['village-jump-aim', 'village-jump', 'village-jump-cancel']);

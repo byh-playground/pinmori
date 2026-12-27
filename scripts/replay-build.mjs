@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { publishReplay, buildReplay } from '../.qa-gamekit/replay-build.mjs';
 import { buildExpeditionAssets } from './lib/expedition-build.mjs';
-import { PINMORI_GAMEKIT } from './lib/gamekit-release.mjs';
+import { PINMORI_GAMEKIT } from '../src/gamekit-release.js';
 
 const root = resolve(import.meta.dirname, '..');
 const sdk = resolve(root, '.qa-gamekit');

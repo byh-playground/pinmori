@@ -85,7 +85,7 @@ export function stepFieldStudy(state) {
 
 // The actor knows its own reserves. Rivals contribute only the visible core,
 // exposed layout and fighters in this village's own field of view.
-export function considerRival(v, brain, view, localDuel) {
+export function considerRival(v, brain, view) {
     const current = brain.study;
     if (current) {
         const contact = view.cores.find(c => c.target.id === current.targetId);
@@ -98,7 +98,7 @@ export function considerRival(v, brain, view, localDuel) {
         delete brain.study;
     }
     if (!view.power.current || !view.cores.length) return;
-    if (!localDuel && v.villages.some(other => other.brain?.study?.scenario)) return;
+    if (v.villages.some(other => other.brain?.study?.scenario)) return;
     let rival;
     for (const contact of view.cores) {
         if (contact.gap > 1500 || !view.allowed(contact.target) ||

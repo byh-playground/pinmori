@@ -1,7 +1,7 @@
 // Match the game's immutable SDK revision. Use the same verified transport in the CI health probe.
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { PINMORI_GAMEKIT } from './lib/gamekit-release.mjs';
+import { PINMORI_GAMEKIT } from '../src/gamekit-release.js';
 
 const root = new URL('../', import.meta.url);
 const sdk = new URL('.qa-gamekit/', root);

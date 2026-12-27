@@ -35,6 +35,7 @@ const {
     getVillageExpansion,
     forkGame,
 } = await import('../src/sim.js');
+const { completedChallenges } = await import('./lib/unlocked-fixture.mjs');
 const { rectangleSizes, rectangleTypes } = await import('../src/rect-build.js');
 const test = createGame({ seed: 271828 });
 const cmd = (buildingType, w, h, col = 0, row = 0) => ({ type: 'buildRect', col, row, w, h, buildingType });
@@ -64,19 +65,48 @@ for (let n = 1; n <= 2; n++) {
     assert(plan.ok, plan.code);
     applyCommand(state, { type: 'expand-village', level: n });
 }
+// A fresh expedition must reject every locked recipe even after expansion
+// and with enough funds. Only the five player-buildable basics remain open.
+const basics = new Set(['barracks', 'range', 'socket', 'radar', 'generator']);
+for (const [w, h] of rectangleSizes) {
+    for (const type of rectangleTypes(w, h)) {
+        const quote = getRectPreview(state, type, 0, 0, w, h);
+        if (basics.has(type)) {
+            assert.ok(quote.ok, type);
+        } else {
+            const parts = state.resources.parts;
+            assert.equal(quote.code, 'locked', type);
+            applyCommand(state, cmd(type, w, h));
+            assert.equal(state.resources.parts, parts);
+            assert.equal(state.buildings.length, 2);
+        }
+    }
+}
+// Adjacent basic cells must not combine into an unearned two-cell facility.
+const adjacent = forkGame(state);
+const remaining = adjacent.resources.parts;
+for (const col of [0, 1]) applyCommand(adjacent, cmd('socket', 1, 1, col, 0));
+assert.deepEqual(adjacent.buildings.slice(-2).map(b => b.type), ['socket', 'socket']);
+assert.equal(adjacent.resources.parts, remaining - 2 * CONFIG.buildings.socket.cost.parts);
+assert.equal(getRectPreview(adjacent, 'orbit', 0, 1, 2, 1).code, 'locked');
+
+completedChallenges(state);
 let count = 0;
 for (const [w, h] of rectangleSizes)
     for (const type of rectangleTypes(w, h)) {
         const v = forkGame(state);
-        const cost = CONFIG.buildings[type].cost.parts;
         const budget = v.resources.parts;
         const preview = getRectPreview(v, type, 0, 0, w, h);
         assert(preview.ok, type + ' ' + preview.reason);
+        const cost = preview.cost.parts;
+        assert.ok(cost > 0);
+        if (!CONFIG.buildings[type].machine) assert.equal(cost, CONFIG.buildings[type].cost.parts);
         applyCommand(v, cmd(type, w, h));
         assert.equal(v.buildings.length, 3);
         const b = v.buildings.at(-1);
         assert.equal(b.type, type);
         assert.equal(v.resources.parts, budget - cost);
+        assert.equal(b.invested.parts, cost);
         assert.equal(b.cells.length, w * h);
         assert.equal(getRectPreview(v, type, 0, 0, w, h).code, 'occupied');
         if (CONFIG.buildings[type].unique) {

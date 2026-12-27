@@ -1,8 +1,8 @@
 # 핀모리 개발 계약 이력
 
-이 파일은 정식 명칭 확정 전부터 0.1.11까지 누적된 구현 계약과 검수 기록을 원문 그대로 보존한다. 현행 제품은 **핀모리 / Pinmori 0.2.2**이며 기능 기준은 0.2.1이다. 현재 계약은 [CONTRACT.md](CONTRACT.md), 기획 요구는 [PRD.md](PRD.md)를 따른다.
+이 파일은 정식 명칭 확정 전부터 0.1.11까지의 구현 계약과 검수 범위를 보관한다. 현재 실행과 조작은 [README.md](README.md), 판정은 [CONTRACT.md](CONTRACT.md), 기획은 [PRD.md](PRD.md)를 따른다. 0.68.0의 건설은 [사각형 크기](src/rect-build.js)를 고른 뒤 후보를 선택하는 방식이며 `getRectPreview(state,buildingType,col,row,w,h)`와 `buildRect`가 같은 비용과 점유 규칙을 적용한다.
 
-아래의 당시 제품명·SDK 버전·스키마·최종 승리·자동 생산 방패·자동 저장 관련 문장은 해당 버전의 이력이다. 이후 수정으로 교체된 내용은 현재 동작이나 지시로 적용하지 않는다. 과거 측정값과 판정도 그 버전·환경·범위의 증거로만 읽는다. 원문을 번역하거나 수치를 고쳐 과거 검수 의미가 바뀌는 일을 피하기 위해 본문은 그대로 둔다.
+아래의 당시 제품명·SDK 버전·스키마·최종 승리·자동 생산 방패·자동 저장 문장은 해당 버전의 이력이다. 측정값과 판정도 당시의 환경과 범위에서만 해석한다. 폐기된 건설 API와 조작 지시는 현행 개발 절차에 사용하지 않는다.
 
 ---
 
@@ -18,8 +18,8 @@ renderer.js: GameRenderer(canvas); .resize(); .draw(state,{selectedCommand,build
 ## Simulation exports (settle names before implementing)
 
 CONFIG = {tickRate:30, seed:271828, units, buildings, techs, boards, bridges}. All data keys immutable. createGame({mode:'campaign'|'showcase',seed=CONFIG.seed,armySize?}) => state.
-stepGame(state, commands=[], dtMs=1000/CONFIG.tickRate) mutates. Commands: {type:'move',x,y}; {type:'attack',x,y,targetId?}; {type:'recall'}; {type:'ratios',values:{worker,melee,ranged,shield}}; {type:'build',buildingType,col,row}; {type:'research',id}; {type:'repair'}.
-getView(state) => {population,cap,counts,unlockedTypes,productionStatus,objective,regionName,ratioTotal,...}; getBuildPreview(state,type,col,row)=>{ok,reason,w,h,cost}; canResearch(state,id)=>{ok,reason}. snapshotGame(state), restoreGame(snapshot). JSON serializable. Exclude transient effects/events. Checkpoint belongs to state and serialize without recursive self-copy.
+stepGame(state, commands=[], dtMs=1000/CONFIG.tickRate) mutates. Commands: {type:'move',x,y}; {type:'attack',x,y,targetId?}; {type:'recall'}; {type:'ratios',values:{worker,melee,ranged,shield}}; {type:'research',id}; {type:'repair'}.
+getView(state) => {population,cap,counts,unlockedTypes,productionStatus,objective,regionName,ratioTotal,...}; canResearch(state,id)=>{ok,reason}. snapshotGame(state), restoreGame(snapshot). JSON serializable. Exclude transient effects/events. Checkpoint belongs to state and serialize without recursive self-copy.
 
 ## State schema
 
@@ -63,9 +63,9 @@ Evidence and change: a continuously moving leader caused followers to alternate 
 
 Resources: parts remain physical world loot, worker cargo, then credited village deposits. Display world quantities, carried amounts and actual deposit values; do not credit early or animate fabricated income. Electricity source values come from the same CONFIG fields used by simulation: core +5/s and each completed generator +5/s, limited by capacity. The HUD reports cargo and generation, and resource detail controls explain sources, production spending and paused/full storage states.
 
-Construction: choose a facility then tap an actual deck cell. Use the shared CameraViewport inverse at deck height, actual getBuildPreview, and the existing build command/transaction. Show valid/invalid footprint, required resources and reason. Existing facilities become translucent in planning. Desktop gets a side palette; mobile gets a compact bottom palette. Planning pauses the simulation; finish resumes construction progress. The resource strip and all other visible controls shield canvas input.
+Construction review (0.1.2): verified deck-height picking through CameraViewport, preview feedback, resource checks and disabled input over UI. Desktop used a side palette and mobile used a bottom palette. Current placement behavior is specified in [the construction contract](CONTRACT.md#7-건설모바일-입력ui).
 
-Normal acceptance: continuous base movement has no follower stop/start loop; stopped/recalling units settle; spawn/death retain slots; older saves restore; actual cargo is credited once and electricity matches completed facilities. Valid world taps build one facility for one charge. Village fits in the available viewport and placement remains aligned under zoom/pan.
+Normal acceptance: continuous base movement has no follower stop/start loop; stopped/recalling units settle; spawn/death retain slots; older saves restore; actual cargo is credited once and electricity matches completed facilities. A confirmed placement charges for one facility exactly once. Village fits in the available viewport and placement remains aligned under zoom/pan.
 
 Counterexamples: danger must retreat toward core instead of an enemy-facing slot; interpolation cannot change authoritative state, blend across restore, or animate a paused simulation. Occupied/out-of-bounds/unaffordable placement, drag, pinch, long press, cancel, outside release, right button, UI controls and duplicate queued taps must not cause unintended purchases. Custom pan threshold matches the SDK10px tap threshold.
 

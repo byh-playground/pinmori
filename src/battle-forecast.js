@@ -73,7 +73,7 @@ export function beginBattle(scenario) {
     return { world, initial: [strength(world, a), strength(world, b)] };
 }
 
-// Fixed-tick duel, never a second damage model. Unresolved fights need a
+// Fixed-tick trial, never a second damage model. Unresolved fights need a
 // clear disparity in surviving troops or core health before we offer advice.
 export function battleResult({ world, initial }) {
     const [a,b] = world.villages;

@@ -21,12 +21,14 @@ registerHooks({
 });
 
 const { CONFIG, applyCommand, createGame, stepGame, TIME } = await import('@game/sim');
+const { completedChallenges } = await import('./lib/unlocked-fixture.mjs');
 const { machinePlans } = await import('../src/rect-build.js');
 const { getBattleReport } = await import('../src/simulation-output.js');
 const { localToWorld, villageShape } = await import('../src/village-footprint.js');
 
 function fixture(type) {
     const game = createGame({ mode: 'campaign', seed: 271828 });
+    completedChallenges(game);
     game.resources.parts = 100000;
     for (const level of [1, 2]) applyCommand(game, { type: 'expand-village', level });
     const [w, h] = machinePlans.find(([, , types]) => types.includes(type));

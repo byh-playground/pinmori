@@ -4,7 +4,7 @@
 
 ## 실행
 
-저장소 루트에서 npm ci로 의존성을 설치하고 Chrome과 인터넷 연결을 준비한다. 다른 Chromium 실행 파일을 사용하려면 PINMORI_CHROMIUM_PATH를 지정한다. 기준본 경로는 해당 커밋의 index.html, src, assets, pwa가 있는 별도 체크아웃이다. 각 버전에서 같은 순서로 소켓을 놓아 121곳을 구성한다. 0.43.0과 0.44.0은 배치와 칸 수가 같지만 두 칸과 네 칸 시설의 기능이 달라 최대 장면의 부하가 다르다.
+저장소 루트에서 npm ci로 의존성을 설치하고 Chrome과 인터넷 연결을 준비한다. 다른 Chromium 실행 파일을 사용하려면 PINMORI_CHROMIUM_PATH를 지정한다. 기준본 경로는 해당 커밋의 index.html, src, assets, pwa가 있는 별도 체크아웃이다. 각 버전에서 `buildRect`로 1×2 궤도 회전기와 1×4 유도 미사일을 배치해 총 121개 시설을 구성한다. 측정 장면에서만 필요한 기술을 미리 개방한다. 0.43.0과 0.44.0은 배치와 칸 수가 같지만 두 칸과 네 칸 시설의 기능이 달라 최대 장면의 부하가 다르다.
 
 ```sh
 npm run --silent metrics:campaign -- ../pinmori-baseline > before.jsonl
