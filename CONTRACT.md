@@ -1217,3 +1217,4 @@ VillageTerrain owns immutable route envelopes and its working MotionResult; Terr
 - 0.74.6: unit contact/ballistic mutations now live on one body per simulated unit. Save schema 30 and shared simulation 38 are unchanged; the historical replay player remains immutable.
 
 The Node and Durable Object room adapters instantiate the same MultiplayerRelayCore. RelayAdmissions owns capacity and tickets; RelayPeers owns socket membership; LiveRegionMembership owns the observer handoff, and RelayCounters / RelayDiagnostics own telemetry. The relay coordinates receipts only; no simulation rules or public protocol fields moved to the server.
+GameKit's named createSimulationRuntime is the sole required factory adapter: it constructs ExpeditionRuntime. That instance owns pump, source lifetime and visibility; ExpeditionConnectionPublisher owns telemetry cadence. ExpeditionPoseCodec and ExpeditionObservation only project versioned presentation data, never change game state.

@@ -102,7 +102,7 @@ console.log('Chip Centipede: real collision positions, 28 alternating pins, turn
 // direct frame. Head stays still while the tail is struck and launched.
 const { createGame, stepGame, TIME } = await import('@game/sim');
 const { collectWorldPoses } = await import('../src/world-pose-source.js');
-const { writeExpeditionPoses, readExpeditionPoses, EXPEDITION_POSE_BYTES } = await import('../src/expedition-poses.js');
+const { ExpeditionPoseCodec, EXPEDITION_POSE_BYTES } = await import('../src/expedition-poses.js');
 const { PresentationRuntime } = await import('@gamekit/multiplayer');
 const scene = createGame({ seed: 271828 });
 // Habitat bosses sleep outside the opening chunk. Move the observation
@@ -130,8 +130,8 @@ for (let i = 0; i < 2; i++) {
     tail.y = from.y + i * 8;
     tail.z = i * 6;
     const reset = !i;
-    writeExpeditionPoses(bytes, { state: scene, revision: 1, reset });
-    const packet = readExpeditionPoses(bytes);
+    ExpeditionPoseCodec.write(bytes, { state: scene, revision: 1, reset });
+    const packet = ExpeditionPoseCodec.read(bytes);
     const decoded = packet.entities.find(e => e.id === key).source;
     assert(Array.isArray(decoded.chain));
     assert.equal(decoded.chain.length, 6);

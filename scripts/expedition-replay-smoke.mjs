@@ -74,7 +74,7 @@ try {
     await tab.goto(url);
     const sample = await tab.evaluate(
         async ({ endpoint, version, longRun }) => {
-            const { openExpeditionClient } = await import('/src/expedition-client.js');
+            const { ExpeditionClient } = await import('/src/expedition-client.js');
             const { expeditionMetrics, startExpeditionMetrics } = await import('/src/expedition-metrics.js');
             const { createMetrics, MemoryAdapter } = await import('@gamekit/metrics');
             const { decodeGameReplay } = await import('/sdk/replay.js');
@@ -86,7 +86,7 @@ try {
             const start = () => {
                 const adapter = new MemoryAdapter();
                 const receive = expeditionMetrics(createMetrics({ game: 'pinmori', version, adapter }));
-                const client = openExpeditionClient({
+                const client = new ExpeditionClient({
                     url: endpoint,
                     onWorld() {},
                     onEffects() {},
