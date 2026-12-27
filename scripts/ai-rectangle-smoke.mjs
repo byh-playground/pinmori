@@ -18,7 +18,8 @@ const { CombatPower } = await import('../src/combat-power.js');
 const { SettlementProfile } = await import('../src/settlement-profile.js');
 const { settlementLayout, economyCommand } = await import('../src/settlement-layout.js');
 const { rectangleSizes, rectangleTypes, fitsRectangle } = await import('../src/rect-build.js');
-const { createBrain, validBrain } = await import('../src/village-ai.js');
+const { VillageAI } = await import('../src/village-ai.js');
+const { VillageMind } = await import('../src/village-mind.js');
 const { completedChallenges } = await import('./lib/unlocked-fixture.mjs');
 
 const ordinary = rectangleSizes
@@ -86,7 +87,7 @@ function choices(enemies = [], hardware = []) {
     const samples = [];
     const view = { enemies, cores: hardware.length ? [{ village: { buildings: hardware } }] : [] };
     for (let seed = 1; seed <= 120; seed++) {
-        const brain = createBrain('mixed', seed, 120);
+        const brain = VillageMind.record('mixed', seed, 120);
         const command = economyCommand(v, CONFIG, brain, { threat: true, view });
         assert.equal(command.type, 'buildRect');
         const { buildingType, col, row, w, h } = command;
@@ -114,12 +115,12 @@ assert.deepEqual(choices(), baseline);
 v.resources.parts = 50;
 let brain;
 for (let seed = 0; seed < 120; seed++) {
-    brain = createBrain('artillery', seed, 120);
+    brain = VillageMind.record('artillery', seed, 120);
     economyCommand(v, CONFIG, brain, {});
     if (brain.plan?.buildingType === 'artilleryHall') break;
 }
 assert.equal(brain.plan?.buildingType, 'artilleryHall');
-assert.ok(validBrain(brain, v.base));
+assert.ok(VillageAI.validBrain(brain, v.base));
 const saved = structuredClone(brain.plan);
 assert.equal(economyCommand(v, CONFIG, brain, {}), null);
 assert.equal(v.resources.parts, 50);
@@ -155,7 +156,7 @@ const buy = (type, seed = 1, style = 'mixed', progress = 1) => {
         enemies: item?.squad ? [{ type: item.squad.type, hp: 100, villageId: 1 }] : [],
         cores: type ? [{ target: { id: 1 }, gap: 100, village: { buildings: [{ type, progress }] } }] : [],
     };
-    return economyCommand(large, CONFIG, createBrain(style, seed), { view, threat: true });
+    return economyCommand(large, CONFIG, VillageMind.record(style, seed), { view, threat: true });
 };
 const seen = new Set();
 for (const style of Object.keys(SETTLEMENT_STYLES)) {

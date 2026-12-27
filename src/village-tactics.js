@@ -1,3 +1,4 @@
+import { VillageMind } from './village-mind.js';
 import { machineApproach } from './machine-tactics.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
 import { considerRival } from './tactical-forecast.js';
@@ -186,10 +187,7 @@ export function tacticalDecision(v, brain, options = {}) {
     const respond = (intent, point, targetId, command, duration = TACTICS.commitmentMs, tolerance = TACTICS.movementTolerance) => {
         const same = committed && prior.intent === intent && prior.targetId === targetId;
         if (same && command && command.type !== 'village-jump-aim' && distance(point, prior) < tolerance) command = null;
-        brain.tactics = {
-            intent, targetId, x: point.x, y: point.y,
-            untilMs: same ? prior.untilMs : now + duration,
-        };
+        VillageMind.of(brain).combat.commitTactic(intent, targetId, point, same ? prior.untilMs : now + duration);
         return { command, threat, view, retreat: intent === 'recover' || intent === 'return' };
     };
     const move = (intent, point, id = null, duration) => {
@@ -262,7 +260,7 @@ export function tacticalDecision(v, brain, options = {}) {
             return closeToTarget(target) ?? respond('attack', target, targetId,
                 v.order.type === 'attack' && v.order.targetId === targetId ? null
                     : { type: 'attack', x: target.x, y: target.y, targetId });
-        delete brain.pressureRaid;
+        VillageMind.of(brain).combat.retireRaid();
     }
 
     const remembered = committed ? prior.targetId : null;
@@ -290,7 +288,7 @@ export function tacticalDecision(v, brain, options = {}) {
             brain.finishJumpTargetId !== target.id) {
             const jump = VillageJumpPolicy.finish(v, view, options, target);
             if (jump) {
-                brain.finishJumpTargetId = target.id;
+                VillageMind.of(brain).combat.finishJumpAgainst(target.id);
                 return respond('attack', target, target.id, jump);
             }
         }

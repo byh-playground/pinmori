@@ -28,7 +28,7 @@ const {
     snapshotGame,
 } = await import('../src/sim.js');
 const { CombatPower } = await import('../src/combat-power.js');
-const { createBrain } = await import('../src/village-ai.js');
+const { VillageMind } = await import('../src/village-mind.js');
 const { settlementLayout, economyCommand } = await import('../src/settlement-layout.js');
 const { isUnlocked, challengeState } = await import('../src/challenges.js');
 const {BoardPopulation, CampaignBoards} =
@@ -129,7 +129,7 @@ const player = multiplayerPlayer(shared, 'player');
 assert.deepEqual(challengeState(player), challengeState(opponent));
 assert.notEqual(challengeState(player), challengeState(opponent));
 opponent.resources.parts = 5000;
-const brain = createBrain('rotor', 7);
+const brain = VillageMind.record('rotor', 7);
 const order = economyCommand(opponent, CONFIG, brain, {});
 assert.equal(order?.type, 'buildRect');
 assert(isUnlocked(opponent, order.buildingType));
