@@ -1,7 +1,7 @@
 import { GameRenderer } from '@game/renderer';
 import { createGame } from '@game/sim';
 import { project } from '@game/art';
-import { drawGear } from '../../src/machine-gear.js';
+import { GearDrawFrame } from '../../src/machine-gear.js';
 import { TOOLS } from './physics.js';
 import { GUNNERS } from './specials.js';
 import { FIST_SIZE } from './fist.js';
@@ -243,7 +243,7 @@ export class Arena extends GameRenderer {
     drawBase(s, options, now) {
         const local = !s.factionId;
         const gear = local ? this.parts : this.duel?.parts;
-        if (gear) drawGear(this, s.base, gear, now / 1000, 'back');
+        if (gear) new GearDrawFrame(this, s.base, gear, now / 1000).draw('back');
         super.drawBase(s, options, now);
         for (const { owner, pose, age } of this.crew) {
             if (owner !== s.base.id) continue;
@@ -258,7 +258,7 @@ export class Arena extends GameRenderer {
                 this.fxFlash('glow', sx, from, 13, '#fff2ae');
             }
         }
-        if (gear) drawGear(this, s.base, gear, now / 1000, 'front');
+        if (gear) new GearDrawFrame(this, s.base, gear, now / 1000).draw('front');
         if (this.duel && !local) {
             const top = project(s.base.x, s.base.y, s.base.z + 142);
             const size = 1 / this.camera.zoom;
@@ -302,7 +302,7 @@ export class Arena extends GameRenderer {
         const { base, elapsedMs } = this.displayState;
         for (const actor of [base, this.duel?.rival]) {
             if (actor?.tool?.kind === 'arm' && actor.tool.phase > 0)
-                drawGear(this, actor, {}, elapsedMs / 1000, 'over');
+                new GearDrawFrame(this, actor, {}, elapsedMs / 1000).draw('over');
         }
         for (const e of this.effects) {
             const age = this.displayState.elapsedMs / 1000 - e.time;
