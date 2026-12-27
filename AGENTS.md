@@ -2,7 +2,7 @@
 
 작업 전에 [BLOOM 공통 개발 규칙](https://github.com/byh-playground/bloom-reference/blob/main/AGENTS.md)을 전체 읽고, [GameKit 모듈 색인](https://github.com/byh-playground/bloom-gamekit#하려는-일--모듈)을 확인한다. 이 문서는 핀모리 고유 사항만 기록한다.
 
-- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.74.6`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
+- 제품 표시 이름은 **핀모리 / Pinmori**, 현재 제품 버전은 `0.74.7`이다. [CONTRACT.md](CONTRACT.md)와 [PRD.md](PRD.md)를 구현 계약으로 삼는다.
 - 권위 상태와 게임 규칙은 `src/sim.js`, 콘텐츠 수치 및 병종 기준/역할 배율(`UNIT_BASE`/`UNIT_STATS`)은 `src/content.js`, 마을 외곽 계산은 `src/village-footprint.js`가 각각 소유한다. AI-008에 따라 확정된 수치와 내부 물리 정밀도를 보존하고, 사용자 표시 반올림을 시뮬레이션에 적용하지 않는다. 입력과 렌더는 판정을 중복하지 않는다.
 - 실행 원본은 루트 `index.html`, `src/`, `assets/`다. GitHub Pages의 게시 소스는 GitHub Actions다. [Pages 워크플로](.github/workflows/pages.yml)가 PM-016에 따라 `npm run build:pages`에서 GameKit 브라우저 빌드 및 PWA 검사를 마친 dist만 게시한다. 공유 원정의 전용 Worker 런타임과 매칭된 GameKit 어댑터만 npm run expedition:build로 불변 자산을 생성해 함께 커밋한다. [PWA.md](PWA.md)의 `npm run pwa:build` 및 `npm run pwa:check`는 PWA 메타·아이콘·worker만 생성·대조한다.
 - 외부 GameKit은 루트 `index.html` import map의 **버전 태그 고정**(`@0.80.1`, PM-015)을 사용한다. 커밋 해시·브랜치 주소로 바꾸지 않는다. SDK 검증값의 원본은 [src/gamekit-release.js](src/gamekit-release.js)다.
@@ -36,7 +36,7 @@
 - 원정 지도/포털 UX 및 표현 전용 반도체 장식은 CONTRACT.md 0.12.0과 0.16.1을 따른다. 장식의 배치는 `src/world-scenery.js`, 장식의 입체 투영은 `src/art.js`가 관리한다.
 
 - `src/combat-power.js`는 표시용 전투력과 위험도, `src/settlement-profile.js`는 모든 모드의 IC 특화와 목표 전력, 부품 보상을 관리한다. 설계와 증설은 `src/settlement-layout.js`에서 공통 건설 미리보기로 병영·소켓 한 칸의 결과를 계산하고 가중 추첨한다. 성향에 따라 시설을 강제로 지급하지 않는다. 표시 전투력을 거대 보스 성장 점수로 사용하지 않는다. 필드 IC 코어 보상은 완성 배치의 완편 전력과 투자액에 연동한다. 지도에는 탐지 당시 배치만 사용한다. 원정의 최근 교전 통계는 src/encounters.js에서 세션 동안만 보관한다.
-- 싱글 원정의 지도·목표·이동 목록은 `src/exploration.js`의 현재 시야와 완공된 레이더의 탐지 결과만 사용한다. 미니맵은 `src/minimap-projection.js`에서 렌더러의 실제 BoardProjection 및 CameraViewport를 재사용한다. CONTRACT.md 0.12.1 참조.
+- 싱글 원정의 지도·목표·이동 목록은 `src/exploration.js`의 현재 시야와 완공된 레이더의 탐지 결과를 사용하되, 거대 보스 서식지와 기판 관문 마을은 랜드마크로 상시 표시한다. 미니맵은 `src/minimap-projection.js`에서 렌더러의 실제 BoardProjection 및 CameraViewport를 재사용한다. CONTRACT.md 0.12.1 참조.
 
 - 모바일 그래픽 복구는 GameKit WebGLDevice의 `retainImagePixels` 및 기존 context loss/restored 경로를 사용한다. 별도 게임 내 텍스처 재생성이나 권위 상태 초기화를 하지 않는다. 현재 복구 상태는 끊김 진단에서 확인한다.
 
