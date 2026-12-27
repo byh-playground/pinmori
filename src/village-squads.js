@@ -29,6 +29,9 @@ export class VillageSquads {
     #state;
     #port;
     constructor(state, port) { this.#state = state; this.#port = port; }
+    resetRefillTimers() {
+        for (const building of this.#state.buildings) if (UnitDefinition.squad(building)) building.replenishMs = 0;
+    }
     canPlace(x, y, radius) {
         const state = this.#state;
         return !state.units.some(u => u.hp > 0 && (

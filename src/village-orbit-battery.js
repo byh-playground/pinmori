@@ -13,6 +13,7 @@ export class VillageOrbitBattery {
         this.#state = state; this.#port = port;
     }
 
+    clear() { delete this.#state.base.orbit; }
     refreshSlots() {
         const state = this.#state;
         const orbit = state.base.orbit;

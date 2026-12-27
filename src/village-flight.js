@@ -19,6 +19,10 @@ export class VillageFlight {
         if (!flight) { flight = new VillageFlight(base); this.#byBase.set(base, flight); }
         return flight;
     }
+    stop() {
+        delete this.#base.jump;
+        delete this.#base.jumpAim;
+    }
     command(state, command, port) {
         const base = this.#base;
         if (command.type === 'village-jump-cancel') {

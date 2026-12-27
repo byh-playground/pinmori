@@ -1,3 +1,4 @@
+import { playerEvents } from './player-events.js';
 import { ExpeditionConnectionPublisher } from './expedition-connection.js';
 import { getCampaignBoard } from '@game/sim';
 import { CampaignBoards } from '@game/board-runtime';
@@ -55,7 +56,7 @@ export class ExpeditionRuntime {
                 this.#lastSourceRevision = -1;
                 this.#board = getCampaignBoard(this.#net.player);
                 // Replay from another replica is not a new player action.
-                this.#net.player.events.length = 0;
+                playerEvents.clear(this.#net.player);
                 this.#emitScene('playable', this.#net.player);
                 this.#publish();
             },
@@ -195,7 +196,7 @@ export class ExpeditionRuntime {
                 view: this.#readView(player),
             });
         }
-        const events = player.events.splice(0).filter((event) => this.#net.local || event.villageId === player.id);
+        const events = playerEvents.drain(player).filter((event) => this.#net.local || event.villageId === player.id);
         if (events.some((event) => event.type === 'jump-landed'))
             this.#io.emit({ type: 'landed', revision: this.#revision, tick: player.tick });
         const presentation = events.filter((event) => event.type !== 'jump-landed');

@@ -30,6 +30,8 @@ export class PreviewSession {
         this.#ports = ports;
     }
     get pace() { return this.#pace; }
+    get speed() { return 1 / this.#pace; }
+    toggleSpeed() { this.setSpeed(this.speed === 1 ? 2 : 1); }
     setSpeed(speed) { this.#pace = 1 / speed; }
     poll() {}
     releaseInput() { this.#ports.releaseWorldInput(); }

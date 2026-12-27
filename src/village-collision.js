@@ -2,21 +2,20 @@ import { deterministicMath as DMath } from './simulation-sdk.js';
 import { VillageHull, VillageFrame } from './village-footprint.js';
 import { VillageJump } from './village-jump.js';
 
-const at = (base, next, t) => ({ ...base, ...VillageFrame.interpolate(base, next, t) });
 const EPSILON = 1e-8;
 const BEVEL = 14; // Combined rounding of the two small deck edges, in world units.
 const MAX_SAMPLE_TRAVEL = BEVEL / 3;
 const CROWN_DEPTH = 10;
 
-function roots(a, b, c) {
-    if (Math.abs(a) < EPSILON) return Math.abs(b) < EPSILON ? [] : [-c / b];
-    const d = b * b - 4 * a * c;
-    if (d < 0) return [];
-    const root = Math.sqrt(d);
-    return [(-b - root) / (2 * a), (-b + root) / (2 * a)];
-}
-
 export class VillageCollision {
+    static #at(base, next, t) { return { ...base, ...VillageFrame.interpolate(base, next, t) }; }
+    static #roots(a, b, c) {
+        if (Math.abs(a) < EPSILON) return Math.abs(b) < EPSILON ? [] : [-c / b];
+        const d = b * b - 4 * a * c;
+        if (d < 0) return [];
+        const root = Math.sqrt(d);
+        return [(-b - root) / (2 * a), (-b + root) / (2 * a)];
+    }
     // Split into intervals where the vertical hulls actually overlap. Between
     // takeoff/landing each relative height is quadratic, including two movers.
     static heightWindows(a, b, start, dt) {
@@ -39,7 +38,7 @@ export class VillageCollision {
             const c = relative(from), end = relative(to);
             const k = 2 * (end + c - 2 * relative((from + to) / 2));
             const m = end - c - k;
-            const cuts = [0, 1, ...roots(k, m, c - lower), ...roots(k, m, c - upper)]
+            const cuts = [0, 1, ...VillageCollision.#roots(k, m, c - lower), ...VillageCollision.#roots(k, m, c - upper)]
                 .filter(t => t >= 0 && t <= 1).sort((x, y) => x - y);
             for (let j = 1; j < cuts.length; j++) {
                 const lo = cuts[j - 1], hi = cuts[j], mid = (lo + hi) / 2;
@@ -90,10 +89,10 @@ export class VillageCollision {
     static firstContact(a, na, b, nb, startMs, dt) {
         const windows = this.heightWindows(a, b, startMs, dt);
         const sweep = VillageFrame.travelDistance(a, na) + VillageFrame.travelDistance(b, nb);
-        const contact = t => this.roundedContact(at(a, na, t), at(b, nb, t), startMs + dt * t);
+        const contact = t => this.roundedContact(VillageCollision.#at(a, na, t), VillageCollision.#at(b, nb, t), startMs + dt * t);
         for (const [from, to] of windows) {
-            const p = at(a, na, from), q = at(b, nb, from);
-            if (!VillageHull.separation(p, q) && VillageHull.motionClear(p, at(a, na, to), q, at(b, nb, to))) continue;
+            const p = VillageCollision.#at(a, na, from), q = VillageCollision.#at(b, nb, from);
+            if (!VillageHull.separation(p, q) && VillageHull.motionClear(p, VillageCollision.#at(a, na, to), q, VillageCollision.#at(b, nb, to))) continue;
             const initial = contact(from);
             if (initial) return { t: from, normal: initial };
             // Bound spatial step length so two fast hulls cannot step across

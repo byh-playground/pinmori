@@ -36,8 +36,8 @@ export class ExpeditionGuide {
     get huntFramed() {
         return this.#huntFramed;
     }
-    get salvage() {
-        return this.#salvage;
+    get hasSalvage() {
+        return this.#salvage !== null;
     }
     get view() {
         return this.#view;
@@ -58,7 +58,16 @@ export class ExpeditionGuide {
         this.#huntFramed = value;
     }
     setSalvage(value) {
-        this.#salvage = value;
+        this.#salvage = { ...value };
+    }
+    refreshSalvage(tick, readTarget) {
+        const saved = this.#salvage;
+        if (!saved) return null;
+        if (saved.tick !== tick) {
+            saved.target = readTarget(saved.id);
+            saved.tick = tick;
+        }
+        return saved.target;
     }
     setJumpPoint(value) {
         this.#jumpPoint = value;

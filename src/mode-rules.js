@@ -16,6 +16,9 @@ import {
 // Mode policies are fixed for a match and are not serialized into its checkpoint.
 // Common decisions are inherited; only a mode's actual differences are overridden.
 class ExpeditionRules {
+    static of(state) {
+        return Object.hasOwn(RULES, state?.mode) ? RULES[state.mode] : BASE_RULES;
+    }
     command = applyCommand;
     replenish = true;
     regions = true;
@@ -84,5 +87,4 @@ const BATTLE_RULES = Object.freeze(new BattleRules());
 const RULES = { battle: BATTLE_RULES, campaign: CAMPAIGN_RULES, multiplayer: MULTIPLAYER_RULES, showcase: SHOWCASE_RULES };
 
 // 알 수 없는 모드(또는 상태 없음)는 기본 규칙을 쓴다.
-export const rulesOf = (state) =>
-    Object.hasOwn(RULES, state?.mode) ? RULES[state.mode] : BASE_RULES;
+export const rulesOf = ExpeditionRules.of;

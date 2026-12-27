@@ -1,3 +1,4 @@
+import { CampaignBoards } from './board-runtime.js';
 import { OPEN_WORLD } from './world-ecology.js';
 import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, RegionConnectivity, RegionGrid } from './multiplayer-grid.js';
 
@@ -22,6 +23,15 @@ export class RegionAuthority {
     }
     constructor(world) {
         this.#world = world;
+    }
+    static ownsDormantTurn(state, village, units, margin) {
+        const world = CampaignBoards.root(state);
+        if (!world.multiplayer?.region) return true;
+        const own = zone => RegionAuthority.owns(world, zone);
+        if (!own(village.regionZone)) return false;
+        const board = CampaignBoards.processingBoard(state);
+        return RegionGrid.around(board, village.base, margin).every(own) &&
+            units.every(unit => RegionGrid.around(board, unit, margin).every(own));
     }
     receiveTurn(commands, ownsRegion) {
         const world = this.#world, multiplayer = world.multiplayer;

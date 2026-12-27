@@ -18,6 +18,10 @@ export class CombatVitals {
         }
         return owner;
     }
+    restoreFromDefeat() {
+        this.#body.hp = this.#body.maxHp;
+        this.#body.hitMs = 0;
+    }
     defeat() { this.#body.hp = 0; }
     initializeFull(maximum) { this.#body.hp = this.#body.maxHp = maximum; }
     expand(gain) { this.#body.maxHp += gain; this.#body.hp += gain; }

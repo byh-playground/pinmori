@@ -53,6 +53,8 @@ export class VillageOrders {
             case 'repair': return this.workshop.repair();
         }
     }
+    clearRecall() { this.#state.recallRemaining = 0; }
+    follow(x, y) { this.#state.order = { type: 'follow', x, y, targetId: null }; }
     direct(command) {
         const state = this.#state;
         const { commandDestination, event, worldOf, playerOwned, portalCrossings, portalKey, setBaseDestination, effect } = this.#port;

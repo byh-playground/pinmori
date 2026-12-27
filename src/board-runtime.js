@@ -242,6 +242,17 @@ export class BoardPopulation {
     constructor(record) {
         this.#record = record;
     }
+    removeClearedStrongholds() {
+        const board = this.#record;
+        const removed = new Set(
+            [...board.villages, ...board.ecology.dormantVillages.map(e => e.village)]
+                .filter(v => v.stronghold)
+                .map(v => v.id),
+        );
+        board.villages = board.villages.filter(v => !removed.has(v.id));
+        board.units = board.units.filter(u => !removed.has(u.villageId));
+        board.ecology.dormantVillages = board.ecology.dormantVillages.filter(e => !removed.has(e.village.id));
+    }
     departVillage(player, army) {
         const record = this.#record, travelers = new Set(army);
         record.units = record.units.filter(unit => !travelers.has(unit));

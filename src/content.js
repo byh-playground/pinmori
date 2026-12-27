@@ -1,27 +1,32 @@
 import { BOARD_SIZE } from './multiplayer-grid.js';
 
 // AI-008: one combat reference scale; role factors are authored here, not scattered in behavior.
-export const UNIT_BASE = Object.freeze({
-    hp: 100,
-    damage: 25,
-    speed: 100,
-    meleeRange: 5,
-    rangedRange: 200,
-    attackIntervalMs: 1000,
-});
-const stats = (hp, damage, speed, range = UNIT_BASE.meleeRange, attackIntervalMs = UNIT_BASE.attackIntervalMs) =>
-    Object.freeze({ hp, damage, speed, range, attackIntervalMs });
+export class UnitStatScale {
+    static #base = Object.freeze({
+        hp: 100,
+        damage: 25,
+        speed: 100,
+        meleeRange: 5,
+        rangedRange: 200,
+        attackIntervalMs: 1000,
+    });
+    static get base() { return UnitStatScale.#base; }
+    static define(hp, damage, speed, range = UnitStatScale.base.meleeRange, attackIntervalMs = UnitStatScale.base.attackIntervalMs) {
+        return Object.freeze({ hp, damage, speed, range, attackIntervalMs });
+    }
+}
+export const UNIT_BASE = UnitStatScale.base;
 export const UNIT_STATS = Object.freeze({
-    worker: stats(75, 0, 100, 0),
-    melee: stats(200, 30, 150, 5, 750),
-    ranged: stats(120, 30, 125, 300),
-    shield: stats(900, 24, 112.5),
-    artillery: stats(125, 25, 100, 250), // Dedicated lob uses its separate profile.
-    piercer: stats(150, 60, 125, 250), // Dedicated pierce uses its separate profile.
-    charger: stats(3000, 30, 150),
-    electric: stats(150, 30, 150, 125, 500),
-    repair: stats(250, 0, 100, 150),
-    bomber: stats(75, 0, 250, 5, 1200),
+    worker: UnitStatScale.define(75, 0, 100, 0),
+    melee: UnitStatScale.define(200, 30, 150, 5, 750),
+    ranged: UnitStatScale.define(120, 30, 125, 300),
+    shield: UnitStatScale.define(900, 24, 112.5),
+    artillery: UnitStatScale.define(125, 25, 100, 250), // Dedicated lob uses its separate profile.
+    piercer: UnitStatScale.define(150, 60, 125, 250), // Dedicated pierce uses its separate profile.
+    charger: UnitStatScale.define(3000, 30, 150),
+    electric: UnitStatScale.define(150, 30, 150, 125, 500),
+    repair: UnitStatScale.define(250, 0, 100, 150),
+    bomber: UnitStatScale.define(75, 0, 250, 5, 1200),
 });
 // Each completed outline has its own total cost and roster. Placed prefixes
 // pay only the remaining difference to the next outline.
@@ -36,21 +41,24 @@ const squadFacilities = {
     electricHall: ['전격병영', 'electric', '#8742a5', 500, 10],
     bomberHall: ['자폭병영', 'bomber', '#b34d31', 600, 25],
 };
-function squadBuilding([id, [name, type, color, parts, capacity]]) {
-    const definition = Object.freeze({
-        name,
-        w: 1,
-        h: 1,
-        cost: Object.freeze({ parts, energy: 0 }),
-        buildMs: 4000,
-        color,
-        squad: Object.freeze({ type, capacity }),
-        ...(id !== 'barracks' && { patternOnly: true }),
-    });
-    return [id, definition];
+export class SquadFacilityDefinition {
+    static fromRecipe([id, [name, type, color, parts, capacity]]) {
+        const definition = Object.freeze({
+            name,
+            w: 1,
+            h: 1,
+            cost: Object.freeze({ parts, energy: 0 }),
+            buildMs: 4000,
+            color,
+            squad: Object.freeze({ type, capacity }),
+            ...(id !== 'barracks' && { patternOnly: true }),
+        });
+        return [id, definition];
+    }
+    static roofHeight(patternOnly) { return patternOnly ? 38 : 34; }
 }
 export const SQUAD_BUILDINGS = Object.freeze(
-    Object.fromEntries(Object.entries(squadFacilities).map(squadBuilding)),
+    Object.fromEntries(Object.entries(squadFacilities).map(SquadFacilityDefinition.fromRecipe)),
 );
 
 // 양방향 포털. 끝점은 각 기판의 왼쪽 위를 기준으로 한 좌표다.
@@ -64,13 +72,20 @@ export const WORLD_LINKS = [
     [3, 4, [1510, 1260], [420, 1150]],
     [4, 5, [1500, 210], [430, 300]],
 ];
-export const boardPoint = ([x, y]) => ({
-    x: Math.round(x / 1800 * BOARD_SIZE),
-    y: Math.round(y / 1500 * BOARD_SIZE),
-});
+export class BoardCoordinates {
+    static fromDesign([x, y]) {
+        return {
+            x: Math.round(x / 1800 * BOARD_SIZE),
+            y: Math.round(y / 1500 * BOARD_SIZE),
+        };
+    }
+    static stop(x, y) { return Object.freeze({ x, y }); }
+}
+// Existing authored map and presentation import ABI.
+export const boardPoint = BoardCoordinates.fromDesign;
 export const ENTRY_OFFSET = 1200;
 const [firstBoard, nextBoard, , , { seedAnchors }] = WORLD_LINKS[0];
-const anchor = boardPoint(seedAnchors[0]);
+const anchor = BoardCoordinates.fromDesign(seedAnchors[0]);
 const firstStart = Object.freeze({ x: anchor.x + ENTRY_OFFSET, y: anchor.y });
 export const STARTER_ROUTE = Object.freeze({
     board: firstBoard,
@@ -84,7 +99,6 @@ export const STARTER_ROUTE = Object.freeze({
 });
 // Author the stops in world units. Each branch stays within successive radar
 // pulses while leaving the rest of the 40,000-square board open for exploration.
-const stop = (x, y) => Object.freeze({ x, y });
 export const SOLO_ROUTES = Object.freeze([
     {
         gate: STARTER_ROUTE.gate,
@@ -92,36 +106,36 @@ export const SOLO_ROUTES = Object.freeze([
         mines: [STARTER_ROUTE.surveyMine],
     },
     {
-        gate: stop(25000, 20000),
-        portals: { 0: stop(13000, 20000), 2: stop(28000, 15000), 3: stop(28000, 24500) },
-        station: stop(17000, 19000),
-        mines: [stop(17000, 22250), stop(21000, 21000), stop(21000, 19000),
-            stop(27500, 17500), stop(27500, 22500)],
+        gate: BoardCoordinates.stop(25000, 20000),
+        portals: { 0: BoardCoordinates.stop(13000, 20000), 2: BoardCoordinates.stop(28000, 15000), 3: BoardCoordinates.stop(28000, 24500) },
+        station: BoardCoordinates.stop(17000, 19000),
+        mines: [BoardCoordinates.stop(17000, 22250), BoardCoordinates.stop(21000, 21000), BoardCoordinates.stop(21000, 19000),
+            BoardCoordinates.stop(27500, 17500), BoardCoordinates.stop(27500, 22500)],
     },
     {
-        gate: stop(24000, 30500),
-        portals: { 1: stop(12500, 30000), 4: stop(29500, 32750) },
-        station: stop(16500, 30000),
-        mines: [stop(16250, 33000), stop(20000, 31500), stop(20000, 29000), stop(27000, 32000)],
+        gate: BoardCoordinates.stop(24000, 30500),
+        portals: { 1: BoardCoordinates.stop(12500, 30000), 4: BoardCoordinates.stop(29500, 32750) },
+        station: BoardCoordinates.stop(16500, 30000),
+        mines: [BoardCoordinates.stop(16250, 33000), BoardCoordinates.stop(20000, 31500), BoardCoordinates.stop(20000, 29000), BoardCoordinates.stop(27000, 32000)],
     },
     {
-        gate: stop(27000, 28000),
-        portals: { 1: stop(12000, 30000), 4: stop(32000, 34000) },
-        station: stop(16500, 28250),
-        mines: [stop(16000, 32500), stop(20500, 29800), stop(24000, 31500), stop(29000, 31000)],
+        gate: BoardCoordinates.stop(27000, 28000),
+        portals: { 1: BoardCoordinates.stop(12000, 30000), 4: BoardCoordinates.stop(32000, 34000) },
+        station: BoardCoordinates.stop(16500, 28250),
+        mines: [BoardCoordinates.stop(16000, 32500), BoardCoordinates.stop(20500, 29800), BoardCoordinates.stop(24000, 31500), BoardCoordinates.stop(29000, 31000)],
     },
     {
-        gate: stop(24000, 20500),
-        portals: { 2: stop(12000, 15000), 3: stop(12500, 26000), 5: stop(31500, 23000) },
-        station: stop(20000, 20500),
-        mines: [stop(16000, 17000), stop(16000, 24500), stop(20000, 16000),
-            stop(20000, 25000), stop(28000, 21500)],
+        gate: BoardCoordinates.stop(24000, 20500),
+        portals: { 2: BoardCoordinates.stop(12000, 15000), 3: BoardCoordinates.stop(12500, 26000), 5: BoardCoordinates.stop(31500, 23000) },
+        station: BoardCoordinates.stop(20000, 20500),
+        mines: [BoardCoordinates.stop(16000, 17000), BoardCoordinates.stop(16000, 24500), BoardCoordinates.stop(20000, 16000),
+            BoardCoordinates.stop(20000, 25000), BoardCoordinates.stop(28000, 21500)],
     },
     {
-        gate: stop(22500, 8500),
-        portals: { 4: stop(12000, 7500) },
-        station: stop(15500, 9000),
-        mines: [stop(15500, 5500), stop(19000, 7750), stop(19250, 10500)],
+        gate: BoardCoordinates.stop(22500, 8500),
+        portals: { 4: BoardCoordinates.stop(12000, 7500) },
+        station: BoardCoordinates.stop(15500, 9000),
+        mines: [BoardCoordinates.stop(15500, 5500), BoardCoordinates.stop(19000, 7750), BoardCoordinates.stop(19250, 10500)],
     },
 ]);
 export const PORTAL = Object.freeze({
@@ -166,7 +180,7 @@ export const DEPOSITS = [
     { x: 11150, y: 1200, perSecond: 6, max: 500 },
 ];
 // Roof height is shared by the building art and the physical launch origin.
-export const squadRoofHeight = (patternOnly) => patternOnly ? 38 : 34;
+export const squadRoofHeight = SquadFacilityDefinition.roofHeight;
 export const SQUAD_LAUNCH = Object.freeze({ minRise: 42, maxRise: 72, retryMs: 400 });
 
 export const IC_COLLAPSE = Object.freeze({ burstMs: 300, durationMs: 1050 });

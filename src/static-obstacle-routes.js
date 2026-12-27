@@ -5,9 +5,9 @@ const CLEARANCE = 3;
 const CIRCLE_POINTS = 12;
 const DESTINATION_CACHE_SIZE = 24;
 const STEP_EPSILON = 0.02;
-const distance = (a, b) => DMath.hypot(a.x - b.x, a.y - b.y);
 
 class ObstacleGraph {
+    static #distance(a, b) { return DMath.hypot(a.x - b.x, a.y - b.y); }
     constructor(map, field, radius) {
         this.field = field;
         this.radius = radius;
@@ -30,7 +30,7 @@ class ObstacleGraph {
             for (let j = i + 1; j < this.points.length; j++) {
                 const b = this.points[j];
                 if (!this.clear(a, b, radius)) continue;
-                const length = distance(a, b);
+                const length = ObstacleGraph.#distance(a, b);
                 this.edges[i].push([j, length]);
                 this.edges[j].push([i, length]);
             }
@@ -54,7 +54,7 @@ class ObstacleGraph {
         const best = new Float64Array(points.length);
         const visited = new Uint8Array(points.length);
         for (let i = 0; i < points.length; i++)
-            best[i] = this.clear(points[i], goal, radius) ? distance(points[i], goal) : Infinity;
+            best[i] = this.clear(points[i], goal, radius) ? ObstacleGraph.#distance(points[i], goal) : Infinity;
         for (;;) {
             let next = -1, length = Infinity;
             for (let i = 0; i < points.length; i++)
@@ -75,7 +75,7 @@ class ObstacleGraph {
         let chosen = null, score = Infinity;
         for (let i = 0; i < this.points.length; i++) {
             const point = this.points[i];
-            const firstLeg = distance(from, point);
+            const firstLeg = ObstacleGraph.#distance(from, point);
             const candidate = firstLeg + best[i];
             if (firstLeg < STEP_EPSILON || candidate >= score || !this.clear(from, point, radius)) continue;
             chosen = point;

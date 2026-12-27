@@ -91,3 +91,13 @@ import './player-settings-smoke.mjs';
 await import('./ui-session-smoke.mjs');
 
 await import('./field-guide-session-smoke.mjs');
+import './solo-client-session-smoke.mjs';
+
+await import('./main-presentation-session-smoke.mjs');
+
+await import('./application-scenes-smoke.mjs');
+
+await import('./battle-admission-presentation-smoke.mjs');
+
+await import('./screen-feedback-smoke.mjs');
+await import('./field-command-view-smoke.mjs');

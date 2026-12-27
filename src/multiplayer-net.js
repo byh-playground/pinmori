@@ -9,11 +9,7 @@ import {
     getRegionCatchUpProgress,
 } from '@gamekit/multiplayer';
 import {
-    createMultiplayerWorld,
-    createColdMultiplayerRegion,
-    multiplayerPlayer,
-    joinMultiplayer,
-    leaveMultiplayer,
+    ExpeditionRoster,
     snapshotMultiplayer,
     serializeMultiplayerCheckpoint,
     restoreMultiplayer,
@@ -295,12 +291,12 @@ export class MultiplayerSession {
         if (p.sources.length) {
             next = composeMultiplayerRegions(p.sources.map((source) => this.#checkpoints.get(source.epoch)));
             if (next.tick !== p.tick) throw new Error('Region boundary tick mismatch');
-            for (const id of p.leaveIds) if (multiplayerPlayer(next, id)) leaveMultiplayer(next, id);
+            for (const id of p.leaveIds) if (ExpeditionRoster.player(next, id)) ExpeditionRoster.for(next).leave(id);
             if (p.resetZones.length)
                 next = recoverAbandonedMultiplayerRegions(next, p.resetZones, p.resetEpoch, p.initializedBoards);
         } else if (p.coldEntry) {
             const playerId = p.joinIds[0];
-            next = createColdMultiplayerRegion({
+            next = ExpeditionRoster.createColdRegion({
                 seed: p.seed,
                 playerId,
                 faction: p.factions[playerId],
@@ -308,8 +304,8 @@ export class MultiplayerSession {
                 tick: p.tick,
                 clearedBoards: p.clearedBoards,
             });
-        } else next = createMultiplayerWorld({ seed: p.seed, playerId: p.joinIds[0] });
-        for (const id of p.joinIds) if (!multiplayerPlayer(next, id)) joinMultiplayer(next, id, p.factions[id]);
+        } else next = ExpeditionRoster.createWorld({ seed: p.seed, playerId: p.joinIds[0] });
+        for (const id of p.joinIds) if (!ExpeditionRoster.player(next, id)) ExpeditionRoster.for(next).join(id, p.factions[id]);
         this.#staged = configureMultiplayerRegion(next, p.group, p.zones, p.initializedBoards);
         const actual = this.#staged.multiplayer.players
             .map((x) => x.id)
@@ -328,7 +324,7 @@ export class MultiplayerSession {
         const inputCommands = [],
             localSequences = [];
         let move = null;
-        const before = multiplayerPlayer(this.#world, this.#localId)?.base;
+        const before = ExpeditionRoster.player(this.#world, this.#localId)?.base;
         for (const command of commands) {
             let data;
             try {
@@ -350,13 +346,13 @@ export class MultiplayerSession {
             this.#recording?.before(this.#world, this.#localId, join, leaving, inputCommands);
         if (join) {
             this.#activations.delete(tick);
-            joinMultiplayer(this.#world, join.playerId, join.faction, { live: true });
+            ExpeditionRoster.for(this.#world).join(join.playerId, join.faction, { live: true });
             this.#lastReport = -Infinity;
         }
         if (leaving) {
             this.#departures.delete(tick);
             for (const id of leaving) {
-                leaveMultiplayer(this.#world, id);
+                ExpeditionRoster.for(this.#world).leave(id);
                 this.#profiles.leave(id);
             }
             this.#lastReport = -Infinity;
@@ -366,7 +362,7 @@ export class MultiplayerSession {
         const held = this.#world.multiplayer.held === true;
         if (started !== null && !held) this.#diagnostics.simulation(performance.now() - started);
         for (const id of localSequences) this.#diagnostics.applied(id, tick, held);
-        this.#diagnostics.apply(tick, move, multiplayerPlayer(this.#world, this.#localId), previous, held);
+        this.#diagnostics.apply(tick, move, ExpeditionRoster.player(this.#world, this.#localId), previous, held);
     }
 
     #installReplica(group, admissions = [], observing = false, allowPartialFirstBatch = observing) {
@@ -430,7 +426,7 @@ export class MultiplayerSession {
             !this.#observer?.granted ||
             !this.#world ||
             !this.#replica ||
-            !multiplayerPlayer(this.#world, this.#localId)
+            !ExpeditionRoster.player(this.#world, this.#localId)
         )
             return;
         if (this.#replica.tick < this.#observer.granted.tick) return;
@@ -933,7 +929,7 @@ export class MultiplayerSession {
     }
 
     get player() {
-        return this.#world && multiplayerPlayer(this.#world, this.#localId);
+        return this.#world && ExpeditionRoster.player(this.#world, this.#localId);
     }
 
     get world() {

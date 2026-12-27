@@ -12,14 +12,31 @@ import { battleReports, presentationTimelines, hasOutput } from './simulation-ou
 export class BoardShots {
     #state; #port;
     constructor(state, port) { this.#state = state; this.#port = port; }
-    clearPortalShots(travelers, factionId) {
+    removeTurret(id) {
         const state = this.#state;
-        const keep = p => (p.factionId ?? p.side) !== factionId && !travelers.has(p.targetId);
+        const world = this.#port.worldOf(state);
+        world.projectiles = world.projectiles.filter(shot => shot.buildingId !== id);
+        if (CampaignBoards.isOpen(state)) {
+            const ecology = CampaignBoards.record(state).ecology;
+            ecology.dormantProjectiles = ecology.dormantProjectiles.filter(shot => shot.buildingId !== id);
+        }
+    }
+    #discardWhereMounted(keep) {
+        const state = this.#state;
         state.projectiles = state.projectiles.filter(keep);
         if (CampaignBoards.isOpen(state)) {
             const ecology = CampaignBoards.record(state).ecology;
             ecology.dormantProjectiles = ecology.dormantProjectiles.filter(keep);
         }
+    }
+    clearForRebuild(playerId, factionId) {
+        this.#discardWhereMounted(p => p.targetId !== playerId && (p.factionId ?? p.side) !== factionId);
+    }
+    clearDefeatedFaction(factionId) {
+        this.#discardWhereMounted(p => p.factionId !== factionId);
+    }
+    clearPortalShots(travelers, factionId) {
+        this.#discardWhereMounted(p => (p.factionId ?? p.side) !== factionId && !travelers.has(p.targetId));
     }
     launch(source, target, amount, profile, details = {}) {
         const { worldOf, playerOwned, nextId } = this.#port;

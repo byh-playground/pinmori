@@ -1,12 +1,14 @@
 // Presentation-only. A defeated solo authority stops advancing, so the
 // cinematic must sample the browser clock, never game ticks or saved state.
 export class DefeatCinematic {
+    #effect = null;
     constructor(durationMs) {
         this.durationMs = durationMs;
         this.reset();
     }
 
     reset() {
+        this.#effect = null;
         this.owner = null;
         this.villageId = null;
         this.status = null;
@@ -28,6 +30,22 @@ export class DefeatCinematic {
             this.ageMs = null;
         }
         return began;
+    }
+
+    beginEffect(effect) {
+        this.#effect = effect;
+    }
+
+    clearEffect() {
+        const hadEffect = this.#effect !== null;
+        this.#effect = null;
+        return hadEffect;
+    }
+
+    effectFrame() {
+        if (!this.active || !this.#effect) return null;
+        this.#effect.ageMs = this.ageMs;
+        return this.#effect;
     }
 
     get active() {

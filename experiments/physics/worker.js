@@ -1,43 +1,37 @@
-import { createLab, setParts, stepLab, STEP } from './physics.js';
+import { PhysicsLab, STEP } from './physics.js';
 
-let state,
-    last = 0,
-    remainder = 0,
+class PhysicsWorker {
+    state;
+    last = 0;
+    remainder = 0;
     epoch;
-self.onmessage = ({ data }) => {
-    if (data.type === 'reset') {
-        epoch = data.epoch;
-        state = createLab(data.scene, data.weapon);
-        remainder = last = 0;
-    }
-    if (!state || epoch !== data.epoch) return;
-    if (state.duel?.result) return;
-    setParts(state, data.parts);
-    if (data.type === 'frame') {
-        const dt = last ? Math.max(0, Math.min(0.08, (data.now - last) / 1000)) : STEP;
-        last = data.now;
-        remainder += dt * (data.slow ? 0.25 : 1);
-        if (data.input.jump) state.jumpQueued = true;
-        if (data.input.fire) state.fireQueued = data.parts.tool;
-        while (remainder >= STEP) {
-            stepLab(
-                state,
-                {
-                    ...data.input,
-                    jump: state.jumpQueued,
-                    fire: !!state.fireQueued && state.fireQueued === data.parts.tool,
-                },
-                STEP,
-            );
-            state.jumpQueued = false;
-            state.fireQueued = null;
-            remainder -= STEP;
+
+    receive({ data }) {
+        if (data.type === 'reset') {
+            this.epoch = data.epoch;
+            this.state = new PhysicsLab(data.scene, data.weapon);
+            this.remainder = this.last = 0;
         }
-    } else if (data.type === 'pause') {
-        last = 0;
-        state.jumpQueued = false;
-        state.fireQueued = null;
+        if (!this.state || this.epoch !== data.epoch) return;
+        if (this.state.duel?.result) return;
+        this.state.setParts(data.parts);
+        if (data.type === 'frame') {
+            const dt = this.last ? Math.max(0, Math.min(0.08, (data.now - this.last) / 1000)) : STEP;
+            this.last = data.now;
+            this.remainder += dt * (data.slow ? 0.25 : 1);
+            this.state.queueInput(data.input, data.parts.tool);
+            while (this.remainder >= STEP) {
+                this.state.stepQueued(data.input, data.parts.tool);
+                this.remainder -= STEP;
+            }
+        } else if (data.type === 'pause') {
+            this.last = 0;
+            this.state.clearQueuedInput();
+        }
+        self.postMessage({ state: this.state, epoch: this.epoch });
+        this.state.clearEvents();
     }
-    self.postMessage({ state, epoch });
-    state.events.length = 0;
-};
+}
+
+const worker = new PhysicsWorker();
+self.onmessage = worker.receive.bind(worker);

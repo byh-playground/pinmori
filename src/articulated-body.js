@@ -4,12 +4,11 @@ import { BODY_LAYOUTS } from './body-layout.js';
 import { giantId } from './giants.js';
 import { unitBodyScale } from './campaign-encounters.js';
 
-const distance = (a,b) => D.hypot(a.x-b.x,a.y-b.y);
-const clamp = (x,k) => Math.max(-k,Math.min(x,k));
-const q = v => Math.round(v*1000)/1000 + 0;
-
 // The cached owner and collision views are runtime-only; serialized link records stay plain.
 export class ArticulatedBody {
+    static #distance(a,b) { return D.hypot(a.x-b.x,a.y-b.y); }
+    static limit(value,magnitude) { return Math.max(-magnitude,Math.min(value,magnitude)); }
+    static quantize(value) { return Math.round(value*1000)/1000 + 0; }
     static #owners = new WeakMap();
     #unit;
     #contacts;
@@ -37,7 +36,7 @@ export class ArticulatedBody {
             if(!l||!['x','y','z','vx','vy','vz','dir'].every(k=>Number.isFinite(l[k]))||
                 l.x<0||l.y<0||l.x>width||l.y>height||l.z<0||l.z>1200||
                 Math.abs(l.dir)>Math.PI||Math.max(Math.abs(l.vx),Math.abs(l.vy),Math.abs(l.vz))>2000||
-                l.taper!==spec.taper(i+1)||distance(l,prior)>spec.spacing*4)return false;
+                l.taper!==spec.taper(i+1)||ArticulatedBody.#distance(l,prior)>spec.spacing*4)return false;
             prior=l;
         }
         return true;
@@ -60,7 +59,7 @@ export class ArticulatedBody {
             const dir=unit.dir + (attempt%2?-1:1)*Math.ceil(attempt/2)*Math.PI/8;
             const parts=[];
             for(let i=1;i<=count;i++) {
-                const p={x:q(unit.x-D.cos(dir)*spacing*i),y:q(unit.y-D.sin(dir)*spacing*i),
+                const p={x:ArticulatedBody.quantize(unit.x-D.cos(dir)*spacing*i),y:ArticulatedBody.quantize(unit.y-D.sin(dir)*spacing*i),
                     z:unit.z??0,dir:D.atan2(D.sin(dir),D.cos(dir)),vx:0,vy:0,vz:0,taper:taper(i)};
                 if(clear&&!clear(p,radius*p.taper,parts.at(-1)??unit))break;
                 parts.push(p);
@@ -102,9 +101,9 @@ export class ArticulatedBody {
         if (!unit?.chain) return unit;
         const bodies=this.contacts();
         if (Number.isInteger(index) && bodies[index]) return bodies[index];
-        let best=unit, gap=distance(unit,point)-unit.radius;
+        let best=unit, gap=ArticulatedBody.#distance(unit,point)-unit.radius;
         for(let i=1;i<bodies.length;i++){
-            const part=bodies[i], d=distance(part,point)-part.radius;
+            const part=bodies[i], d=ArticulatedBody.#distance(part,point)-part.radius;
             if(d<gap) { best=part; gap=d; }
         }
         return best;
@@ -122,9 +121,9 @@ export class ArticulatedBody {
                 const a=p[i-1],b=p[i];
                 const dx=a.x-b.x,dy=a.y-b.y;
                 const heading=dx||dy ? D.atan2(dy,dx):b.dir;
-                const angle=i===1 ? heading : a.dir+clamp(D.atan2(D.sin(heading-a.dir),D.cos(heading-a.dir)),.69);
+                const angle=i===1 ? heading : a.dir+ArticulatedBody.limit(D.atan2(D.sin(heading-a.dir),D.cos(heading-a.dir)),.69);
                 b.dir=D.atan2(D.sin(angle),D.cos(angle));
-                const z=clamp(a.z-b.z,rest*.86);
+                const z=ArticulatedBody.limit(a.z-b.z,rest*.86);
                 const span=Math.sqrt(Math.max(0,rest*rest-z*z));
                 const ex=dx-span*D.cos(angle),ey=dy-span*D.sin(angle);
                 const share=a.weight/(a.weight+b.weight);
@@ -141,13 +140,13 @@ export class ArticulatedBody {
         for(let i=0;i<p.length;i++){
             const part=bodies[i],beforeX=part.x,beforeY=part.y;
             const dst=move(part,p[i]);
-            part.x=q(dst.x);part.y=q(dst.y);
+            part.x=ArticulatedBody.quantize(dst.x);part.y=ArticulatedBody.quantize(dst.y);
             changes.push({x:(part.x-beforeX)/seconds,y:(part.y-beforeY)/seconds});
             if(!i)continue;
             const l=part.link,prior=bodies[i-1];
             l.dir=D.atan2(prior.y-l.y,prior.x-l.x);
-            l.vz=q(clamp(l.vz+(p[i].z-l.z)*.45/seconds,560));
-            l.z=q(p[i].z);
+            l.vz=ArticulatedBody.quantize(ArticulatedBody.limit(l.vz+(p[i].z-l.z)*.45/seconds,560));
+            l.z=ArticulatedBody.quantize(p[i].z);
         }
         const {x,y}=changes[0];
         if(D.hypot(x,y)>1)react(x*.35,y*.35);
@@ -158,7 +157,7 @@ export class ArticulatedBody {
             for(const axis of ['x','y']){
                 const neighbor=(v[i-1][axis]+(v[i+1]??v[i])[axis])*.5;
                 const key=axis==='x'?'vx':'vy';
-                l[key]=q(clamp(l[key]*.72+neighbor*.28+changes[i][axis]*.55,560));
+                l[key]=ArticulatedBody.quantize(ArticulatedBody.limit(l[key]*.72+neighbor*.28+changes[i][axis]*.55,560));
             }
         }
     }
@@ -172,16 +171,16 @@ class ArticulatedLink {
         const {link}=part;
         const x=link.vx+vx,y=link.vy+vy;
         const f=Math.min(1,cap/(D.hypot(x,y)||1));
-        link.vx=q(x*f);
-        link.vy=q(y*f);
-        link.vz=q(clamp(link.vz+vz,cap));
+        link.vx=ArticulatedBody.quantize(x*f);
+        link.vy=ArticulatedBody.quantize(y*f);
+        link.vz=ArticulatedBody.quantize(ArticulatedBody.limit(link.vz+vz,cap));
     }
 
     prepare(seconds,gravity,fp) {
         const body=this.#body;
         const l=body.link;
-        l.z=q(Math.max(0,l.z+seconds*(l.vz-gravity*seconds*.5)));
-        l.vz=l.z>0?q(l.vz-gravity*seconds):0;
+        l.z=ArticulatedBody.quantize(Math.max(0,l.z+seconds*(l.vz-gravity*seconds*.5)));
+        l.vz=l.z>0?ArticulatedBody.quantize(l.vz-gravity*seconds):0;
         body.impact={vxFP:Math.round(l.vx*fp),vyFP:Math.round(l.vy*fp),vzFP:Math.round(l.vz*fp)};
     }
 
@@ -189,8 +188,8 @@ class ArticulatedLink {
         const body=this.#body;
         const l=body.link;
         const drag=D.pow(.5,dt/(l.z>0?410:215));
-        l.vx=q(bodies.ivx[i]/fp*drag);
-        l.vy=q(bodies.ivy[i]/fp*drag);
+        l.vx=ArticulatedBody.quantize(bodies.ivx[i]/fp*drag);
+        l.vy=ArticulatedBody.quantize(bodies.ivy[i]/fp*drag);
     }
 
 }

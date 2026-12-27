@@ -33,7 +33,7 @@ import { unitBodyScale } from './campaign-encounters.js';
 import { GiantMotion } from './giant-motion.js';
 import { GiantShadow } from './giant-shadow.js';
 import { giantId } from './giants.js';
-import { drawToolTell } from './giant-tell.js';
+import { GiantToolTell } from './giant-tell.js';
 import { GiantFieldArt } from './giant-field-art.js';
 import { OPENING_MS, BOSS_PATTERN_EFFECT, BossPattern } from './boss-patterns.js';
 import {
@@ -59,11 +59,6 @@ const CARDINAL_EDGES = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 // sim이 공격 순간에 주는 attackMs. 이 동안 타격 전후 장면을 보인다.
 const ATTACK_SHOWN_MS = 180;
 const QUIET_LOOT_MS = 1000;
-function createWorldPresentation(multiplayer = false) {
-    if (multiplayer) return pinmoriMultiplayer.createPresentation();
-    const stepMs = CONFIG.timing.simulationStepMs;
-    return new PresentationRuntime({ stepMs, delayMs:stepMs, clock:'bounded' });
-}
 const COLLAPSE_FADE_MS = 200;
 const COLLAPSE_DECK_END_MS = IC_COLLAPSE.burstMs + COLLAPSE_FADE_MS;
 const FUSE_WAVE_CELL = CONFIG.units.bomber.special.blastRadius * 0.7;
@@ -116,6 +111,11 @@ const sceneryItems = ShowcaseScenery.items().map((item) => ({
 }));
 
 export class GameRenderer {
+    static #createWorldPresentation(multiplayer = false) {
+        if (multiplayer) return pinmoriMultiplayer.createPresentation();
+        const stepMs = CONFIG.timing.simulationStepMs;
+        return new PresentationRuntime({ stepMs, delayMs:stepMs, clock:'bounded' });
+    }
     constructor(canvas, debug = false) {
         this.canvas = canvas;
         let contextError = '';
@@ -189,7 +189,7 @@ export class GameRenderer {
         this.lineEndPoint = {};
         this.captureEntities = [];
         this.poseRecords = new WeakMap();
-        this.presentation = createWorldPresentation();
+        this.presentation = GameRenderer.#createWorldPresentation();
         this.multiplayerMode = false;
         this.presentationState = null;
         this.presentationEpoch = 0;
@@ -258,7 +258,7 @@ export class GameRenderer {
         const multiplayer = state.mode === 'multiplayer';
         if (this.multiplayerMode !== multiplayer) {
             this.multiplayerMode = multiplayer;
-            this.presentation = createWorldPresentation(multiplayer);
+            this.presentation = GameRenderer.#createWorldPresentation(multiplayer);
             this.presentationRate = 1;
             this.invalidatePresentation();
         }
@@ -801,6 +801,11 @@ export class GameRenderer {
         }
         this.focus(target.x, target.y, true);
         if (target !== base) this.arrival = { x: base.x, y: base.y };
+    }
+
+    focusAtZoom(x, y, zoom) {
+        this.camera.zoom = zoom;
+        this.focus(x, y, true);
     }
 
     focus(x, y, instant = false) {
@@ -1504,7 +1509,7 @@ export class GameRenderer {
     drawBossActionWarning(unit) {
         const area = BossPattern.geometry(unit, unit.bossAction);
         if (!area) return;
-        if (area.activeMs) return drawToolTell(this, unit, unit.bossAction, area);
+        if (area.activeMs) return (this.giantToolTell ??= new GiantToolTell(this)).draw(unit, unit.bossAction, area);
         const point = project(area.x, area.y);
         if (this.visible(point.x, point.y, area.radius + (area.width ?? 0) + 20))
             this.giantFieldArt.tell(unit, area, RenderScalar.phaseProgress(unit.bossAction));
