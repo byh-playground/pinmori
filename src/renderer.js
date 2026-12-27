@@ -1,6 +1,6 @@
 import { BODY_LAYOUTS } from './body-layout.js';
 import { machineDisplay } from './machine-display.js';
-import { COMBAT_GLYPH_ADVANCE, COMBAT_LABELS, CombatLabelTracks, combatLabelLife, combatLabelPose } from './combat-labels.js';
+import { CombatLabelMotion, COMBAT_GLYPH_ADVANCE, COMBAT_LABELS, CombatLabelTracks } from './combat-labels.js';
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
 import { VillageJumpPolicy } from './village-jump-policy.js';
 import { createVillageTerrain, hullSeparation } from '@game/village-footprint';
@@ -3795,7 +3795,7 @@ export class GameRenderer {
         const candidates = this.combatLabelCandidates;
         for (const list of candidates) list.length = 0;
         for (const effect of effects) {
-            if (!combatLabelLife(effect) || tracks.seen.has(effect.id)) continue;
+            if (!CombatLabelMotion.life(effect) || tracks.seen.has(effect.id)) continue;
             const localCore = effect.targetCoreId != null && effect.targetCoreId === localCoreId;
             candidates[localCore ? 2 : effect.heavyHit ? 1 : 0].push(effect);
         }
@@ -3826,7 +3826,7 @@ export class GameRenderer {
     }
 
     drawCombatLabel(track, invZoom) {
-        const pose = combatLabelPose(track.effect, this.reducedMotion, this.combatLabels.age(track), track.launch);
+        const pose = CombatLabelMotion.pose(track.effect, this.reducedMotion, this.combatLabels.age(track), track.launch);
         if (!pose) return;
         const x = track.x + pose.shift * invZoom;
         const y = track.y - (track.slot + 9 + pose.lift) * invZoom;

@@ -23,7 +23,7 @@ registerHooks({
 const { CONFIG, applyCommand, createGame, stepGame, TIME } = await import('@game/sim');
 const { completedChallenges } = await import('./lib/unlocked-fixture.mjs');
 const { machinePlans } = await import('../src/rect-build.js');
-const { getBattleReport } = await import('../src/simulation-output.js');
+const { battleReports } = await import('../src/simulation-output.js');
 const { localToWorld, villageShape } = await import('../src/village-footprint.js');
 
 function fixture(type) {
@@ -55,7 +55,7 @@ function fixture(type) {
     stepGame(game);
     target.hp = target.maxHp = 100000;
     const { halfWidth } = villageShape(game.base);
-    const damage = () => getBattleReport(game)?.damage.get(type) ?? 0;
+    const damage = () => battleReports.read(game)?.damage.get(type) ?? 0;
     function tick(x, y) {
         // Pin the test body before each step to isolate contact cadence
         // from the normal jolt, jumps, and steering away from danger.

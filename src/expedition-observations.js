@@ -1,5 +1,5 @@
 import {
-    getBattleReport,
+    battleReports,
     getRectPreview,
     getChargingPad,
     getCombatAlert,
@@ -98,7 +98,7 @@ export function readExpeditionView(player) {
         stronghold: getRegionalStronghold(player),
         exploration: exploration(player),
         combatAlert: getCombatAlert(player),
-        battleReport: getBattleReport(player),
+        battleReport: battleReports.read(player),
         battleTarget: battleTarget(player),
         villageNews: villageNews(player),
         circuitLane: getCircuitLane(player),

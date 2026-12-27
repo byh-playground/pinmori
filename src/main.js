@@ -33,7 +33,7 @@ import {
     getBuildingPosition,
     getDemolitionPreview,
     getTurretStatus,
-    getBattleReport,
+    battleReports,
     getCombatAlert,
     snapshotGame,
     restoreGame,
@@ -1396,7 +1396,7 @@ const newsPriority = { rise: 1, arrival: 2, revenge: 3 };
 function notifyVillage(current, news) {
     if (current.status !== 'playing' || activeScreen !== 'play' || modalOpen || resourceFocus ||
         document.body.classList.contains('map-open')) return;
-    const report = getBattleReport(current);
+    const report = battleReports.read(current);
     // A revenge kill already has a named, actionable encounter result.
     if (news.kind === 'revenge' && report?.latest?.endMs === current.elapsedMs &&
         report.latest.drop && report.latest.identity?.rivalry) return;
@@ -2212,7 +2212,7 @@ function updateBattleView() {
 function updateVillageStatus() {
     const hp = Math.max(0, state.base.hp / state.base.maxHp),
         health = Math.ceil(hp * 100) + '%';
-    const surge = state.elapsedMs < getBattleReport(state)?.warningUntilMs;
+    const surge = state.elapsedMs < battleReports.read(state)?.warningUntilMs;
     const critical = hp < 0.3 || surge;
     document.querySelector('.village-status').classList.toggle('core-surge', surge);
     const hpLabel = $('core-hp');
@@ -2362,7 +2362,7 @@ function updateResourceUI(view) {
     $('energy-info').classList.toggle('full', full);
     if (!resourceFocus) return;
 
-    const recent = resourceFocus === 'combat' && getBattleReport(state)?.latest;
+    const recent = resourceFocus === 'combat' && battleReports.read(state)?.latest;
     const key = `${resourceFocus}:${settings.language}:${recent?.endMs ?? ''}`;
     if (resourceDetailsKey !== key) {
         resourceDetailsKey = key;
@@ -3013,7 +3013,7 @@ function updateFieldSights() {
         if (activeScreen !== 'play' || state !== campaign || state?.status !== 'playing') inspectedSite = null;
         return;
     }
-    if (getCombatAlert(state)?.danger || getBattleReport(state)?.warningUntilMs > state.elapsedMs ||
+    if (getCombatAlert(state)?.danger || battleReports.read(state)?.warningUntilMs > state.elapsedMs ||
         shown.base.jump || shown.base.jumpAim || getPortalTravel(state)) {
         root.hidden = true;
         if (inspectedSite) focusVillage();
@@ -3077,7 +3077,7 @@ function renderGuide() {
     const teaching = !looking && Boolean(id) && !getPortalTravel(state);
     // Rally and a distant scout objective must not compete for the same tap.
     const defending = active && activeScreen === 'play' && id === 'scout-fight' &&
-        (getCombatAlert(state)?.danger || getBattleReport(state)?.warningUntilMs > state.elapsedMs);
+        (getCombatAlert(state)?.danger || battleReports.read(state)?.warningUntilMs > state.elapsedMs);
     const shown = active && !open && !defending && (teaching || activeScreen === 'play');
     if (shown && teaching && id === 'jump' && activeScreen === 'play' && !guide.jumpLessonShown) {
         guide.jumpLessonShown = true;
@@ -5092,7 +5092,7 @@ function battleSource(type) {
     return tr('적 시설', 'Enemy facility');
 }
 function battleHighlights(current) {
-    const report = getBattleReport(current);
+    const report = battleReports.read(current);
     if (!report) return [];
     const leader = [...report.damage].sort((a, b) => b[1] - a[1])[0];
     const number = value => Math.round(value).toLocaleString(settings.language);
@@ -5107,7 +5107,7 @@ function updateBattleReport() {
     const local = state.openWorld && !multiplayerMode();
     $('result-report').hidden = $('result-download').hidden = !local;
     if (!local) return;
-    const report = getBattleReport(state);
+    const report = battleReports.read(state);
     const board = boardName(CONFIG.boards[getCampaignBoard(state)]);
     const last = report?.lastHit;
     const portal = chooseMapPortal(exploration(state).portals);

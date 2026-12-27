@@ -15,14 +15,12 @@ import { noteVillageScan, noteRival, noteVillageDefeat, rememberedContact, valid
 import { ownedRemoteEncounters, validEncounter } from './remote-encounter.js';
 import { stepFieldStudy, validStudy } from './tactical-forecast.js';
 import { SettlementProfile, SETTLEMENT_STYLES } from './settlement-profile.js';
-import { combatPower } from './combat-power.js';
+import { CombatPower } from './combat-power.js';
 import { settlementLayout } from './settlement-layout.js';
-import { finishFights } from './encounters.js';
 import {
-    hasOutput, suppressOutput, advanceEffects, beginPresentationTick, recordPresentationEnd, battleReportForFaction,
-    getBattleReport, recordStrike, recordShooter, recordDrop, recordDefeatedDesign, clearDefeatedDesign,
+    hasOutput, suppressOutput, advanceEffects, presentationTimelines, battleReports,
 } from './simulation-output.js';
-export { getBattleReport, getPresentationEnds, lastDefeatedDesign } from './simulation-output.js';
+export { battleReports, presentationTimelines } from './simulation-output.js';
 import { createBrain, validBrain, villageCommands } from './village-ai.js';
 import { validPart } from './body-layout.js';
 import { initArticulation, chainSpec, contactBodies, closestBody, prepareLink, finishLink, linkImpulse, coupleChain, validChain } from './articulated-body.js';
@@ -199,7 +197,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.74.3',
+    version: '0.74.4',
     villageSpeed: 60,
     units: {
         worker: {
@@ -2412,7 +2410,7 @@ export function villageLoot(state, site, layout = site.buildings, fullPower) {
     const profile = siteDef ? SettlementProfile.forSite(board, siteDef, worldOf(state).seed)
         : SettlementProfile.forCamp(board, 3, 0, worldOf(state).seed);
     if (slot == null) return profile.loot;
-    return SettlementProfile.loot(profile, layout, fullPower ?? combatPower({ buildings: layout }, []).full, CONFIG.buildings);
+    return SettlementProfile.loot(profile, layout, fullPower ?? CombatPower.ofVillage({ buildings: layout }, []).full, CONFIG.buildings);
 }
 
 export function getRegionalStronghold(state) {
@@ -3110,7 +3108,7 @@ function transferOpenPortal(state, to, army, plan) {
 }
 
 function relocatePortalArmy(state, army, plan) {
-    clearDefeatedDesign(state);
+    battleReports.clearDesign(state);
     refreshOrbitSlots(state);
     for (const b of state.buildings) if (b.type === 'radar') {
         delete b.scan;
@@ -5389,7 +5387,7 @@ function damage(state, target, amount, source, contact = null) {
         });
     }
     const actual = Math.min(target.hp, amount);
-    if (actual > 0) recordStrike(state, target, source, actual, incoming - amount, contact?.turret);
+    if (actual > 0) battleReports.strike(state, target, source, actual, incoming - amount, contact?.turret);
     if (actual > 0) recordCombatAlert(state, target, source);
     const impactStrength = actual > 0 ? applyStrikeImpact(target, amount, source, contact) : 0;
     const owner = target.ownerUnit ?? target;
@@ -5446,7 +5444,7 @@ function launchProjectile(state, source, target, amount, profile, details = {}) 
         ...details,
         ...(details.targetId !== null && (target.ownerUnit || target.chain) && {targetLink:target.linkIndex ?? 0}),
     });
-    recordShooter(world, source, state.projectiles.at(-1));
+    battleReports.shooter(world, source, state.projectiles.at(-1));
 }
 
 function fire(state, unit, target) {
@@ -5569,8 +5567,8 @@ function chainTurretShot(state, rt, origin, first, weapon, details) {
             target = turretEnemy(state, rt, source, weapon.chainRadius, 0, visited, origin);
     }
     if (details.turret === 'coilTurret') checkVolley(state, 'electricHall', enemiesHit);
-    const report = battleReportForFaction(state, origin.factionId ?? origin.side);
-    if (report) report.chain = Math.max(report.chain, visited.length);
+    const report = battleReports.forFaction(state, origin.factionId ?? origin.side);
+    report?.chain(visited.length);
 }
 
 function fireSwarm(state, rt, building, origin, first, weapon, details) {
@@ -6218,7 +6216,7 @@ function releaseSpecial(state, rt, unit, profile) {
         // The body is consumed by its own blast at this exact position and height.
         const start = rt.fuseFlightStarts.get(unit.id);
         if (start) {
-            recordPresentationEnd(state, 'unit', { ...unit }, start,
+            presentationTimelines.record(state, 'unit', { ...unit }, start,
                 state.elapsedMs - TIME.stepMs, state.elapsedMs);
             rt.landings.delete(unit.id);
         }
@@ -6447,7 +6445,7 @@ function advanceLob(state, rt, shell) {
     shell.x = shell.originX + (shell.tx - shell.originX) * progress;
     shell.y = shell.originY + (shell.ty - shell.originY) * progress;
     if (TIME.done(shell.flightRemaining)) {
-        recordPresentationEnd(
+        presentationTimelines.record(
             state, 'shot', { ...shell }, { ...shell, x, y, ageMs },
             state.elapsedMs - TIME.stepMs, state.elapsedMs,
         );
@@ -6538,7 +6536,7 @@ function advanceFacilityShot(state, rt, shot, weapon, dtMs) {
         landed = advanceSwarm(state, rt, shot, weapon, dtMs);
     }
     if (shot.ageMs < shot.durationMs) return;
-    if (initial) recordPresentationEnd(state, 'shot', { ...shot, ageMs: initial.ageMs + dtMs },
+    if (initial) presentationTimelines.record(state, 'shot', { ...shot, ageMs: initial.ageMs + dtMs },
         initial, state.elapsedMs - dtMs, state.elapsedMs);
     if (landed) projectileImpact(state, rt, shot);
 }
@@ -6572,9 +6570,9 @@ function updateCombat(state, rt, dtMs) {
             ) {
                 if (v) spend(v, { parts: 0, energy: def.heal.energy }, 'repair');
                 const healing = def.heal.amount * UnitGrowth.power(UnitGrowth.levelOf(unit));
-                const report = battleReportForFaction(state, unit.factionId ?? unit.side);
+                const report = battleReports.forFaction(state, unit.factionId ?? unit.side);
                 const recovered = Math.min(t.maxHp - t.hp, healing);
-                if (report) report.healed += recovered;
+                report?.heal(recovered);
                 (t.ownerUnit ?? t).hp = Math.min(t.maxHp, t.hp + healing);
                 unit.fireAcc = TIME.spend(unit.fireAcc, def.attackIntervalMs);
                 unit.attackMs = 180;
@@ -6647,7 +6645,7 @@ function updateCombat(state, rt, dtMs) {
             // The combat rule resolves hits on this tick boundary. The presentation ends at
             // its resolved aim point (core hull or unit); never mutate the gameplay source before damage.
             const end = hit ? { ...projectile, x: projectile.tx, y: projectile.ty } : { ...projectile };
-            recordPresentationEnd(
+            presentationTimelines.record(
                 state, 'shot', end, { ...projectile, x, y, tx, ty, ageMs },
                 state.elapsedMs - dtMs, state.elapsedMs,
             );
@@ -6727,7 +6725,7 @@ function scheduleVillageRaids(state) {
         .filter(v => v.base.hp > 0 && v.brain?.pressureRaid?.untilMs > now)
         .map(v => v.brain.pressureRaid.targetId));
     for (const player of players) {
-        if (combatPower(player, roster(player)).troops < raidMinTroops) {
+        if (CombatPower.ofVillage(player, roster(player)).troops < raidMinTroops) {
             delete player.base.nextPressureRaidMs;
             continue;
         }
@@ -6746,7 +6744,7 @@ function scheduleVillageRaids(state) {
                 !campaignVisible(npc, player.base)) continue;
             const troops = roster(npc);
             if (!troops.some(u => CONFIG.units[u.type].damage || CONFIG.units[u.type].special)) continue;
-            const power = combatPower(npc, troops);
+            const power = CombatPower.ofVillage(npc, troops);
             if (npc.base.hp < npc.base.maxHp * 0.65 || power.troops < (power.full - power.facilities) * 0.75 ||
                 !ownsDormantTurn(state, npc, troops, OPEN_WORLD.simulationChunk)) continue;
             chosen = npc;
@@ -6792,7 +6790,7 @@ function cleanDeaths(state, rt) {
     state.units = state.units.filter((unit) => {
         if (unit.hp > 0 || awaitingFuseBurst(unit) || isAirborneCorpse(unit)) return true;
         const start = rt.landings.get(unit.id);
-        if (start) recordPresentationEnd(state, 'unit', { ...unit }, start,
+        if (start) presentationTimelines.record(state, 'unit', { ...unit }, start,
             state.elapsedMs - TIME.stepMs, state.elapsedMs);
         return false;
     });
@@ -6815,14 +6813,14 @@ function cleanDeaths(state, rt) {
             other.factionId === v.base.lastHitFaction && hostile(other, v));
         if (victor) noteConquest(victor, v);
         noteVillageDefeat(state, v, event);
-        recordDefeatedDesign(state, v);
+        battleReports.recordDesign(state, v);
         effect(state, 'ic-collapse', v.base.x, v.base.y, {
             durationMs: IC_COLLAPSE.durationMs, side: 1, radius: v.base.radius,
             dir: villageHeading(v.base), halfHeight: villageShape(v.base).halfHeight,
         });
         if (rules.dropsVillageLoot(v)) {
             const parts = villageLoot(state, v);
-            recordDrop(state, v, parts);
+            battleReports.drop(state, v, parts);
             const crate = addNode(state, v.base.x, v.base.y, parts, 1, {
                 coreLoot: true,
                 ...(victor && playerOwned(victor) && { coreSourceId: v.id, coreWinnerId: victor.id }),
@@ -6906,7 +6904,7 @@ export function stepGame(state, commands = [], dtMs = TIME.stepMs, profile = nul
 const boardSystems = Object.entries({
     simWake(frame) {
         const { state } = frame;
-        beginPresentationTick(state);
+        presentationTimelines.begin(state);
         if (!isOpenCampaign(state)) return;
         frame.chunks = simulationChunks(state);
         if (frame.rules.roamingVillages) {
@@ -6984,7 +6982,7 @@ const boardSystems = Object.entries({
         // Newly hit units retain the full stop into the next step.
         for (const unit of stopped) unit.hitStopMs = Math.max(0, unit.hitStopMs - dtMs);
         cleanDeaths(state, rt);
-        for (const v of rules.players(state)) finishFights(getBattleReport(v), v);
+        for (const v of rules.players(state)) battleReports.finish(v);
         if (chunks) settleNeighborhood(state, u => assignWorkerNode(state, u), false, remote);
     },
 });

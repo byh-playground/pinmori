@@ -1,6 +1,6 @@
 import { CONFIG, applyCommand, createBattleWorld, stepGame } from './sim.js';
 import { machineApproach } from './machine-tactics.js';
-import { combatPower } from './combat-power.js';
+import { CombatPower } from './combat-power.js';
 
 export const BATTLE_HORIZON_MS = 15000;
 
@@ -48,7 +48,7 @@ export function observedDeck(v, units, own = false) {
 }
 
 function strength(world, v) {
-    return combatPower(v, world.units.filter(u => u.villageId === v.id)).current;
+    return CombatPower.ofVillage(v, world.units.filter(u => u.villageId === v.id)).current;
 }
 
 // Reuse the same approach policy as a real village. Every unit deployed

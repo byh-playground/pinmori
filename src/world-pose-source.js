@@ -1,8 +1,8 @@
 import { MAX_LINKS } from './body-layout.js';
 import { RenderObject } from '@gamekit/multiplayer';
-import { CONFIG, getPresentationEnds } from '@game/sim';
+import { CONFIG, presentationTimelines } from '@game/sim';
 import { presentSalvage } from '@game/salvage';
-import { COMBAT_LABELS, combatLabelLife } from './combat-labels.js';
+import { CombatLabelMotion, COMBAT_LABELS } from './combat-labels.js';
 
 const HIT_SPARK_MS = CONFIG.timing.simulationStepMs;
 const KILL_SPARK_MS = HIT_SPARK_MS * 2;
@@ -315,7 +315,7 @@ export function collectWorldPoses(state, discontinuity, onScene, queue) {
     }
     for (const fx of state.effects) {
         // Retain the last interval used to interpolate the fade, then retire the pose.
-        if (fx.ageMs - stepMs >= Math.max(effectDuration(fx), combatLabelLife(fx)) || !onScene(fx)) continue;
+        if (fx.ageMs - stepMs >= Math.max(effectDuration(fx), CombatLabelMotion.life(fx)) || !onScene(fx)) continue;
         const initial =
             !discontinuity && fx.ageMs > 0 && fx.ageMs <= stepMs
                 ? {
@@ -326,7 +326,7 @@ export function collectWorldPoses(state, discontinuity, onScene, queue) {
         queue(fx, EffectPose, 'effect:', undefined, initial);
     }
     if (!discontinuity) {
-        for (const sample of getPresentationEnds(state)) {
+        for (const sample of presentationTimelines.read(state)) {
             if (!onScene(sample.source)) continue;
             const type =
                 sample.kind === 'unit'

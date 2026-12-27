@@ -27,7 +27,7 @@ const {
     restoreGame,
     snapshotGame,
 } = await import('../src/sim.js');
-const { combatPower } = await import('../src/combat-power.js');
+const { CombatPower } = await import('../src/combat-power.js');
 const { createBrain } = await import('../src/village-ai.js');
 const { settlementLayout, economyCommand } = await import('../src/settlement-layout.js');
 const { isUnlocked, challengeState } = await import('../src/challenges.js');
@@ -61,7 +61,7 @@ for (const seed of [271828, 42, 8]) {
                         'missing garrison',
                     );
                     assert(layout.reduce((sum, b) => sum + b.invested.parts, 0) <= profile.partsBudget);
-                    assert(combatPower({ buildings: layout }, []).full <= profile.targetPower + 1e-8);
+                    assert(CombatPower.ofVillage({ buildings: layout }, []).full <= profile.targetPower + 1e-8);
                     targets.add(specialty);
                     return next++;
                 },

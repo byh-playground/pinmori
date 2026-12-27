@@ -1,31 +1,31 @@
 import assert from 'node:assert/strict';
-import { combatLabelLife, combatLabelPose, combatLabelLaunch, CombatLabelTracks, COMBAT_LABELS } from '../src/combat-labels.js';
+import { CombatLabelMotion, CombatLabelTracks, COMBAT_LABELS } from '../src/combat-labels.js';
 
 const sample = (type, value, ageMs, other) => ({ type, value, ageMs, ...other });
-assert.equal(combatLabelLife(sample('hit', 30, 0)), COMBAT_LABELS.hit);
-assert.equal(combatLabelLife(sample('hit', 75, 0, { heavyHit: true })), COMBAT_LABELS.heavy);
-assert.equal(combatLabelPose(sample('hit', 30, 65)).text, '30');
-assert.equal(combatLabelPose(sample('repair-beam', 13, 65)).text, '+13');
-assert.ok(combatLabelPose(sample('hit', 100, 65, { heavyHit: true })).scale >
-    combatLabelPose(sample('hit', 30, 65)).scale);
-assert.ok(combatLabelPose(sample('hit', 30, 65)).lift > 0);
-assert.ok(combatLabelPose(sample('hit', 30, 590)).alpha < 0.1);
-assert.equal(combatLabelPose(sample('hit', 30, 600)), null);
-assert.equal(combatLabelPose(sample('hit', 0, 15)), null);
-assert.equal(combatLabelPose(sample('deposit', 1000, 15)), null);
-assert.equal(combatLabelPose(sample('repair-beam', 13, 65), true).lift, 0);
+assert.equal(CombatLabelMotion.life(sample('hit', 30, 0)), COMBAT_LABELS.hit);
+assert.equal(CombatLabelMotion.life(sample('hit', 75, 0, { heavyHit: true })), COMBAT_LABELS.heavy);
+assert.equal(CombatLabelMotion.pose(sample('hit', 30, 65)).text, '30');
+assert.equal(CombatLabelMotion.pose(sample('repair-beam', 13, 65)).text, '+13');
+assert.ok(CombatLabelMotion.pose(sample('hit', 100, 65, { heavyHit: true })).scale >
+    CombatLabelMotion.pose(sample('hit', 30, 65)).scale);
+assert.ok(CombatLabelMotion.pose(sample('hit', 30, 65)).lift > 0);
+assert.ok(CombatLabelMotion.pose(sample('hit', 30, 590)).alpha < 0.1);
+assert.equal(CombatLabelMotion.pose(sample('hit', 30, 600)), null);
+assert.equal(CombatLabelMotion.pose(sample('hit', 0, 15)), null);
+assert.equal(CombatLabelMotion.pose(sample('deposit', 1000, 15)), null);
+assert.equal(CombatLabelMotion.pose(sample('repair-beam', 13, 65), true).lift, 0);
 console.log('Combat label timing, heavy hierarchy, reduced motion and resource exclusion PASS');
 
-const launches = Array.from({ length: 30 }, (_, id) => combatLabelLaunch(id));
+const launches = Array.from({ length: 30 }, (_, id) => CombatLabelMotion.launch(id));
 assert.ok(launches.some(({ vx }) => vx < 0) && launches.some(({ vx }) => vx > 0));
-assert.deepEqual(combatLabelLaunch(7), combatLabelLaunch(7));
+assert.deepEqual(CombatLabelMotion.launch(7), CombatLabelMotion.launch(7));
 const hit = { id: 7, type: 'hit', value: 30, ageMs: 0 };
-const path = [0, 150, 300, 450, 570].map(age => combatLabelPose(hit, false, age));
+const path = [0, 150, 300, 450, 570].map(age => CombatLabelMotion.pose(hit, false, age));
 assert.notEqual(path[1].shift, 0);
 assert.ok(path[1].lift > path[0].lift);
 assert.ok(path[4].lift < path[2].lift);
 assert.ok(path[4].scale < path[3].scale && path[3].scale < path[2].scale);
-assert.equal(combatLabelPose(hit, true, 450).shift, 0);
+assert.equal(CombatLabelMotion.pose(hit, true, 450).shift, 0);
 
 const tracks = new CombatLabelTracks();
 const place = () => ({ x: 10, y: 20, slot: 22 });

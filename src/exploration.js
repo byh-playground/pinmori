@@ -1,9 +1,9 @@
 import { deterministicMath as DMath } from './simulation-sdk.js';
 import {
-    CONFIG, SALVAGE, hostile, lastDefeatedDesign, getCampaignBoard, getChargingPad, getRegionalStronghold, getWorldPortals, villageLoot,
+    CONFIG, SALVAGE, hostile, battleReports, getCampaignBoard, getChargingPad, getRegionalStronghold, getWorldPortals, villageLoot,
 } from '@game/sim';
 import { expeditionValue } from './expedition-value.js';
-import { combatPower, riskBand } from './combat-power.js';
+import { CombatPower } from './combat-power.js';
 import { boardDefinition, playerNeighborhood } from '@game/board-runtime';
 import { chunkAt, OPEN_WORLD } from '@game/world-ecology';
 import { STARTER_ROUTE } from '@game/content';
@@ -88,13 +88,13 @@ function surveyedVillages(state, reading, own, visible, closing, fresh) {
     const sites = boardDefinition(state).villages;
     for (const signal of reading.villages) {
         const live = villages.get(signal.id);
-        if (!live && (visible(signal) || lastDefeatedDesign(state)?.id === signal.id)) continue;
+        if (!live && (visible(signal) || battleReports.lastDesign(state)?.id === signal.id)) continue;
         const { x, y } = live ?? signal;
         const { layout, cols, rows, style, villageSlot } = signal;
         // A paid signal is immutable. Changes in our units can affect risk
         // between pulses but cannot reveal a new design or its bonus.
         if (!surveyedDesigns.has(signal)) {
-            const power = combatPower({ buildings: layout }, []);
+            const power = CombatPower.ofVillage({ buildings: layout }, []);
             surveyedDesigns.set(signal, {
                 power,
                 loot: villageLoot(state, { boardId: reading.boardId, villageSlot }, layout, power.full),
@@ -108,7 +108,7 @@ function surveyedVillages(state, reading, own, visible, closing, fresh) {
             approach: fresh ? closing?.get(signal.id) : undefined,
             fighting: fresh && signal.fighting === true,
             artilleryWarning: onlyRanged && power.roles.some(role => role.type === 'artillery'),
-            risk: riskBand(own.current, power.full),
+            risk: CombatPower.riskBand(own.current, power.full),
         };
         if (villageSlot == null) result.stronghold = point;
         else {
@@ -183,16 +183,16 @@ export function exploration(state) {
     for (const signal of threatSignals(state, state.units, visible)) {
         threats.set(threatKey(signal), signal);
     }
-    const power = combatPower(state, state.units.filter(u => u.villageId === owner && u.hp > 0));
+    const power = CombatPower.ofVillage(state, state.units.filter(u => u.villageId === owner && u.hp > 0));
     const fresh = reading && (state.tick - reading.tick) * CONFIG.timing.simulationStepMs <
         CONFIG.buildings.radar.scanIntervalMs;
     const closing = fresh ? closingContacts(cached, reading) : undefined;
     const survey = surveyedVillages(state, reading, power, visible, closing, fresh);
-    const design = lastDefeatedDesign(state);
+    const design = battleReports.lastDesign(state);
     const result = {
         power, villages: survey.villages, closing, incoming: survey.incoming,
         lastVictory: design && {
-            ...design, power: combatPower({buildings: design.layout}, []),
+            ...design, power: CombatPower.ofVillage({buildings: design.layout}, []),
             facilities: designFacilities(design.layout),
         },
         tick: state.tick, revision: state.revision, boardId, reading, chunks,

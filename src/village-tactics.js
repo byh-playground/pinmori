@@ -9,7 +9,7 @@ import { chunkAt } from './world-ecology.js';
 import { hullDistance, hullExterior } from './village-footprint.js';
 import { VillageJumpPolicy } from './village-jump-policy.js';
 import { UnitGrowth } from './unit-growth.js';
-import { combatPower } from './combat-power.js';
+import { CombatPower } from './combat-power.js';
 import { fighterPower } from './campaign-encounters.js';
 import { rulesOf } from './mode-rules.js';
 import { SettlementProfile } from './settlement-profile.js';
@@ -66,7 +66,7 @@ function observations(v) {
         if (roaming && other.stronghold) continue;
         const gap = hullDistance(v.base, other.base) - other.base.radius;
         const army = enemies.filter(unit => unit.villageId === other.id);
-        const power = combatPower(other, army);
+        const power = CombatPower.ofVillage(other, army);
         cores.push({
             target: other.base, village: other, gap, strength: other.pendingRoster ? power.full : power.current,
             full: power.full, fighting: fighting(other.id),
@@ -85,7 +85,7 @@ function observations(v) {
             if (other.stronghold || other.base.hp <= 0 || !hostile(v, other) || !sees(other.base)) continue;
             const { x, y } = other.base;
             reports.push({ target: { x, y, id: other.id }, gap: distance(v.base, other.base),
-                strength: combatPower(other, []).full, fighting: fighting(other.id) });
+                strength: CombatPower.ofVillage(other, []).full, fighting: fighting(other.id) });
         }
         for (const point of scan?.villages ?? []) {
             // Direct sight supersedes a ping, including sight of an empty spot.
@@ -95,7 +95,7 @@ function observations(v) {
         }
     }
     return { allies, enemies, cores, fortifications, reports, scan, roaming, sees, allowed, closest, nearbyForce,
-        power: combatPower(v, allies) };
+        power: CombatPower.ofVillage(v, allies) };
 }
 
 function chooseRival(v, view, traits, remembered, rush, harvestValue) {

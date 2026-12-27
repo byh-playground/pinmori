@@ -1,6 +1,6 @@
 import { rulesOf } from './mode-rules.js';
 import { CONFIG, hostile } from './sim.js';
-import { combatPower } from './combat-power.js';
+import { CombatPower } from './combat-power.js';
 import { SettlementProfile } from './settlement-profile.js';
 import {
     boardDefinition,
@@ -84,7 +84,7 @@ export function sampleRadar(state) {
         .slice(0, RADAR_LIMITS.villages)
         .map(v => ({
             x: v.base.x, y: v.base.y,
-            ...(scouting ? { id: v.id, power: combatPower(v, []).full } : detailed && scanDesign(state, v)),
+            ...(scouting ? { id: v.id, power: CombatPower.ofVillage(v, []).full } : detailed && scanDesign(state, v)),
             ...(detailed && recentlyFighting(board, v.id, state.elapsedMs) && { fighting: true }),
         }));
 
