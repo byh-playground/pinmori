@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import {
     CONFIG, SALVAGE, hostile, lastDefeatedDesign, getCampaignBoard, getChargingPad, getRegionalStronghold, getWorldPortals, villageLoot,
 } from '@game/sim';
@@ -12,7 +13,7 @@ import { groupSignals, inScanRange } from './radar.js';
 const contacts = new WeakMap();
 const surveyedDesigns = new WeakMap();
 const keyOf = p => p.x + ':' + p.y;
-const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const distance = (a, b) => DMath.hypot(a.x - b.x, a.y - b.y);
 
 // The map uses the same travel, losses and interference model as autonomous villages.
 export function mapObjective(state, view, avoid) {

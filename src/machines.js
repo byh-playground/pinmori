@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import { UNIT_BASE } from './content.js';
 import { horizontal, vertical, clawMount } from './machine-mounts.js';
 import { machinePlans } from './rect-build.js';
@@ -49,7 +50,7 @@ function rotor(name, description, reach, oldPeriod, power, speed, hits, options 
 const nose = 113;
 const saw = horizontal({});
 const drum = { x: 160, r: 38, halfWidth: 90 };
-const bar = { x: 165, r: Math.hypot(115, 18) };
+const bar = { x: 165, r: DMath.hypot(115, 18) };
 const hammerCenter = 133;
 const equipment = {
     ram: profile('충각', '마을이 전진할 때 앞에 닿은 적을 들이받습니다.', 63, 500, 3, 240, 3, 240),
@@ -57,7 +58,7 @@ const equipment = {
     saw: rotor(
         '수평 톱날',
         '앞쪽 양옆에 닿은 적을 0.2초마다 벱니다.',
-        Math.hypot(saw.x - nose, saw.offset) + saw.r,
+        DMath.hypot(saw.x - nose, saw.offset) + saw.r,
         250,
         1.5,
         24,
@@ -66,7 +67,7 @@ const equipment = {
     vertical: rotor(
         '수직 톱날',
         '정면에 닿은 적을 0.2초마다 쳐올립니다.',
-        Math.hypot(vertical.x - nose + vertical.r, vertical.halfWidth),
+        DMath.hypot(vertical.x - nose + vertical.r, vertical.halfWidth),
         750,
         4,
         125,
@@ -98,7 +99,7 @@ const equipment = {
     drum: rotor(
         '수직 드럼',
         '드럼에 닿은 적을 0.2초마다 갈아 올립니다.',
-        Math.hypot(drum.x - nose + drum.r, drum.halfWidth),
+        DMath.hypot(drum.x - nose + drum.r, drum.halfWidth),
         250,
         2,
         65,
@@ -177,11 +178,11 @@ function signal(state, hooks, building, origin, point, ageMs = 0) {
 function targets(state, rt, hooks, type, origin, visit) {
     const { base } = state;
     const spec = equipment[type].machine;
-    const c = Math.cos(origin.dir),
-        s = Math.sin(origin.dir);
+    const c = DMath.cos(origin.dir),
+        s = DMath.sin(origin.dir);
     const ring = type === 'ring';
     const { halfWidth, halfHeight } = villageShape(base);
-    const inner = Math.hypot(halfWidth, halfHeight);
+    const inner = DMath.hypot(halfWidth, halfHeight);
     const outer = (inner * 175) / 132;
     const radius =
         (ring ? outer : spec.reach) + (spec.rotor || type === 'hammer' ? hooks.actorRadiusLimit(state) : 0);
@@ -201,7 +202,7 @@ function targets(state, rt, hooks, type, origin, visit) {
     function gap(enemy, center) {
         return enemy.isCore
             ? hullDistance(enemy, center)
-            : Math.hypot(enemy.x - center.x, enemy.y - center.y) - enemy.radius;
+            : DMath.hypot(enemy.x - center.x, enemy.y - center.y) - enemy.radius;
     }
     function accepts(enemy) {
         if (enemy.jump || enemy.z > (spec.launch ? 64 : 35)) return false;
@@ -214,7 +215,7 @@ function targets(state, rt, hooks, type, origin, visit) {
             if (!enemy.isCore) return distance + 2 * enemy.radius >= inner;
             const far = worldToLocal(enemy, base);
             const size = villageShape(enemy);
-            return Math.hypot(Math.abs(far.x) + size.halfWidth, Math.abs(far.y) + size.halfHeight) >= inner;
+            return DMath.hypot(Math.abs(far.x) + size.halfWidth, Math.abs(far.y) + size.halfHeight) >= inner;
         }
         if (pair) return gap(enemy, pair[0]) <= saw.r || gap(enemy, pair[1]) <= saw.r;
         if (type === 'bar') return gap(enemy, head) <= bar.r;
@@ -226,13 +227,13 @@ function targets(state, rt, hooks, type, origin, visit) {
                 y = point.y - head.y;
             const forward = Math.max(0, Math.abs(x * c + y * s) - roller.r);
             const lateral = Math.max(0, Math.abs(y * c - x * s) - roller.halfWidth);
-            return Math.hypot(forward, lateral) <= (enemy.isCore ? 0 : enemy.radius);
+            return DMath.hypot(forward, lateral) <= (enemy.isCore ? 0 : enemy.radius);
         }
         const point = contact(enemy);
         const dx = point.x - origin.x,
             dy = point.y - origin.y;
         if (dx * c + dy * s < -1 || Math.abs(dy * c - dx * s) > (spec.halfWidth ?? spec.reach)) return false;
-        if (first && spec.splash && Math.hypot(point.x - first.x, point.y - first.y) > spec.splash)
+        if (first && spec.splash && DMath.hypot(point.x - first.x, point.y - first.y) > spec.splash)
             return false;
         return true;
     }
@@ -262,9 +263,9 @@ export function machineDrive(state, rt, hooks, desired, dtMs) {
     if (base.jump || base.jumpAim || !base.target || !base.moving) return desired;
     const dx = desired.x - base.x,
         dy = desired.y - base.y;
-    const length = Math.hypot(dx, dy);
+    const length = DMath.hypot(dx, dy);
     const heading = villageHeading(base);
-    if (!length || dx * Math.cos(heading) + dy * Math.sin(heading) < length * 0.8) return desired;
+    if (!length || dx * DMath.cos(heading) + dy * DMath.sin(heading) < length * 0.8) return desired;
     let speedGain = 0;
     for (const b of state.buildings) {
         if (b.progress < 1 || (b.type !== 'boost' && b.type !== 'wire')) continue;
@@ -279,7 +280,7 @@ export function machineDrive(state, rt, hooks, desired, dtMs) {
                 if (!target.isCore) return;
                 const ux = point.x - mount.x,
                     uy = point.y - mount.y;
-                if (dx * ux + dy * uy < length * Math.hypot(ux, uy) * 0.8) return;
+                if (dx * ux + dy * uy < length * DMath.hypot(ux, uy) * 0.8) return;
                 speedGain += 160;
             });
         }
@@ -287,7 +288,7 @@ export function machineDrive(state, rt, hooks, desired, dtMs) {
     if (!speedGain) return desired;
     const extra = Math.min(
         (speedGain * dtMs) / 1000,
-        Math.max(0, Math.hypot(base.target.x - base.x, base.target.y - base.y) - length),
+        Math.max(0, DMath.hypot(base.target.x - base.x, base.target.y - base.y) - length),
     );
     return { ...desired, x: desired.x + (dx / length) * extra, y: desired.y + (dy / length) * extra };
 }
@@ -295,15 +296,15 @@ export function machineDrive(state, rt, hooks, desired, dtMs) {
 function hitAngle(type, origin, point, first) {
     const dx = point.x - origin.x,
         dy = point.y - origin.y;
-    const angle = Math.atan2(dy, dx);
+    const angle = DMath.atan2(dy, dx);
     if (type === 'wire') return angle + Math.PI;
     if (type === 'bar') return angle + Math.PI / 2;
     if (type === 'claw') {
-        const side = dy * Math.cos(origin.dir) - dx * Math.sin(origin.dir);
+        const side = dy * DMath.cos(origin.dir) - dx * DMath.sin(origin.dir);
         return origin.dir + ((side > 0 ? -1 : 1) * Math.PI) / 2;
     }
     if (equipment[type].machine.splash && (point.x !== first.x || point.y !== first.y))
-        return Math.atan2(point.y - first.y, point.x - first.x);
+        return DMath.atan2(point.y - first.y, point.x - first.x);
     return angle;
 }
 

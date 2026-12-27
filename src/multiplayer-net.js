@@ -1,3 +1,4 @@
+import { createRegionRecorder, gameCommand } from './expedition-replay.js';
 import { REGION_COMMAND_FRAME, REGION_SEAL_FRAME, createRegionCommandInbox, createRegionInputClient, RegionInputContinuityError, createSingleRegionRecovery, getRegionCatchUpProgress } from '@gamekit/multiplayer';
 import {
     createMultiplayerWorld, createColdMultiplayerRegion, multiplayerPlayer, joinMultiplayer, leaveMultiplayer, snapshotMultiplayer, serializeMultiplayerCheckpoint, restoreMultiplayer, stepGame,
@@ -11,7 +12,8 @@ import { createMultiplayerDiagnostics } from './multiplayer-diagnostics.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
 
 const encoder=new TextEncoder(),decoder=new TextDecoder();
-export function connectMultiplayer({url,partySeat,profile,controller=pinmoriMultiplayer,WebSocketClass=globalThis.WebSocket,initiallyHidden=false,onStatus=()=>{},onWorld=()=>{},onError=()=>{},onQaCommand=()=>{}}) {
+export function connectMultiplayer({url,partySeat,profile,controller=pinmoriMultiplayer,WebSocketClass=globalThis.WebSocket,initiallyHidden=false,onStatus=()=>{},onWorld=()=>{},onError=()=>{},onQaCommand=()=>{},onReplay=null}) {
+    const recording=onReplay ? createRegionRecorder(onReplay) : null;
     const ownProfile=parseGuestProfile(profile), profileLabels=new Map();
     const formatProfile=value=>{
         const tag=value&&formatGuestDisplayTag(value.displayId);
@@ -79,6 +81,7 @@ export function connectMultiplayer({url,partySeat,profile,controller=pinmoriMult
     }
     function setHidden(value) {
         if(closed||Boolean(value)===hidden)return;
+        if(value)recording?.finish(world,'hidden');
         hidden=Boolean(value);
         diagnostics.visibilityChanged();
         if(hidden){
@@ -92,6 +95,7 @@ export function connectMultiplayer({url,partySeat,profile,controller=pinmoriMult
     function recoverOrFail(error,recoverable) {
         if(closed||failure)return;
         if(recoverable&&world&&resumeKey&&!recovering){
+            recording?.finish(world,'recovery');
             recovering=true;returning=null;stale=false;
             input?.close();input=null;listeners.clear();
             replica=null;staged=null;transition=null;boundary=null;prepareId=null;checkpoints.clear();
@@ -141,31 +145,36 @@ export function connectMultiplayer({url,partySeat,profile,controller=pinmoriMult
                 const measured=!hidden&&!observer&&!world.multiplayer.held;
                 const started=measured?performance.now():null;
                 const join=activations.get(tick);
-                if(join){
-                    activations.delete(tick);
-                    joinMultiplayer(world,join.playerId,join.faction,{live:true});
-                    lastReport=-Infinity;
-                }
                 const leaving=departures.get(tick);
-                if(leaving){
-                    departures.delete(tick);
-                    for(const id of leaving){leaveMultiplayer(world,id);profileLabels.delete(id);}
-                    lastReport=-Infinity;
-                }
                 const inputCommands=[], localSequences=[];
                 let move=null;
                 const before=multiplayerPlayer(world,localId)?.base;
                 for(const command of commands){
                     let data;try{data=JSON.parse(decoder.decode(command.payload));}catch{continue;}
                     if(!acceptsExpeditionCommand(data))continue;
+                    const action=gameCommand(data,command.playerId);
+                    if(!action)continue;
                     if(command.playerId===localId){
                         localSequences.push(command.sequence);
                         if(data?.type==='move')move=command;
                     }
-                    inputCommands.push({...data,playerId:command.playerId});
+                    inputCommands.push(action);
                 }
                 const previous=move&&before?{x:before.x,y:before.y}:null;
+                if(!hidden&&!observer&&!returning&&!recovering)
+                    recording?.before(world,localId,join,leaving,inputCommands);
+                if(join){
+                    activations.delete(tick);
+                    joinMultiplayer(world,join.playerId,join.faction,{live:true});
+                    lastReport=-Infinity;
+                }
+                if(leaving){
+                    departures.delete(tick);
+                    for(const id of leaving){leaveMultiplayer(world,id);profileLabels.delete(id);}
+                    lastReport=-Infinity;
+                }
                 stepGame(world,inputCommands);
+                recording?.after(world);
                 const held=world.multiplayer.held===true;
                 if(started!==null&&!held)diagnostics.simulation(performance.now()-started);
                 for(const id of localSequences)diagnostics.applied(id,tick,held);
@@ -379,6 +388,7 @@ export function connectMultiplayer({url,partySeat,profile,controller=pinmoriMult
         }
         case 'commit':
             if(!staged||transition?.transitionId!==message.transitionId||transition.group.epoch!==message.epoch)throw new Error('Commit without staged world');
+            recording?.finish(world,'transition');
             input?.close();returning=null;stale=false;world=staged;staged=null;boundary=null;boundarySent=false;prepareId=null;sequence=0;
             activations.clear();departures.clear();
             readProfileLabels(message.profiles);
@@ -513,6 +523,7 @@ export function connectMultiplayer({url,partySeat,profile,controller=pinmoriMult
         setHidden,
         close(){
             if(closed)return;
+            recording?.finish(world,failure?'error':'exit');
             control({type:'leave'});
             closed=true;recovery.finish();
             input?.close();listeners.clear();discardLink();

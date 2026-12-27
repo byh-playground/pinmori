@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import { SeededPRNG, statelessRandom } from './simulation-sdk.js';
 
 export const DUEL = Object.freeze({
@@ -60,8 +61,8 @@ export function createDuelLayout(seed, map, field) {
         () => {
             const angle = rng.nextInt(360) * Math.PI / 180;
             return {
-                x: upperStart.x + Math.round(Math.cos(angle) * DUEL.starterSupplyDistance),
-                y: upperStart.y + Math.round(Math.sin(angle) * DUEL.starterSupplyDistance),
+                x: upperStart.x + Math.round(DMath.cos(angle) * DUEL.starterSupplyDistance),
+                y: upperStart.y + Math.round(DMath.sin(angle) * DUEL.starterSupplyDistance),
             };
         },
         (p) => clear(p, DUEL.supplyClearance) && connected(p.y < height / 2 ? upperStart : lowerStart, p),
@@ -75,7 +76,7 @@ export function createDuelLayout(seed, map, field) {
 
 export function duelZone(elapsedMs, { width, height }) {
     const center = { x: width / 2, y: height / 2 };
-    const initialRadius = Math.hypot(center.x, center.y);
+    const initialRadius = DMath.hypot(center.x, center.y);
     let radius = initialRadius;
     let damagePerSecond = 0;
     let nextRadius = null;
@@ -104,11 +105,11 @@ export function duelZone(elapsedMs, { width, height }) {
 }
 
 export function outsideDuelZone(point, zone, halfWidth = 0, halfHeight = 0) {
-    return Math.hypot(Math.abs(point.x - zone.x) + halfWidth, Math.abs(point.y - zone.y) + halfHeight) > zone.radius;
+    return DMath.hypot(Math.abs(point.x - zone.x) + halfWidth, Math.abs(point.y - zone.y) + halfHeight) > zone.radius;
 }
 
 export function visibleInDuel(point, village, units) {
-    if (Math.hypot(point.x - village.base.x, point.y - village.base.y) <= DUEL.villageSight) return true;
+    if (DMath.hypot(point.x - village.base.x, point.y - village.base.y) <= DUEL.villageSight) return true;
     return units.some((unit) => unit.villageId === village.id && unit.hp > 0
-        && Math.hypot(point.x - unit.x, point.y - unit.y) <= DUEL.unitSight);
+        && DMath.hypot(point.x - unit.x, point.y - unit.y) <= DUEL.unitSight);
 }

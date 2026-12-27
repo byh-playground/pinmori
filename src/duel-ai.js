@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import { stepStudy } from './tactical-forecast.js';
 import { statelessRandom } from '@gamekit/deterministic';
 import { CONFIG, duelPlayer, duelVisible, getWorldMap } from '@game/sim';
@@ -22,7 +23,7 @@ const TACTICS = {
     neutralBypass: 2000,
     bypassAdvance: 500,
 };
-const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const distance = (a, b) => DMath.hypot(a.x - b.x, a.y - b.y);
 
 function neutralBypass(world, base, zone, towardCenter) {
     const left = { x: -towardCenter.y, y: towardCenter.x };
@@ -110,11 +111,11 @@ export function createDuelAI() {
         const angleIndex =
             movement && !arrived ? (movement.angleIndex + 1) % TACTICS.retryAngles.length : 0;
         const angle =
-            Math.atan2(waypoint.y - base.y, waypoint.x - base.x) + TACTICS.retryAngles[angleIndex];
+            DMath.atan2(waypoint.y - base.y, waypoint.x - base.x) + TACTICS.retryAngles[angleIndex];
         const stride = Math.min(remaining, TACTICS.moveLeg);
         const destination = bypass ?? {
-            x: base.x + Math.cos(angle) * stride,
-            y: base.y + Math.sin(angle) * stride,
+            x: base.x + DMath.cos(angle) * stride,
+            y: base.y + DMath.sin(angle) * stride,
         };
         movement = {
             sample: { x: base.x, y: base.y },
@@ -142,12 +143,12 @@ export function createDuelAI() {
             const { x, y } = player.base;
             const side = statelessRandom(world.seed, 2) % 2 ? 1 : -1;
             const investment = aiTraits(brain.style).investment;
-            const angle = Math.atan2(center.y - y, center.x - x) + side * Math.PI / 4;
+            const angle = DMath.atan2(center.y - y, center.x - x) + side * Math.PI / 4;
             const length = Math.min(distance(player.base, center) / 2, DUEL.villageSight * 2 * investment);
             // Investors are more willing to detour. The style seed also
             // supplies a stable per-opponent willingness to take the side route.
             if ((seed / 4294967296) * investment > 0.5) {
-                scout = { x: x + Math.cos(angle) * length, y: y + Math.sin(angle) * length };
+                scout = { x: x + DMath.cos(angle) * length, y: y + DMath.sin(angle) * length };
             }
         }
         const atRisk = hullFarthestDistance(player.base, center) > center.radius - TACTICS.stormMargin;

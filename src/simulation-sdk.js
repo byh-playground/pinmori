@@ -35,7 +35,7 @@ if (
 }
 const [random, geometry, spatial, solver, paths] = modules;
 
-export const { SeededPRNG, tickTime, statelessRandom } = random;
+export const { SeededPRNG, tickTime, statelessRandom, deterministicMath, DETERMINISTIC_MATH_VERSION, hashBytes } = random;
 export const {
     ContactHit,
     MotionResult,

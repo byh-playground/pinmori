@@ -7,6 +7,7 @@
         "pwa:build": "node scripts/pwa.mjs",
         "pwa:check": "node scripts/pwa.mjs --check",
         "prepare:relay": "node scripts/prepare-relay.mjs",
+        "smoke:replay": "node scripts/replay-policy-smoke.mjs && node scripts/expedition-replay-smoke.mjs",
         "smoke:relay": "node scripts/smoke-relay.mjs",
         "metrics:campaign": "node scripts/campaign-metrics.mjs",
         "smoke:battle-worker": "node scripts/battle-worker-smoke.mjs",

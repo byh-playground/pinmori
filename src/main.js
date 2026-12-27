@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import { machineSlot, mountOwner } from './machine-slots.js';
 import { installDebugPanel } from './debug-panel.js';
 import { rectangleBetween, rectangleTypes, rectangleSizes } from './rect-build.js';
@@ -45,6 +46,7 @@ import { OPEN_WORLD, chunkAt } from '@game/world-ecology';
 import { updateCombatHUD, renderEncounter } from './combat-hud.js';
 import { boardRecord, hasBoardEcology, simulationChunks } from '@game/board-runtime';
 import { hasSalvage, presentSalvage } from '@game/salvage';
+import { startExpeditionMetrics } from './expedition-metrics.js';
 import { openExpeditionClient, warmExpeditionAssets } from './expedition-client.js';
 import { openParty } from './community/community.generated.js';
 import { bindShowcasePause } from './community/bridge.js';
@@ -1640,7 +1642,7 @@ function pointCommand(x, y, selectDeck = false) {
     if (selectDeck && selectedCommand === 'attack' && openConstructionCell(x, y)) return;
     const point = renderer.screenToWorld(x, y);
     hoverWorld = point;
-    const portal = exploration(state).portals.find((p) => Math.hypot(point.x - p.x, point.y - p.y) <= PORTAL.radius);
+    const portal = exploration(state).portals.find((p) => DMath.hypot(point.x - p.x, point.y - p.y) <= PORTAL.radius);
     if (portal) {
         issue({ type: 'portal', to: portal.to });
         follow = true;
@@ -1767,7 +1769,7 @@ const device = createDOMInput({
                 dy = y - old.y;
             old.x = x;
             old.y = y;
-            if (Math.hypot(x - old.startX, y - old.startY) > POINTER_DRAG_SLOP) old.dragged = true;
+            if (DMath.hypot(x - old.startX, y - old.startY) > POINTER_DRAG_SLOP) old.dragged = true;
             if (!fieldRoutes.includes(activeScreen) || modalOpen || defeatCinematic.active) return;
             if (dragRect?.pointerId === pointerId) {
                 sampleRectangle(x,y);
@@ -1780,7 +1782,7 @@ const device = createDOMInput({
             if (points.size === 2) {
                 inspectedSite = null;
                 const [a, b] = [...points.values()];
-                const distance = Math.hypot(a.x - b.x, a.y - b.y);
+                const distance = DMath.hypot(a.x - b.x, a.y - b.y);
                 const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
                 if (pinchDistance > 0)
                     renderer.zoomBy(distance / pinchDistance, center.x, center.y);
@@ -1841,7 +1843,7 @@ $('world').addEventListener(
             event.preventDefault();
             if (activeScreen === 'build') return;
             inspectedSite = null;
-            renderer.zoomBy(Math.exp(-event.deltaY * 0.001), event.clientX, event.clientY);
+            renderer.zoomBy(DMath.exp(-event.deltaY * 0.001), event.clientX, event.clientY);
             follow = false;
         }
     },
@@ -1969,7 +1971,7 @@ function clearGroundPoint(map, point, gap) {
     return x > gap && y > gap && x < map.width - gap && y < map.height - gap &&
         !map.terrainWalls?.some(wall => x > wall.x - gap && x < wall.x + wall.w + gap &&
             y > wall.y - gap && y < wall.y + wall.h + gap) &&
-        !map.landmarks.some(rock => Math.hypot(rock.x - x, rock.y - y) < rock.r + gap);
+        !map.landmarks.some(rock => DMath.hypot(rock.x - x, rock.y - y) < rock.r + gap);
 }
 
 function reconPoint(view, rejected) {
@@ -1981,16 +1983,16 @@ function reconPoint(view, rejected) {
         enemy.power && enemy.power.full > view.power.troops * 1.2);
     const safe = point => clearGroundPoint(map, point, gap) &&
         !rejected.has(chunkAt(point.x, point.y)) &&
-        !dangers.some(enemy => Math.hypot(enemy.x - point.x, enemy.y - point.y) < simulationChunk);
+        !dangers.some(enemy => DMath.hypot(enemy.x - point.x, enemy.y - point.y) < simulationChunk);
     const unknown = point => !view.chunks.has(chunkAt(point.x, point.y)) && safe(point);
     const signals = (view.reading?.threats ?? []).filter(point => !point.boss && unknown(point));
     if (signals.length) return signals.reduce((best, p) =>
-        Math.hypot(p.x - state.base.x, p.y - state.base.y) < Math.hypot(best.x - state.base.x, best.y - state.base.y) ? p : best);
+        DMath.hypot(p.x - state.base.x, p.y - state.base.y) < DMath.hypot(best.x - state.base.x, best.y - state.base.y) ? p : best);
     // Choose the nearest unmapped lane rather than sending the player to a random compass heading.
     let best = null, nearest = Infinity;
     for (let y = simulationChunk / 2; y < height; y += simulationChunk) {
         for (let x = simulationChunk / 2; x < width; x += simulationChunk) {
-            const distance = Math.hypot(x - state.base.x, y - state.base.y);
+            const distance = DMath.hypot(x - state.base.x, y - state.base.y);
             if (distance < activeRadius || distance >= nearest ||
                 campaignDiscovered(state, x, y) || !unknown({ x, y })) continue;
             best = { x, y };
@@ -2215,7 +2217,7 @@ function updateBattleView() {
         (4 * renderer.camera.zoom);
     // Frame the approach and the encounter, never a single unit whose death changes ownership.
     const dx = state.base.x - raidView.x, dy = state.base.y - raidView.y;
-    const ratio = Math.min(0.5, margin / Math.max(1, Math.hypot(dx, dy)));
+    const ratio = Math.min(0.5, margin / Math.max(1, DMath.hypot(dx, dy)));
     renderer.focus(raidView.x + dx * ratio, raidView.y + dy * ratio);
 }
 function updateVillageStatus() {
@@ -2503,8 +2505,8 @@ function nearbySalvage() {
         .filter((node) => hasSalvage(node) && (!board || node.x <= board.x + board.w) && sees(node))
         .sort(
             (a, b) =>
-                Math.hypot(a.x - state.base.x, a.y - state.base.y) -
-                Math.hypot(b.x - state.base.x, b.y - state.base.y),
+                DMath.hypot(a.x - state.base.x, a.y - state.base.y) -
+                DMath.hypot(b.x - state.base.x, b.y - state.base.y),
         );
 }
 function locateResource() {
@@ -2606,13 +2608,13 @@ function guideHuntTarget() {
     let camp = null, starterFound = false, best = Infinity;
     for (const u of shown?.units ?? []) {
         if (u.side !== 1 || u.hp <= 0 || (state.openWorld && !campaignVisible(state, u))) continue;
-        const d = Math.hypot(u.x - base.x, u.y - base.y);
+        const d = DMath.hypot(u.x - base.x, u.y - base.y);
         if (u.id === guide.huntUnitId) {
             camp = u;
             break;
         }
         const starter = groups?.[u.spawnOrigin?.groupId]?.classId === OPEN_WORLD.starter.classId;
-        const score = mine && starter ? Math.hypot(u.x - mine.x, u.y - mine.y) : d;
+        const score = mine && starter ? DMath.hypot(u.x - mine.x, u.y - mine.y) : d;
         if ((starter && !starterFound) || (starter === starterFound && score < best)) {
             camp = u; starterFound = starter; best = score;
         }
@@ -2839,7 +2841,7 @@ function jumpPracticePoint() {
     };
     const previous = guide.jumpPoint;
     // Keep one place to aim until the player moves away or the camera loses it.
-    if (previous && Math.hypot(base.x - previous.originX, base.y - previous.originY) < 60) {
+    if (previous && DMath.hypot(base.x - previous.originX, base.y - previous.originY) < 60) {
         const screen = onField(previous);
         if (screen) return screen;
     }
@@ -2849,9 +2851,9 @@ function jumpPracticePoint() {
     for (const angle of [0, -Math.PI / 4, Math.PI / 4, -Math.PI / 2, Math.PI / 2, Math.PI]) {
         const direction = villageHeading(base) + angle;
         const distance = gap + 150;
-        const point = { x: base.x + Math.cos(direction) * distance, y: base.y + Math.sin(direction) * distance };
+        const point = { x: base.x + DMath.cos(direction) * distance, y: base.y + DMath.sin(direction) * distance };
         if (!clearGroundPoint(map, point, gap) || portals.some(p =>
-            Math.hypot(p.x - point.x, p.y - point.y) < PORTAL.radius + gap)) continue;
+            DMath.hypot(p.x - point.x, p.y - point.y) < PORTAL.radius + gap)) continue;
         const screen = onField(point);
         if (screen) {
             guide.jumpPoint = { ...point, originX: base.x, originY: base.y };
@@ -3303,7 +3305,7 @@ function chooseMapPortal(portals) {
     if (chosen) return chosen;
     const rank = (p) => state.openedRegions.includes(p.to) ? 1 : 0;
     return [...portals].sort((a,b) => rank(a)-rank(b) ||
-        Math.hypot(a.x-state.base.x,a.y-state.base.y)-Math.hypot(b.x-state.base.x,b.y-state.base.y) || a.to-b.to)[0];
+        DMath.hypot(a.x-state.base.x,a.y-state.base.y)-DMath.hypot(b.x-state.base.x,b.y-state.base.y) || a.to-b.to)[0];
 }
 function worldDirection(portal) {
     const from = renderer.worldToScreen(state.base.x, state.base.y);
@@ -4140,7 +4142,7 @@ function selectMapContact(event) {
         }
         const pos = labelPosition(contact.point);
         const p = new DOMPoint(pos.x, pos.y).matrixTransform(matrix);
-        const gap = Math.hypot(p.x - event.clientX, p.y - event.clientY);
+        const gap = DMath.hypot(p.x - event.clientX, p.y - event.clientY);
         if (gap < closest) { closest = gap; selected = contact; }
     }
     if (!selected) return false;
@@ -5403,6 +5405,10 @@ async function joinMultiplayerUI() {
         multiplayer = openExpeditionClient({
             url: multiplayerEndpoint,
             partySeat,
+            onReplay: startExpeditionMetrics({
+                version: CONFIG.version, locale: settings.language,
+                isolated: memoryOnly || diagnosticsEnabled || showcaseDemo || activeScreen === 'showcase',
+            }),
             profile: multiplayerGuestProfile.get(),
             initiallyHidden: document.hidden,
             onWorld(active) {

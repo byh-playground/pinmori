@@ -1,7 +1,8 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import { pointSegmentDistance } from './simulation-sdk.js';
 import { hullDistance, hullExterior, hullSegmentDistance } from './village-footprint.js';
 
-const direction = (angle) => ({ x: Math.cos(angle), y: Math.sin(angle) });
+const direction = (angle) => ({ x: DMath.cos(angle), y: DMath.sin(angle) });
 
 export function createBossStrikeShape(area) {
     if (area?.shape === 'line') {
@@ -17,7 +18,7 @@ export function createBossStrikeShape(area) {
             ...area,
             axis: direction(area.angle),
             sides: [direction(area.angle - area.halfAngle), direction(area.angle + area.halfAngle)],
-            edgeCos: Math.cos(area.halfAngle),
+            edgeCos: DMath.cos(area.halfAngle),
             heightRadius: area.radius,
             broadRadius: area.radius,
         };
@@ -43,7 +44,7 @@ export function bossStrikeTouches(shape, target, sliceRadius) {
     const point = target.isCore ? hullExterior(target, shape) : target;
     const dx = point.x - shape.x;
     const dy = point.y - shape.y;
-    const distance = Math.hypot(dx, dy);
+    const distance = DMath.hypot(dx, dy);
     if (dx * shape.axis.x + dy * shape.axis.y >= distance * shape.edgeCos &&
         distance <= sliceRadius + bodyRadius) return true;
 

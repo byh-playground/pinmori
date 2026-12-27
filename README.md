@@ -1,5 +1,9 @@
 # 핀모리 (Pinmori)
 
+## 공유 원정 다시 보기
+
+[월드 관리자](https://bloom-world-admin.byh-playground.workers.dev/metrics?game=pinmori)에서 기록된 원정 구간을 골라 전술 지도를 탐색한다. [기록 범위와 검증 절차](docs/expedition-simulation-host.md#월드-리플레이)를 참고한다.
+
 ## 건설과 장면 테스트
 
 [디버그 원정 열기](https://byh-playground.github.io/pinmori/?debug=build)로 들어가면 10×6 기판과 부품 10만 개로 건설을 시작한다. 일반 저장과 멀티플레이는 사용하지 않는다. 왼쪽 디버그 버튼이나 F2로 패널을 열면 원정이 멈춘다.

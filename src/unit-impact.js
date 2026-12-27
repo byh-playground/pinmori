@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import { ActorMotion } from './actor-motion.js';
 
 export function createUnitImpact(fp, time, config, massOf) {
@@ -15,7 +16,7 @@ export function createUnitImpact(fp, time, config, massOf) {
         const vx = (prior?.vxFP ?? 0) + x * inverseMass;
         const vy = (prior?.vyFP ?? 0) + y * inverseMass;
         const maxSpeed = z > 0 || isAirborne(unit) ? launchSpeed : groundCap;
-        const scale = Math.min(1, maxSpeed * fp / (Math.hypot(vx, vy) || 1));
+        const scale = Math.min(1, maxSpeed * fp / (DMath.hypot(vx, vy) || 1));
         let vzFP = prior?.vzFP;
         if (z !== 0) {
             const previous = vzFP ?? 0;
@@ -39,7 +40,7 @@ export function createUnitImpact(fp, time, config, massOf) {
 
     function launchArc(unit, dx, dy) {
         if (unit.impact || isAirborne(unit)) return false;
-        const distance = Math.hypot(dx, dy);
+        const distance = DMath.hypot(dx, dy);
         const stepMs = time.stepMs;
         const physicalVz = ActorMotion.launchSpeed(ActorMotion.jumpHeight(distance));
         const halfStep = config.launch.gravity * stepMs / 2000;
@@ -73,7 +74,7 @@ export function createUnitImpact(fp, time, config, massOf) {
         const centeredVz = vzFP / fp + gravity * stepMs / 2000;
         const durationMs = 1000 * (centeredVz + Math.sqrt(centeredVz ** 2 + 2 * gravity * z)) / gravity;
         const travel = ActorMotion.airTravel(Math.ceil(durationMs / stepMs) * stepMs, stepMs);
-        if (Math.hypot(dx, dy) > travel * launchSpeed) return null;
+        if (DMath.hypot(dx, dy) > travel * launchSpeed) return null;
         const remaining = time.start(config.durationMs);
         return {
             vxFP: Math.trunc(dx * fp / travel),
@@ -111,11 +112,11 @@ export function createUnitImpact(fp, time, config, massOf) {
         const vy = bodies.ivy[index];
         const scale = Math.min(
             airborne ? airDecay : decay,
-            (airborne ? launchSpeed : groundCap) * fp / (Math.hypot(vx, vy) || 1),
+            (airborne ? launchSpeed : groundCap) * fp / (DMath.hypot(vx, vy) || 1),
         );
         const vxFP = Math.round(vx * scale);
         const vyFP = Math.round(vy * scale);
-        if (!airborne && Math.hypot(vxFP, vyFP) < config.settleSpeed * fp) {
+        if (!airborne && DMath.hypot(vxFP, vyFP) < config.settleSpeed * fp) {
             delete unit.impact;
             return;
         }
@@ -135,7 +136,7 @@ export function createUnitImpact(fp, time, config, massOf) {
     function capGroundVelocity(unit) {
         if (!unit.impact || isAirborne(unit)) return;
         const { vxFP, vyFP } = unit.impact;
-        const scale = Math.min(1, config.maxSpeed * fp / (Math.hypot(vxFP, vyFP) || 1));
+        const scale = Math.min(1, config.maxSpeed * fp / (DMath.hypot(vxFP, vyFP) || 1));
         unit.impact.vxFP = Math.round(vxFP * scale);
         unit.impact.vyFP = Math.round(vyFP * scale);
     }

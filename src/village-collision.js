@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import { hullMotionClear, hullSeparation, hullTravelDistance, interpolateVillageMotion } from './village-footprint.js';
 import { VillageJump } from './village-jump.js';
 
@@ -54,11 +55,11 @@ export class VillageCollision {
     static roundedContact(a, b, nowMs) {
         const overlap = hullSeparation(a, b);
         if (!overlap) return null;
-        const horizontal = Math.hypot(overlap.x, overlap.y);
+        const horizontal = DMath.hypot(overlap.x, overlap.y);
         const z = VillageJump.lift(a, nowMs) - VillageJump.lift(b, nowMs);
         const deck = z > 0 ? VillageJump.deckHeight(b) : VillageJump.deckHeight(a);
         const cx = a.x - b.x, cy = a.y - b.y;
-        const offset = Math.hypot(cx, cy);
+        const offset = DMath.hypot(cx, cy);
         const reach = offset + horizontal;
         const offCenter = offset / reach;
         // The lid has a slight crown. At the very center the force is purely
@@ -73,7 +74,7 @@ export class VillageCollision {
         // tilts continuously from vertical to horizontal instead of snapping.
         const dx = BEVEL - horizontal, dz = BEVEL - vertical;
         const outerX = Math.max(dx, 0), outerZ = Math.max(dz, 0);
-        const outer = Math.hypot(outerX, outerZ);
+        const outer = DMath.hypot(outerX, outerZ);
         if (outer >= BEVEL) return null;
         const nx = outer ? outerX / outer : Number(dx >= dz);
         const nz = outer ? outerZ / outer : 1 - nx;
@@ -82,7 +83,7 @@ export class VillageCollision {
         const x = nx * overlap.x / horizontal + cx * lidSlope;
         const y = nx * overlap.y / horizontal + cy * lidSlope;
         const verticalNormal = Math.sign(z) * nz;
-        const length = Math.hypot(x, y, verticalNormal) || 1;
+        const length = DMath.hypot(x, y, verticalNormal) || 1;
         return { x: x / length, y: y / length, z: verticalNormal / length, depth };
     }
 

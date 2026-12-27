@@ -1,7 +1,8 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import { CONFIG, CORE_REPAIR_COST, CORE_REPAIR_HP, MARCH, SALVAGE, SQUAD_REFILL_MS } from './sim.js';
 import { pointSegmentDistance } from './simulation-sdk.js';
 
-const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const distance = (a, b) => DMath.hypot(a.x - b.x, a.y - b.y);
 const position = contact => contact.target ?? contact;
 const force = contact => contact.strength ?? contact.power.full;
 const reference = Object.freeze({
