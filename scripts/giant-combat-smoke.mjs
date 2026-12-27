@@ -80,14 +80,25 @@ for (const id of ids) {
     assert.equal(boss.bossAction?.id, pattern.id);
     assert(validBossPatterns(boss, patterns, TIME));
     assert(!validBossPatterns({ ...boss, bossAction: { ...boss.bossAction, id: 'unknown' } }, patterns, TIME));
+    const escaped = createForecast(game);
+    const [runner, missed] = escaped.state.units;
+    runner.y += 450;
+    for (let n = 0; n < 32 && missed.bossAction; n++) escaped.step();
+    assert.equal(runner.hp, runner.maxHp);
+    assert.equal(missed.exposedMs, 2400, pattern.id + ' did not leave an opening');
+    assert(validBossPatterns(missed, patterns, TIME));
+    for (let n = 0; n < 24; n++) escaped.step();
+    assert.equal(missed.exposedMs, undefined);
     const forecast = createForecast(game);
-    for (let n = 0; n < 20 && boss.bossAction; n++) {
-        assert.equal(target.hp, target.maxHp);
+    for (let n = 0; n < 32 && boss.bossAction; n++) {
+        if (n*TIME.stepMs < pattern.warningMs) assert.equal(target.hp,target.maxHp);
+        assert(!boss.special && !game.projectiles.some(p=>p.sourceId===boss.id));
         stepGame(game);
         forecast.step();
     }
     assert(!boss.bossAction);
     assert(boss.bossCooldowns[pattern.id]);
+    assert.equal(boss.exposedMs, undefined);
     assert(validBossPatterns(boss, patterns, TIME));
     assert(target.hp < target.maxHp && target.impact, pattern.id + ' missing impact');
     assert.equal(target.hp, forecast.state.units[0].hp);
@@ -95,10 +106,10 @@ for (const id of ids) {
     assert.deepEqual(boss.impact, forecast.state.units[1].impact);
     if (pattern.slowMs) assert(target.slowRemaining > 0);
     if (pattern.drive) assert(boss.impact.vxFP * pattern.drive > 0);
-    if (pattern.hop) assert(boss.impact.vzFP > 0);
+    if (pattern.hop) assert(!boss.z,'pulse occurs on landing');
     if (pattern.force === 'forward') assert(target.impact.vxFP > 0);
     if (pattern.force === 'pull') assert(target.impact.vxFP < 0);
-    if (pattern.force === 'pinch') assert(target.impact.vyFP < 0);
+    if (pattern.force === 'pinch') assert(Math.abs(target.impact.vyFP)>0);
     if (pattern.force === 'split' || pattern.force === 'swing') assert(target.impact.vyFP > 0);
 }
 console.log('16 signature shapes, impulses, cooldowns, validation and deterministic forecasts PASS');

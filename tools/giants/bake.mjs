@@ -8,14 +8,14 @@ const ids = Object.keys(GIANTS).map(Number);
 const { outputFiles } = await build({
     stdin: {
         contents: `
-        import { giantPart, walkerParts } from '../../src/giant-parts.js';
+        import { giantPart, walkerParts, strikeParts } from '../../src/giant-parts.js';
         import { jointModel } from './joints.js';
         import { THREE } from './kit.js';
         import { models as a } from './models-a.js';
         import { models as b } from './models-b.js';
         import { models as c } from './models-c.js';
         import { models as d } from './models-d.js';
-        window.bossArt = { THREE, giantPart, walkerParts, jointModel, models:{...a,...b,...c,...d} };`,
+        window.bossArt = { THREE, giantPart, walkerParts, strikeParts, jointModel, models:{...a,...b,...c,...d} };`,
         resolveDir: import.meta.dirname,
     },
     bundle: true, write: false,
@@ -38,7 +38,7 @@ try {
         strip.copy(pixels[pass], row * strip.length);
     });
     await page.evaluate(async ({ids,side}) => {
-        const { THREE: T, giantPart, walkerParts, jointModel, models } = window.bossArt;
+        const { THREE: T, giantPart, walkerParts, strikeParts, jointModel, models } = window.bossArt;
         if (Object.keys(models).join() !== ids.join()) throw Error('Catalog mismatch');
         // One depth test for all channels. No lights, tone mapping or shadows.
         const gl = new T.WebGLRenderer({alpha:true});
@@ -133,14 +133,35 @@ try {
             }
             const segment = kind==='segment';
             root.userData.chassis = segment || Boolean(walker && part && !kind);
-            const phase = walker ? (f - 1) * Math.PI / 3 : f * Math.PI / 4;
-            const attack = walker && f===7 ? 2 : Math.max(0,f-7);
-            models[id](root, f===0 || (f>=7 && walker) || f>=8 ? 0 : phase, attack);
+            const split = !!strikeParts[id] && id !== 10;
+            root.userData.detached = split && part && !kind;
+            root.userData.weapon = kind === 'strike' || kind === 'tailLink';
+            const phase = walker ? (f - 1) * Math.PI / 3 :
+                split ? (f - 1) * Math.PI * 2 / 5 : f * Math.PI / 4;
+            const attack = (walker || split) && f===7 ? 2 : Math.max(0,f-7);
+            models[id](root, f===0 || (f>=7 && (walker || split)) || f>=8 ? 0 : phase, attack);
             if (kind) {
                 const node = segment ? root.children[f<=5 ? 6 : 5] : root.getObjectByName(kind);
+                if (!node) throw Error('Missing '+kind+' in giant '+id);
                 const piece = new T.Group();
                 piece.add(node);
                 node.position.set(0,0,0);
+                if (root.userData.weapon) {
+                    // Orient consistently in the camera plane before extracting
+                    // pigment, normals and depth. Positions are set by the sim.
+                    piece.quaternion.copy(camera.quaternion);
+                    if (kind === 'tailLink') {
+                        node.children.find(c => c.isGroup).removeFromParent();
+                        node.rotation.set(0, 0, -Math.PI/2);
+                    } else switch (id) {
+                        case 1: case 15: node.rotation.set(.38, 0, Math.PI/2, 'ZXY'); break;
+                        case 6: node.rotation.set(0, 0, 0); node.scale.x *= -1; break;
+                        case 9: node.rotation.set(1.12, 0, 0); break;
+                        case 11: node.rotation.set(.16, .29, 0); break;
+                        case 17: node.rotation.set(0, Math.PI/2, 0); break;
+                        case 19: node.rotation.set(0, 0, -Math.PI/2); break;
+                    }
+                }
                 if (segment) {
                     // Five head bearings and three symmetric dorsal plates.
                     const bearing = f<=5 ? f-1 : f-6;

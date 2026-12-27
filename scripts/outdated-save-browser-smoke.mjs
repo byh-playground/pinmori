@@ -53,8 +53,8 @@ try {
     await title();
     await play();
     const campaign = await page.evaluate(() => window.__pinVillage.snapshot());
-    assert.ok(campaign.schema > 27);
-    campaign.schema = 27;
+    assert.ok(campaign.schema > 28);
+    campaign.schema = 28;
     const record = {
         schema: 1,
         revision: 7,

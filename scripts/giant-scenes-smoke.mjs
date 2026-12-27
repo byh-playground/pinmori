@@ -19,6 +19,7 @@ for (const key of Object.keys(GIANTS)) {
         if (boss.bossCooldowns?.[signature]) break;
     }
     assert(warned && boss.bossCooldowns?.[signature], GIANTS[id].name + ' missed signature');
-    assert(boss.attackMs > 0);
+    assert(!boss.special);
+    if(!GIANTS[id].pattern.activeMs) assert(boss.attackMs>0);
     console.log(id, GIANTS[id].name, signature, 'PASS');
 }

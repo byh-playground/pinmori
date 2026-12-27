@@ -1,5 +1,9 @@
 # 핀모리 (Pinmori)
 
+## 0.73.0 · 공격을 피하고 반격하기
+
+[고릴라](https://byh-playground.github.io/pinmori/?debug=build&giant=10)가 주먹을 들면 집결로 앞줄을 빼세요. [크레인](https://byh-playground.github.io/pinmori/?debug=build&giant=11)의 철구는 궤적 안쪽으로 파고들어도 피할 수 있습니다. 아무도 맞지 않으면 보스 위에 ‘빈틈! 피해 ×2’가 뜹니다. 초록 막대가 줄어들기 전에 보스를 다시 누르세요.
+
 ## 0.72.0 · 마디별 충돌과 접지 그림자
 
 [칩 지네 보행 확인](https://byh-playground.github.io/pinmori/?debug=build&giant=5)에서 원정 계속을 누르고 마을을 지네 쪽으로 이동해 보세요. 7개 마디가 차례로 방향을 바꾸고 28개 핀이 교대로 기판을 짚습니다. 꼬리를 지정하면 병사가 그 마디를 추적합니다. 옆에서 충각으로 치면 맞은 마디가 먼저 밀리고, 뒤에서 밀면 마디가 압축되면서 힘이 머리까지 전달됩니다. 체력과 처치 보상은 하나입니다.

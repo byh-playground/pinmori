@@ -15,7 +15,7 @@ import {
 export const OPEN_WORLD = Object.freeze({
     generationVersion: 3,
     terrainGenerationVersion: 1,
-    schema: 28,
+    schema: 29,
     boardSize: BOARD_SIZE,
     zoneSize: ECOLOGY_ZONE_SIZE,
     patrolsPerVillage: 0.75,
@@ -593,6 +593,12 @@ function generationTemplate(def, group, generation, growthForce) {
     const escorts = primary === 'charger' || primary === 'bomber' ? 0 : Math.floor(count / 3);
     const types = Array.from({ length: count }, (_, i) => i < count - escorts ? primary : escort);
     const bossCount = maxBosses && (leader || rng.nextUint32() / 4294967296 < C.elite.bossChance) ? 1 : 0;
+    // A volley of identical long-range specials can erase the village before
+    // the first dodge. Keep the leader and use the local guard pool in front.
+    if (bossCount && ['artillery', 'piercer'].includes(primary)) {
+        const guard = pool.find(t => t === 'melee' || t === 'shield') ?? pool.find(t => t !== primary);
+        if (guard) types.fill(guard, 1);
+    }
     return { levels: mixedLevels(def, group, generation, count, mix, levels[0]), types, bossCount };
 }
 

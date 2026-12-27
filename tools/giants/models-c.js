@@ -100,7 +100,7 @@ function wreckingCrane(g, t, attack) {
     cyl(pivot, carbon, 0, 0, 0, 0.444, 0.7, 'z');
     cyl(pivot, yellow, 0, 0, 0.365, 0.239, 0.075, 'z');
     const boom = group(pivot);
-    boom.rotation.z = 0.524 + 0.026 * Math.sin(t) + [0, 0.142, -0.241][attack];
+    boom.rotation.z = g.userData.detached ? 0.524 : 0.524 + 0.026 * Math.sin(t) + [0, 0.142, -0.241][attack];
     const span = 3.24;
     for (const s of sides) {
         box(boom, amber, span / 2, s * 0.187, 0, span, 0.122, 0.33);
@@ -110,6 +110,7 @@ function wreckingCrane(g, t, attack) {
         box(boom, yellow, span * (i + 0.5) / 7, 0, 0, 0.125, 0.61, 0.24).rotation.z = (i % 2 ? 1 : -1) * 0.896;
     cyl(boom, carbon, span, 0, 0, 0.236, 0.308, 'z');
     cyl(boom, iron, span, 0, 0.255, 0.115, 0.089, 'z');
+    if (g.userData.detached) return;
     const chain = group(boom, span + 0.247, 0, 0);
     chain.rotation.z = -boom.rotation.z + 0.17 * Math.sin(t + 0.49) + [0, 0.338, -0.25][attack];
     for (let i = 0; i < 5; i++) {
@@ -118,6 +119,7 @@ function wreckingCrane(g, t, attack) {
     }
     cyl(chain, amber, 0, -1.22, 0, 0.22, 0.194);
     const weight = group(chain, 0, -1.878, 0);
+    weight.name = 'strike';
     weight.rotation.y = 0.29 * Math.sin(t);
     ball(weight, iron, 0, 0, 0, 0.644);
     for (const latitude of [-0.82, 0, 0.82]) {

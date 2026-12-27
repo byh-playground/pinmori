@@ -3242,7 +3242,7 @@ function updateWorldLabels() {
             setText(label.text, marker.profile.tag);
             continue;
         }
-        const text = marker.kind === 'stronghold' ? strongholdLabel(marker) : marker.kind === 'enemy-level' ? (marker.giant ? tr(GIANTS[marker.giant].name, GIANTS[marker.giant].en) : unitName(marker.type))+' · Lv.'+marker.level : marker.kind === 'portal'
+        const text = marker.kind === 'stronghold' ? strongholdLabel(marker) : marker.kind === 'enemy-level' ? marker.exposed ? tr('빈틈! 피해 ×2', 'Open! Damage ×2') : marker.skill ? tr(GIANTS[marker.giant].skill, GIANTS[marker.giant].en) : (marker.giant ? tr(GIANTS[marker.giant].name, GIANTS[marker.giant].en) : unitName(marker.type))+' · Lv.'+marker.level : marker.kind === 'portal'
             ? `${boardName(CONFIG.boards[marker.to])}${marker.locked ? tr(' · 잠김', ' · Locked') : ''}`
             : marker.kind === 'energy'
                 ? marker.full

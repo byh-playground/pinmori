@@ -71,10 +71,12 @@ function bulldozer(g, t, attack) {
         glow(ball(cab, gold, ...p, .169), '#ffb604');
         glow(ball(cab, light, p[0], p[1] + .015, p[2] + .077, .118), light);
     }
+    if (g.userData.detached) return;
     const blade = group(cab, 0, -.16, 1.83);
+    blade.name = 'strike';
     blade.rotation.x = attack === 1 ? -.55 : attack === 2 ? -.009 : .056 * Math.sin(t) - .055;
     for (const side of both) {
-        rod(blade, steel, [side * 1.07, -.34, -1.3], [side * 1.08, -.51, .3], .145);
+        if (!g.userData.weapon) rod(blade, steel, [side * 1.07, -.34, -1.3], [side * 1.08, -.51, .3], .145);
         const flank = new THREE.Shape();
         flank.moveTo(-1.06, -.85);
         flank.lineTo(-.14, .045);
