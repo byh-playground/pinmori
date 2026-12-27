@@ -23,7 +23,7 @@ import { BoardLighting } from './board-lighting.js';
 import { SurfaceDetails, surfaceDetailClearings } from '@game/world-scenery';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { CampaignFrameVisibility, SceneEntries, NearestMarkerSelection } from '@game/scene-presentation';
-import { occupiesCell } from './grid-patterns.js';
+import { FacilityCells } from './grid-patterns.js';
 import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGeometry } from './orbit.js';
 import { DEPOSITS, IC_COLLAPSE, MULTIPLAYER_PLAYER_FACTIONS, PORTAL } from '@game/content';
 import { UnitGrowth } from '@game/unit-growth';
@@ -31,11 +31,11 @@ import { UnitGrowth } from '@game/unit-growth';
 import { FacilityFacePainter, FacilityProjection } from './facility-face-probe.js';
 import { unitBodyScale } from './campaign-encounters.js';
 import { GiantMotion } from './giant-motion.js';
-import { giantShadow } from './giant-shadow.js';
+import { GiantShadow } from './giant-shadow.js';
 import { giantId } from './giants.js';
 import { drawToolTell } from './giant-tell.js';
-import { drawFieldTell, drawFieldStrike } from './giant-field-art.js';
-import { OPENING_MS, BOSS_PATTERN_EFFECT, bossPatternGeometry, bossPatternSpec } from './boss-patterns.js';
+import { GiantFieldArt } from './giant-field-art.js';
+import { OPENING_MS, BOSS_PATTERN_EFFECT, BossPattern } from './boss-patterns.js';
 import {
     ART_ATLAS,
     DECK_REPEAT,
@@ -264,6 +264,8 @@ export class GameRenderer {
         this.focusTarget = { ...initialCenter };
         this.renderList = [];
         this.giantMotion = new Map();
+        this.giantShadow = new GiantShadow(this);
+        this.giantFieldArt = new GiantFieldArt(this);
         this.beamTips = new Map();
         this.rolePins = [];
         this.orbitTips = [];
@@ -1023,7 +1025,7 @@ export class GameRenderer {
     // Project the current animation silhouette onto the board. This quad
     // shares both the unit texture and the existing vector submission.
     drawUnitShadow({ pose, p, item }) {
-        if (pose.rig) return giantShadow(this, pose, item, p);
+        if (pose.rig) return this.giantShadow.draw(pose, item, p);
         const { sprite, magnitude, squash } = pose;
         const { matrix, localRects } = this.silhouette;
         const height = Math.max(0, item.z ?? 0);
@@ -1620,12 +1622,12 @@ export class GameRenderer {
     }
 
     drawBossActionWarning(unit) {
-        const area = bossPatternGeometry(unit, unit.bossAction);
+        const area = BossPattern.geometry(unit, unit.bossAction);
         if (!area) return;
         if (area.activeMs) return drawToolTell(this, unit, unit.bossAction, area);
         const point = project(area.x, area.y);
         if (this.visible(point.x, point.y, area.radius + (area.width ?? 0) + 20))
-            drawFieldTell(this, unit, area, phaseProgress(unit.bossAction));
+            this.giantFieldArt.tell(unit, area, phaseProgress(unit.bossAction));
     }
 
     drawBossBurstWarning(point, radius, progress) {
@@ -2664,7 +2666,7 @@ export class GameRenderer {
         for (let row = 0; row < base.rows; row++) {
             for (let col = 0; col < base.cols; col++) {
                 const dx = col * ux + row * vx, dy = col * uy + row * vy;
-                const occupied = planning && state.buildings.some((b) => occupiesCell(b, col, row));
+                const occupied = planning && state.buildings.some((b) => FacilityCells.occupies(b, col, row));
                 const odd = (row + col) % 2;
                 const color = planning
                     ? (occupied ? '#48677b' : odd ? '#719d91' : '#7fa99a')
@@ -2865,7 +2867,7 @@ export class GameRenderer {
             rig = motion.pose({
                 unit, action: aim,
                 x: unit.x, y: unit.y, z: height, dir: unit.chain ? unit.dir : dir, chain: unit.chain, now, scale: magnitude,
-                attack: aim ? (aim.durationMs - aim.remainingMs >= bossPatternSpec(aim.id).warningMs ? 2 : 1) : windup ? 1 : attack || charging ? 2 : 0,
+                attack: aim ? (aim.durationMs - aim.remainingMs >= BossPattern.spec(aim.id).warningMs ? 2 : 1) : windup ? 1 : attack || charging ? 2 : 0,
                 airborne: flying, reduced: this.reducedMotion,
             },flip,this.art.giantLighting);
             motion.links = rig.links;
@@ -2968,7 +2970,7 @@ export class GameRenderer {
             const tell = unit.bossAction;
             if (unit.exposedMs > 0) this.bar(sx, top-3, 30 * magnitude, unit.exposedMs / OPENING_MS, '#65ffce', 4, this.worldTransform);
             else if (tell) this.bar(sx, top-3, 30 * magnitude, Math.min(1, (tell.durationMs - tell.remainingMs) /
-                bossPatternSpec(tell.id).warningMs), '#ff6456', 4, this.worldTransform);
+                BossPattern.spec(tell.id).warningMs), '#ff6456', 4, this.worldTransform);
         } else if (
             unit.hp > 0 &&
             unit.hp < unit.maxHp &&
@@ -3656,7 +3658,7 @@ export class GameRenderer {
         const turret =
             TURRET_ART[effect.turret] ??
             (effect.type === 'turret-arc' ? SPECIAL_ART.electric : null);
-        const bossPattern = effect.attackKind === BOSS_PATTERN_EFFECT && bossPatternSpec(effect.patternId);
+        const bossPattern = effect.attackKind === BOSS_PATTERN_EFFECT && BossPattern.spec(effect.patternId);
         const margin = bossPattern ? effect.radius + (bossPattern.width ?? 0) + 40 :
             effect.type === 'village-landing' ? effect.radius : turret ? 320 : 190;
         if (!this.visible(p.x, p.y, margin)) {
@@ -3949,8 +3951,8 @@ export class GameRenderer {
     drawSpecialEffect(effect, progress, point) {
         const { type, attackKind, x, y, z = 0, dir, radius } = effect;
         if (attackKind === BOSS_PATTERN_EFFECT) {
-            const pattern = bossPatternSpec(effect.patternId);
-            if (pattern) drawFieldStrike(this, effect, progress, point, pattern);
+            const pattern = BossPattern.spec(effect.patternId);
+            if (pattern) this.giantFieldArt.strike(effect, progress, point, pattern);
             return;
         }
         if (attackKind === 'fuse') {
