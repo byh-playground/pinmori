@@ -22,10 +22,10 @@ export function drawTool(renderer, tool, time, front, g) {
         stroke({ x: a.x, y: a.y - width * 0.22 }, { x: b.x, y: b.y - width * 0.22 }, shine, width * 0.26);
     };
     const bearing = (p, r, color = brass) => {
-        renderer.painter.circle(p.x, p.y, r + 2, ink, 12);
-        renderer.painter.circle(p.x, p.y, r, color, 12);
-        renderer.painter.circle(p.x, p.y, r * 0.62, dark, 12);
-        renderer.painter.circle(p.x - 1, p.y - 1, r * 0.32, chrome, 10);
+        renderer.solidDisc(p.x, p.y, r + 2, ink);
+        renderer.solidDisc(p.x, p.y, r, color);
+        renderer.solidDisc(p.x, p.y, r * 0.62, dark);
+        renderer.solidDisc(p.x - 1, p.y - 1, r * 0.32, chrome);
     };
     // Rotating rectangular section. Depth-sort the longitudinal panels before
     // adding the end cap on the viewer's side of the axle.

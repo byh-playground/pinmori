@@ -132,7 +132,7 @@ export async function prepareFaceAtlas(device, models, defs, loadSvg) {
     return { region, textures, models, width, height };
 }
 
-export function createFacePainter(ctx, art, project) {
+export function createFacePainter(ctx, art, project, fillFace) {
     const fan = [[0, 0], [0, 0], [0, 0], [0, 0]];
     const point = [0, 0];
     const groupOrders = new WeakMap();
@@ -160,7 +160,9 @@ export function createFacePainter(ctx, art, project) {
     }
     function quad(x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, color) {
         at(x0, y0, z0, fan[0]); at(x1, y1, z1, fan[1]);
-        at(x2, y2, z2, fan[2]); at(x3, y3, z3, fan[3]);
+        at(x3, y3, z3, fan[3]);
+        if (fillFace?.(fan[0], fan[1], fan[3], color)) return;
+        at(x2, y2, z2, fan[2]);
         ctx.fillTriangleFan(fan, color);
     }
     function box(b) {

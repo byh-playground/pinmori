@@ -3,7 +3,9 @@ import { resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { allowInstrumentedMain, serveGame } from './lib/serve-game.mjs';
 
-const scenes = ['start', 'portal', 'max', 'maxMove'];
+const scenes = process.env.PINMORI_LOADOUT === '1'
+    ? ['bare', 'equipped', 'bareMove', 'equippedMove']
+    : ['start', 'portal', 'max', 'maxMove'];
 const seed = 271828;
 
 // Run inside the local game module via Playwright only. The normal loop and
@@ -16,6 +18,8 @@ function prepareScene({ scene, seed }) {
     settings.guideOff = true;
     beginCampaign(createGame({ mode: 'campaign', seed }));
     const base = state.base;
+    const paired = scene.startsWith('bare') || scene.startsWith('equipped');
+    const equipped = scene.startsWith('equipped');
     if (scene === 'portal') {
         const portal = getWorldPortals(state).find((p) => p.to === 1);
         for (const unit of state.units.filter((u) => u.villageId === 0)) {
@@ -27,38 +31,75 @@ function prepareScene({ scene, seed }) {
         handleEvents(state);
         if (getCampaignBoard(state) !== portal.to) throw Error('Portal transfer failed');
     }
-    if (scene === 'max' || scene === 'maxMove') {
+    if (paired || scene === 'max' || scene === 'maxMove') {
         state.resources.parts = 180000;
         const targetBuildings = 121;
         for (let level = 1; level < 18; level++) {
             stepGame(state, [{ type: 'expand-village', level }]);
             if (base.cols !== 6 + level * 2) throw Error('Expansion failed at level ' + level);
         }
-        // Alternate isolated orbit pairs and complete four-cell salvos.
-        // Construct through normal block commands, never by buying a derived facility.
+        // Keep the original, version-comparable placements for the default scenes.
         const commands = [];
         let groups = state.buildings.length;
+        let nextFreeColumn = 0;
         for (let row = 0; row < base.rows && groups < targetBuildings; row += 2) {
             const width = row % 4 === 0 ? 2 : 4;
             for (let col = 0; col + width <= base.cols && groups < targetBuildings; col += width === 2 ? 3 : 4) {
                 const tiles = Array.from({length: width}, (_, i) => col + i);
                 if (!tiles.every(x => benchmarkBuildPreview(state, 'socket', x, row).ok)) continue;
-                for (const x of tiles) commands.push({type: 'build', buildingType: 'socket', col: x, row});
+                if (paired) {
+                    // Reserve a 6×6 strip plus a 2×2 pad without removing any
+                    // facilities. Rehome intersecting groups on the free row.
+                    const displaced = row >= 16 && col + width > 34;
+                    commands.push({
+                        type: 'buildRect',
+                        buildingType: width === 2 ? 'orbit' : 'missileTurret',
+                        col: displaced ? nextFreeColumn : col,
+                        row: displaced ? 19 : row,
+                        w: width, h: 1,
+                    });
+                    if (displaced) nextFreeColumn += width === 2 ? 3 : 4;
+                } else {
+                    for (const x of tiles) commands.push({type: 'build', buildingType: 'socket', col: x, row});
+                }
                 groups++;
             }
         }
         for (let i = 0; i < commands.length; i += 8) stepGame(state, commands.slice(i, i + 8));
+        if (paired) {
+            // Advance both fixtures identically, including this purchase tick.
+            stepGame(state, equipped ? [
+                { type: 'buildRect', buildingType: 'bar', col: 34, row: 15, w: 2, h: 6 },
+                { type: 'buildRect', buildingType: 'ring', col: 36, row: 15, w: 4, h: 6 },
+                { type: 'buildRect', buildingType: 'boost', col: 32, row: 19, w: 2, h: 2 },
+            ] : []);
+            renderer.camera.zoom = 0.44;
+            renderer.focus(base.x, base.y, true);
+        }
         for (let i = 0; i < 55; i++) stepGame(state, []);
-        if (state.buildings.length !== targetBuildings) throw Error('Unexpected building count ' + state.buildings.length);
+        if (state.buildings.length !== targetBuildings + (equipped ? 3 : 0))
+            throw Error('Unexpected building count ' + state.buildings.length);
     }
-    if (scene === 'maxMove') {
+    if (scene.endsWith('Move')) {
         stepGame(state, [{ type: 'move', x: base.x + 1100, y: base.y + 500 }]);
-        renderer.zoomBy(0.1);
+        if (!paired) renderer.zoomBy(0.1);
+    } else if (paired) {
+        stepGame(state, []);
     }
     renderer.invalidatePresentation();
     renderer.capture(state, performance.now(), true);
     loop.resetTiming();
-    return { tick: state.tick, buildings: state.buildings.length, zoom: renderer.camera.zoom };
+    const setup = { tick: state.tick, buildings: state.buildings.length, zoom: renderer.camera.zoom };
+    if (paired) {
+        if (state.buildings.some(b => b.progress !== 1)) throw Error('Unfinished benchmark facility');
+        setup.heading = base.heading;
+        setup.machines = state.buildings.filter(b => CONFIG.buildings[b.type].machine).map(b => b.type).sort();
+        if (setup.machines.join() !== (equipped ? 'bar,boost,ring' : '')) throw Error('Invalid machine loadout');
+        setup.orbits = state.buildings.filter(b => b.type === 'orbit').length;
+        setup.missiles = state.buildings.filter(b => b.type === 'missileTurret').length;
+        if (setup.orbits !== 71 || setup.missiles !== 48) throw Error('Unexpected fixture composition');
+    }
+    return setup;
 }
 
 function summarize({ report, frames }) {
@@ -67,6 +108,7 @@ function summarize({ report, frames }) {
     const intervals = draws.slice(1).map((frame, i) => frame.timestampMs - draws[i].timestampMs);
     intervals.sort((a, b) => a - b);
     const percentile = (p) => intervals[Math.ceil(intervals.length * p) - 1];
+    const costs = draws.map((f) => f.stagesMs.draw).sort((a, b) => a - b);
     return {
         version: report.version,
         sdk: report.sdk,
@@ -79,9 +121,8 @@ function summarize({ report, frames }) {
         submissionIntervalP99Ms: percentile(0.99),
         over33_5Ms: intervals.filter((v) => v > 33.5).length,
         intervals: intervals.length,
-        drawCpuP95Ms: draws.map((f) => f.stagesMs.draw).sort((a, b) => a - b)[
-            Math.ceil(draws.length * 0.95) - 1
-        ],
+        drawCpuMedianMs: (costs[Math.floor((costs.length - 1) / 2)] + costs[Math.floor(costs.length / 2)]) / 2,
+        drawCpuP95Ms: costs[Math.ceil(costs.length * 0.95) - 1],
         counters: report.rendering.counters,
         droppedMs: frames.reduce((n, f) => n + f.counts.droppedMs, 0),
     };
@@ -139,7 +180,8 @@ async function measure(browser, url, mobile) {
             await page.waitForTimeout(4800);
             const sample = await page.evaluate(() => window.benchmark.read());
             const travel = Math.hypot(sample.position[0] - x, sample.position[1] - y);
-            if (scene === 'maxMove') assert(travel > 0, 'Village did not move');
+            if (scene.endsWith('Move')) assert(travel > 0, 'Village did not move');
+            if (scene === 'bare' || scene === 'equipped') assert.equal(travel, 0, 'Stationary village moved');
             assert.deepEqual(errors, []);
             console.log(
                 JSON.stringify({

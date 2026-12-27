@@ -20,10 +20,30 @@ npm run --silent metrics:campaign > after.jsonl
 | max | 검수용 부품으로 17회 확장, 40×21칸·시설 121개(코어·병영·궤도 회전기 71·유도 미사일 48), 초기 부대 자동 충원 |
 | maxMove | 같은 최대 마을로 0.44배에서 시작점 기준 (+1100, +500)으로 이동 |
 
+## 기계 장착 비교
+
+PowerShell에서 아래 명령을 실행하면 같은 기판에 기계를 장착하기 전과 후를 비교한다. 각 버전에서 정지한 두 장면과 이동하는 두 장면을 PC와 터치 뷰포트별로 측정한다.
+
+```powershell
+$env:PINMORI_LOADOUT = '1'
+npm.cmd run --silent metrics:campaign -- ../pinmori-baseline > before-loadout.jsonl
+npm.cmd run --silent metrics:campaign > after-loadout.jsonl
+Remove-Item Env:PINMORI_LOADOUT
+```
+
+| 장면 | 시설 수 | 장착 상태 | 이동 명령 |
+| --- | ---: | --- | --- |
+| bare | 121 | 빈 장착 위치 | 정지 |
+| equipped | 124 | 회전 막대·추진기·회전체 | 정지 |
+| bareMove | 121 | 빈 장착 위치 | 시작점 기준 (+1100, +500) |
+| equippedMove | 124 | 회전 막대·추진기·회전체 | 시작점 기준 (+1100, +500) |
+
+네 장면 모두 40×21 기판에 코어, 병영, 궤도 회전기 71개, 유도 미사일 48개를 같은 자리에 배치한다. 기계 자리를 비우기 위해 기본 측정 장면에서 일부 시설을 19행으로 옮긴다. 장착 장면은 남겨 둔 자리에 기계 3개를 추가한다. 실제 사각형 건설 명령을 사용하며 완공 여부와 시설 종류를 검사한다. 초기 배율은 0.44배로 고정한다. setup에서 측정 준비 시점의 틱, 방향, 장착 목록을 확인한다. 추진기가 작동하면 같은 시간에 더 멀리 이동하므로 travel도 함께 비교한다.
+
 ## 판독
 
 - 출력은 장면당 한 줄의 JSON이다. 커밋, Chrome 버전, graphics.renderer, 그리기 버퍼 크기, seed, setup, travel과 표시 유닛 수를 먼저 대조한다. 모바일 뷰포트는 같은 PC의 GPU를 쓴다. 휴대폰 실측과 구분한다.
 - rates.renderedFPS는 초당 렌더 제출 수다. rates.rafFPS는 브라우저 콜백 빈도다. GPU 처리 완료나 디스플레이에 표시된 프레임 수는 별도로 측정하지 않는다.
 - submissionIntervalP95Ms와 submissionIntervalP99Ms는 연속 제출 시각 간격의 95·99백분위다. over33_5Ms는 33.5ms를 넘은 간격 수다. 평균 FPS가 같아도 긴 간격이 늘었는지 본다.
-- drawCpuP95Ms는 그리기 구간 CPU 경과 시간이다. counters의 drawCalls, vertices, uploadedBytes, textureUploads와 함께 보고한다. rates.TPS, rates.simulationMsPerTick, droppedMs로 시뮬레이션 지연도 확인한다.
+- drawCpuMedianMs와 drawCpuP95Ms는 그리기 구간 CPU 경과 시간의 중앙값과 95백분위다. counters의 drawCalls, vertices, uploadedBytes, textureUploads와 함께 보고한다. rates.TPS, rates.simulationMsPerTick, droppedMs로 시뮬레이션 지연도 확인한다.
 - 변경한 장면이 위 네 가지에 포함되지 않으면 같은 기준으로 해당 장면을 별도 측정한다. 측정 환경과 미실행 범위를 명시하고 성능 회귀 판단을 보류한 경우 이유를 함께 남긴다.

@@ -65,7 +65,7 @@ export function drawGear(renderer, player, parts, time, pass) {
         }
     }
     function disc(center, radius, color) {
-        renderer.painter.ellipse(center.x, center.y, radius, radius * PITCH_SIN, color, 24);
+        renderer.solidDisc(center.x, center.y, radius, color, radius * PITCH_SIN);
     }
     function rivet(x, y, z) {
         const p = point(x, y, z);
@@ -173,7 +173,7 @@ export function drawGear(renderer, player, parts, time, pass) {
         stroke(blade(phase, 6), blade(phase + Math.PI, 6), ink, 2);
         for (let i = 0; i < 3; i++) {
             const p = blade(phase + (i * tau) / 3, 16);
-            renderer.painter.circle(p.x, p.y, 1.8, cream);
+            renderer.solidDisc(p.x, p.y, 1.8, cream);
         }
     }
     function upright() {
@@ -200,8 +200,8 @@ export function drawGear(renderer, player, parts, time, pass) {
                 stroke(bend, center, color, width);
             }
             stroke(point(108, sign * 24, 34), point(118, side, z - 6), brass, 4);
-            renderer.painter.circle(bend.x, bend.y, 4, ink);
-            renderer.painter.circle(bend.x, bend.y, 2.5, cream);
+            renderer.solidDisc(bend.x, bend.y, 4, ink);
+            renderer.solidDisc(bend.x, bend.y, 2.5, cream);
         }
         fork(-near);
         const faceY = near * halfWidth;
@@ -267,9 +267,9 @@ export function drawGear(renderer, player, parts, time, pass) {
         }
         fork(near);
         const cap = axle(near * (halfWidth + 4));
-        renderer.painter.circle(cap.x, cap.y, 8, ink);
-        renderer.painter.circle(cap.x, cap.y, 5, brass);
-        renderer.painter.circle(cap.x - 1, cap.y - 1, 2.7, cream);
+        renderer.solidDisc(cap.x, cap.y, 8, ink);
+        renderer.solidDisc(cap.x, cap.y, 5, brass);
+        renderer.solidDisc(cap.x - 1, cap.y - 1, 2.7, cream);
     }
     function booster(sign, near) {
         const y = sign * 39;

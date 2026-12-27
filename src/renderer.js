@@ -33,6 +33,7 @@ import { unitBodyScale } from './campaign-encounters.js';
 import { BOSS_PATTERN_EFFECT, bossPatternGeometry, bossPatternSpec } from './boss-patterns.js';
 import {
     ART_ATLAS,
+    DECK_REPEAT,
     CELL,
     FACILITY_HEIGHTS,
     FACILITY_BOUNDS,
@@ -284,6 +285,7 @@ export class GameRenderer {
         this.worldTransform = null;
         this.polygonFans = [];
         this.spriteCoordinates = new WeakMap();
+        this.deckTiles = new Map();
         this.spriteQuad = { localRects: new Float32Array(4) };
         this.spriteMatrix = [1, 0, 0, 1, 0, 0];
         this.reflectionQuad = { forceColor: true };
@@ -335,7 +337,8 @@ export class GameRenderer {
         });
         this.ready = createArt(this.device).then((art) => {
             this.art = art;
-            this.paintFacility = createFacePainter(this.ctx, art.facilityFaces, project);
+            this.paintFacility = createFacePainter(this.ctx, art.facilityFaces, project,
+                (corner, u, v, color) => this.fillFacilityFace(corner, u, v, color));
             return this;
         });
         this.resize();
@@ -1135,6 +1138,35 @@ export class GameRenderer {
         params[0] = kind;
         params[1] = params[2] = params[3] = 0;
         this.ctx.vector.drawPrimitive(this.primitive);
+    }
+
+    // Rounded machine parts are drawn in world space. An analytic ellipse
+    // needs two triangles regardless of how many rivets turn with the hull.
+    solidDisc(x, y, radius, color, height = radius) {
+        if (this.worldTransform && this.primitivePaint(color))
+            this.submitFilledPrimitive(0, x, y, radius, height, this.worldTransform);
+        else this.painter.ellipse(x, y, radius, height, color);
+    }
+
+    // Each side of a projected box is still a parallelogram. Submit its
+    // half-axes in the same vector stream as our lines and health bars.
+    fillFacilityFace(corner, u, v, color) {
+        if (!this.worldTransform || !this.primitivePaint(color)) return false;
+        const { a, b, c, d, e, f } = this.worldTransform;
+        const { matrix, params } = this.primitive;
+        const ux = (u[0] - corner[0]) / 2, uy = (u[1] - corner[1]) / 2;
+        const vx = (v[0] - corner[0]) / 2, vy = (v[1] - corner[1]) / 2;
+        const x = (u[0] + v[0]) / 2, y = (u[1] + v[1]) / 2;
+        matrix[0] = a * ux + c * uy;
+        matrix[1] = b * ux + d * uy;
+        matrix[2] = a * vx + c * vy;
+        matrix[3] = b * vx + d * vy;
+        matrix[4] = a * x + c * y + e;
+        matrix[5] = b * x + d * y + f;
+        params[0] = 1;
+        params[1] = params[2] = params[3] = 0;
+        this.ctx.vector.drawPrimitive(this.primitive);
+        return true;
     }
 
     submitSolidLine(from, to, size, transform) {
@@ -2535,12 +2567,25 @@ export class GameRenderer {
         const z = deck + 1 + ((pad ? FACILITY_HEIGHTS.socket : FACILITY_HEIGHTS[type]) + 2) * scale;
         const trim = CONFIG.buildings[type].color;
         const accent = '#d3fffc';
+        const solid = this.worldTransform && this.ctx.lineCap === 'butt' && !this.ctx.getLineDash().length &&
+            this.primitivePaint(trim);
         const col = offset?.col ?? 0;
         const row = offset?.row ?? 0;
         const start = size * (offset && type !== 'missileTurret' ? .1 : .38);
         this.ctx.globalAlpha = opacity * (.45 + .55 * building.progress);
         for (const [dx, dy] of CARDINAL_EDGES) {
             if (!cells.some(c => c.col === col + dx && c.row === row + dy)) continue;
+            if (solid) {
+                const from = this.deckProject(pose, cx + dx * start, cy + dy * start, z, this.projectedPoint);
+                const to = this.deckProject(pose, cx + dx * size * .5, cy + dy * size * .5, z, this.lineEndPoint);
+                this.primitivePaint('#27364d');
+                this.submitSolidLine(from, to, (pad ? 7 : 9) * scale, this.worldTransform);
+                this.primitivePaint(trim);
+                this.submitSolidLine(from, to, (pad ? 5 : 7) * scale, this.worldTransform);
+                this.primitivePaint(accent);
+                this.submitSolidLine(from, to, (pad ? 1.7 : 2.5) * scale, this.worldTransform);
+                continue;
+            }
             const trace = [[cx + dx * start, cy + dy * start, z],
                 [cx + dx * size * .5, cy + dy * size * .5, z]];
             this.lineWorld(trace, '#27364d', (pad ? 7 : 9) * scale, pose);
@@ -2548,6 +2593,43 @@ export class GameRenderer {
             this.lineWorld(trace, accent, (pad ? 1.7 : 2.5) * scale, pose);
         }
         this.ctx.globalAlpha = 1;
+    }
+
+    // Only the projection changes when the hull moves. Reuse local rectangles,
+    // including cropped edges for boards that are not multiples of six.
+    drawDeckTiles(base, origin, axes, size) {
+        const { cols, rows } = base;
+        const region = this.art.region;
+        const sprites = this.art.sprites;
+        const small = size * Math.hypot(this.worldTransform.a, this.worldTransform.b) <= 12;
+        const sprite = small ? sprites.deckSmall : sprites.deckLarge;
+        const key = cols + '/' + rows + '/' + small;
+        let batch = this.deckTiles.get(key);
+        if (!batch || batch.sprite !== sprite || batch.region !== region) {
+            const [u, v, du, dv] = this.spriteUV(sprite, region);
+            const uv = [], rects = [];
+            for (let row = 0; row < rows; row += DECK_REPEAT) {
+                const h = Math.min(DECK_REPEAT, rows - row);
+                for (let col = 0; col < cols; col += DECK_REPEAT) {
+                    const w = Math.min(DECK_REPEAT, cols - col);
+                    rects.push(col, row, w, h);
+                    uv.push(u, v, du * w / DECK_REPEAT, dv * h / DECK_REPEAT);
+                }
+            }
+            batch = { sprite, region, layer: region.layer, filter: region.filter,
+                uvRects: new Float32Array(uv), localRects: new Float32Array(rects),
+                matrix: [1,0,0,1,0,0] };
+            this.deckTiles.set(key, batch);
+        }
+        const m = batch.matrix;
+        m[0] = axes.ux * size;
+        m[1] = axes.uy * size;
+        m[2] = axes.vx * size;
+        m[3] = axes.vy * size;
+        m[4] = origin.x;
+        m[5] = origin.y;
+        batch.alpha = this.ctx.globalAlpha;
+        this.ctx.drawQuads(batch);
     }
 
     drawDeckGrid(state, pose, gridLeft, gridTop, deck, planning, axes) {
@@ -2560,6 +2642,10 @@ export class GameRenderer {
         // Orthographic projection makes every cell a translation of the first.
         // Only project the template once, even during a turn or a vertical bob.
         const at = (u, v, z) => this.deckProject(pose, gridLeft + u, gridTop + v, deck + z);
+        if (!planning && base.cols >= 12 && this.worldTransform && ctx.forceColor === null && ctx.filter === 'none') {
+            this.drawDeckTiles(base, at(0, 0, .2), axes, size);
+            return;
+        }
         const edge = size - inset;
         const corners = [at(inset, inset, 0.2), at(edge, inset, 0.2), at(edge, edge, 0.2), at(inset, edge, 0.2)];
         const dot = at(size - 4 * scale, size - 3 * scale, 0.4);
@@ -3164,10 +3250,9 @@ export class GameRenderer {
                 tint, '#fff6ce', glow);
         }
         this.fxGlow(glow, p.x, p.y, r * 2.4);
-        this.painter.circle(p.x, p.y, r, '#14334c');
-        this.painter.circle(p.x, p.y, r * .86, tint);
-        this.painter.circle(p.x, p.y, r * .57, active ? '#fffcea' : '#325581');
-        this.painter.circle(p.x - r * .26, p.y - r * .3, r * .27, '#fff');
+        const face = enemy ? (active ? 'rivalOrbitActive' : 'rivalOrbitIdle')
+            : (active ? 'orbitActive' : 'orbitIdle');
+        this.sprite(face, p.x, p.y, r / 9);
         this.ctx.globalAlpha = 1;
     }
 
