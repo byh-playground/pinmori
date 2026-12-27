@@ -15,7 +15,7 @@ import { CombatPower } from './combat-power.js';
 import { fighterPower } from './campaign-encounters.js';
 import { rulesOf } from './mode-rules.js';
 import { SettlementProfile } from './settlement-profile.js';
-import { hasSalvage } from './salvage.js';
+import { SalvageSite } from './salvage.js';
 import { RadarSurvey } from './radar.js';
 
 const TACTICS = {
@@ -366,7 +366,7 @@ export class VillageTactics {
         view.rivals = view.reports.length ? view.cores.concat(view.reports) : view.cores;
         const distant = view.scan?.deposits.filter((node) => !view.sees(node) && RadarSurvey.contains(v.base, node));
         view.sites = (distant?.length ? v.nodes.concat(distant) : v.nodes).filter(
-            (node) => hasSalvage(node) && (node.id == null || view.sees(node)) && view.allowed(node),
+            (node) => SalvageSite.harvestable(node) && (node.id == null || view.sees(node)) && view.allowed(node),
         );
         if (view.roaming)
             view.value = new ExpeditionValuation({

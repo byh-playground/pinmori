@@ -1,6 +1,6 @@
 import { deterministicMath as DMath, statelessRandom, ObstacleField } from './simulation-sdk.js';
 import { STARTER_ROUTE } from './content.js';
-import { terrainRectPolygon, ROUTE_SETTLEMENTS } from './campaign-terrain.js';
+import { AuthoredTerrain, ROUTE_SETTLEMENTS } from './campaign-terrain.js';
 import { UnitGrowth } from './unit-growth.js';
 import { assignChallengeSites } from './challenge-targets.js';
 import { GIANTS, GIANT_HABITATS, GIANT_BOARD_LEVEL } from './giants.js';
@@ -38,7 +38,7 @@ export class BoardLayout {
             height: C.boardSize,
             fixedPoint: 100,
             circles: landmarks,
-            polygons: walls.map(terrainRectPolygon),
+            polygons: walls.map(AuthoredTerrain.polygon),
         });
         const villageCount = route ? C.routeVillageCount : C.villageCount;
         // Bind authored sites to their actual terrain zones. These are ordinary

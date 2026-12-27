@@ -1,7 +1,7 @@
 import { deterministicMath as D, pointSegmentDistance } from './simulation-sdk.js';
 import { VillageHull } from './village-footprint.js';
 import { VillageJump } from './village-jump.js';
-import { strikeParts } from './giant-strike.js';
+import { GiantStrikeGeometry } from './giant-strike.js';
 
 // Sample within the tick at most a fraction of the smallest pin width apart.
 // Reconstruct the same interpolated centres used by the presentation clock.
@@ -74,7 +74,7 @@ class WeaponSweep {
         for(let i=0;i<=slices;i++){
             const t=i/slices;
             const at=SweepGeometry.poseAt(source,starts,t);
-            samples.push({t,at,parts:strikeParts(at,action,from+t*(to-from))});
+            samples.push({t,at,parts:GiantStrikeGeometry.sample(at,action,from+t*(to-from))});
         }
     }
     hit(target) {

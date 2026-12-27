@@ -51,36 +51,38 @@ export class OrbitMotion {
     }
 }
 
-export function orbitGeometry(base, clearance, phase, count, out = []) {
-    const radius = OrbitMotion.radius(base, clearance);
-    out.length = count;
-    for (let i = 0; i < count; i++)
-        OrbitMotion.point(base.x, base.y, radius, phase + i / count, out[i] ??= {});
-    return out;
-}
-
-// For two separated rectangular decks, at least one of the nearest points is
-// a corner. Project both sets of corners so rotations cannot hide a close edge.
-function cornerGap(from, to, shape, point) {
-    let gap = Infinity;
-    for (let i = 0; i < 4; i++) {
-        const x = i & 1 ? shape.halfWidth : -shape.halfWidth;
-        const y = i & 2 ? shape.halfHeight : -shape.halfHeight;
-        gap = Math.min(gap, VillageHull.distance(to, VillageFrame.toWorld(from, x, y, point)));
+export class OrbitGeometry {
+    static points(base, clearance, phase, count, out = []) {
+        const radius = OrbitMotion.radius(base, clearance);
+        out.length = count;
+        for (let i = 0; i < count; i++)
+            OrbitMotion.point(base.x, base.y, radius, phase + i / count, out[i] ??= {});
+        return out;
     }
-    return gap;
-}
 
-export function orbitGap(base, enemy, range) {
-    if (!enemy.isCore) return VillageHull.distance(base, enemy) - enemy.radius;
-    const a = VillageFrame.shape(base), b = VillageFrame.shape(enemy);
-    const reach = DMath.hypot(a.halfWidth, a.halfHeight) + DMath.hypot(b.halfWidth, b.halfHeight) + range;
-    if ((base.x - enemy.x) ** 2 + (base.y - enemy.y) ** 2 > reach ** 2) return Infinity;
-    const point = {};
-    return Math.min(cornerGap(base, enemy, a, point), cornerGap(enemy, base, b, point));
-}
+    // For two separated rectangular decks, at least one of the nearest points is
+    // a corner. Project both sets of corners so rotations cannot hide a close edge.
+    static #cornerGap(from, to, shape, point) {
+        let gap = Infinity;
+        for (let i = 0; i < 4; i++) {
+            const x = i & 1 ? shape.halfWidth : -shape.halfWidth;
+            const y = i & 2 ? shape.halfHeight : -shape.halfHeight;
+            gap = Math.min(gap, VillageHull.distance(to, VillageFrame.toWorld(from, x, y, point)));
+        }
+        return gap;
+    }
 
-export function orbitTargetClearance(base, enemy) {
-    const target = enemy.isCore ? VillageHull.exterior(enemy, base) : enemy;
-    return DMath.hypot(target.x - base.x, target.y - base.y) - OrbitMotion.radius(base, 0);
+    static gap(base, enemy, range) {
+        if (!enemy.isCore) return VillageHull.distance(base, enemy) - enemy.radius;
+        const a = VillageFrame.shape(base), b = VillageFrame.shape(enemy);
+        const reach = DMath.hypot(a.halfWidth, a.halfHeight) + DMath.hypot(b.halfWidth, b.halfHeight) + range;
+        if ((base.x - enemy.x) ** 2 + (base.y - enemy.y) ** 2 > reach ** 2) return Infinity;
+        const point = {};
+        return Math.min(OrbitGeometry.#cornerGap(base, enemy, a, point), OrbitGeometry.#cornerGap(enemy, base, b, point));
+    }
+
+    static targetClearance(base, enemy) {
+        const target = enemy.isCore ? VillageHull.exterior(enemy, base) : enemy;
+        return DMath.hypot(target.x - base.x, target.y - base.y) - OrbitMotion.radius(base, 0);
+    }
 }

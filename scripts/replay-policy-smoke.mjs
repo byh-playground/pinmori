@@ -24,7 +24,7 @@ const {
     snapshotMultiplayer,
 } = await import('../src/sim.js');
 const { ALL_ZONES } = await import('../src/multiplayer-grid.js');
-const { RegionReplayRecorder, gameCommand, checkpointHash, SEGMENT_TICKS } =
+const { RegionReplayRecorder, ReplayEnvelope, SEGMENT_TICKS } =
     await import('../src/expedition-replay.js');
 const { ExpeditionMetrics } = await import('../src/expedition-metrics.js');
 const players = [crypto.randomUUID(), crypto.randomUUID()];
@@ -41,9 +41,9 @@ const records = [];
 const owner = new RegionReplayRecorder((e) => records.push(e));
 const secondary = [];
 const follower = new RegionReplayRecorder((e) => secondary.push(e));
-const c = gameCommand({ type: 'move', x: 12500, y: 8850, extra: 'private-data', ticket: 'secret' }, players[1]);
+const c = ReplayEnvelope.command({ type: 'move', x: 12500, y: 8850, extra: 'private-data', ticket: 'secret' }, players[1]);
 assert.deepEqual(c, { type: 'move', playerId: players[1], x: 12500, y: 8850 });
-assert.equal(gameCommand({ type: 'attack', x: 0, y: NaN }, players[0]), null);
+assert.equal(ReplayEnvelope.command({ type: 'attack', x: 0, y: NaN }, players[0]), null);
 let mid;
 for (let i = 0; i < SEGMENT_TICKS + 7; i++) {
     const input = i % 50 === 2 ? [c] : [];
@@ -53,7 +53,7 @@ for (let i = 0; i < SEGMENT_TICKS + 7; i++) {
     owner.after(world);
     follower.after(world);
     if (i === 149)
-        mid = checkpointHash(
+        mid = ReplayEnvelope.checkpointHash(
             serializeMultiplayerCheckpoint(world)
                 .replaceAll(players[0], 'seat-1')
                 .replaceAll(players[1], 'seat-2')
@@ -88,9 +88,9 @@ for (const { id, replay: r } of parts) {
     const state = restoreMultiplayer(JSON.parse(r.initial));
     for (let i = 0; i < r.ticks; i++) {
         stepGame(state, r.changes.find((c) => c.tick === state.tick)?.commands ?? []);
-        if (state.tick === 150) assert.equal(checkpointHash(serializeMultiplayerCheckpoint(state)), mid);
+        if (state.tick === 150) assert.equal(ReplayEnvelope.checkpointHash(serializeMultiplayerCheckpoint(state)), mid);
     }
-    assert.equal(checkpointHash(serializeMultiplayerCheckpoint(state)), r.hash);
+    assert.equal(ReplayEnvelope.checkpointHash(serializeMultiplayerCheckpoint(state)), r.hash);
 }
 owner.before(initial, players[0], null, null, []);
 assert.equal(new Set(records.filter((r) => r.type === 'region-start').map((r) => r.id)).size, 3);

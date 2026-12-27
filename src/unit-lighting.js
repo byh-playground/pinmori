@@ -42,61 +42,63 @@ void main(){
 const QUAD = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
 
 // Discard transparent padding, retaining a one-pixel guard for bilinear sampling.
-function crop(sprite, { width, data }, density) {
-    const [x, y, w, h] = sprite.source;
-    let l = x + w,
-        t = y + h,
-        r = x,
-        b = y;
-    for (let v = y; v < y + h; v++)
-        for (let u = x; u < x + w; u++) {
-            if (!data[(v * width + u) * 4 + 3]) continue;
-            l = Math.min(l, u);
-            t = Math.min(t, v);
-            r = Math.max(r, u);
-            b = Math.max(b, v);
-        }
-    const frame = [l - 1, t - 1, r - l + 3, b - t + 3];
-    return {
-        frame,
-        left: sprite.left + (l - 1 - x) / density,
-        top: sprite.top + (t - 1 - y) / density,
-        w: frame[2] / density,
-        h: frame[3] / density,
-    };
-}
-
-// Store only occupied frame bounds, not the large transparent rig boxes.
-function packMaps(textures, frames) {
-    const { width } = textures.albedo;
-    let x = 0,
-        y = 0,
-        row = 0;
-    const boxes = [];
-    for (const pose of frames) {
-        const [u, v, w, h] = pose.frame;
-        if (x + w > width) {
-            y += row;
-            x = 0;
-            row = 0;
-        }
-        boxes.push({ x, y, u, v, w, h });
-        pose.frame = [x, y, w, h];
-        row = Math.max(row, h);
-        x += w;
-    }
-    const height = y + row;
-    const packed = {};
-    for (const [name, map] of Object.entries(textures)) {
-        const data = new Uint8ClampedArray(width * height * 4);
-        for (const b of boxes)
-            for (let j = 0; j < b.h; j++) {
-                const start = 4 * ((b.v + j) * width + b.u);
-                data.set(map.data.subarray(start, start + b.w * 4), 4 * ((b.y + j) * width + b.x));
+class UnitAtlasLayout {
+    static crop(sprite, { width, data }, density) {
+        const [x, y, w, h] = sprite.source;
+        let l = x + w,
+            t = y + h,
+            r = x,
+            b = y;
+        for (let v = y; v < y + h; v++)
+            for (let u = x; u < x + w; u++) {
+                if (!data[(v * width + u) * 4 + 3]) continue;
+                l = Math.min(l, u);
+                t = Math.min(t, v);
+                r = Math.max(r, u);
+                b = Math.max(b, v);
             }
-        packed[name] = { width, height, data };
+        const frame = [l - 1, t - 1, r - l + 3, b - t + 3];
+        return {
+            frame,
+            left: sprite.left + (l - 1 - x) / density,
+            top: sprite.top + (t - 1 - y) / density,
+            w: frame[2] / density,
+            h: frame[3] / density,
+        };
     }
-    return packed;
+
+    // Store only occupied frame bounds, not the large transparent rig boxes.
+    static pack(textures, frames) {
+        const { width } = textures.albedo;
+        let x = 0,
+            y = 0,
+            row = 0;
+        const boxes = [];
+        for (const pose of frames) {
+            const [u, v, w, h] = pose.frame;
+            if (x + w > width) {
+                y += row;
+                x = 0;
+                row = 0;
+            }
+            boxes.push({ x, y, u, v, w, h });
+            pose.frame = [x, y, w, h];
+            row = Math.max(row, h);
+            x += w;
+        }
+        const height = y + row;
+        const packed = {};
+        for (const [name, map] of Object.entries(textures)) {
+            const data = new Uint8ClampedArray(width * height * 4);
+            for (const b of boxes)
+                for (let j = 0; j < b.h; j++) {
+                    const start = 4 * ((b.v + j) * width + b.u);
+                    data.set(map.data.subarray(start, start + b.w * 4), 4 * ((b.y + j) * width + b.x));
+                }
+            packed[name] = { width, height, data };
+        }
+        return packed;
+    }
 }
 
 export class UnitLighting {
@@ -106,10 +108,10 @@ export class UnitLighting {
         const frames = Object.entries(sprites).map(([key, sprite]) => ({
             key,
             tip: sprite.tip,
-            ...crop(sprite, textures.albedo, density),
+            ...UnitAtlasLayout.crop(sprite, textures.albedo, density),
         }));
         frames.sort((a, b) => b.frame[3] - a.frame[3]);
-        const packed = packMaps(textures, frames);
+        const packed = UnitAtlasLayout.pack(textures, frames);
         const { width: mapWidth, height } = packed.albedo;
         // Giant poses occupy a large atlas but only a handful are usually
         // visible. Resolve batches into permanent sprite positions so cached

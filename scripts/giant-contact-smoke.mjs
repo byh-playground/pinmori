@@ -4,7 +4,7 @@ import './lib/game-imports.mjs';
 const { CONFIG, TIME, FP, createBattleWorld, stepGame, restoreGame, snapshotGame, getWorldMap } = await import('@game/sim');
 const { ForecastBranch } = await import('@game/forecast');
 const { GIANTS, GIANT_SIZE, giantId } = await import('../src/giants.js');
-const { strikeParts } = await import('../src/giant-strike.js');
+const { GiantStrikeGeometry } = await import('../src/giant-strike.js');
 const { unitBodyScale } = await import('../src/campaign-encounters.js');
 const { giantEncounter } = await import('../src/debug-campaign.js');
 
@@ -70,7 +70,7 @@ function runAttack({ world, victim, boss, pattern }, dodge) {
         when = world.elapsedMs - start;
         assert(when >= pattern.warningMs, pattern.id + ' hit in windup');
         assert(when <= pattern.warningMs + pattern.activeMs, pattern.id + ' hit during recovery');
-        const visible = strikeParts(boss, boss.bossAction, when);
+        const visible = GiantStrikeGeometry.sample(boss, boss.bossAction, when);
         assert(visible.length > 0);
         if (pattern.id === 'pound') {
             assert.equal(visible.length, 2);
@@ -138,7 +138,7 @@ runAttack(prepare(11, 250), 'inside');
     const scene = prepare(11, 190 * GIANT_SIZE.reach);
     const { boss, victim, pattern } = scene;
     const crossingMs = pattern.warningMs + pattern.activeMs / 2 - TIME.stepMs / 2;
-    const ballAt = (ms) => strikeParts(boss, boss.bossAction, ms)[0];
+    const ballAt = (ms) => GiantStrikeGeometry.sample(boss, boss.bossAction, ms)[0];
     const crossing = ballAt(crossingMs);
     const previous = ballAt(crossingMs - TIME.stepMs / 2);
     const next = ballAt(crossingMs + TIME.stepMs / 2);

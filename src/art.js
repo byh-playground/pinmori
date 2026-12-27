@@ -4,7 +4,7 @@ import { GIANTS } from './giants.js';
 import { machineIcons } from './machine-icons.js';
 import { COMBAT_GLYPHS } from './combat-labels.js';
 import { UnitLighting } from './unit-lighting.js';
-import { unitMaterials } from './unit-materials.js';
+import { UnitMaterials } from './unit-materials.js';
 import { CONFIG } from '@game/sim';
 import { SQUAD_BUILDINGS, squadRoofHeight } from '@game/content';
 import { UnitPose, MOTIONS, RIG_WORLD, UNIT_RIGS } from '@game/unit-rig';
@@ -938,7 +938,7 @@ class PortraitArtwork {
         ctx.translate(pad - cell[0] * scale, pad - cell[1] * scale);
         ctx.scale(scale, scale);
         new UnitPose(ctx, type, part).draw(frame.motion, frame.ms);
-        const maps = unitMaterials(canvas, [frame], canvas.height, part, scale);
+        const maps = UnitMaterials.bake(canvas, [frame], canvas.height, part, scale);
         PortraitArtwork.lightPortrait(maps, 1.55);
         ctx.putImageData(maps.albedo, 0, 0);
         return PortraitArtwork.trimmed(canvas);
@@ -1175,7 +1175,7 @@ class ArtworkAtlas {
                 };
             }
         PortraitArtwork.shiftHue(canvas, half, half, PortraitArtwork.teamBlue, ENEMY_RED);
-        return new UnitLighting(device, unitMaterials(canvas, placed, half, part, scale), sprites, UNIT_DENSITY);
+        return new UnitLighting(device, UnitMaterials.bake(canvas, placed, half, part, scale), sprites, UNIT_DENSITY);
     }
 
     createGiantFrames(textures, debug) {

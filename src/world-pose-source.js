@@ -1,7 +1,7 @@
 import { MAX_LINKS } from './body-layout.js';
 import { RenderObject } from '@gamekit/multiplayer';
 import { CONFIG, presentationTimelines } from '@game/sim';
-import { presentSalvage } from '@game/salvage';
+import { SalvageSite } from '@game/salvage';
 import { CombatLabelMotion, COMBAT_LABELS } from './combat-labels.js';
 
 const HIT_SPARK_MS = CONFIG.timing.simulationStepMs;
@@ -290,7 +290,7 @@ export function collectWorldPoses(state, discontinuity, onScene, queue) {
         queue(unit, unitPoseType(unit), 'unit:', undefined, initial);
     }
     for (const node of state.nodes)
-        if (presentSalvage(node) && onScene(node))
+        if (SalvageSite.visible(node) && onScene(node))
             queue(node, LootPose, 'loot:');
     for (const shot of state.projectiles) {
         if (!onScene(shot)) continue;

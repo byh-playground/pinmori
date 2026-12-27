@@ -8,9 +8,7 @@ export const SEGMENT_TICKS = 300;
 export const SIMULATION = MULTIPLAYER_PROTOCOL + '-math-' + DETERMINISTIC_MATH_VERSION;
 export const TICK_RATE = PINMORI_NETWORK_SETTINGS.tickRate;
 const encoder = new TextEncoder();
-export function checkpointHash(text) {
-    return hashBytes(encoder.encode(text));
-}
+
 
 const fields = new Map([
     ['move', ['x', 'y']], ['attack', ['x', 'y', 'targetId', 'targetPart']], ['recall', []],
@@ -21,18 +19,23 @@ const fields = new Map([
 ]);
 
 // Do not retain extension properties, arbitrary strings, display profiles, tickets or resume keys.
-export function gameCommand(data, playerId) {
-    const keys = fields.get(data.type);
-    if (!keys) return null;
-    const command = { type: data.type, playerId };
-    for (const k of keys) {
-        const value = data[k];
-        if ((k === 'targetId' || k === 'targetPart') && value == null) continue;
-        if (k === 'buildingType' ? typeof value !== 'string' || !/^[a-zA-Z0-9_-]{1,48}$/.test(value)
-            : !Number.isFinite(value)) return null;
-        command[k] = value;
+export class ReplayEnvelope {
+    static checkpointHash(text) {
+        return hashBytes(encoder.encode(text));
     }
-    return command;
+    static command(data, playerId) {
+        const keys = fields.get(data.type);
+        if (!keys) return null;
+        const command = { type: data.type, playerId };
+        for (const k of keys) {
+            const value = data[k];
+            if ((k === 'targetId' || k === 'targetPart') && value == null) continue;
+            if (k === 'buildingType' ? typeof value !== 'string' || !/^[a-zA-Z0-9_-]{1,48}$/.test(value)
+                : !Number.isFinite(value)) return null;
+            command[k] = value;
+        }
+        return command;
+    }
 }
 
 // Server-issued player UUIDs, region IDs and profile labels have no place in
@@ -89,7 +92,7 @@ export class RegionReplayRecorder {
             replay: {
                 format: 1, simulationVersion: SIMULATION, math: DETERMINISTIC_MATH_VERSION,
                 tickRate: TICK_RATE, start: part.start, ticks,
-                initial: part.initial, changes: part.changes, hash: checkpointHash(final),
+                initial: part.initial, changes: part.changes, hash: ReplayEnvelope.checkpointHash(final),
                 reason, truncated: ticks !== SEGMENT_TICKS,
             },
         });

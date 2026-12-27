@@ -1,7 +1,7 @@
 import { Pbr2DRenderer, PostProcess2D } from '@gamekit/rendering';
 import { project } from '@game/art';
 import { BOARD_ART } from '@game/world-scenery';
-import { boardTextures, CELLS_PER_REPEAT, TILE_RESOLUTION } from './board-materials.js';
+import { BoardMaterials, CELLS_PER_REPEAT, TILE_RESOLUTION } from './board-materials.js';
 
 // PBR and bloom operate in linear light. Terrain silhouettes, actors, action
 // indicators and the HUD remain in display space after the resolve.
@@ -29,7 +29,7 @@ export class BoardLighting {
         });
         this.materials = BOARD_ART.map((theme) =>
             this.renderer.createMaterial({
-                textures: boardTextures(theme),
+                textures: BoardMaterials.textures(theme),
                 factors: { emissiveIntensity: 2.8 },
             }),
         );

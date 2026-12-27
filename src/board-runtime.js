@@ -80,6 +80,25 @@ export class CampaignBoards {
             this.#processing = previous;
         }
     }
+    // Cross-board membership and the primary board pointer change as one owned transaction.
+    transferVillage(state, to, playerId, army, relocate, releaseWorker) {
+        const source = CampaignBoards.record(state);
+        const target = CampaignBoards.record(state, to);
+        const player = source.villages.find(v => v.id === playerId);
+        const world = this.#root;
+        relocate();
+        this.withBoard(source.boardId, () => this.#population(world).departVillage(player, army));
+        player.boardId = player.base.boardId = to;
+        for (const unit of army) unit.boardId = to;
+        this.withBoard(target.boardId, () => this.#population(world).receiveVillage(player, army, Boolean(world.multiplayer)));
+        if (!world.multiplayer || world.multiplayer.players[0].villageId === player.id) world.openWorld.currentBoardId = to;
+        this.withBoard(source.boardId, () => this.#population(world).settle(world, releaseWorker, true));
+        this.withBoard(to, () => {
+            const population = this.#population(world);
+            population.activate(world);
+            population.settle(world, releaseWorker, true);
+        });
+    }
     static definition(state, id = CampaignBoards.processingBoard(state)) {
         const root = CampaignBoards.root(state);
         if (root.expeditionDisplay) return root.boardDefinition(id);
@@ -222,6 +241,18 @@ export class BoardPopulation {
     #record;
     constructor(record) {
         this.#record = record;
+    }
+    departVillage(player, army) {
+        const record = this.#record, travelers = new Set(army);
+        record.units = record.units.filter(unit => !travelers.has(unit));
+        record.villages = record.villages.filter(village => village !== player);
+        if (record.combatAlerts) delete record.combatAlerts['village:' + player.id];
+    }
+    receiveVillage(player, army, sorted) {
+        const record = this.#record;
+        record.villages.unshift(player);
+        if (sorted) record.villages.sort((a, b) => a.id - b.id);
+        record.units.push(...army);
     }
     static #contains(chunks, point) {
         return chunks.has(EcologyGrid.chunk(point.x, point.y));

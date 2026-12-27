@@ -58,3 +58,5 @@ console.log(
 );
 
 await import('./world-label-view-smoke.mjs');
+
+await import('./terrain-owners-smoke.mjs');

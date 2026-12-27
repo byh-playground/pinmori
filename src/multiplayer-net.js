@@ -1,4 +1,4 @@
-import { RegionReplayRecorder, gameCommand } from './expedition-replay.js';
+import { RegionReplayRecorder, ReplayEnvelope } from './expedition-replay.js';
 import {
     REGION_COMMAND_FRAME,
     REGION_SEAL_FRAME,
@@ -35,7 +35,7 @@ import {
     LIVE_JOIN_TAIL_PACKETS,
 } from './multiplayer-protocol.js';
 import { MultiplayerPeerProfiles, MultiplayerPacketBus } from './multiplayer-peers.js';
-import { encodeRegionCheckpoint, decodeRegionCheckpoint } from './multiplayer-checkpoint.js';
+import { RegionCheckpointCodec } from './multiplayer-checkpoint.js';
 
 import { MultiplayerDiagnostics } from './multiplayer-diagnostics.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
@@ -338,7 +338,7 @@ export class MultiplayerSession {
                 continue;
             }
             if (!acceptsExpeditionCommand(data)) continue;
-            const action = gameCommand(data, command.playerId);
+            const action = ReplayEnvelope.command(data, command.playerId);
             if (!action) continue;
             if (command.playerId === this.#localId) {
                 localSequences.push(command.sequence);
@@ -498,7 +498,7 @@ export class MultiplayerSession {
             const start = performance.now();
             const snapshot = serializeMultiplayerCheckpoint(this.#world);
             const serialized = performance.now();
-            const frame = await encodeRegionCheckpoint(snapshot, request.id, request.epoch);
+            const frame = await RegionCheckpointCodec.encode(snapshot, request.id, request.epoch);
             this.#diagnostics.join('donor-capture', {
                 tick,
                 bytes: frame.length,
@@ -522,7 +522,7 @@ export class MultiplayerSession {
         p.decoding = true;
         this.#diagnostics.join('snapshot-received', { bytes: bytes.length, tick: p.meta.tick });
         try {
-            const result = await decodeRegionCheckpoint(bytes);
+            const result = await RegionCheckpointCodec.decode(bytes);
             if (this.#closed || this.#observer !== p || p.retry) return;
             if (
                 result.sourceEpoch !== p.epoch ||
@@ -591,7 +591,7 @@ export class MultiplayerSession {
     }
 
     async #restoreTabSnapshot(bytes, p) {
-        const result = await decodeRegionCheckpoint(bytes);
+        const result = await RegionCheckpointCodec.decode(bytes);
         if (this.#closed || this.#returning !== p) return;
         if (
             result.sourceEpoch !== p.epoch ||
@@ -751,7 +751,7 @@ export class MultiplayerSession {
                 )
                     throw new Error('Invalid checkpoint request');
                 const current = this.#transition;
-                const frame = await encodeRegionCheckpoint(
+                const frame = await RegionCheckpointCodec.encode(
                     this.#checkpoints.get(message.sourceEpoch),
                     message.transitionId,
                     message.sourceEpoch,
@@ -864,7 +864,7 @@ export class MultiplayerSession {
             const current = this.#transition;
             if (!current) return;
             if (header.getUint32(1) !== current.transitionId) return;
-            const result = await decodeRegionCheckpoint(bytes);
+            const result = await RegionCheckpointCodec.decode(bytes);
             if (this.#closed || this.#transition !== current) return;
             if (
                 !current.sources.some((s) => s.epoch === result.sourceEpoch) ||

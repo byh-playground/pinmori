@@ -16,6 +16,7 @@ registerHooks({
 });
 const {
     createGame,
+    applyCommand,
     createMultiplayerWorld,
     joinMultiplayer,
     multiplayerPlayer,
@@ -189,3 +190,31 @@ console.log('Actual portal commands, checkpoint continuation and return: PASS');
 const digest = trace.digest('hex');
 assert.equal(digest, '44d264db606116cd315f35a4ba16347dff4999d54e14d49acd58b064253d1cbb');
 console.log('Region canonical snapshot trace SHA256:', digest);
+
+// A repeated portal tap must preserve the current planned route and retry
+// time; restoring or canceling the lease must not mutate the original.
+let routeWorld = createMultiplayerWorld({ seed: 271828, playerId: 'route' });
+routeWorld = configureMultiplayerRegion(routeWorld, group(8, ['route']), ALL_ZONES, [0]);
+const routePlayer = multiplayerPlayer(routeWorld, 'route');
+const routeEntrance = getWorldPortals(routePlayer).find((p) => !p.locked);
+assert(routeEntrance);
+applyCommand(routePlayer, { type: 'portal', to: routeEntrance.to });
+const planned = snapshotMultiplayer(routeWorld);
+assert.equal(planned.travels.length, 1);
+assert.equal(planned.travels[0].data.to, routeEntrance.to);
+applyCommand(routePlayer, { type: 'portal', to: routeEntrance.to });
+const repeated = snapshotMultiplayer(routeWorld);
+assert.equal(repeated.state.revision, planned.state.revision + 1);
+assert.deepEqual(repeated.travels, planned.travels, 'same tap retains existing route and clock');
+assert.deepEqual({ ...repeated.state, revision: planned.state.revision }, planned.state);
+const routeCopy = restoreMultiplayer(repeated);
+assert.deepEqual(snapshotMultiplayer(routeCopy), repeated);
+const copiedPlayer = multiplayerPlayer(routeCopy, 'route');
+applyCommand(copiedPlayer, { type: 'move', x: copiedPlayer.base.x + 80, y: copiedPlayer.base.y });
+assert.equal(snapshotMultiplayer(routeCopy).travels.length, 0);
+assert.deepEqual(snapshotMultiplayer(routeWorld), repeated, 'cancelling restored route must not alter original');
+const leaseDigest = createHash('sha256')
+    .update(JSON.stringify([planned, repeated, snapshotMultiplayer(routeCopy)]))
+    .digest('hex');
+assert.equal(leaseDigest, '1fa4458fd29d71724626e6f0eefafac94556757b4a8f23226a519fc4cc79fa43');
+console.log('Repeated tap, route restore and independent cancellation:', leaseDigest);

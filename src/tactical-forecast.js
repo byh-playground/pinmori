@@ -1,6 +1,6 @@
 import { VillageMind } from './village-mind.js';
-import { CONFIG, stepGame } from './sim.js';
-import { beginBattle, battleResult, observedDeck } from './battle-forecast.js';
+import { CONFIG } from './sim.js';
+import { ForecastBattle, DeckObservation } from './battle-forecast.js';
 import { UnitGrowth } from './unit-growth.js';
 
 // Policy decisions cannot consume a worker result based on wall time. One
@@ -29,7 +29,7 @@ export class TacticalStudies {
         const melee = [scenario.a, scenario.b].some((deck) =>
             deck.buildings.some((b) => CONFIG.buildings[b.type].machine && b.type !== 'boost' && b.type !== 'wire'),
         );
-        return beginBattle(melee ? { ...scenario, distance: 0 } : scenario);
+        return new ForecastBattle(melee ? { ...scenario, distance: 0 } : scenario);
     }
     // Only visible completed installations influence the key. Do not poll
     // private reserves, production queues or individual health between trials.
@@ -101,7 +101,7 @@ export class TacticalStudies {
         }
         if (!rival) return;
         const other = v.villages.find((enemy) => enemy.id === rival.target.id);
-        const scenario = { a: observedDeck(v, view.allies, true), b: observedDeck(other, view.enemies) };
+        const scenario = { a: DeckObservation.observed(v, view.allies, true), b: DeckObservation.observed(other, view.enemies) };
         if (!TacticalStudies.#withinBudget(scenario)) return;
         VillageMind.of(brain).combat.beginStudy({
             targetId: other.id,
@@ -184,9 +184,9 @@ class TacticalTrial {
         const study = this.#study;
         const world = this.#trial.world;
         study.cursor++;
-        while (world.status === 'playing' && world.tick < study.cursor) stepGame(world);
+        while (world.status === 'playing' && world.tick < study.cursor) this.#trial.step();
         if (study.cursor >= horizon || world.status !== 'playing') {
-            study.verdict = battleResult(this.#trial).verdict;
+            study.verdict = this.#trial.result().verdict;
             delete study.scenario;
             TacticalTrial.#trials.delete(study);
         }
