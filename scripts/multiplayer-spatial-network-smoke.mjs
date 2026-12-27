@@ -9,7 +9,7 @@ registerHooks({resolve(spec,context,next){
     return next(spec,context);
 }});
 const {startMultiplayerRelay}=await import('../server/multiplayer-relay.mjs');
-const {connectMultiplayer}=await import('../src/multiplayer-net.js');
+const {MultiplayerSession}=await import('../src/multiplayer-net.js');
 const {multiplayerPlayer,snapshotMultiplayer}=await import('../src/sim.js');
 const relay=await startMultiplayerRelay({port:0,sdkDir:sdk,tickMs:100,seed:271828});
 const url='ws://127.0.0.1:'+relay.server.address().port+'/multiplayer';
@@ -22,7 +22,7 @@ function relocate(world,id,x,y){
 }
 function connect(nickname){
     let placed=false,approached=false;
-    const c=connectMultiplayer({url,profile:{nickname,displayId:'K2M9'},onError:e=>errors.push(e.message),onWorld:api=>{
+    const c=new MultiplayerSession({url,profile:{nickname,displayId:'K2M9'},onError:e=>errors.push(e.message),onWorld:api=>{
         // Explicit topology fixture, applied identically by every replica at commit.
         // Movement/build commands themselves still use the actual input stream.
         if(api.world.multiplayer.players.length===2&&!placed){

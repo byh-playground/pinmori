@@ -1208,3 +1208,5 @@ SDK를 수정한 vendor 복사본이나 QA용 대체 렌더러를 제품에 넣�
 - 운영 Worker/DO는 GameKit 공통 CI/CD로 관리한다. 공개 서버 배포 또는 재사용과 입장·퇴장 검증이 성공해야 Pages를 게시한다. [배포 절차](docs/multiplayer-deployment.md).
 
 VillageIdentity, SettlementProfile, and VillageJumpPolicy own the stateless decisions for IC identity, settlement generation and jump safety. The schema-30 save and shared-38/math-1 authority contracts do not change; v0.74.3 publishes a new immutable replay player rather than replacing the previous build.
+
+MultiplayerSession owns a single live client: handshake/recovery, region replica, input, observer capture and visibility. Its peer profile registry and packet bus are session-local components. A disconnected connection cannot remove listeners or labels belonging to another client. GameKit still owns the replica and recovery algorithms; the simulation/saves/protocol are unchanged.

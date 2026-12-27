@@ -15,9 +15,9 @@ registerHooks({
     },
 });
 
-const { connectMultiplayer } = await import('../../src/multiplayer-net.js');
+const { MultiplayerSession } = await import('../../src/multiplayer-net.js');
 const send = (row) => { if (process.connected) process.send(row); };
-const client = connectMultiplayer({
+const client = new MultiplayerSession({
     url: 'ws://127.0.0.1:' + Number(port) + '/multiplayer',
     onError: (error) => { send({ type: 'error', message: error.message }); stop(1); },
 });

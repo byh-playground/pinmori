@@ -9,7 +9,7 @@ registerHooks({resolve(spec,ctx,next){
     if(spec.startsWith('@gamekit/'))return {url:pathToFileURL(resolve(sdk,spec.slice(9)+'.js')).href,shortCircuit:true};
     return next(spec,ctx);
 }});
-const {connectMultiplayer}=await import('../src/multiplayer-net.js');
+const {MultiplayerSession}=await import('../src/multiplayer-net.js');
 const {startMultiplayerRelay}=await import('../server/multiplayer-relay.mjs');
 const external=process.env.PINMORI_RELAY_URL;
 const windows=[], errors=[], clients=[];
@@ -44,7 +44,7 @@ async function until(match,label,skip=null) {
 }
 try {
     for(let i=0;i<count;i++){
-        const client=connectMultiplayer({url,WebSocketClass:i===0?OldHello:WebSocket,onError:e=>errors.push(e.message)});
+        const client=new MultiplayerSession({url,WebSocketClass:i===0?OldHello:WebSocket,onError:e=>errors.push(e.message)});
         clients.push(client);
         await until(()=>clients.every(c=>c.connected&&!c.transitioning&&c.group.players.length===clients.length),'admission '+(i+1));
     }
