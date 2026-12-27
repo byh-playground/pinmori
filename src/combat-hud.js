@@ -1,4 +1,4 @@
-import { getBattleReport, getCombatAlert } from '@game/sim';
+import { battleReports, getCombatAlert } from '@game/sim';
 
 let controls;
 
@@ -87,7 +87,7 @@ export function renderEncounter(host, fight, tr, name, source, record) {
 
 export function updateCombatHUD(state, visible, issue, tr, worldDirection, paused, name, incoming) {
     const playing = visible && state.status === 'playing';
-    const report = playing && getBattleReport(state);
+    const report = playing && battleReports.read(state);
     const surge = report?.warningUntilMs > state.elapsedMs;
     const fight = report?.latest;
     const recent = fight && !fight.defeat && state.elapsedMs - fight.endMs < summaryMs;

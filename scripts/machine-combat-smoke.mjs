@@ -102,12 +102,12 @@ assert.equal(machineDrive(owner, {}, hooks, step, TIME.stepMs), step);
 const { createMultiplayerWorld, multiplayerPlayer } = await import('@game/sim');
 const { SettlementProfile } = await import('../src/settlement-profile.js');
 const { settlementLayout, economyCommand } = await import('../src/settlement-layout.js');
-const { combatPower } = await import('../src/combat-power.js');
+const { CombatPower } = await import('../src/combat-power.js');
 const profile = SettlementProfile.forCamp(5,2,2,271828);
 const layout = settlementLayout(profile,CONFIG);
 assert.ok(layout.some(b=>CONFIG.buildings[b.type].machine));
 assert.ok(layout.reduce((n,b)=>n+b.invested.parts,0)<=profile.partsBudget);
-assert.ok(combatPower({buildings:layout},[]).full<=profile.targetPower+1e-8);
+assert.ok(CombatPower.ofVillage({buildings:layout},[]).full<=profile.targetPower+1e-8);
 // Run the common settlement economy on a shared seat, charging the
 // chosen recipe through the normal owner-scoped expedition command.
 const world = createMultiplayerWorld({playerId:'builder',seed:271828});

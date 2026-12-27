@@ -1210,3 +1210,5 @@ SDK를 수정한 vendor 복사본이나 QA용 대체 렌더러를 제품에 넣�
 VillageIdentity, SettlementProfile, and VillageJumpPolicy own the stateless decisions for IC identity, settlement generation and jump safety. The schema-30 save and shared-38/math-1 authority contracts do not change; v0.74.3 publishes a new immutable replay player rather than replacing the previous build.
 
 MultiplayerSession owns a single live client: handshake/recovery, region replica, input, observer capture and visibility. Its peer profile registry and packet bus are session-local components. A disconnected connection cannot remove listeners or labels belonging to another client. GameKit still owns the replica and recovery algorithms; the simulation/saves/protocol are unchanged.
+
+EncounterReport owns per-player session-only combat bookkeeping. BattleReportSessions resolves the appropriate owner while PresentationTimelines isolates completed frames per board. Their views cross the Worker boundary as the previous plain data shape. CombatPower and CombatLabelMotion compute independent gameplay/display policies; no balance or label timings changed. 0.74.4 retains the same schema and shared math version.

@@ -14,7 +14,7 @@ registerHooks({
 });
 
 const { CONFIG, createGame, getRectPreview, applyCommand } = await import('../src/sim.js');
-const { combatPower } = await import('../src/combat-power.js');
+const { CombatPower } = await import('../src/combat-power.js');
 const { SettlementProfile } = await import('../src/settlement-profile.js');
 const { settlementLayout, economyCommand } = await import('../src/settlement-layout.js');
 const { rectangleSizes, rectangleTypes, fitsRectangle } = await import('../src/rect-build.js');
@@ -27,7 +27,7 @@ const ordinary = rectangleSizes
 const built = new Set();
 const initialMachines = new Set();
 let heavyCount = 0;
-const starter = combatPower({ buildings: [{ type: 'barracks', progress: 1 }] }, []).full;
+const starter = CombatPower.ofVillage({ buildings: [{ type: 'barracks', progress: 1 }] }, []).full;
 for (let board = 0; board < 6; board++)
     for (let rank = 0; rank < 4; rank++)
         for (let slot = 0; slot < 24; slot++) {
@@ -65,7 +65,7 @@ for (let board = 0; board < 6; board++)
                 }
             }
             assert.ok(resources.parts >= 0);
-            const power = combatPower({ buildings: layout }, []).full;
+            const power = CombatPower.ofVillage({ buildings: layout }, []).full;
             assert.ok(power <= Math.max(starter, profile.targetPower) + 1e-8);
             assert.equal(
                 SettlementProfile.loot(profile, layout, Math.min(power, profile.targetPower), CONFIG.buildings),

@@ -10,11 +10,11 @@ const {
     createMultiplayerWorld,
     restoreMultiplayer,
     snapshotMultiplayer,
-    getBattleReport,
+    battleReports,
     getCampaignBoard,
     getCombatAlert,
     getPortalTravel,
-    getPresentationEnds,
+    presentationTimelines,
     snapshotGame,
     stepGame,
 } = await import('@game/sim');
@@ -41,7 +41,7 @@ function gameplay(state) {
 
 function compare(label, limit, commands, until) {
     const before = gameplay(live);
-    const outputs = structuredClone([live.events, live.effects, getBattleReport(live)]);
+    const outputs = structuredClone([live.events, live.effects, battleReports.read(live)]);
     const run = createForecast(live);
     const future = run.state;
     assert.notEqual(future, live);
@@ -52,14 +52,14 @@ function compare(label, limit, commands, until) {
     assert.equal(run.advance(1, { until }), 0, label + ' ran past the stop condition');
     assert.deepEqual(gameplay(live), before, label + ' changed the source world');
     assert.deepEqual(
-        [live.events, live.effects, getBattleReport(live)],
+        [live.events, live.effects, battleReports.read(live)],
         outputs,
         label + ' changed live output',
     );
     assert.equal(future.events.length, 0);
     assert.equal(future.effects.length, 0);
-    assert.equal(getPresentationEnds(future).length, 0);
-    assert(!getBattleReport(future));
+    assert.equal(presentationTimelines.read(future).length, 0);
+    assert(!battleReports.read(future));
 
     for (let i = 0; i < ticks; i++) {
         assert(!until(live), label + ' finished early in live play');
@@ -130,7 +130,7 @@ compare(
 );
 assert(!live.base.jump && !live.base.recoil, 'defeat retires remaining flight/contact momentum');
 assert(live.stats.kills > 0 && live.stats.losses > 0);
-assert(getBattleReport(live)?.latest?.defeat);
+assert(battleReports.read(live)?.latest?.defeat);
 assert.equal(createForecast(live).advance(10), 0);
 
 // Independent siblings can explore incompatible choices at the same tick.

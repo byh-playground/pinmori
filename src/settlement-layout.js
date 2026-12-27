@@ -1,5 +1,5 @@
 import { SeededPRNG, statelessRandom } from './simulation-sdk.js';
-import { combatPower } from './combat-power.js';
+import { CombatPower } from './combat-power.js';
 import { rulesOf } from './mode-rules.js';
 import { SettlementProfile, SETTLEMENT_STYLES } from './settlement-profile.js';
 import { CORE_REPAIR_COST, getRectPreview, getVillageExpansion } from './sim.js';
@@ -21,7 +21,7 @@ function attributes(config) {
     if (attributeCache.has(config)) return attributeCache.get(config);
     const values = Object.fromEntries(recipes.map(({ type }) => {
         const def = config.buildings[type];
-        const power = combatPower({ buildings: [{ type, progress: 1 }] }, []).full;
+        const power = CombatPower.ofVillage({ buildings: [{ type, progress: 1 }] }, []).full;
         const draw = def.weapon ? 1000 * def.weapon.energy / def.weapon.intervalMs :
             def.energyPerSecond ?? (def.energyPerScan ? 1000 * def.energyPerScan / def.scanIntervalMs : 0);
         return [type, { power, net: (def.powerPerSecond ?? 0) - draw }];

@@ -1,7 +1,7 @@
 import { boardPlayerIds, boardRecord, campaignVisible, processingBoardId, savedBoardVillages } from './board-runtime.js';
 import { VillageIdentity } from './village-identity.js';
 import { villageFaction } from './content.js';
-import { combatPower, riskBand } from './combat-power.js';
+import { CombatPower } from './combat-power.js';
 import { CONFIG } from './sim.js';
 import { inScanRange } from './radar.js';
 
@@ -81,7 +81,7 @@ export function noteVillageScan(state, scan, notify) {
         }
     }
     if (!seen.size) return;
-    const own = combatPower(state, []).full;
+    const own = CombatPower.ofVillage(state, []).full;
     for (const v of seen.values()) {
         const who = v.identity;
         const slot = v.villageSlot;
@@ -89,13 +89,13 @@ export function noteVillageScan(state, scan, notify) {
         const prior = previous?.id === v.id ? previous : null;
         if (previous && !prior && !previous.gone)
             publish(state, notify, 'lost', previous.identity);
-        const power = Math.round(combatPower({ buildings: v.layout }, []).full);
+        const power = Math.round(CombatPower.ofVillage({ buildings: v.layout }, []).full);
         const from = Math.min(prior?.power ?? power, power);
         const growth = power - from >= Math.max(8, from * 0.25);
         if (growth) publish(state, notify, 'growth', who, { from, to: power });
         if (VillageIdentity.isChampion(who) && !VillageIdentity.isChampion(prior?.identity)) publish(state, notify, 'rise', who);
         else if (who.wins > (prior?.identity.wins ?? 0)) publish(state, notify, 'record', who);
-        else if (!prior && !who.rivalry && riskBand(own, power) === 'extreme')
+        else if (!prior && !who.rivalry && CombatPower.riskBand(own, power) === 'extreme')
             publish(state, notify, 'threat', who, { to: power });
         if (who.rivalry && (!prior || prior.identity.rivalry < who.rivalry || state.tick - prior.tick > 2 * interval))
             publish(state, notify, 'arrival', who);

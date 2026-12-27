@@ -1,7 +1,7 @@
 import { occupiesCell } from './grid-patterns.js';
 import { CONFIG, getDemolitionPreview } from '@game/sim';
 import { boardRecord, boardDefinition } from './board-runtime.js';
-import { riskBand } from './combat-power.js';
+import { CombatPower } from './combat-power.js';
 import { chunkAt } from './world-ecology.js';
 
 // Point along the opening village's approach. The vein is just off this line.
@@ -81,7 +81,7 @@ export function radarPlan(state, guide) {
 }
 
 function fitsFieldSquad(view, power) {
-    const risk = riskBand(view.power.troops, power);
+    const risk = CombatPower.riskBand(view.power.troops, power);
     return view.power.troops > 0 && (risk === 'favored' || risk === 'even');
 }
 
