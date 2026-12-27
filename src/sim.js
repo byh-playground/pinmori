@@ -1550,7 +1550,7 @@ function boardSpawnAdapter(state, definition) {
                 const unit = addUnit(state, species.role, 1, point.x, point.y, {
                     level: site.level, boss: true, giant: site.giant,
                     spawnOrigin: { boardId: definition.boardId, zoneId: site.zoneId, habitatId: site.id, generation },
-                    loot: WorldPressure.loot(site.level, species.loot),
+                    loot: WorldEcology.loot(site.level, species.loot),
                 });
                 unit.homeX = site.home.x;
                 unit.homeY = site.home.y;
@@ -6663,7 +6663,7 @@ function pruneSalvage(state) {
 function dropUnitLoot(state, unit) {
     const baseLoot = CONFIG.units[unit.type].loot ?? OPEN_WORLD.baseLoot;
     const level = UnitGrowth.levelOf(unit);
-    addNode(state, unit.x, unit.y, unit.loot ?? (CampaignBoards.isOpen(state) ? WorldPressure.loot(level, baseLoot) : baseLoot));
+    addNode(state, unit.x, unit.y, unit.loot ?? (CampaignBoards.isOpen(state) ? WorldEcology.loot(level, baseLoot) : baseLoot));
 }
 
 function lifeAgeMs(village, now) {

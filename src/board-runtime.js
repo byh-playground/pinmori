@@ -1,8 +1,8 @@
+import { BoardLayout } from './campaign-board-layout.js';
+import { CampaignTerrainLayout } from './campaign-terrain-layout.js';
 // Board storage and runtime selection are independent of the presentation camera.
 import { WORLD_LINKS, WORLD_ROSTERS, STRONGHOLDS } from './content.js';
-import {
-    OPEN_WORLD, makeBoardDefinition, WorldEcology, EcologyGrid, localPortals,
-} from './world-ecology.js';
+import { OPEN_WORLD, WorldEcology, EcologyGrid } from './world-ecology.js';
 
 const CAMPAIGN_PLAYER_IDS = Object.freeze([0]);
 const localFields = ['units', 'nodes', 'villages', 'projectiles', 'effects', 'combatAlerts', 'aiAcc'];
@@ -89,7 +89,7 @@ export class CampaignBoards {
         let result = this.#definitions.get(id);
         if (!result) {
             if (!this.#config) throw new Error('Campaign runtime not attached');
-            result = makeBoardDefinition(
+            result = BoardLayout.define(
                 this.#root.seed,
                 id,
                 this.#config.boards,
@@ -154,7 +154,11 @@ export class CampaignBoards {
     static portals(state) {
         // Also works on a borrowed presentation frame, which carries no authoritative runtime.
         const root = CampaignBoards.root(state);
-        return localPortals(CampaignBoards.processingBoard(state), WORLD_LINKS, root.openWorld?.generationVersion);
+        return CampaignTerrainLayout.portals(
+            CampaignBoards.processingBoard(state),
+            WORLD_LINKS,
+            root.openWorld?.generationVersion,
+        );
     }
 }
 
