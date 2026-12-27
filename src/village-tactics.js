@@ -5,7 +5,7 @@ import { statelessRandom } from './simulation-sdk.js';
 import { CONFIG, SALVAGE, hasFacility, hostile } from './sim.js';
 import { expeditionValue } from './expedition-value.js';
 import { CampaignBoards, CampaignNeighborhood } from './board-runtime.js';
-import { chunkAt } from './world-ecology.js';
+import { EcologyGrid } from './world-ecology.js';
 import { VillageHull } from './village-footprint.js';
 import { VillageJumpPolicy } from './village-jump-policy.js';
 import { UnitGrowth } from './unit-growth.js';
@@ -40,7 +40,7 @@ function observations(v) {
     const allies = v.units.filter(u => u.villageId === v.id && u.hp > 0);
     const rules = rulesOf(v);
     const chunks = CampaignNeighborhood.playerNeighborhood(v.base, allies, v.id);
-    const sees = point => chunks.has(chunkAt(point.x, point.y));
+    const sees = point => chunks.has(EcologyGrid.chunk(point.x, point.y));
     const roaming = rules.roamingVillages && v.villageSlot != null;
     const radar = roaming && v.buildings.find(b => b.type === 'radar' && b.progress === 1);
     const scan = radar?.scan && radar.scan.boardId === v.boardId &&

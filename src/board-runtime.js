@@ -1,18 +1,7 @@
 // Board storage and runtime selection are independent of the presentation camera.
 import { WORLD_LINKS, WORLD_ROSTERS, STRONGHOLDS } from './content.js';
 import {
-    OPEN_WORLD,
-    makeBoardDefinition,
-    createEcology,
-    activeChunks,
-    chunkAt,
-    chunkWithinRadius,
-    onBoard,
-    wakeChunks,
-    putSleeping,
-    reveal,
-    discoveredAt,
-    localPortals,
+    OPEN_WORLD, makeBoardDefinition, WorldEcology, EcologyGrid, localPortals,
 } from './world-ecology.js';
 
 const CAMPAIGN_PLAYER_IDS = Object.freeze([0]);
@@ -156,7 +145,7 @@ export class CampaignBoards {
             effects: [],
             combatAlerts: {},
             aiAcc: 0,
-            ecology: createEcology(def),
+            ecology: WorldEcology.initial(def),
         };
         state.openWorld.boards[id] = record;
         state.openedRegions.push(id);
@@ -177,20 +166,20 @@ export class CampaignNeighborhood {
         return [base, ...units.filter((unit) => unit.villageId === id && unit.hp > 0)];
     }
     static playerNeighborhood(base, units, id = 0, radius = OPEN_WORLD.activeRadius) {
-        return activeChunks(CampaignNeighborhood.#playerSources(base, units, id), radius);
+        return EcologyGrid.active(CampaignNeighborhood.#playerSources(base, units, id), radius);
     }
     static visible(state, point) {
         if (!CampaignBoards.isOpen(state)) return true;
         if (
             !CampaignBoards.onPlayerBoard(state) ||
-            !onBoard(point) ||
+            !EcologyGrid.contains(point) ||
             !state.base ||
             state.base.hp <= 0 ||
             (point.boardId != null && point.boardId !== CampaignBoards.playerBoard(state))
         )
             return false;
-        const key = chunkAt(point.x, point.y);
-        if (chunkWithinRadius(key, state.base)) return true;
+        const key = EcologyGrid.chunk(point.x, point.y);
+        if (EcologyGrid.within(key, state.base)) return true;
         return state.units.some(
             (unit) =>
                 unit.villageId ===
@@ -199,12 +188,12 @@ export class CampaignNeighborhood {
                             ? state.villages.find((v) => v.base === state.base)?.id
                             : 0)) &&
                 unit.hp > 0 &&
-                chunkWithinRadius(key, unit),
+                EcologyGrid.within(key, unit),
         );
     }
     static discovered(state, x, y) {
         const record = CampaignBoards.record(state, CampaignBoards.playerBoard(state));
-        return !!record && discoveredAt(record.ecology, x, y);
+        return !!record && WorldEcology.for(record.ecology).discoveredAt(x, y);
     }
     // Only player-owned live actors are activity sources. A camera, enemy, or shot
     // never recursively expands the active area; the retained ring prevents edge churn.
@@ -215,7 +204,7 @@ export class CampaignNeighborhood {
         const playerIds = CampaignBoards.playerIds(state);
         const players = state.villages.filter((v) => playerIds.includes(v.id) && v.base.hp > 0);
         const liveIds = new Set(players.map((v) => v.id));
-        return activeChunks(
+        return EcologyGrid.active(
             [
                 ...players.map((v) => v.base),
                 ...state.units.filter((unit) => liveIds.has(unit.villageId) && unit.hp > 0),
@@ -231,12 +220,12 @@ export class BoardPopulation {
         this.#record = record;
     }
     static #contains(chunks, point) {
-        return chunks.has(chunkAt(point.x, point.y));
+        return chunks.has(EcologyGrid.chunk(point.x, point.y));
     }
     static #shotNear(chunks, shot) {
         return (
             BoardPopulation.#contains(chunks, shot) ||
-            (Number.isFinite(shot.tx) && Number.isFinite(shot.ty) && chunks.has(chunkAt(shot.tx, shot.ty)))
+            (Number.isFinite(shot.tx) && Number.isFinite(shot.ty) && chunks.has(EcologyGrid.chunk(shot.tx, shot.ty)))
         );
     }
     static #villageChunks = new WeakMap();
@@ -246,8 +235,8 @@ export class BoardPopulation {
     static #dormantNear(entry, chunks) {
         let occupied = BoardPopulation.#villageChunks.get(entry);
         if (!occupied) {
-            occupied = new Set([chunkAt(entry.village.base.x, entry.village.base.y)]);
-            for (const unit of entry.units) occupied.add(chunkAt(unit.x, unit.y));
+            occupied = new Set([EcologyGrid.chunk(entry.village.base.x, entry.village.base.y)]);
+            for (const unit of entry.units) occupied.add(EcologyGrid.chunk(unit.x, unit.y));
             BoardPopulation.#villageChunks.set(entry, occupied);
         }
         for (const key of occupied) if (chunks.has(key)) return true;
@@ -256,7 +245,7 @@ export class BoardPopulation {
     activate(state, remote = [], chunks = CampaignNeighborhood.simulationChunks(state)) {
         const record = this.#record,
             ec = record.ecology;
-        wakeChunks(ec, chunks, record.units);
+        WorldEcology.for(ec).wakeChunks(chunks, record.units);
         const remaining = [];
         for (const entry of ec.dormantVillages) {
             if (!remote.includes(entry.village.id) && !BoardPopulation.#dormantNear(entry, chunks)) {
@@ -310,7 +299,7 @@ export class BoardPopulation {
                 continue;
             }
             if (unit.spawnOrigin && !BoardPopulation.#contains(chunks, unit)) {
-                putSleeping(ec, unit);
+                WorldEcology.for(ec).putSleeping(unit);
                 continue;
             }
             record.units[write++] = unit;
@@ -329,7 +318,7 @@ export class BoardPopulation {
         });
         record.effects = record.effects.filter((fx) => BoardPopulation.#contains(chunks, fx));
         if (CampaignBoards.isOpen(state) && activeFactions.size)
-            reveal(ec, CampaignNeighborhood.simulationChunks(state));
+            WorldEcology.for(ec).reveal(CampaignNeighborhood.simulationChunks(state));
     }
     static villages(record) {
         return [...record.villages, ...record.ecology.dormantVillages.map((entry) => entry.village)];

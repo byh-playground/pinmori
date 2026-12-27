@@ -5,7 +5,7 @@ import { SettlementProfile } from './settlement-profile.js';
 import {
     BoardPopulation, CampaignBoards,
 } from './board-runtime.js';
-import { OPEN_WORLD, sleepingNear } from './world-ecology.js';
+import { OPEN_WORLD, WorldEcology } from './world-ecology.js';
 import { ownsRegion } from './multiplayer-region.js';
 import { regionZone } from './multiplayer-grid.js';
 import { playerIdentity } from './village-news.js';
@@ -85,7 +85,7 @@ export function sampleRadar(state) {
         }));
 
     const threats = scouting ? [] : threatSignals(state, board.units, p => inScanRange(state.base, p) && local(p),
-        sleepingNear(board.ecology, state.base, radius));
+        WorldEcology.for(board.ecology).sleepingNear(state.base, radius));
     return { x, y, deposits, villages, threats };
 }
 

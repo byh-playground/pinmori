@@ -701,7 +701,7 @@ await import('./lib/bomber-entry-smoke.mjs');
 await import('./expedition-goal-smoke.mjs');
 
 {
-    const { villageRespawnRange, villageDeath, serviceVillages } = await import('@game/world-ecology');
+    const {WorldPressure, WorldEcology} = await import('@game/world-ecology');
     const { BoardPopulation, CampaignBoards, CampaignNeighborhood } = await import('@game/board-runtime');
     const { joinMultiplayer, TIME } = await import('@game/sim');
     for (const [age, range] of [
@@ -712,26 +712,26 @@ await import('./expedition-goal-smoke.mjs');
         [300000, [50000, 100000]],
         [900000, [50000, 100000]],
     ]) {
-        assert.deepEqual(villageRespawnRange(age), range);
+        assert.deepEqual(WorldPressure.villageRange(age), range);
         const sim = createGame({ seed: 271828 });
         const def = CampaignBoards.definition(sim), ecology = CampaignBoards.record(sim).ecology;
         const slot = ecology.villageSlots[0];
         const resident = slot.entityId ?? 10;
         slot.entityId = resident;
-        assert.equal(villageDeath(def, ecology, slot.id, resident, 0, age), true);
+        assert.equal(WorldEcology.for(ecology).villageDeath(def, slot.id, resident, 0, age), true);
         assert(slot.dueMs >= range[0] && slot.dueMs <= range[1]);
-        assert.equal(villageDeath(def, ecology, slot.id, resident, 0, age), false);
+        assert.equal(WorldEcology.for(ecology).villageDeath(def, slot.id, resident, 0, age), false);
         const due = slot.dueMs;
         const generation = slot.sequence;
         let placements = 0;
         const adapter = { canPlace: () => true, create: () => { placements++; return resident + 1; } };
-        serviceVillages(def, ecology, due - 1, adapter, s => s === slot);
+        WorldEcology.for(ecology).serviceVillages(def, due - 1, adapter, s => s === slot);
         assert.equal(placements, 0);
-        serviceVillages(def, ecology, due, { ...adapter, canPlace: () => false }, s => s === slot);
+        WorldEcology.for(ecology).serviceVillages(def, due, { ...adapter, canPlace: () => false }, s => s === slot);
         assert.equal(placements, 0);
         assert(slot.dueMs > due, 'unsafe slots retry without spawning');
-        serviceVillages(def, ecology, slot.dueMs, adapter, s => s === slot);
-        serviceVillages(def, ecology, slot.dueMs, adapter, s => s === slot);
+        WorldEcology.for(ecology).serviceVillages(def, slot.dueMs, adapter, s => s === slot);
+        WorldEcology.for(ecology).serviceVillages(def, slot.dueMs, adapter, s => s === slot);
         assert.equal(placements, 1);
         assert.equal(slot.sequence, generation + 1);
     }
@@ -761,10 +761,10 @@ await import('./expedition-goal-smoke.mjs');
 
 {
     const { TIME } = await import('@game/sim');
-    const { OPEN_WORLD, survivalWait } = await import('@game/world-ecology');
+    const {OPEN_WORLD, WorldPressure} = await import('@game/world-ecology');
     const { BoardPopulation, CampaignBoards, CampaignNeighborhood } = await import('@game/board-runtime');
     const { raidIntervalMs } = OPEN_WORLD.villagePressure;
-    assert.deepEqual([0, 150000, 300000, 600000].map(age => survivalWait(raidIntervalMs, age)),
+    assert.deepEqual([0, 150000, 300000, 600000].map(age => WorldPressure.interval(raidIntervalMs, age)),
         [120000, 90000, 60000, 60000]);
     const sim = createGame({ seed: 271828 });
     const record = CampaignBoards.record(sim);

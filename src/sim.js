@@ -41,9 +41,7 @@ import {
 } from './content.js';
 import { MULTIPLAYER_TICK_MS } from './multiplayer-protocol.js';
 import {
-    OPEN_WORLD, createEcology, worldLoot, zoneAt, habitatDeath, villageDeath, survivalWait,
-    serviceHabitats, serviceVillages, hasDueHabitats, hasDueVillages, withinOrigin,
-    createPlacementIndex, sleepingNear, chunkAt, putSleeping,
+    OPEN_WORLD, WorldEcology, WorldPressure, EcologyGrid,
 } from './world-ecology.js';
 import {
     BoardPopulation, CampaignBoards, CampaignNeighborhood,
@@ -847,7 +845,7 @@ function canPlaceBirth(state, x, y, radius) {
         !state.villages.some(v => VillageHull.distance(v.base, { x, y }) < radius) &&
         (!CampaignBoards.isOpen(state) || (
             !CampaignBoards.record(state).ecology.dormantVillages.some(({ village }) => VillageHull.distance(village.base, { x, y }) < radius) &&
-            !sleepingNear(CampaignBoards.record(state).ecology, { x, y }, radius + actorRadiusLimit(state))
+            !WorldEcology.for(CampaignBoards.record(state).ecology).sleepingNear({ x, y }, radius + actorRadiusLimit(state))
                 .some(u => DISTANCE(u, { x, y }) < u.radius + radius)
         ));
 }
@@ -1184,7 +1182,7 @@ export function defeatPlayer(state) {
 // survives sleep/restore; losing a squad must never grant another free roster.
 function deploySettlements(state, chunks, remote = []) {
     for (const v of state.villages) {
-        if (!v.pendingRoster || (!remote.includes(v.id) && !chunks.has(chunkAt(v.base.x, v.base.y)))) continue;
+        if (!v.pendingRoster || (!remote.includes(v.id) && !chunks.has(EcologyGrid.chunk(v.base.x, v.base.y)))) continue;
         delete v.pendingRoster;
         seedSquads(v);
     }
@@ -1513,7 +1511,7 @@ const CAMP_POST_REACH = new Map(
 function refillDeposits(state, chunks = null) {
     const deposits = CampaignBoards.isOpen(state) ? CampaignBoards.definition(state).deposits : DEPOSITS;
     for (const node of state.nodes) {
-        if (node.deposit === undefined || (chunks && !chunks.has(chunkAt(node.x, node.y)))) continue;
+        if (node.deposit === undefined || (chunks && !chunks.has(EcologyGrid.chunk(node.x, node.y)))) continue;
         const { perSecond, max } = deposits[node.deposit];
         node.parts = Math.min(max, node.parts + perSecond);
     }
@@ -1522,7 +1520,7 @@ function boardSpawnAdapter(state, definition) {
     const record = CampaignBoards.record(state), rt = runtime(state);
     let grid;
     const near = [];
-    const index = () => grid ??= createPlacementIndex(record.units, record.ecology);
+    const index = () => grid ??= EcologyGrid.placement(record.units);
     const players = CampaignBoards.onPlayerBoard(state) ? state.villages.filter(v => playerOwned(v) && v.base.hp > 0) : [];
     const playerIds = new Set(players.map(v => v.id));
     const allies = record.units.filter(u => playerIds.has(u.villageId) && u.hp > 0);
@@ -1532,7 +1530,7 @@ function boardSpawnAdapter(state, definition) {
         allies.every(u => DISTANCE(u, point) >= OPEN_WORLD.exclusion + u.radius + radius);
     const nearby = (point, radius) => {
         index().queryCircle(point.x, point.y, radius, near);
-        return [...near, ...sleepingNear(record.ecology, point, radius)];
+        return [...near, ...WorldEcology.for(record.ecology).sleepingNear(point, radius)];
     };
     const habitatRadius = (site) => GIANTS[site.giant].radius * UnitGrowth.size(site.level);
     return {
@@ -1552,7 +1550,7 @@ function boardSpawnAdapter(state, definition) {
                 const unit = addUnit(state, species.role, 1, point.x, point.y, {
                     level: site.level, boss: true, giant: site.giant,
                     spawnOrigin: { boardId: definition.boardId, zoneId: site.zoneId, habitatId: site.id, generation },
-                    loot: worldLoot(site.level, species.loot),
+                    loot: WorldPressure.loot(site.level, species.loot),
                 });
                 unit.homeX = site.home.x;
                 unit.homeY = site.home.y;
@@ -1561,9 +1559,9 @@ function boardSpawnAdapter(state, definition) {
                     rt.field.segmentClear(prior.x,prior.y,p.x,p.y,r,null,true,0) &&
                     villages.every(v => VillageHull.distance(v.base,p) >= r));
                 // Real ID and HP exist even when the spawn is outside the active area.
-                if (!simulationChunksForSpawn.has(chunkAt(unit.x, unit.y))) {
+                if (!simulationChunksForSpawn.has(EcologyGrid.chunk(unit.x, unit.y))) {
                     record.units.pop();
-                    putSleeping(record.ecology, unit);
+                    WorldEcology.for(record.ecology).putSleeping(unit);
                 } else index().insert(unit, unit.x, unit.y);
                 return unit.id;
             },
@@ -1598,11 +1596,11 @@ function serviceOpenBoard(state, initial = false, chunks = CampaignNeighborhood.
     const def = CampaignBoards.definition(state);
     const width = OPEN_WORLD.boardSize / OPEN_WORLD.simulationChunk;
     const zones = new Set();
-    for (const key of chunks) zones.add(zoneAt(
+    for (const key of chunks) zones.add(EcologyGrid.zone(
         (key % width + 0.5) * OPEN_WORLD.simulationChunk,
         (Math.floor(key / width) + 0.5) * OPEN_WORLD.simulationChunk,
     ));
-    const near = (point) => chunks.has(chunkAt(point.x, point.y));
+    const near = (point) => chunks.has(EcologyGrid.chunk(point.x, point.y));
     const habitatEligible = (habitat) => {
         if (habitat.regionAbsent || (worldOf(state).multiplayer && !ownsRegion(worldOf(state),habitat.regionZone))) return false;
         if (initial) return true;
@@ -1610,13 +1608,13 @@ function serviceOpenBoard(state, initial = false, chunks = CampaignNeighborhood.
     };
     const roaming = rulesOf(state).roamingVillages;
     const villageEligible = (slot) => !slot.regionAbsent && (!worldOf(state).multiplayer || ownsRegion(worldOf(state),slot.regionZone)) && (initial || roaming || near(def.villages[slot.id].home));
-    const habitatDue = hasDueHabitats(ecology, now, habitatEligible);
-    const villageDue = hasDueVillages(ecology, now, villageEligible);
+    const habitatDue = WorldEcology.for(ecology).hasDueHabitats(now, habitatEligible);
+    const villageDue = WorldEcology.for(ecology).hasDueVillages(now, villageEligible);
     if (!habitatDue && !villageDue) return;
     const adapter = boardSpawnAdapter(state, def);
-    if (villageDue) serviceVillages(def, ecology, now, adapter.village, villageEligible);
+    if (villageDue) WorldEcology.for(ecology).serviceVillages(def, now, adapter.village, villageEligible);
     adapter.refreshChunks();
-    if (habitatDue) serviceHabitats(def, ecology, now, adapter.habitat, habitatEligible);
+    if (habitatDue) WorldEcology.for(ecology).serviceHabitats(def, now, adapter.habitat, habitatEligible);
 }
 
 function placeBoardDeposits(state, definition) {
@@ -2914,12 +2912,12 @@ function planLocalArrival(state, exit, army, movingBase = state.base, movingOwne
     const villages = BoardPopulation.villages(CampaignBoards.record(state)).filter(v => v.id !== movingOwner && v.base.hp > 0);
     const terrain = villageNavigation(rt, movingBase).terrain;
     const shape = VillageFrame.shape(movingBase), radius = DMath.hypot(shape.halfWidth, shape.halfHeight);
-    const grid = createPlacementIndex(state.units.filter(u => u.villageId !== movingOwner), ec);
+    const grid = EcologyGrid.placement(state.units.filter(u => u.villageId !== movingOwner));
     const nearby = [];
     const reach = radius + actorRadiusLimit(state);
     const candidates = point => {
         grid.queryCircle(point.x, point.y, reach, nearby);
-        return [...nearby,...sleepingNear(ec,point,reach)];
+        return [...nearby,...WorldEcology.for(ec).sleepingNear(point,reach)];
     };
     const landing = landingPoints.find((point) => {
         const p = { ...movingBase, ...point };
@@ -3687,14 +3685,14 @@ function combatResponse(state, rt, unit) {
     const post = combatAnchor(world, unit);
     const leash = Math.max(post.leashRadius ?? COMBAT_AI.looseLeash, responseLeash(post));
     if (unit.spawnOrigin) {
-        if (!withinOrigin(CampaignBoards.definition(world),unit,point) || !withinOrigin(CampaignBoards.definition(world),unit,unit)) return null;
+        if (!EcologyGrid.withinOrigin(CampaignBoards.definition(world),unit,point) || !EcologyGrid.withinOrigin(CampaignBoards.definition(world),unit,unit)) return null;
     } else if (!sameCombatBoard(world, unit, point) || DISTANCE(post, point) > leash || DISTANCE(post, unit) > leash) return null;
     return { target, point, leash };
 }
 function withinCombatArea(state, unit, point, response = null) {
     if (!sameCombatBoard(worldOf(state), unit, point)) return false;
     if (unit.villageId != null) return true;
-    if (unit.spawnOrigin) return withinOrigin(CampaignBoards.definition(state),unit,point) && withinOrigin(CampaignBoards.definition(state),unit,unit);
+    if (unit.spawnOrigin) return EcologyGrid.withinOrigin(CampaignBoards.definition(state),unit,point) && EcologyGrid.withinOrigin(CampaignBoards.definition(state),unit,unit);
     const post = combatAnchor(worldOf(state), unit);
     const leash = response?.leash ?? post.leashRadius ?? COMBAT_AI.looseLeash;
     return DISTANCE(post, point) <= leash && DISTANCE(post, unit) <= leash;
@@ -6665,7 +6663,7 @@ function pruneSalvage(state) {
 function dropUnitLoot(state, unit) {
     const baseLoot = CONFIG.units[unit.type].loot ?? OPEN_WORLD.baseLoot;
     const level = UnitGrowth.levelOf(unit);
-    addNode(state, unit.x, unit.y, unit.loot ?? (CampaignBoards.isOpen(state) ? worldLoot(level, baseLoot) : baseLoot));
+    addNode(state, unit.x, unit.y, unit.loot ?? (CampaignBoards.isOpen(state) ? WorldPressure.loot(level, baseLoot) : baseLoot));
 }
 
 function lifeAgeMs(village, now) {
@@ -6708,7 +6706,7 @@ function scheduleVillageRaids(state) {
         }
         const due = player.base.nextPressureRaidMs;
         if (due > now) continue;
-        const interval = survivalWait(raidIntervalMs, lifeAgeMs(player, now));
+        const interval = WorldPressure.interval(raidIntervalMs, lifeAgeMs(player, now));
         player.base.nextPressureRaidMs = now + interval;
         if (due === undefined || occupied.has(player.id)) continue;
         let chosen = null, nearest = Infinity;
@@ -6742,7 +6740,7 @@ function cleanDeaths(state, rt) {
         delete unit.special;
         const origin = unit.spawnOrigin;
         if (origin && ecology) {
-            habitatDeath(CampaignBoards.definition(state), ecology, origin, unit.id, state.elapsedMs);
+            WorldEcology.for(ecology).habitatDeath(CampaignBoards.definition(state), origin, unit.id, state.elapsedMs);
             // The population slot is free as soon as the kill is credited. Only
             // the body remains until landing, and no longer owns that spawn slot.
             if (isAirborneCorpse(unit)) delete unit.spawnOrigin;
@@ -6784,7 +6782,7 @@ function cleanDeaths(state, rt) {
         if (ecology && v.villageSlot != null) {
             const definition = CampaignBoards.definition(state);
             const age = rules.roamingVillages ? nearbySurvivalMs(state, definition.villages[v.villageSlot].home) : 0;
-            villageDeath(definition, ecology, v.villageSlot, v.id, state.elapsedMs, age);
+            WorldEcology.for(ecology).villageDeath(definition, v.villageSlot, v.id, state.elapsedMs, age);
         }
         const victor = state.villages.find(other =>
             other.factionId === v.base.lastHitFaction && hostile(other, v));
@@ -7987,7 +7985,7 @@ function restoreOpenCampaign(snapshot) {
             if (!Array.isArray(list)) fail();
             for (const u of list) if ((!u.spawnOrigin && !isAirborneCorpse(u)) ||
                 (u.hp <= 0 && !awaitingFuseBurst(u) && !isAirborneCorpse(u)) ||
-                String(chunkAt(u.x,u.y))!==key) fail();
+                String(EcologyGrid.chunk(u.x,u.y))!==key) fail();
         }
         let occupied=0;
         ec.habitats.forEach((habitat,index)=>{

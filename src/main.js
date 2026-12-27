@@ -44,7 +44,7 @@ import {
     getWorldPortals,
     getPortalTravel,
 } from '@game/sim';
-import { OPEN_WORLD, chunkAt } from '@game/world-ecology';
+import { OPEN_WORLD, EcologyGrid } from '@game/world-ecology';
 import { updateCombatHUD, renderEncounter } from './combat-hud.js';
 import { CampaignBoards, CampaignNeighborhood } from '@game/board-runtime';
 import { hasSalvage, presentSalvage } from '@game/salvage';
@@ -1975,9 +1975,9 @@ function reconPoint(view, rejected) {
     const dangers = [...view.villages, view.stronghold].filter(enemy => enemy && !enemy.cleared &&
         enemy.power && enemy.power.full > view.power.troops * 1.2);
     const safe = point => clearGroundPoint(map, point, gap) &&
-        !rejected.has(chunkAt(point.x, point.y)) &&
+        !rejected.has(EcologyGrid.chunk(point.x, point.y)) &&
         !dangers.some(enemy => DMath.hypot(enemy.x - point.x, enemy.y - point.y) < simulationChunk);
-    const unknown = point => !view.chunks.has(chunkAt(point.x, point.y)) && safe(point);
+    const unknown = point => !view.chunks.has(EcologyGrid.chunk(point.x, point.y)) && safe(point);
     // Choose the nearest unmapped lane rather than sending the player to a random compass heading.
     let best = null, nearest = Infinity;
     for (let y = simulationChunk / 2; y < height; y += simulationChunk) {
@@ -2006,12 +2006,12 @@ function scoutingDestination(view, visit) {
         if (!busy && !settling) {
             if (sees(point)) visit.recon = null;
             else if (point.issued != null && !state.base.target) {
-                visit.rejected.add(chunkAt(point.x, point.y));
+                visit.rejected.add(EcologyGrid.chunk(point.x, point.y));
                 visit.recon = null;
             }
         }
     }
-    const search = `${chunkAt(state.base.x, state.base.y)}:${view.chunks.size}:${view.reading?.tick}:${visit.rejected.size}`;
+    const search = `${EcologyGrid.chunk(state.base.x, state.base.y)}:${view.chunks.size}:${view.reading?.tick}:${visit.rejected.size}`;
     if (!visit.recon && search !== visit.lastScoutSearch) {
         visit.lastScoutSearch = search;
         visit.recon = reconPoint(view, visit.rejected);
@@ -4291,7 +4291,7 @@ function updateMinimap() {
             const fill = unit.villageId === shown.localVillageId ? '#a7dcf5' : '#dd8f85';
             markEnemy(unit.x, unit.y, 1, fill, 0.8);
         } else if (unit.side === 1 && hostileChunks) {
-            const key = chunkAt(unit.x, unit.y);
+            const key = EcologyGrid.chunk(unit.x, unit.y);
             const entry = hostileChunks.get(key) ?? { x: 0, y: 0, count: 0 };
             entry.x += unit.x;
             entry.y += unit.y;

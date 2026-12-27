@@ -75,11 +75,6 @@ const shuffle = (list, rng) => {
     }
     return list;
 };
-export const worldLoot = (level, base = C.baseLoot) => Math.round(base * UnitGrowth.power(level));
-export const zoneAt = (x, y) => clamp(Math.floor(y / C.zoneSize), 0, Z - 1) * Z +
-    clamp(Math.floor(x / C.zoneSize), 0, Z - 1);
-export const chunkAt = (x, y) => clamp(Math.floor(y / C.simulationChunk), 0, N - 1) * N +
-    clamp(Math.floor(x / C.simulationChunk), 0, N - 1);
 
 export function localPortals(boardId, links, generation) {
     const endpoint = generation === CAMPAIGN_TERRAIN_GENERATION
@@ -241,7 +236,7 @@ export function makeBoardDefinition(
     const { map, route, start, portals, ecologyAnchors, strongholds, reserved, noLandmarks } = terrain;
     const { landmarks } = map;
     const starter = generationVersion >= 2 && boardId === 0;
-    const safeZones = new Set(reserved.map(p => zoneAt(p.x, p.y)));
+    const safeZones = new Set(reserved.map(p => EcologyGrid.zone(p.x, p.y)));
     // A seed-defined connected-looking ordering, with required entry zones first.
     const zoneIds = Array.from({ length: Z * Z }, (_, id) => id);
     const anchor = zoneCenter([...safeZones][0]);
@@ -263,8 +258,8 @@ export function makeBoardDefinition(
     // slots for generation, sleeping, loot and respawning, not extra villages.
     const sites = route ? ROUTE_SETTLEMENTS[boardId] : [];
     const vacancies = villageCount - sites.length;
-    const forbiddenZones = new Set([...safeZones, ...strongholds.map(p => zoneAt(p.x,p.y))]);
-    for (const site of sites) forbiddenZones.add(zoneAt(site.x, site.y));
+    const forbiddenZones = new Set([...safeZones, ...strongholds.map(p => EcologyGrid.zone(p.x,p.y))]);
+    for (const site of sites) forbiddenZones.add(EcologyGrid.zone(site.x, site.y));
     const safeHomes = map.terrainWalls ? new Map(zones.flatMap((zone) => {
         const home = findTerrainVillageHome(zone, field, noLandmarks);
         return home ? [[zone.id, home]] : [];
@@ -295,7 +290,7 @@ export function makeBoardDefinition(
         return { id, zoneId: z.id, home };
     });
     for (const { x, y } of sites) {
-        const zoneId = zoneAt(x, y);
+        const zoneId = EcologyGrid.zone(x, y);
         villages.push({ id: villages.length, zoneId, home: { x, y } });
     }
     // Rank the fixed homes, not the roaming villages. Respawns reuse the
@@ -357,7 +352,7 @@ export function makeBoardDefinition(
             away(p, deposits, 650) && away(p, villages.map(v => v.home), 2200) &&
             away(p, portals, C.portalClearance) && away(p, strongholds, 2200));
         if (!home) throw new Error('No clear site for the opening village');
-        openingVillage = { id: villages.length, zoneId: zoneAt(home.x, home.y), home, rank: 0, tier: 0, opening: true };
+        openingVillage = { id: villages.length, zoneId: EcologyGrid.zone(home.x, home.y), home, rank: 0, tier: 0, opening: true };
         villages.push(openingVillage);
     }
     const jumpTarget = openingVillage ? openingVillage.home : null;
@@ -418,7 +413,6 @@ export function makeBoardDefinition(
     };
 }
 
-
 // Fixed giant homes. Placement is seed-deterministic and keeps habitats off
 // villages, portals, deposits and the opening route so the map reads as
 // villages plus landmarks, never a pack hiding on a resource.
@@ -440,7 +434,7 @@ function placeHabitats(seed, boardId, { field, start, starter, portals, reserved
                     x: int(rng, 1600, C.boardSize - 1600),
                     y: int(rng, 1600, C.boardSize - 1600),
                 };
-                const zone = zoneBounds(zoneAt(p.x, p.y));
+                const zone = zoneBounds(EcologyGrid.zone(p.x, p.y));
                 if (p.x < zone.x + 700 || p.x > zone.x + zone.w - 700 ||
                     p.y < zone.y + 700 || p.y > zone.y + zone.h - 700) continue;
                 if (!field.pointClear(p.x, p.y, radius + 90)) continue;
@@ -461,11 +455,74 @@ function placeHabitats(seed, boardId, { field, start, starter, portals, reserved
         homes.push(best);
     }
     return species.map((giant, id) => ({
-        id, zoneId: zoneAt(homes[id].x, homes[id].y), giant, level, home: homes[id],
+        id, zoneId: EcologyGrid.zone(homes[id].x, homes[id].y), giant, level, home: homes[id],
     }));
 }
 
-export function createEcology(definition) {
+export class WorldPressure {
+static loot(level, base = C.baseLoot) {return Math.round(base * UnitGrowth.power(level));}
+static interval(ms, survivalMs) {
+    const { fullAtMs, maxRate } = C.villagePressure;
+    const progress = clamp(survivalMs / fullAtMs, 0, 1);
+    return Math.round(ms * (1 - progress * (1 - 1 / maxRate)));
+}
+static villageRange(survivalMs) {return C.villageRespawnMs.map(ms => WorldPressure.interval(ms, survivalMs));}
+}
+
+export class EcologyGrid {
+static zone(x, y) {return clamp(Math.floor(y / C.zoneSize), 0, Z - 1) * Z +
+    clamp(Math.floor(x / C.zoneSize), 0, Z - 1);}
+static chunk(x, y) {return clamp(Math.floor(y / C.simulationChunk), 0, N - 1) * N +
+    clamp(Math.floor(x / C.simulationChunk), 0, N - 1);}
+static active(points, radius = C.activeRadius) {
+    const result = new Set();
+    const footprints = new Set();
+    for (const p of points) {
+        const minX = clamp(Math.floor((p.x - radius) / C.simulationChunk), 0, N - 1);
+        const maxX = clamp(Math.floor((p.x + radius) / C.simulationChunk), 0, N - 1);
+        const minY = clamp(Math.floor((p.y - radius) / C.simulationChunk), 0, N - 1);
+        const maxY = clamp(Math.floor((p.y + radius) / C.simulationChunk), 0, N - 1);
+        // Units occupying the same chunk footprint reveal exactly the same cells.
+        const footprint = ((minY * N + maxY) * N + minX) * N + maxX;
+        if (footprints.has(footprint)) continue;
+        footprints.add(footprint);
+        for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) result.add(y * N + x);
+    }
+    return result;
+}
+// This index contains active units; sleeping residents are looked up from their own chunk buckets.
+static placement(active, cellSize = 80) {
+    const grid = new UniformGrid({ width: C.boardSize, height: C.boardSize, cellSize, outside: 'clamp', track: 'identity' });
+    for (const u of active) grid.insert(u, u.x, u.y);
+    return grid;
+}
+// Sight and activity use the same chunk bounds. The finer fog bitmap is
+// only exploration history/terrain detail, not a second activation grid.
+static within(key, source, radius = C.activeRadius) {
+    const x = (key % N) * C.simulationChunk;
+    const y = Math.floor(key / N) * C.simulationChunk;
+    return source.x + radius >= x && source.x - radius < x + C.simulationChunk &&
+        source.y + radius >= y && source.y - radius < y + C.simulationChunk;
+}
+static contains(point) {
+    return point.x >= 0 && point.x < C.boardSize && point.y >= 0 && point.y < C.boardSize;
+}
+static withinOrigin(def, unit, point) {
+    const z = def.zones[unit.spawnOrigin.zoneId], p = C.pursuit;
+    return point.x >= z.x-p && point.x < z.x+z.w+p && point.y >= z.y-p && point.y < z.y+z.h+p;
+}
+}
+
+export class WorldEcology {
+// The persisted ecology is deliberately a DTO: forks and Worker/region receipts carry no owner,
+// cache, or methods. Restore and normal creation take exactly the same lookup path.
+static #owners = new WeakMap();
+#snapshot;
+#residentEntries;
+#residentBuckets;
+constructor(snapshot){this.#snapshot=snapshot}
+static for(snapshot){let owner=this.#owners.get(snapshot);if(!owner){owner=new WorldEcology(snapshot);this.#owners.set(snapshot,owner)}return owner}
+static initial(definition) {
     return {
         habitats: definition.habitats.map(({ id, zoneId, giant, home }) => ({ id, zoneId, giant, home: { ...home }, generation: 0, entityId: null, attempt: 0, dueMs: 0 })),
         villageSlots: definition.villages.map(v => ({ id: v.id, entityId: null, dueMs: 0, sequence: 0 })),
@@ -475,8 +532,8 @@ export function createEcology(definition) {
         discovered: Array(Math.ceil(F * F / 32)).fill(0),
     };
 }
-export function habitatDeath(def, ecology, origin, entityId, nowMs) {
-    const habitat = ecology.habitats[origin.habitatId];
+habitatDeath(def, origin, entityId, nowMs) {
+    const habitat = this.#snapshot.habitats[origin.habitatId];
     if (!habitat || origin.boardId !== def.boardId || origin.zoneId !== habitat.zoneId ||
         origin.generation !== habitat.generation || habitat.entityId !== entityId) return false;
     const rng = rand(def.seed, def.boardId, 604, habitat.id, habitat.generation, entityId & KEY_LIMIT);
@@ -485,14 +542,13 @@ export function habitatDeath(def, ecology, origin, entityId, nowMs) {
     habitat.attempt = 0;
     return true;
 }
-export const hasDueHabitats = (ecology, nowMs, eligible = () => true) =>
-    ecology.habitats.some(h => !h.regionAbsent && h.entityId === null && h.dueMs <= nowMs && eligible(h));
+hasDueHabitats(nowMs, eligible = () => true) {return this.#snapshot.habitats.some(h => !h.regionAbsent && h.entityId === null && h.dueMs <= nowMs && eligible(h));}
 // One giant per habitat, always the same species. The adapter owns the
 // player-exclusion and collision checks; a blocked home retries later
 // instead of popping in next to the player.
-export function serviceHabitats(def, ecology, nowMs, adapter, eligible = () => true) {
+serviceHabitats(def, nowMs, adapter, eligible = () => true) {
     let created = 0;
-    for (const habitat of ecology.habitats) {
+    for (const habitat of this.#snapshot.habitats) {
         if (habitat.regionAbsent || habitat.entityId !== null || habitat.dueMs > nowMs || !eligible(habitat)) continue;
         const site = def.habitats[habitat.id];
         const rng = rand(def.seed, def.boardId, 602, habitat.id, habitat.generation + 1, habitat.attempt);
@@ -502,7 +558,7 @@ export function serviceHabitats(def, ecology, nowMs, adapter, eligible = () => t
                 x: site.home.x + int(rng, -500, 500),
                 y: site.home.y + int(rng, -500, 500),
             };
-            if (zoneAt(point.x, point.y) !== site.zoneId) continue;
+            if (EcologyGrid.zone(point.x, point.y) !== site.zoneId) continue;
             if (adapter.canPlace(point, site)) { placed = point; break; }
         }
         if (!placed) { habitat.attempt++; habitat.dueMs = nowMs + C.retryMs; continue; }
@@ -514,26 +570,16 @@ export function serviceHabitats(def, ecology, nowMs, adapter, eligible = () => t
     }
     return created;
 }
-
-export function survivalWait(ms, survivalMs) {
-    const { fullAtMs, maxRate } = C.villagePressure;
-    const progress = clamp(survivalMs / fullAtMs, 0, 1);
-    return Math.round(ms * (1 - progress * (1 - 1 / maxRate)));
-}
-
-export const villageRespawnRange = survivalMs => C.villageRespawnMs.map(ms => survivalWait(ms, survivalMs));
-
-export function villageDeath(def, ecology, slotId, entityId, nowMs, survivalMs = 0) {
-    const slot = ecology.villageSlots[slotId];
+villageDeath(def, slotId, entityId, nowMs, survivalMs = 0) {
+    const slot = this.#snapshot.villageSlots[slotId];
     if (!slot || slot.entityId !== entityId) return false;
     slot.entityId = null;
-    slot.dueMs = nowMs + int(rand(def.seed, def.boardId, 501, slot.id, slot.sequence), ...villageRespawnRange(survivalMs));
+    slot.dueMs = nowMs + int(rand(def.seed, def.boardId, 501, slot.id, slot.sequence), ...WorldPressure.villageRange(survivalMs));
     return true;
 }
-export const hasDueVillages = (ecology, nowMs, eligible = () => true) =>
-    ecology.villageSlots.some(s => !s.regionAbsent && s.entityId === null && s.dueMs <= nowMs && eligible(s));
-export function serviceVillages(def, ecology, nowMs, adapter, eligible = () => true) {
-    for (const slot of ecology.villageSlots) {
+hasDueVillages(nowMs, eligible = () => true) {return this.#snapshot.villageSlots.some(s => !s.regionAbsent && s.entityId === null && s.dueMs <= nowMs && eligible(s));}
+serviceVillages(def, nowMs, adapter, eligible = () => true) {
+    for (const slot of this.#snapshot.villageSlots) {
         if (slot.regionAbsent || slot.entityId !== null || slot.dueMs > nowMs || !eligible(slot)) continue;
         const site = def.villages[slot.id], z = def.zones[site.zoneId];
         const rng = rand(def.seed, def.boardId, 502, slot.id, slot.sequence, slot.dueMs);
@@ -550,82 +596,47 @@ export function serviceVillages(def, ecology, nowMs, adapter, eligible = () => t
         slot.dueMs = 0;
     }
 }
-
-export function activeChunks(points, radius = C.activeRadius) {
-    const result = new Set();
-    const footprints = new Set();
-    for (const p of points) {
-        const minX = clamp(Math.floor((p.x - radius) / C.simulationChunk), 0, N - 1);
-        const maxX = clamp(Math.floor((p.x + radius) / C.simulationChunk), 0, N - 1);
-        const minY = clamp(Math.floor((p.y - radius) / C.simulationChunk), 0, N - 1);
-        const maxY = clamp(Math.floor((p.y + radius) / C.simulationChunk), 0, N - 1);
-        // Units occupying the same chunk footprint reveal exactly the same cells.
-        const footprint = ((minY * N + maxY) * N + minX) * N + maxX;
-        if (footprints.has(footprint)) continue;
-        footprints.add(footprint);
-        for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) result.add(y * N + x);
-    }
-    return result;
+putSleeping(unit) {
+    const key = EcologyGrid.chunk(unit.x, unit.y);
+    (this.#snapshot.sleeping[key] ??= []).push(unit);
 }
-export function putSleeping(ecology, unit) {
-    const key = chunkAt(unit.x, unit.y);
-    (ecology.sleeping[key] ??= []).push(unit);
-}
-export function wakeChunks(ecology, chunks, active) {
+wakeChunks(chunks, active) {
     for (const key of [...chunks].sort((a,b) => a-b)) {
-        const bucket = ecology.sleeping[key];
+        const bucket = this.#snapshot.sleeping[key];
         if (!bucket) continue;
         for (const unit of bucket) { delete unit.idleSinceMs; active.push(unit); }
-        delete ecology.sleeping[key];
+        delete this.#snapshot.sleeping[key];
     }
 }
 // Dormant resident armies keep ownership and production capacity intact. Their spatial
 // buckets are derived only when the immutable list of dormant entries changes.
-const residentBuckets = new WeakMap();
-export function dormantResidentBuckets(ecology) {
-    const entries = ecology.dormantVillages;
-    let buckets = residentBuckets.get(entries);
+dormantResidentBuckets() {
+    const entries = this.#snapshot.dormantVillages;
+    let buckets = this.#residentEntries === entries ? this.#residentBuckets : undefined;
     if (!buckets) {
         buckets = new Map();
         for (const entry of entries) for (const unit of entry.units) {
-            const key = chunkAt(unit.x, unit.y);
+            const key = EcologyGrid.chunk(unit.x, unit.y);
             let bucket = buckets.get(key);
             if (!bucket) buckets.set(key, bucket = []);
             bucket.push(unit);
         }
-        residentBuckets.set(entries, buckets);
+        this.#residentEntries = entries; this.#residentBuckets = buckets;
     }
     return buckets;
 }
-// A placement index uses actual units (including sleepers), not logical group centroids.
-export function createPlacementIndex(active, ecology, cellSize = 80) {
-    const grid = new UniformGrid({ width: C.boardSize, height: C.boardSize, cellSize, outside: 'clamp', track: 'identity' });
-    for (const u of active) grid.insert(u, u.x, u.y);
-    return grid;
-}
-export function sleepingNear(ecology, point, radius) {
+sleepingNear(point, radius) {
     const result = [];
-    const residents = dormantResidentBuckets(ecology);
-    for (const key of activeChunks([point], radius)) {
-        const bucket = ecology.sleeping[key];
+    const residents = this.dormantResidentBuckets();
+    for (const key of EcologyGrid.active([point], radius)) {
+        const bucket = this.#snapshot.sleeping[key];
         if (bucket) result.push(...bucket);
         const army = residents.get(key);
         if (army) result.push(...army);
     }
     return result;
 }
-// Sight and activity use the same chunk bounds. The finer fog bitmap is
-// only exploration history/terrain detail, not a second activation grid.
-export function chunkWithinRadius(key, source, radius = C.activeRadius) {
-    const x = (key % N) * C.simulationChunk;
-    const y = Math.floor(key / N) * C.simulationChunk;
-    return source.x + radius >= x && source.x - radius < x + C.simulationChunk &&
-        source.y + radius >= y && source.y - radius < y + C.simulationChunk;
-}
-export function onBoard(point) {
-    return point.x >= 0 && point.x < C.boardSize && point.y >= 0 && point.y < C.boardSize;
-}
-export function reveal(ecology, chunks) {
+reveal(chunks) {
     const cellsPerChunk = C.simulationChunk / C.fogCell;
     for (const key of chunks) {
         const x = (key % N) * cellsPerChunk;
@@ -633,17 +644,14 @@ export function reveal(ecology, chunks) {
         for (let cy = y; cy < y + cellsPerChunk; cy++) {
             for (let cx = x; cx < x + cellsPerChunk; cx++) {
                 const bit = cy * F + cx;
-                ecology.discovered[bit >>> 5] = (ecology.discovered[bit >>> 5] | (1 << (bit & 31))) >>> 0;
+                this.#snapshot.discovered[bit >>> 5] = (this.#snapshot.discovered[bit >>> 5] | (1 << (bit & 31))) >>> 0;
             }
         }
     }
 }
-export function discoveredAt(ecology, x, y) {
+discoveredAt(x, y) {
     if (x < 0 || x >= C.boardSize || y < 0 || y >= C.boardSize) return false;
     const bit = Math.floor(y / C.fogCell) * F + Math.floor(x / C.fogCell);
-    return Boolean(ecology.discovered[bit >>> 5] & (1 << (bit & 31)));
+    return Boolean(this.#snapshot.discovered[bit >>> 5] & (1 << (bit & 31)));
 }
-export function withinOrigin(def, unit, point) {
-    const z = def.zones[unit.spawnOrigin.zoneId], p = C.pursuit;
-    return point.x >= z.x-p && point.x < z.x+z.w+p && point.y >= z.y-p && point.y < z.y+z.h+p;
 }

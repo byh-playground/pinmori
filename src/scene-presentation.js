@@ -1,4 +1,4 @@
-import { chunkAt, onBoard } from '@game/world-ecology';
+import { EcologyGrid } from '@game/world-ecology';
 import { CampaignNeighborhood } from '@game/board-runtime';
 
 // Use the same neighborhood as the authority, but with interpolated actor
@@ -18,7 +18,7 @@ export class CampaignFrameVisibility {
     sees(point) {
         if (!this.base) return false;
         if (point.villageId === this.id) return true;
-        return onBoard(point) && this.chunks.has(chunkAt(point.x, point.y));
+        return EcologyGrid.contains(point) && this.chunks.has(EcologyGrid.chunk(point.x, point.y));
     }
 }
 export function retainVisible(items, sees) {

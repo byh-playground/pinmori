@@ -2,7 +2,7 @@ import { occupiesCell } from './grid-patterns.js';
 import { CONFIG, getDemolitionPreview } from '@game/sim';
 import { CampaignBoards } from './board-runtime.js';
 import { CombatPower } from './combat-power.js';
-import { chunkAt } from './world-ecology.js';
+import { EcologyGrid } from './world-ecology.js';
 
 // Point along the opening village's approach. The vein is just off this line.
 export function openingJumpDirection(state) {
@@ -119,7 +119,7 @@ function scoutWon(state, guide) {
     if (!target.order && scoutOrderMatches(state, target)) target.order = { x: state.order.x, y: state.order.y };
     if (target.order && view?.lastVictory?.id === target.id) return (target.won = true);
     // An unavailable contact is not a victory. Replace it only with another observed target.
-    const canSeeLastPosition = view?.chunks.has(chunkAt(target.x, target.y));
+    const canSeeLastPosition = view?.chunks.has(EcologyGrid.chunk(target.x, target.y));
     if (canSeeLastPosition && !view.villages.some(point => point.id === target.id)) guide.scout = null;
     return false;
 }

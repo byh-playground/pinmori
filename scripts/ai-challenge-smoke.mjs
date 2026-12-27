@@ -33,7 +33,7 @@ const { settlementLayout, economyCommand } = await import('../src/settlement-lay
 const { isUnlocked, challengeState } = await import('../src/challenges.js');
 const {BoardPopulation, CampaignBoards} =
     await import('../src/board-runtime.js');
-const { createEcology, serviceHabitats, serviceVillages } = await import('../src/world-ecology.js');
+const {WorldEcology} = await import('../src/world-ecology.js');
 
 // Exercise actual site selection, deployment and the seeded encounter roles.
 // No synthetic player money or unlocks enter the world generator.
@@ -42,10 +42,10 @@ for (const seed of [271828, 42, 8]) {
         const bosses = new Set();
         for (let board = 0; board < CONFIG.boards.length; board++) {
             const def = CampaignBoards.definition(world, board);
-            const ecology = createEcology(def);
+            const ecology = WorldEcology.initial(def);
             const targets = new Set();
             let next = 1;
-            serviceVillages(def, ecology, 0, {
+            WorldEcology.for(ecology).serviceVillages(def, 0, {
                 canPlace: () => true,
                 create(site) {
                     const { profile, specialty } = site;
@@ -71,7 +71,7 @@ for (const seed of [271828, 42, 8]) {
             if (board >= 1) assert(targets.has('bomberHall'));
             if (board >= 4) assert(targets.has('vertical'));
             let habitats = 0;
-            serviceHabitats(def, ecology, 0, {
+            WorldEcology.for(ecology).serviceHabitats(def, 0, {
                 canPlace: () => true,
                 create(site, point, generation) {
                     assert.equal(generation, 1);
