@@ -1,5 +1,11 @@
 # 핀모리 (Pinmori) 실행 계약
 
+## 0.74.10 — 미니맵 드래그 조작과 관문 카드 레이아웃 수정
+
+- 닫힌 미니맵은 일반적인 미니맵 조작을 한다: 누른 채 드래그하면 카메라가 실시간으로 따라가고, 탭하면 그 지점으로 카메라가 이동한다. 회로 지도(큰 지도)도 같은 드래그 이동을 하며, 드래그 후 놓을 때 접촉 선택이 오발하지 않는다. 건설 화면의 마을 시점 고정은 미니맵에도 적용된다.
+- 지도 상세(관문 행·접촉 목록·포털)는 지도가 열렸을 때만 보인다. 닫힌 미니맵 패널 안에 관문 카드가 남아 좁은 폭에서 깨지던 것을 고쳤다.
+- 저장 스키마 30과 공유 원정 38은 그대로다.
+
 ## 0.74.7 — 보스 서식지와 관문 마을 지도 상시 표시
 
 - 거대 보스 서식지 네 곳과 기판 관문 마을은 지도 랜드마크다. 레이더 유무·스캔 여부·거리와 무관하게 회로 지도와 미니맵에 상시 표시한다(보스 분홍 ▲+종 이름, 관문 ◆). 레이더 스캔은 마을·광맥·적 병력 탐지 역할을 그대로 유지한다.
@@ -1225,7 +1231,7 @@ VillageTerrain owns immutable route envelopes and its working MotionResult; Terr
 
 The Node and Durable Object room adapters instantiate the same MultiplayerRelayCore. RelayAdmissions owns capacity and tickets; RelayPeers owns socket membership; LiveRegionMembership owns the observer handoff, and RelayCounters / RelayDiagnostics own telemetry. The relay coordinates receipts only; no simulation rules or public protocol fields moved to the server.
 GameKit's named createSimulationRuntime is the sole required factory adapter: it constructs ExpeditionRuntime. That instance owns pump, source lifetime and visibility; ExpeditionConnectionPublisher owns telemetry cadence. ExpeditionPoseCodec and ExpeditionObservation only project versioned presentation data, never change game state.
-
+- 0.74.10: closed minimap drag-pans and tap-jumps the camera like a standard minimap; map details render only while the map is open, fixing the squeezed gate card on the field screen. Save schema 30 and shared simulation 38 are unchanged.
 - 0.74.7: giant habitats and the board gate stronghold are always-on map landmarks; radar keeps scouting villages, deposits and enemy forces. Save schema 30 and shared simulation 38 are unchanged.
 
 0.74.8: CampaignBoards owns map definitions and the scoped processing-board override per simulation branch. BoardPopulation owns wake/sleep transitions per board record. Forks share immutable initialized definitions, never mutable population or override state. Replay identity changes with player bytes; schema 30, shared simulation 38 and existing saves stay unchanged.
