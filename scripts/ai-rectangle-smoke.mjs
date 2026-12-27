@@ -16,9 +16,10 @@ registerHooks({
 const { CONFIG, createGame, getRectPreview, applyCommand } = await import('../src/sim.js');
 const { CombatPower } = await import('../src/combat-power.js');
 const { SettlementProfile } = await import('../src/settlement-profile.js');
-const { settlementLayout, economyCommand } = await import('../src/settlement-layout.js');
+const { SettlementPlanner, SettlementPurchases } = await import('../src/settlement-layout.js');
 const { rectangleSizes, rectangleTypes, fitsRectangle } = await import('../src/rect-build.js');
-const { createBrain, validBrain } = await import('../src/village-ai.js');
+const { VillageAI } = await import('../src/village-ai.js');
+const { VillageMind } = await import('../src/village-mind.js');
 const { completedChallenges } = await import('./lib/unlocked-fixture.mjs');
 
 const ordinary = rectangleSizes
@@ -32,7 +33,7 @@ for (let board = 0; board < 6; board++)
     for (let rank = 0; rank < 4; rank++)
         for (let slot = 0; slot < 24; slot++) {
             const profile = { ...SettlementProfile.forCamp(board, rank, slot, 271828), roaming: rank < 3 };
-            const layout = settlementLayout(profile, CONFIG);
+            const layout = SettlementPlanner.generate(profile, CONFIG);
             const base = { ...profile, hp: 1 };
             const resources = { parts: profile.partsBudget, energy: 0 };
             const replay = { status: 'playing', base, resources, buildings: [layout[0]] };
@@ -86,8 +87,8 @@ function choices(enemies = [], hardware = []) {
     const samples = [];
     const view = { enemies, cores: hardware.length ? [{ village: { buildings: hardware } }] : [] };
     for (let seed = 1; seed <= 120; seed++) {
-        const brain = createBrain('mixed', seed, 120);
-        const command = economyCommand(v, CONFIG, brain, { threat: true, view });
+        const brain = VillageMind.record('mixed', seed, 120);
+        const command = SettlementPurchases.decide(v, CONFIG, brain, { threat: true, view });
         assert.equal(command.type, 'buildRect');
         const { buildingType, col, row, w, h } = command;
         assert.ok(getRectPreview(v, buildingType, col, row, w, h).ok);
@@ -114,17 +115,17 @@ assert.deepEqual(choices(), baseline);
 v.resources.parts = 50;
 let brain;
 for (let seed = 0; seed < 120; seed++) {
-    brain = createBrain('artillery', seed, 120);
-    economyCommand(v, CONFIG, brain, {});
+    brain = VillageMind.record('artillery', seed, 120);
+    SettlementPurchases.decide(v, CONFIG, brain, {});
     if (brain.plan?.buildingType === 'artilleryHall') break;
 }
 assert.equal(brain.plan?.buildingType, 'artilleryHall');
-assert.ok(validBrain(brain, v.base));
+assert.ok(VillageAI.validBrain(brain, v.base));
 const saved = structuredClone(brain.plan);
-assert.equal(economyCommand(v, CONFIG, brain, {}), null);
+assert.equal(SettlementPurchases.decide(v, CONFIG, brain, {}), null);
 assert.equal(v.resources.parts, 50);
 v.resources.parts = CONFIG.buildings.artilleryHall.cost.parts;
-const purchase = economyCommand(v, CONFIG, brain, {});
+const purchase = SettlementPurchases.decide(v, CONFIG, brain, {});
 assert.deepEqual(purchase, saved);
 applyCommand(v, purchase);
 assert.equal(v.resources.parts, 0);
@@ -155,7 +156,7 @@ const buy = (type, seed = 1, style = 'mixed', progress = 1) => {
         enemies: item?.squad ? [{ type: item.squad.type, hp: 100, villageId: 1 }] : [],
         cores: type ? [{ target: { id: 1 }, gap: 100, village: { buildings: [{ type, progress }] } }] : [],
     };
-    return economyCommand(large, CONFIG, createBrain(style, seed), { view, threat: true });
+    return SettlementPurchases.decide(large, CONFIG, VillageMind.record(style, seed), { view, threat: true });
 };
 const seen = new Set();
 for (const style of Object.keys(SETTLEMENT_STYLES)) {

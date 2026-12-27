@@ -28,8 +28,8 @@ const {
     snapshotGame,
 } = await import('../src/sim.js');
 const { CombatPower } = await import('../src/combat-power.js');
-const { createBrain } = await import('../src/village-ai.js');
-const { settlementLayout, economyCommand } = await import('../src/settlement-layout.js');
+const { VillageMind } = await import('../src/village-mind.js');
+const { SettlementPlanner, SettlementPurchases } = await import('../src/settlement-layout.js');
 const { isUnlocked, challengeState } = await import('../src/challenges.js');
 const {BoardPopulation, CampaignBoards} =
     await import('../src/board-runtime.js');
@@ -51,7 +51,7 @@ for (const seed of [271828, 42, 8]) {
                     const { profile, specialty } = site;
                     if (!specialty) return next++;
                     assert(profile.rank > 0, 'do not overwrite the opening tier');
-                    const layout = settlementLayout(profile, CONFIG);
+                    const layout = SettlementPlanner.generate(profile, CONFIG);
                     assert(
                         layout.some((b) => b.type === specialty && b.progress === 1),
                         specialty,
@@ -129,8 +129,8 @@ const player = multiplayerPlayer(shared, 'player');
 assert.deepEqual(challengeState(player), challengeState(opponent));
 assert.notEqual(challengeState(player), challengeState(opponent));
 opponent.resources.parts = 5000;
-const brain = createBrain('rotor', 7);
-const order = economyCommand(opponent, CONFIG, brain, {});
+const brain = VillageMind.record('rotor', 7);
+const order = SettlementPurchases.decide(opponent, CONFIG, brain, {});
 assert.equal(order?.type, 'buildRect');
 assert(isUnlocked(opponent, order.buildingType));
 assert.equal(brain.savingParts, undefined);
@@ -139,7 +139,7 @@ if (!progress.unlocked.includes('ram')) progress.unlocked.push('ram');
 assert(!isUnlocked(player, 'ram'));
 const due = CONFIG.buildings.ram.cost.parts;
 opponent.resources.parts = due;
-const ram = economyCommand(opponent, CONFIG, brain, {});
+const ram = SettlementPurchases.decide(opponent, CONFIG, brain, {});
 assert.equal(ram?.buildingType, 'ram');
 assert.equal(getRectPreview(opponent, 'ram', ram.col, ram.row, ram.w, ram.h).cost.parts, due);
 player.resources.parts = due;

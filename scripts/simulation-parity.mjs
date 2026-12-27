@@ -171,7 +171,7 @@ assert.throws(() => new ForecastBranch(createMultiplayerWorld({ seed: 271828, pl
 
 // The short forecast is a regular engine world with no outside actors or policy recursion.
 const { runBattle, observedDeck, scannedDeck } = await import('../src/battle-forecast.js');
-const { stepStudy, considerRival } = await import('../src/tactical-forecast.js');
+const { TacticalStudies } = await import('../src/tactical-forecast.js');
 const { BoardPopulation, CampaignBoards, CampaignNeighborhood } = await import('@game/board-runtime');
 const sample = createGame({ seed: 271828 });
 const own = observedDeck(sample, sample.units, true);
@@ -201,19 +201,19 @@ assert.equal(trialWorld.effects.length + trialWorld.events.length + trialWorld.n
 const view = { power: { current: 10 }, allies: [], enemies: [], allowed: () => true, cores: [] };
 const village = sample.villages[0];
 const brain = home.brain;
-considerRival(home, brain, view);
+TacticalStudies.consider(home, brain, view);
 assert(!brain.study);
 view.cores.push({ target: village.base, gap: 700, strength: 10 });
 const observer = Object.create(home, { villages: { value: [home, village] } });
-considerRival(observer, brain, view);
+TacticalStudies.consider(observer, brain, view);
 assert(brain.study.scenario.b.buildings.every(b => !b.count));
-for (let i = 0; i < 13; i++) stepStudy(brain, sample.elapsedMs);
+for (let i = 0; i < 13; i++) TacticalStudies.advance(brain, sample.elapsedMs);
 const partial = snapshotGame(sample);
 const copied = restoreGame(partial);
 const savedBrain = BoardPopulation.villages(CampaignBoards.record(copied)).find(v => v.id === home.id).brain;
 assert.equal(savedBrain.study.cursor, 13);
 for (const subject of [brain, savedBrain]) {
-    for (let i = 0; i < 23; i++) stepStudy(subject, sample.elapsedMs);
+    for (let i = 0; i < 23; i++) TacticalStudies.advance(subject, sample.elapsedMs);
     assert(subject.study.verdict && !subject.study.scenario);
 }
 assert.deepEqual(savedBrain.study, brain.study);
@@ -221,7 +221,7 @@ const broken = BoardPopulation.villages(partial.openWorld.boards[0]).find(v => v
 broken.brain.study.cursor = 100000;
 assert.throws(() => restoreGame(partial));
 view.cores = [];
-considerRival(observer, brain, view);
+TacticalStudies.consider(observer, brain, view);
 assert(!brain.study);
 console.log('Local battle, fog, input isolation and AI study replay PASS');
 
@@ -266,7 +266,7 @@ assert.deepEqual(snapshotGame(loaded), snapshotGame(idle));
 console.log('Independent ownership, offscreen scouting, fog and replay PASS');
 
 // Same observations, same tradeoff, regardless of who controls the opponent.
-const { expeditionValue } = await import('../src/expedition-value.js');
+const { ExpeditionValuation } = await import('../src/expedition-value.js');
 const ore = { x: 1000, y: 1200, parts: 500 };
 const actor = {
     base: { x: 1000, y: 2000, hp: 4500, maxHp: 4500 },
@@ -276,7 +276,7 @@ const actor = {
 const rival = { id: 0, x: 2500, y: 2000, power: { full: 35 } };
 const remote = { ...rival, x: 6800 };
 const third = { id: 1, x: 1950, y: 2000, power: { full: 90 } };
-const valueFor = (...rivals) => expeditionValue({ ...actor, rivals });
+const valueFor = (...rivals) => new ExpeditionValuation({ ...actor, rivals });
 const close = valueFor(rival), far = valueFor(remote);
 const sameNPC = { target: { x: rival.x, y: rival.y, id: 77 }, strength: 35 };
 assert.equal(close.attack(rival), valueFor(sameNPC).attack(sameNPC));
@@ -285,7 +285,7 @@ assert(far.attack(remote) < far.gather(ore));
 assert(valueFor(rival, third).attack(rival) < close.attack(rival));
 assert(close.attack({ ...rival, fighting: true }) > close.attack(rival));
 assert(close.attack({ ...rival, caution: true }) < close.attack(rival));
-const damaged = expeditionValue({ ...actor, base: { ...actor.base, hp: 1500 }, rivals: [rival] });
+const damaged = new ExpeditionValuation({ ...actor, base: { ...actor.base, hp: 1500 }, rivals: [rival] });
 assert(damaged.attack(rival) < damaged.gather(ore));
 const clusters = [0, 1, 2].map(() => []);
 const board = (await import('@game/board-runtime')).CampaignBoards.definition(idle);

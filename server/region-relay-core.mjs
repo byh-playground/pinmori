@@ -5,7 +5,7 @@ import { RelayAdmissions } from './relay-admissions.mjs';
 import { TickTimingWindow } from '../src/multiplayer-tick-metrics.js';
 import { RelayDiagnostics } from './multiplayer-diagnostics.mjs';
 import { MULTIPLAYER_TICK_MS, MULTIPLAYER_CAPACITY, MULTIPLAYER_LIMITS, SNAPSHOT_MARKER, SNAPSHOT_LIMIT, COMMAND_LIMIT, REGION_REPORT_INTERVAL, LIVE_JOIN_TAIL_TICKS, LIVE_JOIN_TAIL_PACKETS, LIVE_JOIN_TAIL_BYTES, LIVE_JOIN_CAPTURE_MS } from '../src/multiplayer-protocol.js';
-import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, boardZones, validZones, planRegionPartitions } from '../src/multiplayer-grid.js';
+import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, RegionGrid } from '../src/multiplayer-grid.js';
 
 // One room-scoped input/membership coordinator, used by Node and Cloudflare Durable Objects.
 const REPORT_LEAD = 12;
@@ -145,7 +145,7 @@ export class MultiplayerRelayCore {
         // uninitialized board remains an indivisible authority allocation.
         for(const z of needed)if(this.#orphanZones.has(z)) {
             const board=Math.floor(z/ZONES_PER_BOARD);
-            for(const cell of boardZones(board))if(this.#orphanZones.has(cell))reset.add(cell);
+            for(const cell of RegionGrid.board(board))if(this.#orphanZones.has(cell))reset.add(cell);
         }
         return {sources:[...sources].sort((a,b)=>a.group.epoch-b.group.epoch),resetZones:MultiplayerRelayCore.#orderedZones(reset)};
     }
@@ -226,7 +226,7 @@ export class MultiplayerRelayCore {
         for(const g of this.#groups.values()){
             if(!g.report||g.observer?.returning||g.group.players.length<2)continue;
             let partitions;
-            try{partitions=planRegionPartitions(g.report.players,g.zones,g.report.links,[...this.#initializedBoards]);}catch{continue;}
+            try{partitions=RegionGrid.partitions(g.report.players,g.zones,g.report.links,[...this.#initializedBoards]);}catch{continue;}
             if(partitions.length>1&&partitions.every(part=>part.players.some(id=>this.#peers.live(id)&&!this.#peers.get(id).resumePending))){this.#startTransition({sources:[g],partitions,kind:'split'});return;}
         }
     }
@@ -263,7 +263,7 @@ export class MultiplayerRelayCore {
         if(t.kind==='split'){
             const source=t.sources[0];
             let latest;
-            try{latest=planRegionPartitions(source.report.players,source.zones,source.report.links,[...this.#initializedBoards]);}catch{this.#abort();return;}
+            try{latest=RegionGrid.partitions(source.report.players,source.zones,source.report.links,[...this.#initializedBoards]);}catch{this.#abort();return;}
             const planned=t.targets.map(x=>({players:x.group.players,zones:x.zones}));
             if(JSON.stringify(latest)!==JSON.stringify(planned)){this.#abort();return;}
         }
@@ -424,9 +424,9 @@ export class MultiplayerRelayCore {
         const g=this.#sourceForPlayer(p.id);if(!g||m.epoch!==g.group.epoch||!Number.isSafeInteger(m.tick)||m.tick<g.reportTick||m.tick>g.host.nextTick)return;
         const r=m.report;
         if(!r||!Array.isArray(r.players)||r.players.length>MULTIPLAYER_CAPACITY||
-            r.players.some(x=>!x||typeof x.id!=='string'||!validZones(x.zones)||!validZones(x.hard))||
-            !validZones(r.required)||!validZones(r.entryZones)||
-            !Array.isArray(r.links)||r.links.length>ALL_ZONES.length||r.links.some(x=>!validZones(x))||
+            r.players.some(x=>!x||typeof x.id!=='string'||!RegionGrid.valid(x.zones)||!RegionGrid.valid(x.hard))||
+            !RegionGrid.valid(r.required)||!RegionGrid.valid(r.entryZones)||
+            !Array.isArray(r.links)||r.links.length>ALL_ZONES.length||r.links.some(x=>!RegionGrid.valid(x))||
             !Array.isArray(r.initializedBoards)||r.initializedBoards.some(i=>!Number.isInteger(i)||i<0||i>=BOARD_COUNT)||
             !Array.isArray(r.clearedBoards)||r.clearedBoards.some(i=>!Number.isInteger(i)||i<0||i>=BOARD_COUNT))throw new Error('Invalid region report');
         // Older reports can still arrive while other replicas apply the scheduled activation.

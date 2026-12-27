@@ -7,7 +7,7 @@ import {
 } from './board-runtime.js';
 import { OPEN_WORLD, WorldEcology } from './world-ecology.js';
 import { ownsRegion } from './multiplayer-region.js';
-import { regionZone } from './multiplayer-grid.js';
+import { RegionGrid } from './multiplayer-grid.js';
 import { playerIdentity } from './village-news.js';
 
 export const RADAR_LIMITS = Object.freeze({ threats: 16, villages: 32 });
@@ -49,7 +49,7 @@ export function sampleRadar(state) {
     const board = CampaignBoards.record(state, boardId);
     const { x, y } = state.base;
     const radius = CONFIG.buildings.radar.scanRadius;
-    const local = (p) => ownsRegion(state.world ?? state, regionZone(boardId, p.x, p.y));
+    const local = (p) => ownsRegion(state.world ?? state, RegionGrid.at(boardId, p.x, p.y));
     const rules = rulesOf(state);
     const detailed = rules.localRadar;
 

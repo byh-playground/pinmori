@@ -16,15 +16,16 @@ import { ActorMotion } from './actor-motion.js';
 import { VillageIdentity } from './village-identity.js';
 import { noteVillageScan, noteRival, noteVillageDefeat, rememberedContact, validPlayerVillageIntel, validVillageNews } from './village-news.js';
 import { ownedRemoteEncounters, validEncounter } from './remote-encounter.js';
-import { stepFieldStudy, validStudy } from './tactical-forecast.js';
+import { TacticalStudies } from './tactical-forecast.js';
 import { SettlementProfile, SETTLEMENT_STYLES } from './settlement-profile.js';
 import { CombatPower } from './combat-power.js';
-import { settlementLayout } from './settlement-layout.js';
+import { SettlementPlanner } from './settlement-layout.js';
 import {
     hasOutput, suppressOutput, advanceEffects, presentationTimelines, battleReports,
 } from './simulation-output.js';
 export { battleReports, presentationTimelines } from './simulation-output.js';
-import { createBrain, validBrain, villageCommands } from './village-ai.js';
+import { VillageAI } from './village-ai.js';
+import { VillageMind } from './village-mind.js';
 import { validPart } from './body-layout.js';
 import { initArticulation, chainSpec, contactBodies, closestBody, prepareLink, finishLink, linkImpulse, coupleChain, validChain } from './articulated-body.js';
 import { CAMPAIGN_TERRAIN_GENERATION } from './campaign-terrain.js';
@@ -52,7 +53,7 @@ import {
 
 import { hasSalvage, presentSalvage } from './salvage.js';
 import { rulesOf } from './mode-rules.js';
-import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, boardZones, regionZone, zonesAround } from './multiplayer-grid.js';
+import { ALL_ZONES, BOARD_COUNT, ZONES_PER_BOARD, RegionGrid } from './multiplayer-grid.js';
 import { analyzeRegion, entityRegion, ownsRegion, stampRegionBoard, projectRegionSnapshot, composeRegionSnapshots, extractAbandonedShards, REGION_ID_STRIDE } from './multiplayer-region.js';
 import { UNIT_LEVEL, UnitGrowth } from './unit-growth.js';
 import {
@@ -174,7 +175,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.74.10',
+    version: '0.74.11',
     villageSpeed: 60,
     units: {
         worker: {
@@ -756,7 +757,7 @@ function growthLimit(profile, style, guard) {
 function settlementBrain(profile, style, guard) {
     // A group's preference is stable even when a later upgrade changes its map label.
     const identity = style === 'mixed' ? profile.style : style;
-    return createBrain(identity, profile.layoutSeed, growthLimit(profile, identity, guard));
+    return VillageMind.record(identity, profile.layoutSeed, growthLimit(profile, identity, guard));
 }
 
 function villageMaxHp(stage) {
@@ -770,7 +771,7 @@ function makeSettlement(state, site, profile) {
     const roaming = slotId != null && rulesOf(state).roamingVillages &&
         state.openWorld?.generationVersion === CAMPAIGN_TERRAIN_GENERATION;
     const identity = roaming ? VillageIdentity.create(state.seed, board, slotId, site.sequence) : null;
-    const layout = settlementLayout({ ...profile, roaming }, CONFIG);
+    const layout = SettlementPlanner.generate({ ...profile, roaming }, CONFIG);
     const style = SettlementProfile.styleOf(layout, profile.style);
     const brain = settlementBrain(profile, style, slotId == null || profile.opening);
     const fresh = initialGameState(state.mode, state.seed);
@@ -786,7 +787,7 @@ function makeSettlement(state, site, profile) {
         pendingRoster: true,
     };
     if (worldOf(state).multiplayer)
-        v.regionZone = slotId == null ? regionZone(board, x, y)
+        v.regionZone = slotId == null ? RegionGrid.at(board, x, y)
             : CampaignBoards.record(state).ecology.villageSlots[slotId].regionZone;
     for (const key of VILLAGE_FIELDS) v[key] = fresh[key];
     VillageWallet.for(v.resources).setParts(0);
@@ -1176,8 +1177,8 @@ function ownsDormantTurn(state, village, units, margin) {
     const own = zone => ownsRegion(world, zone);
     if (!own(village.regionZone)) return false;
     const board = CampaignBoards.processingBoard(state);
-    return zonesAround(board, village.base, margin).every(own) &&
-        units.every(unit => zonesAround(board, unit, margin).every(own));
+    return RegionGrid.around(board, village.base, margin).every(own) &&
+        units.every(unit => RegionGrid.around(board, unit, margin).every(own));
 }
 
 // Distant villages take staggered economic turns. Temporarily attach just
@@ -1297,7 +1298,7 @@ function settlementPolicy(v, allowJump = false) {
             return DMath.hypot(landing.x - out.x, landing.y - out.y) < 1;
         },
     } : undefined;
-    for (const command of villageCommands(v, v.brain, options)) {
+    for (const command of VillageAI.commands(v, v.brain, options)) {
         applyCommand(v, command);
         if (command.type === 'buildRect') {
             v.style = SettlementProfile.styleOf(v.buildings, v.brain.style);
@@ -1594,7 +1595,7 @@ function placeBoardStronghold(state, definition, site) {
 
 function initializeOpenBoard(state, id, player = null, preferred = null) {
     if (CampaignBoards.record(state, id)) return CampaignBoards.record(state, id);
-    if (state.multiplayer?.region && boardZones(id).some(z=>!ownsRegion(state,z))) throw new Error('Board initialization requires full board authority');
+    if (state.multiplayer?.region && RegionGrid.board(id).some(z=>!ownsRegion(state,z))) throw new Error('Board initialization requires full board authority');
     const record = CampaignBoards.for(state).newRecord(id), def = CampaignBoards.definition(state, id);
     if(state.multiplayer) {
         stampRegionBoard(state,record,def);
@@ -1899,7 +1900,7 @@ export function joinMultiplayer(world, playerId, assignedFaction = undefined, { 
             : PORTAL.exitSearchRadius + OPEN_WORLD.portalClearance;
         for(const point of candidates){
             if(actors.some(actor=>DISTANCE(actor,point)<OPEN_WORLD.exclusion+PORTAL.exitSearchRadius))continue;
-            if(world.multiplayer.region&&!zonesAround(0,point,entryRadius).every(z=>ownsRegion(world,z)))continue;
+            if(world.multiplayer.region&&!RegionGrid.around(0,point,entryRadius).every(z=>ownsRegion(world,z)))continue;
             plan=planLocalArrival(world,point,army,fresh.base,-1);
             if(plan)break;
         }
@@ -2032,7 +2033,7 @@ export function multiplayerRegionReport(world) {
     }
     const report=analyzeRegion(world,extra);
     // Entry-zone metadata is available even when board zero has no local shards.
-    report.entryZones=zonesAround(0,CampaignBoards.definition(world,0).start,margin+OPEN_WORLD.portalClearance);
+    report.entryZones=RegionGrid.around(0,CampaignBoards.definition(world,0).start,margin+OPEN_WORLD.portalClearance);
     report.clearedBoards=[...world.clearedRegions].sort((a,b)=>a-b);
     return report;
 }
@@ -2064,7 +2065,7 @@ export function recoverAbandonedMultiplayerRegions(world,zones,epoch,initialized
     const replacement=createMultiplayerWorld({seed:world.seed,playerId:'__abandoned__',idBase:epoch*REGION_ID_STRIDE});
     replacement.tick=world.tick;replacement.elapsedMs=world.elapsedMs;
     replacement.clearedRegions=[...world.clearedRegions];
-    for(const id of initializedBoards)if(id!==0&&boardZones(id).some(z=>zones.includes(z)))initializeOpenBoard(replacement,id);
+    for(const id of initializedBoards)if(id!==0&&RegionGrid.board(id).some(z=>zones.includes(z)))initializeOpenBoard(replacement,id);
     // Abandoned NPCs may regenerate, but do not restore a cleared world objective.
     for(const board of replacement.openWorld.boards)if(board&&world.clearedRegions.includes(board.boardId)) {
         removeClearedRegionOpponents(board);
@@ -3444,7 +3445,7 @@ function recordCombatAlert(state, target, source) {
     };
     if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !sameCombatBoard(world, target, point)) return;
     (world.combatAlerts ??= {})[key] = {
-        ...(world.multiplayer && {regionZone:target.regionZone ?? (target.isCore ? state.villages.find(v=>v.id===target.villageId)?.regionZone : undefined) ?? (target.spawnOrigin ? target.spawnOrigin.boardId*ZONES_PER_BOARD+target.spawnOrigin.zoneId : regionZone(CampaignBoards.processingBoard(state),target.x,target.y))}),
+        ...(world.multiplayer && {regionZone:target.regionZone ?? (target.isCore ? state.villages.find(v=>v.id===target.villageId)?.regionZone : undefined) ?? (target.spawnOrigin ? target.spawnOrigin.boardId*ZONES_PER_BOARD+target.spawnOrigin.zoneId : RegionGrid.at(CampaignBoards.processingBoard(state),target.x,target.y))}),
         sourceId, factionId: source.factionId ?? source.side ?? 0,
         x: point.x, y: point.y, expiresMs: world.elapsedMs + COMBAT_AI.responseMs,
     };
@@ -6502,7 +6503,7 @@ function scheduleVillageRaids(state) {
             nearest = d;
         }
         if (!chosen) continue;
-        chosen.brain.pressureRaid = { targetId: player.id, untilMs: now + raidIntervalMs };
+        VillageMind.of(chosen.brain).combat.assignRaid(player.id, now + raidIntervalMs);
         occupied.add(player.id);
     }
 }
@@ -6692,7 +6693,7 @@ const boardSystems = Object.entries({
         advanceEffects(state, dtMs);
     },
     simEconomy({ state, chunks, rules }) {
-        if (rules.fieldStudy) stepFieldStudy(state);
+        if (rules.fieldStudy) TacticalStudies.advanceBoard(state);
         if ((chunks || rules.expedition) && periodDue(state, TIMING.depositIntervalMs))
             refillDeposits(state, rules.roamingVillages ? null : chunks);
         if (rules.roamingVillages) {
@@ -7349,10 +7350,10 @@ function validateSquads(villages, units, shots, board, world, partialBoard = fal
         if (village.stats?.challenges && !validFieldMemory(village.stats.challenges.memory))
             throw new Error('Invalid field challenge memory');
         validateVillageMotion(village, players.has(village.id));
-        if (players.has(village.id) ? village.brain !== undefined : !validBrain(village.brain, village.base))
+        if (players.has(village.id) ? village.brain !== undefined : !VillageAI.validBrain(village.brain, village.base))
             throw new Error('저장된 마을 AI 정보가 잘못되었습니다.');
         if (village.brain?.study !== undefined &&
-            (!rulesOf(world).fieldStudy || !validStudy(village.brain.study, world, validateStudyDeck)))
+            (!rulesOf(world).fieldStudy || !TacticalStudies.isValid(village.brain.study, world, validateStudyDeck)))
             throw new Error('저장된 교전 예측 정보가 잘못되었습니다.');
         validateOrbit(village, world.nextId);
         for (const building of village.buildings) {
