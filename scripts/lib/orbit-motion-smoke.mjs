@@ -49,6 +49,7 @@ const before = enemy.hp;
 stepGame(game);
 assert(game.base.orbit.fast && game.base.orbit.speed > weapon.idleSpeed);
 assert(enemy.hp < before, 'a real powered ring hits on its circular sweep');
+assert(enemy.impact?.vzFP > 0, 'powered orb transfers lift');
 const saved = snapshotGame(game);
 assert.deepEqual(snapshotGame(restoreGame(saved)), saved, 'motor speed and radial state survive save/load');
 for (const unit of game.units) if (unit.factionId !== 0) unit.x += 900;

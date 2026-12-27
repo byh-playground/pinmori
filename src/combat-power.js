@@ -36,7 +36,7 @@ function outputRate(type, unit) {
     if (!special) return normal;
     // A fuse spends its bearer once. Other specials lock normal fire for
     // their warning, dash and recovery, then allow attacks during cooldown.
-    const burst = special.damage * estimate.areaTargets;
+    const burst = (special.referenceDamage ?? special.damage) * estimate.areaTargets;
     if (special.kind === 'fuse') return burst / special.tellMs;
     const cycle = special.tellMs + special.cooldownMs;
     const firing = Math.max(0, special.cooldownMs - special.recoverMs - (special.chargeMs ?? 0));
@@ -51,7 +51,16 @@ function fighterValue(type) {
     return Math.sqrt(health * output) * reachFactor(Math.max(unit.range, unit.special?.range ?? 0));
 }
 
+// Stable scouting weights in melee equivalents, before the reach bonus.
+// Contact damage depends on the bodies and velocities in an actual fight.
+// A change to the collision curve must not reroll seeded village budgets.
+const equipmentWeight = Object.freeze({
+    ram: 9, boost: 0, saw: 9, vertical: 8, flip: 3.6, wire: 0.5,
+    bar: 6, drum: 12, hammer: 8, claw: 7.5, crusher: 8.4, arm: 9.6, ring: 8,
+});
+
 function facilityValue(weapon) {
+    if (weapon.kind === 'orbit') return 1.5 * reachFactor(weapon.range);
     const area = weapon.splashRadius || weapon.blastRadius;
     const hits = (weapon.count ?? 1) * (area ? estimate.areaTargets : chainFactor(weapon));
     return ((weapon.damage * hits) / weapon.intervalMs / referenceRate) * reachFactor(weapon.range);
@@ -66,10 +75,7 @@ export function combatPower(village, units) {
         if (building.progress < 1) continue;
         const { squad, weapon, machine } = CONFIG.buildings[building.type];
         if (weapon) facilities += facilityValue(weapon);
-        if (machine) {
-            const hits = Math.min(estimate.areaTargets, machine.hits);
-            facilities += machine.damage * hits / machine.intervalMs / referenceRate * reachFactor(machine.reach);
-        }
+        if (machine) facilities += equipmentWeight[building.type] * reachFactor(machine.reach);
         if (!squad) continue;
         const { type, capacity } = squad;
         if (!squads.has(type)) {

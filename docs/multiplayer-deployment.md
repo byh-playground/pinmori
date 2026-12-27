@@ -2,9 +2,9 @@
 
 공개 게임은 GitHub Pages의 검증된 브라우저 번들과 byh-playground 계정의 [pinmori-relay](https://pinmori-relay.byh-playground.workers.dev/health)를 사용한다. 한 계정에서만 배포한다.
 
-## 0.68.1 공유 원정
+## 0.69.0 공유 원정
 
-공유 원정은 `pinmori-expedition-33`와 스냅샷 33를 사용합니다. 참가자는 싱글의 영구 해금 목록을 가져오지 않습니다. 원정에서 새로 달성한 도전 과제는 해당 플레이어의 월드 상태에만 반영됩니다.
+공유 원정은 `pinmori-expedition-34`와 스냅샷 34를 사용합니다. 참가자는 싱글의 영구 해금 목록을 가져오지 않습니다. 원정에서 새로 달성한 도전 과제는 해당 플레이어의 월드 상태에만 반영됩니다.
 
 ## 목차
 

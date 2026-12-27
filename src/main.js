@@ -4730,12 +4730,12 @@ function updateFacilityMode() {
 }
 
 function turretStatsText(weapon) {
-    const damage = weapon.damage.toLocaleString(settings.language, { maximumFractionDigits: 2 });
     if (weapon.kind === 'orbit')
         return tr(
-            '외곽 ' + weapon.range + ' 이내 자동 추적 · 접촉 피해 ' + damage + ' · 고속 전류 ' + powerRate(weapon.energy * 1000 / weapon.intervalMs),
-            'Tracks within ' + weapon.range + ' of deck · ' + damage + ' contact dmg · Boost ' + powerRate(weapon.energy * 1000 / weapon.intervalMs),
+            '외곽 ' + weapon.range + ' 이내 자동 추적 · 충격량 비례 피해 · 고속 전류 ' + powerRate(weapon.energy * 1000 / weapon.intervalMs),
+            'Tracks within ' + weapon.range + ' of deck · Impact damage · Boost ' + powerRate(weapon.energy * 1000 / weapon.intervalMs),
         );
+    const damage = weapon.damage.toLocaleString(settings.language, { maximumFractionDigits: 2 });
     const range = weapon.minRange ? weapon.minRange + '–' + weapon.range : weapon.range;
     const interval = weapon.intervalMs % 1000 === 0
         ? (weapon.intervalMs / 1000) + tr('초', 's')

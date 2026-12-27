@@ -3,7 +3,7 @@ import { unitLevelPower, unitLevelSize, UNIT_LEVEL } from './unit-growth.js';
 
 // A deployed base melee unit contributes one point of fighting power.
 export function fighterPower(definition, maxHp, damageMultiplier) {
-    const attack = Math.max(definition.damage ?? 0, definition.special?.damage ?? 0);
+    const attack = Math.max(definition.damage ?? 0, definition.special?.referenceDamage ?? definition.special?.damage ?? 0);
     if (!attack) return 0;
     const reference = UNIT_STATS.melee;
     return (maxHp / reference.hp + attack * damageMultiplier / reference.damage) / 2;

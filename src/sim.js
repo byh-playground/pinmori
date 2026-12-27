@@ -204,7 +204,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.68.2',
+    version: '0.69.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -267,7 +267,7 @@ export const CONFIG = {
             name: '궤도 회전기',
             description: '구체가 마을 둘레를 돌며 가까운 적에 맞춰 궤도를 조절합니다. 전류를 써서 가속하고 밀어냅니다.',
             color: '#64ecff',
-            weapon: { kind: 'orbit', range: 150, damage: 25, intervalMs: 1000, energy: 1,
+            weapon: { kind: 'orbit', range: 150, mass: 2, intervalMs: 1000, energy: 1,
                 idleSpeed: 80, activeSpeed: 320, idleClearance: 35, orbRadius: 14, count: 2,
                 spinUpMs: 240, coastMs: 360, radiusResponseMs: 240 },
         },
@@ -406,7 +406,7 @@ export const CONFIG = {
     impact: {
         durationMs: 350, halfLifeMs: 175, contactMs: 200, maxSpeed: 320, settleSpeed: 5,
         restitution: 0.5, staggerSpeed: 45, hitStopMs: 100, hitStopCooldownMs: 300,
-        referenceDamage: UNIT_BASE.damage, maxStrength: 2.5, edgeStrength: 0.25, recoilFraction: 0.2,
+        referenceDamage: UNIT_BASE.damage, maxStrength: 2.5, edgeStrength: 0.25, recoilFraction: 0.2, hullKickLimit: 72,
         // Like Rice, Beans & Boom!, a strong contact launches at the same ground/lift
         // ratio regardless of mass. Pinmori caps the speed for its own combat spacing.
         launch: { gravity: ActorMotion.gravity, liftRatio: 0.625, airDrag: ActorMotion.airDrag, maxSpeed: 560, burstGain: 2, ramGain: 3 },
@@ -469,7 +469,7 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const MULTIPLAYER_FORMAT = 33;
+export const MULTIPLAYER_FORMAT = 34;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -4753,7 +4753,8 @@ function villageMomentum(base, desired, dtMs, nowMs) {
 }
 
 function exchangeVillageMomentum(a, b, na, nb, dtMs, contact) {
-    if (!a.recoil && !b.recoil) return;
+    // No new impact when steering keeps two hulls pressed together.
+    if (!a.recoil && !b.recoil && orbitGap(a, b, 0.1) <= 0.1) return;
     const x = contact?.x ?? a.x - b.x;
     const y = contact?.y ?? a.y - b.y;
     const length = DMath.hypot(x, y);
@@ -4765,12 +4766,14 @@ function exchangeVillageMomentum(a, b, na, nb, dtMs, contact) {
     if (closing <= 0) return;
     const ma = a.cols * a.rows, mb = b.cols * b.rows;
     const impulse = collisionImpulse(ma, closing, mb, (1 + VILLAGE_JUMP.restitution) / (1 + CONFIG.impact.restitution));
-    for (const [base, vx, vy, sign, mass] of [[a, avx, avy, 1, ma], [b, bvx, bvy, -1, mb]]) {
+    for (const [base, sign, mass] of [[a, 1, ma], [b, -1, mb]]) {
+        const vx = base.recoil?.vx ?? 0, vy = base.recoil?.vy ?? 0;
         const speed = sign * impulse / mass;
         const motion = (base.recoil ??= {});
         motion.vx = Math.round((vx + nx * speed) * FP) / FP;
         motion.vy = Math.round((vy + ny * speed) * FP) / FP;
     }
+    return impulse;
 }
 
 function decayVillageMomentum(base, dtMs) {
@@ -4859,6 +4862,8 @@ function solveAirVillageContact(bases, motions, rt, i, j, nowMs, dtMs, anchor) {
     const pb = airVillageBody(b, nb, dtMs, nowMs, atMs);
     const impulse = airContactImpulse(pa, pb, normal, nowMs - atMs, dtMs);
     if (!impulse) return;
+    if (!impulse.resting && t > 0)
+        rt.hullHits.push({ a, b, impulse: DMath.hypot(DMath.hypot(impulse.x, impulse.y), impulse.z) });
     applyAirContact(pa, impulse, 1, normal, nowMs, atMs, anchor, !b.jump);
     applyAirContact(pb, impulse, -1, normal, nowMs, atMs, anchor, !a.jump);
     motions[i] = airContactRemainder(rt, pa, interpolateVillageMotion(a, na, t), impulse, 1, nowMs - atMs);
@@ -4866,6 +4871,8 @@ function solveAirVillageContact(bases, motions, rt, i, j, nowMs, dtMs, anchor) {
 }
 
 function separateVillagePositions(bases, motions, rt, dtMs, nowMs) {
+    rt.hullHits ??= [];
+    rt.hullHits.length = 0;
     const anchor = new Map();
     for (let i=0;i<bases.length;i++) for(let j=i+1;j<bases.length;j++){
         const a=bases[i].base,b=bases[j].base;
@@ -4897,7 +4904,8 @@ function separateVillagePositions(bases, motions, rt, dtMs, nowMs) {
             else high=mid;
         }
         const ca=interpolateVillageMotion(a,na,high), cb=interpolateVillageMotion(b,nb,high);
-        exchangeVillageMomentum(a,b,na,nb,dtMs,hullSeparation({...a,...ca},{...b,...cb}));
+        const impulse = exchangeVillageMomentum(a,b,na,nb,dtMs,hullSeparation({...a,...ca},{...b,...cb}));
+        if (impulse && orbitGap(a, b, 0.1) > 0.1) rt.hullHits.push({ a, b, impulse });
         motions[i]=interpolateVillageMotion(a,na,low);
         motions[j]=interpolateVillageMotion(b,nb,low);
     }
@@ -4995,9 +5003,9 @@ function ramMayHit(source, target) {
     return target.hp > 0 && hostile(source, target) && !attack.hitIds.includes(target.id);
 }
 
-function keepRamContact(rt, source, target, x, y, nx, ny, impulse) {
+function keepRamContact(rt, source, target, x, y, nx, ny, impulse, closing) {
     source.special.hitIds.push(target.id);
-    rt.ramContacts.push({ source, target, x, y, nx, ny, impulse });
+    rt.ramContacts.push({ source, target, x, y, nx, ny, impulse, closing });
 }
 
 function chargeContactGain(bodies, index, nx, ny, impulse) {
@@ -5051,19 +5059,21 @@ function finishRamHullContact(rt, unit, index, endpoint) {
     bodies.ivx[index] += Math.round(nx * rebound);
     bodies.ivy[index] += Math.round(ny * rebound);
     if (ramMayHit(unit, base)) {
-        keepRamContact(rt, unit, base, endpoint.x - nx * unit.radius, endpoint.y - ny * unit.radius, -nx, -ny, 0);
+        keepRamContact(rt, unit, base, endpoint.x - nx * unit.radius, endpoint.y - ny * unit.radius, -nx, -ny, 0, closing);
     }
 }
 
 function flushRamContacts(state, rt) {
-    for (const { source, target, x, y, nx, ny, impulse } of rt.ramContacts) {
+    for (const { source, target, x, y, nx, ny, impulse, closing } of rt.ramContacts) {
         if (target.hp <= 0) continue;
-        const profile = CONFIG.units.charger.special;
         const dir = DMath.atan2(ny, nx);
-        damage(state, target, profile.damage * unitDamageMultiplier(source), source, {
+        const delivered = target.isCore
+            ? collisionImpulse(impactMass(source), closing, target.cols * target.rows, 1) : impulse;
+        if (!(delivered > 0)) continue;
+        damage(state, target, impulseDamage(delivered), source, {
             kind: 'charge',
             origin: { x, y },
-            solvedImpulse: impulse,
+            ...(target.isCore ? { impulseAngle: dir, transferred: delivered } : { solvedImpulse: delivered }),
         });
         attackEffect(state, 'special-impact', 'charger', source.id, x, y, {
             z: target.z ?? 0,
@@ -5076,7 +5086,16 @@ function flushRamContacts(state, rt) {
     }
 }
 
+// Scratch velocities are rebuilt every tick, including on a fresh fork.
+function recordVelocity(rt, body, next, dtMs) {
+    const v = rt.contactVelocity.get(body) ?? {};
+    v.x = (next.x - body.x) * 1000 / dtMs;
+    v.y = (next.y - body.y) * 1000 / dtMs;
+    rt.contactVelocity.set(body, v);
+}
+
 function moveBodies(state, rt, dtMs) {
+    rt.contactVelocity ??= new WeakMap();
     prepareFormationLayouts(state, rt);
     const live = rt.live;
     const movers = rt.deadImpacts.length ? live.concat(rt.deadImpacts) : live;
@@ -5219,6 +5238,7 @@ function moveBodies(state, rt, dtMs) {
         const x = Math.round(endpoint.x * FP) / FP;
         const y = Math.round(endpoint.y * FP) / FP;
         if (i < live.length && (x !== unit.x || y !== unit.y)) rt.spatial.move(rt.liveIndices[i], x, y);
+        recordVelocity(rt, unit, endpoint, dtMs);
         unit.x = x;
         unit.y = y;
         if (rt.ramDrivers[i]) finishRamHullContact(rt, unit, i, endpoint);
@@ -5250,11 +5270,20 @@ function moveBodies(state, rt, dtMs) {
                 base.turnBlockedMs=0;
             }
         } else base.turnBlockedMs=0;
+        recordVelocity(rt, base, next, dtMs);
         base.moving=travel>1/FP;
         base.x=next.x;
         base.y=next.y;
         base.heading=next.heading??villageHeading(base);
         if (base.jump) landVillageJump(state, rt, base, state.elapsedMs);
+    }
+    // The solver already applied both reactions. Attribute equal damage once
+    // to hostile hulls, skipping sustained support and overlap correction.
+    for (const { a, b, impulse } of rt.hullHits) {
+        if (!hostile(a, b) || a.hp <= 0 || b.hp <= 0) continue;
+        const hit = { kind: 'charge', solvedImpulse: impulse };
+        damage(state, a, impulseDamage(impulse), b, hit);
+        damage(state, b, impulseDamage(impulse), a, hit);
     }
     flushRamContacts(state, rt);
 }
@@ -5620,7 +5649,13 @@ function stepOrbit(state, rt, buildings, powered, threat) {
             const gap = enemy.isCore ? hullDistance(enemy, b) : DISTANCE(enemy, b) - enemy.radius;
             if (gap <= radius && lift >= low && lift <= high) contacts[i].push(enemy.id);
             if (latched) return;
-            damage(state, enemy, weapon.damage, source, { kind: 'projectile', origin: base });
+            const radial = DMath.atan2(b.y - base.y, b.x - base.x);
+            const before = enemy.hp;
+            mechanicalHit(state, rt, enemy, source, {
+                kind: 'area', origin: base, mass: weapon.mass, speed: DMath.hypot(speed, radialVelocity), lift: 0.65,
+                impulseAngle: radial + DMath.atan2(speed, Math.max(0, speed + radialVelocity)),
+            });
+            if (enemy.hp >= before) return;
             noteOrbit(state, enemy, b);
             effect(state, 'orbit-hit', b.x, b.y, {
                 tx: enemy.x, ty: enemy.y, z: ORBIT_CLEARANCE_Z + previousLift + (lift - previousLift) * to,
@@ -5717,6 +5752,28 @@ function collisionImpulse(mass, speed, targetMass, strength) {
     // Same reduced-mass impulse equation as Rally Frontier KnockbackRules.
     return (1 + CONFIG.impact.restitution) * speed * mass * targetMass / (mass + targetMass) * strength;
 }
+// One monotone damage curve for resolved physical impulses. The soft limit
+// keeps a landing by a large village from erasing an entire starting core.
+export function impulseDamage(impulse) {
+    return 480 * impulse / (3000 + impulse);
+}
+
+function mechanicalHit(state, rt, target, source, contact) {
+    const { impulseAngle: angle, speed, mass } = contact;
+    const from = rt.contactVelocity.get(state.base);
+    const to = rt.contactVelocity.get(target);
+    const nx = DMath.cos(angle), ny = DMath.sin(angle);
+    const approach = (from.x - to.x) * nx + (from.y - to.y) * ny;
+    if (contact.turret === 'ram' && from.x * nx + from.y * ny <= 0) return;
+    const closing = speed + approach;
+    if (closing <= 0) return;
+    const bodyMass = target.isCore ? target.cols * target.rows : impactMass(target);
+    const limit = target.isCore ? CONFIG.impact.hullKickLimit :
+        contact.lift ? CONFIG.impact.launch.maxSpeed : CONFIG.impact.maxSpeed;
+    const impulse = Math.min(bodyMass * limit, collisionImpulse(mass, closing, bodyMass, 1));
+    damage(state, target, impulseDamage(impulse), source, { ...contact, transferred: impulse });
+}
+
 function recoilUnit(unit, amount, kind) {
     const profile = CONFIG.impact.profiles[kind];
     const mass = impactMass(unit);
@@ -5724,26 +5781,36 @@ function recoilUnit(unit, amount, kind) {
     applyImpulseAlong(unit, unit.dir + Math.PI, impulse * CONFIG.impact.recoilFraction);
     hitStopUnit(unit);
 }
+// Feed momentum into the same terrain and hull sweeps as a landing. A hit
+// cannot cancel a jump, change steering or clamp a faster existing recoil.
+function kickHull(base, angle, mass, speed, strength, transferred) {
+    if (base.jump) return;
+    const chassis = base.cols * base.rows;
+    const vx = base.recoil?.vx ?? 0, vy = base.recoil?.vy ?? 0;
+    const nx = DMath.cos(angle), ny = DMath.sin(angle);
+    const closing = Math.max(0, speed - vx * nx - vy * ny);
+    const kick = (transferred ?? collisionImpulse(mass, closing, chassis, strength)) / chassis;
+    if (kick <= 0) return;
+    const x = vx + nx * kick, y = vy + ny * kick;
+    const limit = Math.max(CONFIG.impact.hullKickLimit, DMath.hypot(vx, vy));
+    const scale = Math.min(1, limit / (DMath.hypot(x, y) || 1));
+    base.recoil = { vx: Math.round(x * scale * FP) / FP, vy: Math.round(y * scale * FP) / FP };
+}
+
 function applyStrikeImpact(target, amount, source, contact) {
     const strength = impactStrength(amount);
     if (!source) return strength;
     if (contact?.solvedImpulse !== undefined) {
         // ContactSolver already exchanged the planar impulse with both bodies.
         // The lifted body receives only the new vertical component here.
-        if (!target.isCore) {
-            const lift = contact.solvedImpulse * CONFIG.impact.launch.liftRatio;
-            if (lift > 0) unitImpact.applyImpulse(target, { x: 0, y: 0, z: lift });
-            hitStopUnit(target);
-        }
+        if (target.isCore) return strength;
+        const lift = contact.solvedImpulse * CONFIG.impact.launch.liftRatio;
+        if (lift > 0) unitImpact.applyImpulse(target, { x: 0, y: 0, z: lift });
+        hitStopUnit(target);
         return strength;
     }
     const kind = contact?.kind ?? 'projectile';
-    if (target.isCore) {
-        if (contact?.recoil && Object.hasOwn(CONFIG.units, source.type))
-            recoilUnit(source, amount, kind);
-        return strength;
-    }
-    if (!Object.hasOwn(CONFIG.units, target.type)) return strength;
+    if (!target.isCore && !Object.hasOwn(CONFIG.units, target.type)) return strength;
     const profile = CONFIG.impact.profiles[kind];
     const origin = contact?.origin ?? source;
     let dx = target.x - origin.x, dy = target.y - origin.y;
@@ -5761,10 +5828,17 @@ function applyStrikeImpact(target, amount, source, contact) {
         ? Math.max(CONFIG.impact.edgeStrength, 1 - impactDistance / (contact.radius + target.radius))
         : 1;
     const mass = profile.mass * (kind === 'melee' || kind === 'charge' ? impactMass(source) : 1);
+    if (target.isCore) {
+        if (contact?.recoil && Object.hasOwn(CONFIG.units, source.type))
+            recoilUnit(source, amount, kind);
+        if (kind !== 'electric')
+            kickHull(target, angle, mass, contact?.speed ?? profile.speed, strength * falloff, contact?.transferred);
+        return strength;
+    }
     const gain = kind === 'burst' ? CONFIG.impact.launch.burstGain : 1;
-    const impulse = collisionImpulse(mass, contact?.speed ?? profile.speed, impactMass(target), strength * falloff * gain);
+    const impulse = contact?.transferred ?? collisionImpulse(mass, contact?.speed ?? profile.speed, impactMass(target), strength * falloff * gain);
     if (impulse > 0) {
-        applyImpulseAlong(target, angle, impulse, kind === 'burst');
+        applyImpulseAlong(target, angle, impulse, contact?.lift ?? (kind === 'burst' ? 1 : 0));
         hitStopUnit(target);
         if (contact?.recoil && !source.isCore && Object.hasOwn(CONFIG.units, source.type)) {
             applyImpulseAlong(source, angle + Math.PI, impulse * CONFIG.impact.recoilFraction);
@@ -5774,12 +5848,12 @@ function applyStrikeImpact(target, amount, source, contact) {
     return strength;
 }
 
-function applyImpulseAlong(unit, angle, impulse, launch = false) {
+function applyImpulseAlong(unit, angle, impulse, lift = 0) {
     const { maxSpeed, liftRatio } = CONFIG.impact.launch;
     unitImpact.applyImpulse(unit, {
         x: DMath.cos(angle) * impulse,
         y: DMath.sin(angle) * impulse,
-        z: launch ? Math.min(impulse, impactMass(unit) * maxSpeed) * liftRatio : 0,
+        z: lift ? Math.min(impulse, impactMass(unit) * maxSpeed) * liftRatio * lift : 0,
     });
 }
 
@@ -5832,7 +5906,7 @@ function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
     for (const v of state.villages) {
         const heightGap = blastHeightGap(origin, v.base);
         if (hostile(source, v) && blastCanHit(rt, origin, v.base, radius, heightGap, shape))
-            damage(state, v.base, amount, source, { kind: launch ? 'burst' : 'area' });
+            damage(state, v.base, amount, source, { kind: launch ? 'burst' : 'area', origin, speed: impulse });
     }
     attackEffect(state, 'special-impact', kind, sourceId, origin.x, origin.y, {
         z: origin.z ?? 0,
@@ -6273,7 +6347,7 @@ function advanceFacilityShot(state, rt, shot, weapon, dtMs) {
     if (landed) projectileImpact(state, rt, shot);
 }
 
-const machineHooks = { actorRadiusLimit, damage, effect, TIME, turretEnemy, periodDue };
+const machineHooks = { actorRadiusLimit, impact: mechanicalHit, effect, TIME, turretEnemy, periodDue };
 function updateCombat(state, rt, dtMs) {
     // Snapshot eligibility before applying hits; a same-tick strike does not unfairly
     // cancel an already-ready opposing strike just because of array iteration order.
@@ -7040,6 +7114,11 @@ function validateFacilityLayout(village, scanned = false) {
         if (!building || !Object.hasOwn(CONFIG.buildings, building.type))
             throw new Error('저장된 시설 정보가 잘못되었습니다.');
         const def = CONFIG.buildings[building.type];
+        if (building.contacts !== undefined && (
+            !(def.machine?.rotor || building.type === 'ram') || !Array.isArray(building.contacts) ||
+            building.contacts.length > def.machine.hits || !building.contacts.every(id => Number.isSafeInteger(id) && id >= 0) ||
+            new Set(building.contacts).size !== building.contacts.length
+        )) throw new Error('Invalid machine contacts');
         if (def.machine) {
             const slot = machineSlot(building.type);
             if (mounts.has(slot)) throw new Error('기계 장착 위치가 겹칩니다.');

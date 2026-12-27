@@ -53,27 +53,19 @@ function fixture(type) {
     return { game, machine, tick };
 }
 
-for (const [type, oldDamage, oldInterval, inside, outside] of [
-    ['saw', 37.5, 250, [42, 40], [14, 83]],
-    ['vertical', 100, 750, [58, 0], [55, 55]],
-    ['drum', 50, 250, [45, 69], [114, 0]],
-    ['bar', 75, 750, [52, 90], [12, 148]],
-    ['ring', 100, 750, [42, 0], [175, 0]],
+for (const [type, inside, outside] of [
+    ['saw', [42, 40], [14, 83]],
+    ['vertical', [58, 0], [55, 55]],
+    ['drum', [45, 69], [114, 0]],
+    ['bar', [52, 90], [12, 148]],
+    ['ring', [42, 0], [175, 0]],
 ]) {
-    const { tick, game } = fixture(type);
-    const spec = CONFIG.buildings[type].machine;
-    assert.equal(spec.intervalMs, 200);
-    const hits = [];
-    for (let i = 0; i < 1000 / TIME.stepMs; i++) {
-        const damage = tick(...inside);
-        if (!damage) continue;
-        assert(Math.abs(damage - (oldDamage * 200) / oldInterval) < 1e-8, type + ' damage ' + damage);
-        hits.push(game.tick);
-    }
-    assert.equal(hits.length, 5, type + ' ' + hits);
-    for (let n = 1; n < hits.length; n++) assert.equal((hits[n] - hits[n - 1]) * TIME.stepMs, 200, type);
-    for (let i = 0; i < 4; i++) assert.equal(tick(...outside), 0, type + ' outside');
-    console.log(type, '200ms contacts', hits);
+    const { tick } = fixture(type);
+    assert(tick(...inside) > 0, type + ' first contact');
+    for (let i = 0; i < 10; i++) assert.equal(tick(...inside), 0, type + ' continuous contact');
+    assert.equal(tick(...outside), 0, type + ' outside');
+    assert(tick(...inside) > 0, type + ' re-entry');
+    console.log(type, 'one strike per contact');
 }
 
 for (const [type, delay] of [
@@ -99,7 +91,7 @@ for (const [type, delay] of [
     windup();
     for (let i = TIME.stepMs; i < delay; i += TIME.stepMs)
         assert.equal(tick(x, 0), 0, type + ' early impact');
-    assert.equal(tick(x, 0), CONFIG.buildings[type].machine.damage, type + ' impact');
+    assert(tick(x, 0) > 0, type + ' impact');
     windup();
     for (let i = 0; i < delay; i += TIME.stepMs)
         assert.equal(tick(500, 0), 0, type + ' hit a dodging target');

@@ -130,7 +130,7 @@ strike('claw', 'crusher', [
     assert(tracker.unlocked.includes('ring'));
 }
 
-function ramCore(boost) {
+function ramCore(boost, distance, expected) {
     const core = { type: 'core', col: 4, row: 2, count: 0 };
     const a = {
         cols: 10,
@@ -139,16 +139,17 @@ function ramCore(boost) {
     };
     if (boost) a.buildings.push({ type: 'boost', col: 0, row: 2, cells: rectangleCells(2, 2) });
     const b = { cols: 10, rows: 6, buildings: [core] };
-    const game = createBattleWorld({ a, b, distance: 440 });
+    const game = createBattleWorld({ a, b, distance });
     const [v, rival] = game.villages;
     const tracker = (v.stats.challenges = createChallenges());
     applyCommand(v, { type: 'move', x: rival.base.x, y: rival.base.y });
     for (let i = 0; i < 80 && !tracker.unlocked.includes('engine'); i++) stepGame(game);
     assert(rival.base.hp < rival.base.maxHp);
-    assert.equal(tracker.unlocked.includes('engine'), boost);
+    assert.equal(tracker.unlocked.includes('engine'), expected);
 }
-ramCore(false);
-ramCore(true);
+ramCore(false, 480, false);
+ramCore(true, 440, false); // Boost starts after contact. No extra damage while pressed.
+ramCore(true, 480, true);
 console.log('Orb window, separate targets, ram with and without boost PASS');
 // A real pull is insufficient by itself. A friendly soldier must finish the
 // target in the short window. The wire's own damage cannot claim this.

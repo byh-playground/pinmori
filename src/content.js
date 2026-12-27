@@ -284,8 +284,8 @@ export function extendContent(config) {
         chargeMs: 500,
         recoverMs: 550,
         cooldownMs: 1500,
-        damage: 100,
-        impulse: 255,
+        // Used only for roster valuation. Hits read the solver's impulse.
+        referenceDamage: 100,
     };
     config.units.bomber.special = {
         kind: 'fuse',
