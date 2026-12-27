@@ -2,15 +2,15 @@ import { VillageMind } from './village-mind.js';
 import { rectangleTypes } from './rect-build.js';
 import { CONFIG } from './sim.js';
 import { SETTLEMENT_STYLES } from './settlement-profile.js';
-import { economyCommand } from './settlement-layout.js';
-import { tacticalDecision } from './village-tactics.js';
+import { SettlementPurchases } from './settlement-layout.js';
+import { VillageTactics } from './village-tactics.js';
 
 // Field ICs keep this state on their village across activation and restore.
 export class VillageAI {
     static commands(village, brain, options = {}) {
         VillageMind.of(brain).nextTurn();
-        const action = tacticalDecision(village, brain, options);
-        const purchase = economyCommand(village, CONFIG, brain, action);
+        const action = VillageTactics.decide(village, brain, options);
+        const purchase = SettlementPurchases.decide(village, CONFIG, brain, action);
         const commands = [];
         if (purchase) commands.push(purchase);
         if (action.command) commands.push(action.command);

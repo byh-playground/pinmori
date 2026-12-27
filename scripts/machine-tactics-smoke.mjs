@@ -21,7 +21,7 @@ registerHooks({
 });
 
 const { createBattleWorld, applyCommand, stepGame } = await import('@game/sim');
-const { tacticalDecision } = await import('@game/village-tactics');
+const { VillageTactics } = await import('@game/village-tactics');
 const { machineApproach, workingGap } = await import('@game/machine-tactics');
 const { rectangleCells, machinePlans } = await import('@game/rect-build');
 const { VillageFrame } = await import('@game/village-footprint');
@@ -55,7 +55,7 @@ for (const type of ['ram', 'saw', 'vertical', 'bar', 'drum', 'hammer', 'claw', '
     const controller = brain();
     for (let tick = 0; tick < 130 && other.base.hp === hp; tick++) {
         if (tick % 10 === 0) {
-            const action = tacticalDecision(v, controller);
+            const action = VillageTactics.decide(v, controller);
             if (!tick) {
                 assert.equal(action.command?.type, 'move', type);
                 assert.equal(action.view.cores[0].target, other.base);
@@ -102,4 +102,4 @@ console.log('Visible guards, flank, rim avoidance, caution, threat boundaries an
 
 const risky = encounter('ram');
 risky.v.base.hp = 1;
-assert.equal(tacticalDecision(risky.v, brain()).retreat, true, 'a damaged village disengages first');
+assert.equal(VillageTactics.decide(risky.v, brain()).retreat, true, 'a damaged village disengages first');

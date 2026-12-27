@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 const { VillageHull } = await import('@game/village-footprint');
-const { tacticalDecision } = await import('@game/village-tactics');
+const { VillageTactics } = await import('@game/village-tactics');
 const { VillageJumpPolicy } = await import('@game/village-jump-policy');
 
 const base = (x, y, flags = {}) => ({
@@ -75,7 +75,7 @@ const attack = village(base(2000, 2000), {
 attack.units = Array.from({ length: 6 }, (_, i) =>
     unit(1880 - i * 20, 1960, 'melee', { id: 10 + i, villageId: 1, factionId: 9 }));
 attack.units.push(unit(2550, 1970, 'melee'), unit(2550, 2020, 'melee'));
-const opener = tacticalDecision(attack, { style: 'rotor', seed: 5, turn: 1 }, options);
+const opener = VillageTactics.decide(attack, { style: 'rotor', seed: 5, turn: 1 }, options);
 assert.equal(opener.command?.type, 'attack');
 
 
@@ -83,12 +83,12 @@ attacker.buildings.push(facility('barracks'));
 attacker.units = Array.from({ length: 7 }, (_, i) =>
     unit(2320, 3170 + i * 10, 'melee', { id: 80 + i, villageId: 1, factionId: 9 }));
 const brain = { style: 'rotor', seed: 9, turn: 1 };
-assert.equal(tacticalDecision(attacker, brain, options).command?.type, 'attack',
+assert.equal(VillageTactics.decide(attacker, brain, options).command?.type, 'attack',
     'Even a retreating target does not allow a jump into a new engagement');
-assert.equal(tacticalDecision(attacker, brain, options).command?.type, aim,
+assert.equal(VillageTactics.decide(attacker, brain, options).command?.type, aim,
     'A proven attack engagement may take the one-shot finish');
 assert.equal(brain.finishJumpTargetId, target.id);
-assert.notEqual(tacticalDecision(attacker, brain, options).command?.type, aim,
+assert.notEqual(VillageTactics.decide(attacker, brain, options).command?.type, aim,
     'No reattempt against the same target even if the previous hop failed');
 
 console.log('AI jump policy: opener %s, escape %dms/%du, finish %dms/%du; blocked/shallow/safe/unsupported/fortified/guarded cases pass',
