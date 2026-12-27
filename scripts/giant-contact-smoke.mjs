@@ -51,10 +51,12 @@ function runAttack({ world, victim, boss, pattern }, dodge) {
     if (dodge === 'inside') victim.x = boss.x + 80; // inside the doubled ball's orbit, outside the body
     const start = world.elapsedMs;
     const limit = start + boss.bossAction.durationMs + TIME.stepMs;
-    let hits = 0, when, branch;
+    let hits = 0, when, branch, launched = false;
     while (boss.bossAction && world.elapsedMs < limit) {
         const age = world.elapsedMs - start;
-        if (dodge === 'jump' && age + TIME.stepMs >= pattern.warningMs && !victim.impact) launch(victim);
+        // A giant body shoving the victim leaves an impact record behind;
+        // the jump must still launch, so track it here instead.
+        if (dodge === 'jump' && age + TIME.stepMs >= pattern.warningMs && !launched) { launched = true; launch(victim); }
         const hp = victim.hp;
         stepGame(world);
         if (branch) {
@@ -125,7 +127,7 @@ console.log('Wide blade edge hits and outside misses PASS');
     const scene = prepare(5);
     const { boss, victim } = scene;
     const tail = boss.chain.at(-1);
-    Object.assign(victim, { x: tail.x, y: tail.y + 32 });
+    Object.assign(victim, { x: tail.x, y: tail.y + 16 * GIANT_SIZE.body });
     assert(Math.hypot(boss.x - victim.x, boss.y - victim.y) > scene.pattern.range);
     runAttack(scene);
     console.log('Centipede tail strike outside head range PASS');
@@ -142,11 +144,20 @@ runAttack(prepare(11, 250), 'inside');
     const crossing = ballAt(crossingMs);
     const previous = ballAt(crossingMs - TIME.stepMs / 2);
     const next = ballAt(crossingMs + TIME.stepMs / 2);
+    // The doubled ball is wide enough that tick endpoints overlap its
+    // mid-tick position, so stand just outside the arc: only the swept
+    // mid-tick pass connects.
+    const radial = Math.hypot(crossing.x - boss.x, crossing.y - boss.y);
+    const dz = Math.max(0, crossing.z - 2 * victim.radius);
+    const stand = Math.sqrt(crossing.radius ** 2 - dz ** 2) + victim.radius - 5;
+    Object.assign(victim, {
+        x: crossing.x + (crossing.x - boss.x) / radial * stand,
+        y: crossing.y + (crossing.y - boss.y) / radial * stand,
+    });
     for (const sample of [previous, next]) {
-        const separation = Math.hypot(crossing.x - sample.x, crossing.y - sample.y);
-        assert(separation > victim.radius + sample.radius, 'test requires a swept-only contact');
+        const separation = Math.hypot(victim.x - sample.x, victim.y - sample.y);
+        assert(separation > stand + 5, 'test requires a swept-only contact');
     }
-    Object.assign(victim, { x: crossing.x, y: crossing.y });
     assert.equal(runAttack(scene), crossingMs + TIME.stepMs / 2);
     console.log('Crane inner miss and swept hit PASS');
 }

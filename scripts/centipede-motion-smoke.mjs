@@ -44,7 +44,9 @@ function validate(links, pose) {
     }
 }
 
-for (const [speed, turn] of [[150, 0], [360, 0], [150, 2], [150, 4]]) {
+// Turn radii stay wider than the link spacing, as the physics chain
+// guarantees; a tighter synthetic circle has no real link positions.
+for (const [speed, turn] of [[150, 0], [360, 0], [300, 2], [360, 3]]) {
     const solver = new CentipedeMotion();
     let pose = path(0, speed, turn);
     let previous = solver.update(pose);

@@ -866,6 +866,8 @@ function resetInput() {
 }
 function setMapOpen(open) {
     if (open && fieldGuide.inspected) focusVillage();
+    // The open map always starts zoomed in on the player; drag pans from there.
+    if (open) minimap.resetPan();
     if (open) fieldJump.reset();
     document.body.classList.toggle('map-open', open);
     $('map-portal-controls').hidden = !open || !state?.openWorld;
@@ -3067,7 +3069,7 @@ function contactActivity(point) {
 function drawFieldVillages(layer, villages, expanded) {
     const size = minimap.dotScale * (expanded ? 1 : 0.4);
     const used = [];
-    const box = expanded && minimap.space.full;
+    const box = expanded && (minimap.box ?? minimap.space.full);
     const sorted = expanded ? [...villages].sort((a, b) => a.id - b.id) : villages;
     sorted.forEach((point, i) => {
         let marker = layer.children[i];
@@ -3602,10 +3604,9 @@ function updateMinimap() {
         buildMinimap($('minimap'));
     const snapshot = state.openWorld && rulesOf(state).localRadar ? ExplorationContacts.observe(state) : null;
     const expanded = document.body.classList.contains('map-open');
-    // Closed, the minimap is a local view around the player. Open, the
-    // circuit map is a whole-board overview: every habitat, the gate and
-    // the player's position stay on it, and a drag can reach the far side.
-    minimap.frame(snapshot, expanded, CONFIG.buildings.radar.scanRadius, OPEN_WORLD, usesBoardMinimap());
+    // Both closed and open are zoomed local views. Open, the circuit map
+    // can be drag-panned across the board from the player's surroundings.
+    minimap.frame(snapshot, expanded, CONFIG.buildings.radar.scanRadius, OPEN_WORLD);
     updatePortalMarkers(snapshot ? snapshot.portals : getWorldPortals(state));
     if (snapshot) updateVisibleTerrain(snapshot.chunks);
     else if(state.openWorld&&minimap.discovered){
@@ -3728,16 +3729,18 @@ function updateMinimapPose(shown, updateView = false) {
     const markerSize=(document.body.classList.contains('map-open')?4.5:2)*minimap.dotScale;
     DomValue.setAttribute(minimap.village.children[2],'transform',`rotate(${angle}) translate(${markerSize} 0) scale(${markerSize*.75})`);
     const expanded = document.body.classList.contains('map-open');
-    // While the player drags the minimap, keep its viewBox still: recentering
-    // on the panning camera would shift the world under the pointer and the
-    // camera would run away from the drag.
-    if (updateView && usesBoardMinimap() && minimap.pointer == null) {
-        // Open: whole-board overview. Closed: local view around the player
-        // (or the camera when not following).
+    // While the player drags the closed minimap, keep its viewBox still:
+    // recentering on the panning camera would shift the world under the
+    // pointer and the camera would run away from the drag. On the open map
+    // the drag pans the view itself, so the viewBox follows the pan center.
+    if (updateView && usesBoardMinimap() && (minimap.pointer == null || expanded)) {
         const center = follow ? shown.base : renderer.camera;
-        const box = expanded ? space.full
+        const box = expanded && minimap.snapshot
+            ? space.compact(minimap.panCenter ?? shown.base, minimap.span)
+            : expanded ? space.full
             : minimap.snapshot ? space.compact(shown.base, minimap.span)
             : space.compact(center, OPEN_WORLD.activeRadius * 4);
+        minimap.box = box;
         DomValue.setAttribute($('minimap'), 'viewBox', MinimapSpace.viewBox(box));
         updateStrongholdMarker(box, expanded);
         for (const portal of $('minimap').querySelectorAll('[data-portal-to]'))
@@ -4853,7 +4856,11 @@ function bindButtons() {
         minimap.radar.toggleList();
         updateContactList(minimap.radar);
     };
-    $('map-home').onclick = () => focusVillage();
+    $('map-home').onclick = () => {
+        minimap.resetPan();
+        focusVillage();
+        updateMinimap();
+    };
     $('map-portal-list').onclick = (event) => {
         const preview = event.target.closest('[data-portal-preview]');
         const go = event.target.closest('[data-portal-go]');
@@ -4892,8 +4899,12 @@ function bindButtons() {
         const world = minimap.space.world(point.x, point.y);
         if (!minimap.space.contains(world)) return;
         const map = getWorldMap(state);
-        renderer.focus(Math.min(map.width, Math.max(0, world.x)),
-            Math.min(map.height, Math.max(0, world.y)), true);
+        const target = {
+            x: Math.min(map.width, Math.max(0, world.x)),
+            y: Math.min(map.height, Math.max(0, world.y)),
+        };
+        renderer.focus(target.x, target.y, true);
+        if (document.body.classList.contains('map-open')) minimap.movePan(target);
         follow = false;
         updateMinimapPose(displayedWorld(), true);
     };
@@ -4906,21 +4917,47 @@ function bindButtons() {
         else if (state.openWorld && portal) previewMapPortal(Number(portal.dataset.portalTo));
         else if (!selectMapContact(event)) panMap(event);
     };
-    // Standard minimap control, closed and open alike: press-drag pans the
-    // camera live, a tap jumps to that point (the click handler above).
+    // Closed minimap: press-drag pans the field camera live, a tap jumps
+    // to that point (the click handler above). Open circuit map: press-drag
+    // pans the map view itself across the board at the same zoom, without
+    // dragging the field camera along; a tap still jumps the camera there.
     // Pointer capture keeps the drag on the map so it never leaks into
     // field orders or page scroll; touch-action:none covers touch.
     mapElement.onpointerdown = (event) => {
         // Markers included: a tap on one still previews via click, a drag
         // starting on one still pans (the release click is suppressed).
         if (!usesBoardMinimap() || screenSession.screen === 'build' || event.button !== 0) return;
-        minimap.beginDrag(event.pointerId, event.clientX, event.clientY);
+        const expanded = document.body.classList.contains('map-open');
+        const shown = displayedWorld();
+        minimap.beginDrag(event.pointerId, event.clientX, event.clientY,
+            expanded && shown?.base ? { ...(minimap.panCenter ?? shown.base) } : null);
         mapElement.setPointerCapture(event.pointerId);
         event.preventDefault();
     };
     mapElement.onpointermove = (event) => {
         if (!minimap.dragTo(event.pointerId, event.clientX, event.clientY)) return;
-        panMap(event);
+        if (!document.body.classList.contains('map-open') || !minimap.panStart) {
+            panMap(event);
+            return;
+        }
+        // Grab-the-world pan: the map content follows the pointer, so the
+        // view center moves opposite the drag delta at the current zoom.
+        const rect = mapElement.getBoundingClientRect();
+        const box = mapElement.viewBox.baseVal;
+        const scale = Math.min(rect.width / box.width, rect.height / box.height);
+        if (!(scale > 0) || !minimap.space) return;
+        const start = minimap.space.point(minimap.panStart.x, minimap.panStart.y);
+        const point = {
+            x: start.x - (event.clientX - minimap.dragStart.x) / scale,
+            y: start.y - (event.clientY - minimap.dragStart.y) / scale,
+        };
+        const world = minimap.space.world(point.x, point.y);
+        const map = getWorldMap(state);
+        minimap.movePan({
+            x: Math.min(map.width, Math.max(0, world.x)),
+            y: Math.min(map.height, Math.max(0, world.y)),
+        });
+        updateMinimapPose(displayedWorld(), true);
     };
     mapElement.onpointerup = mapElement.onpointercancel = (event) => {
         if (!minimap.endDrag(event.pointerId)) return;
