@@ -3,7 +3,7 @@ import './lib/game-imports.mjs';
 
 const { CONFIG, createBattleWorld, getBuildingPosition, stepGame, TIME } = await import('@game/sim');
 const { ForecastBranch } = await import('@game/forecast');
-const { rectangleCells, rectangleSizes, rectangleTypes } = await import('@game/rect-build');
+const { rectangleSizes, GridRectangle, FacilityRecipe } = await import('@game/rect-build');
 const { chainSpec, contactBodies, initArticulation } = await import('../src/articulated-body.js');
 const { VillageFrame } = await import('../src/village-footprint.js');
 const { OrbitMotion } = await import('../src/orbit.js');
@@ -12,9 +12,9 @@ const { OrbitMotion } = await import('../src/orbit.js');
 // head is always outside it. No collision or targeting functions are mocked.
 function encounter(type, distance) {
     const core = { type:'core', col: 4, row: 2, count: 0 };
-    const [w,h] = rectangleSizes.find(([x,y]) => rectangleTypes(x,y).includes(type));
+    const [w,h] = rectangleSizes.find(([x,y]) => FacilityRecipe.types(x,y).includes(type));
     const world = createBattleWorld({
-        a: { cols:10, rows:6, buildings:[core,{ type, col:0, row:0, cells:rectangleCells(w,h) }] },
+        a: { cols:10, rows:6, buildings:[core,{ type, col:0, row:0, cells:GridRectangle.cells(w,h) }] },
         b: { cols:10, rows:6, buildings:[core,{ type:'barracks', col:0, row:0, count:1 }] },
         distance: 1800,
     });

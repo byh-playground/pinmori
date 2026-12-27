@@ -1,4 +1,4 @@
-import { occupiesCell } from './grid-patterns.js';
+import { FacilityCells } from './grid-patterns.js';
 import { CONFIG, getDemolitionPreview } from '@game/sim';
 import { CampaignBoards } from './board-runtime.js';
 import { CombatPower } from './combat-power.js';
@@ -29,7 +29,7 @@ function emptyRect({ buildings, base }, type, w, h) {
             let clear = true;
             for (let i = 0; clear && i < w * h; i++) {
                 const x = col + i % w, y = row + Math.floor(i / w);
-                clear = !buildings.some(b => occupiesCell(b, x, y));
+                clear = !buildings.some(b => FacilityCells.occupies(b, x, y));
             }
             if (clear) return { type, col, row, w, h, cost };
         }

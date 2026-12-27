@@ -1,5 +1,5 @@
 import { CONFIG, applyCommand, createBattleWorld, stepGame } from './sim.js';
-import { machineApproach } from './machine-tactics.js';
+import { MachineApproach } from './machine-tactics.js';
 import { CombatPower } from './combat-power.js';
 
 export const BATTLE_HORIZON_MS = 15000;
@@ -56,7 +56,7 @@ function strength(world, v) {
 // information from the original board is needed to choose an opening.
 function approach(village, rival) {
     if (!village.buildings.some(b => CONFIG.buildings[b.type].machine)) return;
-    const point = machineApproach(village, {
+    const point = MachineApproach.target(village, {
         cores: [{ target: rival.base, village: rival }],
         enemies: village.units.filter(u => u.villageId === rival.id),
         allowed: () => true,

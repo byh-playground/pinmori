@@ -5,13 +5,13 @@ import { CombatPower } from './combat-power.js';
 import { rulesOf } from './mode-rules.js';
 import { SettlementProfile, SETTLEMENT_STYLES } from './settlement-profile.js';
 import { CORE_REPAIR_COST, getRectPreview, getVillageExpansion } from './sim.js';
-import { rectangleSizes, rectangleTypes } from './rect-build.js';
-import { equipmentPriorities } from './equipment-policy.js';
-import { machineSlot } from './machine-slots.js';
+import { rectangleSizes, FacilityRecipe } from './rect-build.js';
+import { EquipmentPolicy } from './equipment-policy.js';
+import { MachineMount } from './machine-slots.js';
 import { isUnlocked } from './challenges.js';
 
-const recipes = rectangleSizes.flatMap(([w, h]) => rectangleTypes(w, h).map((type) => ({ type, w, h })));
-const ordinary = recipes.filter(({ type }) => !machineSlot(type));
+const recipes = rectangleSizes.flatMap(([w, h]) => FacilityRecipe.types(w, h).map((type) => ({ type, w, h })));
+const ordinary = recipes.filter(({ type }) => !MachineMount.slot(type));
 const byType = new Map(recipes.map((r) => [r.type, r]));
 const planning = { attempts: 5, desired: 0.92, closeEnough: 0.99 };
 const firstChoiceBoost = 3;
@@ -53,7 +53,7 @@ export class SettlementCatalog {
         for (const { village } of view.cores) {
             for (const b of village.buildings) {
                 if (b.progress !== 1) continue;
-                const slot = machineSlot(b.type);
+                const slot = MachineMount.slot(b.type);
                 if (slot === 'front' || slot === 'rim') contactWeapon = true;
                 if (config.buildings[b.type].weapon?.range >= config.units.ranged.range) battery = true;
             }
@@ -237,18 +237,18 @@ export class SettlementPlanner {
     }
     static machineOrder(state, config, stats, seed, headroom, budget, style, view, minArea = 0) {
         if (budget < config.buildings.ram.cost.parts) return null;
-        const occupiedSlots = new Set(state.buildings.map((b) => machineSlot(b.type)));
+        const occupiedSlots = new Set(state.buildings.map((b) => MachineMount.slot(b.type)));
         const choices = machineRecipes.filter(
             ({ type, w, h }) =>
                 w * h >= minArea &&
-                !occupiedSlots.has(machineSlot(type)) &&
+                !occupiedSlots.has(MachineMount.slot(type)) &&
                 isUnlocked(state, type) &&
                 config.buildings[type].cost.parts <= budget &&
                 stats[type].power <= headroom,
         );
         if (!choices.length) return null;
         const grid = SettlementFootprint.occupancy(state, config);
-        const priorities = equipmentPriorities(state.buildings, config, style, seed, view);
+        const priorities = EquipmentPolicy.priorities(state.buildings, config, style, seed, view);
         choices.sort((a, b) => priorities.get(b.type) - priorities.get(a.type));
         const tried = new Set();
         for (const { type, w, h } of choices) {
@@ -440,7 +440,7 @@ export class SettlementPlanner {
     }
 }
 
-const machineRecipes = recipes.filter(({ type }) => machineSlot(type));
+const machineRecipes = recipes.filter(({ type }) => MachineMount.slot(type));
 
 const economy = Object.freeze({
     repairCooldownMs: 6000,
@@ -480,7 +480,7 @@ export class SettlementPurchases {
             return null;
         }
         if (!village.stronghold && buildings.some((b) => config.buildings[b.type].squad && b.progress === 1)) {
-            const first = !buildings.some((b) => machineSlot(b.type));
+            const first = !buildings.some((b) => MachineMount.slot(b.type));
             // Do not spend the first 800 parts automatically. Reserve enough for a
             // larger tool if the deck already has room and freighters keep arriving.
             const opening = base.cols === 6 && (brain.style === 'rotor' || brain.style === 'mining');

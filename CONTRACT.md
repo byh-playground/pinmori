@@ -1242,3 +1242,5 @@ GiantMotion owns one interpolated gait, suspension or centipede rig per displaye
 
 0.74.11: RegionConnectivity owns its transient disjoint-set forest; RegionGrid defines the spatial contract shared by server and client. ExpeditionValuation retains a single observed actor context for attack, gather, and interference estimates. No save schema, shared simulation, balance or network-protocol changes.
 VillageMind binds a fresh controller to each restored AI record. Budget reservations, tactical/raid state, and speculative trial scratch have explicit owners; serialization still contains data only.
+
+0.74.12: Per-boss action owners control windup, exposure, cooldown, hits and interruption. Strike-shape, mount, equipment and facility-recipe decisions are shared class-scoped policies. Save schema, shared protocol, effective game rules and archived replays are unchanged.

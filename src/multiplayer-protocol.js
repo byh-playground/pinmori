@@ -1,5 +1,5 @@
 import { validPart } from './body-layout.js';
-import { rectangleTypes } from './rect-build.js';
+import { FacilityRecipe } from './rect-build.js';
 
 // Game control and state-transfer envelope; command sequencing is GameKit's responsibility.
 export const PINMORI_NETWORK_SETTINGS = Object.freeze({
@@ -43,7 +43,7 @@ export function acceptsExpeditionCommand(command) {
     if (command?.type === 'buildRect') {
         const { col, row, w, h, buildingType } = command;
         return Number.isSafeInteger(col) && col >= 0 && Number.isSafeInteger(row) && row >= 0 &&
-            rectangleTypes(w, h).includes(buildingType);
+            FacilityRecipe.types(w, h).includes(buildingType);
     }
     if (command?.type === 'attack' && command.targetPart != null &&
         !validPart(command.targetPart)) return false;

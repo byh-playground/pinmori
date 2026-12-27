@@ -17,13 +17,13 @@ const { CONFIG, createGame, getRectPreview, applyCommand } = await import('../sr
 const { CombatPower } = await import('../src/combat-power.js');
 const { SettlementProfile } = await import('../src/settlement-profile.js');
 const { SettlementPlanner, SettlementPurchases } = await import('../src/settlement-layout.js');
-const { rectangleSizes, rectangleTypes, fitsRectangle } = await import('../src/rect-build.js');
+const { rectangleSizes, FacilityRecipe } = await import('../src/rect-build.js');
 const { VillageAI } = await import('../src/village-ai.js');
 const { VillageMind } = await import('../src/village-mind.js');
 const { completedChallenges } = await import('./lib/unlocked-fixture.mjs');
 
 const ordinary = rectangleSizes
-    .flatMap(([w, h]) => rectangleTypes(w, h))
+    .flatMap(([w, h]) => FacilityRecipe.types(w, h))
     .filter((t) => !CONFIG.buildings[t].machine);
 const built = new Set();
 const initialMachines = new Set();
@@ -46,7 +46,7 @@ for (let board = 0; board < 6; board++)
             );
             for (const b of layout.slice(1)) {
                 const { type, col, row, cells } = b;
-                assert.ok(fitsRectangle(type, cells), type);
+                assert.ok(FacilityRecipe.fits(type, cells), type);
                 const { col: x, row: y } = cells.at(-1);
                 const quote = getRectPreview(replay, type, col, row, x + 1, y + 1);
                 assert.ok(quote.ok, type + ' ' + quote.code);
@@ -135,11 +135,11 @@ console.log(
 );
 
 const { equipmentColumns, matchupGains } = await import('../src/equipment-matchups.js');
-const { machineSlot } = await import('../src/machine-slots.js');
+const { MachineMount } = await import('../src/machine-slots.js');
 const { SETTLEMENT_STYLES } = await import('../src/settlement-profile.js');
-const allTypes = rectangleSizes.flatMap(([w, h]) => rectangleTypes(w, h));
+const allTypes = rectangleSizes.flatMap(([w, h]) => FacilityRecipe.types(w, h));
 assert.deepEqual(Object.keys(matchupGains).sort(), [...allTypes].sort());
-assert.deepEqual([...equipmentColumns].sort(), allTypes.filter(machineSlot).sort());
+assert.deepEqual([...equipmentColumns].sort(), allTypes.filter(MachineMount.slot).sort());
 for (const row of Object.values(matchupGains)) {
     assert.equal(row.length, equipmentColumns.length);
     assert(row.every(Number.isFinite));
@@ -178,8 +178,8 @@ for (let i = 0; i < 3; i++) {
     assert.ok(quote.ok && quote.cost.parts > 0);
     applyCommand(large, c);
     assert.equal(large.resources.parts, before - quote.cost.parts);
-    slots.add(machineSlot(c.buildingType));
+    slots.add(MachineMount.slot(c.buildingType));
 }
 assert.deepEqual(slots, new Set(['front', 'rear', 'rim']));
-assert(!machineSlot(buy('barracks')?.buildingType));
+assert(!MachineMount.slot(buy('barracks')?.buildingType));
 console.log('AI matchup table, all 13 purchases, fog and three paid mounts PASS');

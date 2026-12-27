@@ -1,5 +1,5 @@
 import { VillageMind } from './village-mind.js';
-import { machineApproach } from './machine-tactics.js';
+import { MachineApproach } from './machine-tactics.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
 import { TacticalStudies } from './tactical-forecast.js';
 import { statelessRandom } from './simulation-sdk.js';
@@ -291,7 +291,7 @@ export class VillageTactics {
             if (view.allowed(point)) return move('gather', point, node.id ?? null);
         };
         const closeToTarget = (target) => {
-            const approach = machineApproach(v, view, target);
+            const approach = MachineApproach.target(v, view, target);
             if (approach) {
                 // Small adjustments matter for a blade, but do not replace an
                 // in-progress route every time a soldier takes a single step.
