@@ -1,3 +1,4 @@
+import { RamContactFrame } from './ram-contact-frame.js';
 import { CampaignBoards } from './board-runtime.js';
 import { OPEN_WORLD } from './ecology-settings.js';
 import { TerrainNavigation } from './terrain-navigation.js';
@@ -141,10 +142,7 @@ export class BoardPhysics {
             landings: new Map(),
             landedThisTick: new Set(),
             fuseFlightStarts: new Map(),
-            ramDrivers: [],
-            ramContacts: [],
-            ramHullContacts: [],
-            ramLift: new Set(),
+            ramFrame: new RamContactFrame(this),
             playerCombat: [],
             idMap: new Map(),
             flowKeys: new Map(),

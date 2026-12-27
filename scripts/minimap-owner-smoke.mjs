@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import { MinimapView } from '../src/minimap-view.js';
+import { MinimapSpace } from '../src/minimap-projection.js';
+
+const p = { projectInto(x,y,z,out){ return Object.assign(out,{x:2*x-y+3,y:x+y+4}); },
+    groundInto(x,y,out){ return Object.assign(out,{x:(x+y-7)/3,y:(2*y-x-5)/3}); } };
+const map = new MinimapView();
+const space=map.project(p,4,{x:-4,y:0,w:8,h:12});
+assert.deepEqual(space.matrix,[2,1,-1,1,.75,1]);assert.deepEqual(space.point(3,2),{x:1.75,y:2.25});
+assert.deepEqual(space.world(1.75,2.25),{x:3,y:2});
+assert.deepEqual(space.full,{x:-4.25,y:0,width:7,height:5});
+assert.equal(MinimapSpace.viewBox(space.compact({x:900,y:900},4)),'-0.2500 3.0000 3.0000 2.0000');
+assert(space.contains({x:4,y:12})&&!space.contains({x:4.01,y:12}));
+map.beginDrag(4,0,0);assert(!map.dragTo(5,7,7)&&!map.dragTo(4,4,0));assert(map.dragTo(4,4.01,0));
+assert(!map.endDrag(7)&&map.endDrag(4));assert.equal(map.pointer,null);assert(map.consumeDrag()&&!map.consumeDrag());
+const state={ nodes:[{id:2,parts:1,x:0,y:0}],unlockedBoard:3,mode:'campaign' };
+map.discoverResources(state,{base:{x:0,y:0},nodes:state.nodes},2);
+assert(map.resourcesFor(state).has(2)&&!map.resourcesFor({...state}));
+map.visitPortals(state,3);map.choosePortal(5);map.visitPortals(state,3);assert.equal(map.selectedTo,5);
+map.visitPortals(state,4);assert.equal(map.selectedTo,null);
+map.beginCampaign(false);const facility={},reading={boardId:7,x:2,y:3};
+map.observeFirstScan(facility,reading,false,100,400);assert.equal(map.firstScan.startedMs,100);
+map.observeFirstScan(facility,reading,false,299,400);assert(map.firstScan);
+map.observeFirstScan(facility,reading,false,300,400);assert.equal(map.firstScan,null);
+map.attach({querySelector:q=>q},state,3,{},'ko');
+const radar=map.radar, village={id:2}, newer={id:2,arrival:1};
+let resets=0;radar.observeScouts({reading,villages:[village]},facility,()=>resets++);
+radar.observeSignals(reading,false);
+radar.observeScouts({reading:{},villages:[newer]},facility,()=>resets++);
+assert.strictEqual(radar.baselineFor(2),village);assert.equal(resets,1);
+radar.rememberForecast(village,50);assert.equal(radar.forecast(village),50);assert.equal(radar.forecastCount,1);
+radar.toggleContact('a');radar.toggleContact('a');assert.equal(radar.selectedKey,null);radar.toggleList();assert(radar.showAll);
+radar.hide();radar.clearForecasts();assert(!radar.showAll&&!radar.forecastCount);
+console.log('Minimap projection, pointer capture, fog/portal ownership and actual paid scan cadence passed.');
