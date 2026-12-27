@@ -204,7 +204,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.66.0',
+    version: '0.67.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -469,8 +469,8 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const DUEL_FORMAT = 24;
-export const MULTIPLAYER_FORMAT = 30;
+export const DUEL_FORMAT = 25;
+export const MULTIPLAYER_FORMAT = 31;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -1384,7 +1384,7 @@ function settlementPolicy(v, allowJump = false) {
     } : undefined;
     for (const command of villageCommands(v, v.brain, options)) {
         applyCommand(v, command);
-        if (command.type === 'build') {
+        if (command.type === 'buildRect') {
             v.style = settlementStyle(v.buildings, v.brain.style);
             if (!v.identity) v.name = SETTLEMENT_STYLES[v.style].label[0];
         }
@@ -1860,7 +1860,9 @@ export function createBattleWorld({ a, b, distance = 750 }) {
     for (const key of VILLAGE_FIELDS) opponent[key] = fresh[key];
     world.villages.push(attachVillage(world, opponent));
     const { width, height } = getWorldMap(world);
-    const gap = clamp(distance, 750, width / 2);
+    // Short AI trials can start within closing distance of both hulls.
+    const halfWidth = deck => villageShape({ ...villageGrid(getVillageLevel(deck)), compactGrid: true }).halfWidth;
+    const gap = clamp(distance, halfWidth(a) + halfWidth(b) + 100, width / 2);
     deployBattleDeck(world.villages[0], a, (width - gap) / 2, height / 2, 0);
     deployBattleDeck(opponent, b, (width + gap) / 2, height / 2, Math.PI);
     world.order = { type: 'attack', targetId: opponent.id, x: opponent.base.x, y: opponent.base.y };

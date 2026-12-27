@@ -213,7 +213,7 @@ function targets(state, rt, hooks, type, origin, visit) {
             const distance = gap(enemy, origin);
             if (distance > outer) return false;
             if (!enemy.isCore) return distance + 2 * enemy.radius >= inner;
-            const far = worldToLocal(enemy, base);
+            const far = worldToLocal(enemy, base.x, base.y);
             const size = villageShape(enemy);
             return DMath.hypot(Math.abs(far.x) + size.halfWidth, Math.abs(far.y) + size.halfHeight) >= inner;
         }

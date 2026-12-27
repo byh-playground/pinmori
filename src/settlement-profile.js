@@ -15,7 +15,7 @@ export function aiTraits(style) {
     return SETTLEMENT_STYLES[style].traits;
 }
 
-// Preferences are odds on legal next cells. They never prescribe a roster.
+// Preferences weight legal rectangle recipes without prescribing a roster.
 export const SETTLEMENT_STYLES = Object.freeze({
     mining: {
         traits: traits(5, 0.6, 1.6),
@@ -114,13 +114,12 @@ export function settlementProfile(boardId, rank, slotId = 0, seed = 0) {
     };
 }
 
-// Only value completed groups. A barracks charges per tile, sockets charge
-// the final price of their shape. Both are reconstructible from a paid scan.
+// A rectangle is paid for once. Scans carry its final type, not its transaction history.
 export function settlementLoot(profile, layout, fullPower, buildings) {
     const invested = layout.reduce((sum, building) => {
         if (building.progress !== 1 || building.type === 'core') return sum;
         const def = buildings[building.type];
-        return sum + def.cost.parts * (def.squad ? building.cells.length : 1);
+        return sum + def.cost.parts;
     }, 0);
     // Initial generation never exceeds either budget. Reward growth beyond
     // each independently, up to one extra core, in bundles of ten parts.

@@ -158,11 +158,16 @@ export function createDuelAI() {
         const travelMs = 1000 * remaining / CONFIG.villageSpeed;
         const arrivalMs = DUEL.zone.stages.at(-1).endMs / 2 + DUEL.zone.warningMs;
         const transit = remaining > DUEL.villageSight && elapsedMs + travelMs >= arrivalMs;
+        // A workshop needs more than the opening vein. Allow equipment-focused
+        // villages a safe stop on the inward route while they still have time.
+        const outfitting = (brain.style === 'rotor' || brain.style === 'mining') &&
+            !player.buildings.some(b => CONFIG.buildings[b.type].machine) &&
+            elapsedMs + travelMs < DUEL.zone.stages.at(-1).startMs - DUEL.zone.warningMs;
         const commands = villageCommands(player, brain, {
             duel: true,
             opponentId: world.duel.playerIds[0],
             center,
-            atRisk, transit,
+            atRisk, transit, outfitting,
             leaveOpening: elapsedMs >= TACTICS.openingMs * aiTraits(brain.style).investment,
             advanceToCenter: () => advanceToCenter(world, player, center, atRisk),
         });

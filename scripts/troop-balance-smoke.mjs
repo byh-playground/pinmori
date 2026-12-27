@@ -61,11 +61,11 @@ assert.equal(CONFIG.buildings.capacitorTurret.weapon.damage, 50);
 assert.equal(CONFIG.buildings.missileTurret.weapon.damage, 25);
 assert.deepEqual([CONFIG.units.worker.hp, CONFIG.units.worker.speed], [75, 100]);
 const current = snapshotGame(createGame({ mode: 'campaign', seed: 271828 }));
-assert.equal(current.schema, 24);
-const older = { ...current, schema: 23 };
+assert.equal(current.schema, 25);
+const older = { ...current, schema: 24 };
 assert.ok(isOutdatedCampaignSave(older));
 assert.throws(() => restoreGame(older), /이전 버전/);
-assert.equal(older.schema, 23, 'validating an older campaign does not rewrite the save');
+assert.equal(older.schema, 24, 'validating an older campaign does not rewrite the save');
 
 
 function place(state, col, row, type = 'barracks') {
