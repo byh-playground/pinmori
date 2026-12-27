@@ -56,7 +56,10 @@ function roller(g, t, attack) {
         tube(cab, silver, [[s * 0.89, 1.05, -0.68], [s * 0.89, 1.47, -0.68], [s * 0.89, 1.56, -0.94]], 0.108);
     }
 
-    const drum = group(g, 0, 0.99, 1.32);
+    if (g.userData.detached) return;
+    const rollerHead = group(g);
+    rollerHead.name = 'strike';
+    const drum = group(rollerHead, 0, 0.99, 1.32);
     drum.rotation.x = t + (attack === 2 ? 0.4 : 0);
     cyl(drum, steel, 0, 0, 0, 0.85, 3.1, 'x');
     const toothGeometry = new THREE.ConeGeometry(0.198, 0.268, 4);
@@ -72,13 +75,13 @@ function roller(g, t, attack) {
             row.add(tooth);
         }
     }
-    box(g, orange, 0, 1.93, 0.72, 3.54, 0.21, 0.28, 0.098);
+    box(rollerHead, orange, 0, 1.93, 0.72, 3.54, 0.21, 0.28, 0.098);
     for (const s of sides) {
-        cyl(g, iron, s * 1.54, 0.99, 1.32, 0.81, 0.13, 'x');
-        box(g, orange, s * 1.676, 1.44, 1.04, 0.2, 1.27, 0.32, 0.083).rotation.x = -0.59;
-        cyl(g, orange, s * 1.697, 0.99, 1.32, 0.41, 0.27, 'x');
-        cyl(g, wine, s * 1.84, 0.99, 1.32, 0.24, 0.08, 'x');
-        cyl(g, lemon, s * 1.89, 0.99, 1.32, 0.161, 0.06, 'x');
+        cyl(rollerHead, iron, s * 1.54, 0.99, 1.32, 0.81, 0.13, 'x');
+        box(rollerHead, orange, s * 1.676, 1.44, 1.04, 0.2, 1.27, 0.32, 0.083).rotation.x = -0.59;
+        cyl(rollerHead, orange, s * 1.697, 0.99, 1.32, 0.41, 0.27, 'x');
+        cyl(rollerHead, wine, s * 1.84, 0.99, 1.32, 0.24, 0.08, 'x');
+        cyl(rollerHead, lemon, s * 1.89, 0.99, 1.32, 0.161, 0.06, 'x');
     }
 }
 
@@ -102,7 +105,7 @@ function woodpecker(root, t, attack) {
         cyl(hips, steel, s * 0.56, 0, 0.18, 0.25, 0.26, 'x');
         cyl(hips, gold, s * 0.72, 0, 0.18, 0.149, 0.09, 'x');
     }
-    hips.rotation.x = attack === 1 ? -0.42 : attack === 2 ? 0.86 : 0.11 + 0.065 * Math.sin(t);
+    hips.rotation.x = root.userData.detached ? 0.11 : attack === 1 ? -0.42 : attack === 2 ? 0.86 : 0.11 + 0.065 * Math.sin(t);
     ball(hips, iron, 0, 0.51, -0.03, 0.79, 0.8, 0.87);
     box(hips, green, 0, 0.54, 0.46, 1.06, 0.68, 0.87, 0.2).rotation.x = -0.37;
     box(hips, lemon, 0, 0.49, 0.935, 0.54, 0.19, 0.076).rotation.x = -0.37;
@@ -133,7 +136,12 @@ function woodpecker(root, t, attack) {
         crest.rotation.x = -Math.PI / 2 + 0.28;
         cyl(crest, red, 0, 0.413, 0, 0.39, dy > 0 ? 1.54 : 0.873, 'y', 0.026);
     }
+    if (root.userData.detached) {
+        cyl(head, iron, 0, -0.19, 0.677, 0.395, 0.2, 'z');
+        return;
+    }
     const drill = group(head, 0, -0.19, 0.762);
+    drill.name = 'strike';
     drill.rotation.z = -t;
     cyl(drill, iron, 0, 0, 0, 0.395, 0.23, 'z');
     cyl(drill, gold, 0, 0, 0.82, 0.34, 1.51, 'z', 0.009);
@@ -238,6 +246,10 @@ function scorpion(g, t, attack) {
         }
     }
 
+    if (g.userData.detached) {
+        ball(shell, iron, 0, 0.17, -1.09, .34);
+        return;
+    }
     // Each shell rotates about the previous joint, keeping the links in contact.
     const tail = group(shell, 0, 0.17, -1.09);
     tail.rotation.y = (attack === 2 ? 0.075 : -0.45) + 0.12 * Math.sin(t);
@@ -245,12 +257,14 @@ function scorpion(g, t, attack) {
     const curl = attack === 2 ? 0.183 : attack === 1 ? -0.084 : 0.03 * Math.sin(t);
     let joint = tail;
     for (const [index, angle] of [-0.415, 0.414, 0.391, 0.658, 0.54, 0.408].entries()) {
+        if (index === 4) joint.name = 'tailLink';
         joint.rotation.x = angle + curl * (index < 3 ? 1 : -0.4);
         ball(joint, iron, 0, 0, 0, 0.278);
         box(joint, index === 1 ? cream : red, 0, 0.295, 0, 0.66 - 0.031 * index, 0.471, 0.64 - 0.028 * index, 0.15);
         if (index < 4) box(joint, gold, 0.331 - 0.015 * index, 0.305, 0, 0.025, 0.076, 0.265, 0.011);
         joint = group(joint, 0, 0.564, 0);
     }
+    joint.name = 'strike';
     joint.rotation.x = attack === 2 ? -0.42 : 0.319;
     cyl(joint, iron, 0, 0.118, 0, 0.254, 0.405, 'y', 0.206);
     cyl(joint, cream, 0, 0.345, 0, 0.233, 0.165, 'y');

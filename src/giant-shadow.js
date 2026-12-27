@@ -38,20 +38,33 @@ export function giantShadow(r, pose, item, ground) {
     const { rig, magnitude: s, flip } = pose;
     const alpha = r.ctx.globalAlpha;
     const z = Math.max(0, item.z ?? 0);
+    // Keep each moving weapon's shadow on its actual ground projection,
+    // with a tight contact footprint only near touchdown.
+    const weapon = part => {
+        const p = project(part.x,part.y);
+        const width = 2.24 * part.radius;
+        const clearance = Math.max(0,part.z - part.radius);
+        ambient(r,p.x,p.y,width,width*.66,clearance,alpha*.67);
+    };
     if (rig.links) {
         for (const { link } of rig.links) {
             const p = project(link.x, link.y);
             const size = link.size;
             ambient(r, p.x, p.y, size * 22, size * 15, link.elevation, alpha * .77);
-            for (const leg of link.legs) sole(r, leg.end, 4 * size, size, alpha);
+            for (const leg of link.legs) {
+                if (leg.contact) weapon(leg.contact);
+                else sole(r, leg.end, 4 * size, size, alpha);
+            }
         }
     } else if (rig.legs) {
         // A soft, low-contrast torso shadow connects the individual supports.
         // Raising a fist or planting a different foot moves just that contact.
         ambient(r, ground.x, ground.y, 53 * s, 25 * s, z, alpha * .60);
         const shoe = walkerParts[rig.id].shoe ?? 6;
-        for (const { end, hand } of rig.legs)
-            sole(r, end, (hand ? 18 : shoe) * s, s, alpha);
+        for (const { end, hand, contact } of rig.legs) {
+            if (contact) weapon(contact);
+            else sole(r, end, (hand ? 18 : shoe) * s, s, alpha);
+        }
     } else {
         const mount = chassis[rig.id];
         if (mount) {
@@ -74,6 +87,13 @@ export function giantShadow(r, pose, item, ground) {
             const clearance = z + Math.max(0, 9 * s + rig.bob);
             ambient(r, ground.x + rig.shift, ground.y + 3 * s, 50 * s, 21 * s,
                 clearance, alpha * .59);
+        }
+    }
+    if (rig.tools) for (const {part} of rig.tools.items) {
+        weapon(part);
+        if (part.ax != null) {
+            weapon({...part,x:part.ax,y:part.ay});
+            weapon({...part,x:part.bx,y:part.by});
         }
     }
     r.ctx.globalAlpha = alpha;

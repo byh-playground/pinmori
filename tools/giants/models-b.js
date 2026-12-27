@@ -93,9 +93,11 @@ function crab(g, t, attack) {
         const pivot = [1.64 - reach * .37, .09 - reach * .3, 1.2 + reach];
         const elbow = [1.49, .21, -.16];
         rod(side, ink, [.76, .13, 0], elbow, .262);
-        rod(side, darkOrange, elbow, pivot, .29);
+        if (!g.userData.detached) rod(side, darkOrange, elbow, pivot, .29);
         box(side, orange, ...elbow, .74, .65, .79, .2).rotation.z = -.47;
+        if (g.userData.detached) continue;
         const claw = group(side, ...pivot);
+        if (s > 0) claw.name = 'strike';
         claw.rotation.y = -.15;
         claw.rotation.z = .66 + .04 * Math.sin(t);
         claw.scale.setScalar(1.04);
@@ -182,9 +184,15 @@ function manta(g, t, attack) {
     wing.bezierCurveTo(2.40,-1.18,1.22,-.74,.18,-1.34);
     wing.closePath();
     for (const s of sides) {
-        const side = group(body);
-        side.scale.x = s;
-        side.rotation.z = .07 + .17 * Math.sin(t) + (attack === 1 ? .31 : attack === 2 ? -.34 : 0);
+        // The whiskers stay at the roots when the blade wings sweep out.
+        const hinge = group(body);
+        hinge.scale.x = s;
+        hinge.rotation.z = .07 + .17 * Math.sin(t) + (attack === 1 ? .31 : attack === 2 ? -.34 : 0);
+        tube(hinge, cream, [[.27,-.19,1.05],[.36,-.38,1.4],[.38,-.66,1.68]], .075);
+        ball(hinge, cyan, .38, -.66, 1.68, .075);
+        if (g.userData.detached) continue;
+        const side = group(hinge);
+        if (s > 0) side.name = 'strike';
         const panel = group(side);
         panel.rotation.x = Math.PI / 2;
         stamp(panel, gold, wing, .14, .055);
@@ -202,8 +210,6 @@ function manta(g, t, attack) {
             const z = .82 - .64 * (x - .86);
             box(side, lemon, x, .03, z, .109, .28, .225, .024).rotation.y = .56;
         }
-        tube(side, cream, [[.27,-.19,1.05],[.36,-.38,1.4],[.38,-.66,1.68]], .075);
-        ball(side, cyan, .38, -.66, 1.68, .075);
     }
     box(body, cream, 0, -.21, .06, 1.03, .33, 2.39, .15);
     box(body, jade, 0, .02, 0, 1.14, .45, 2.63, .20);

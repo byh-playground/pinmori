@@ -1,4 +1,5 @@
-import { walkerParts } from './giant-parts.js';
+import { walkerParts, strikeBodyFrame } from './giant-parts.js';
+import { prepareTools, drawTools, fitPinStrike } from './giant-tools.js';
 import { createCentipede } from './centipede-motion.js';
 import { createGiantGait } from './giant-gait.js';
 import { createGiantSupport } from './giant-support.js';
@@ -32,7 +33,8 @@ export function createGiantMotion(id) {
     function pose(input,left,lighting) {
         const queue = (i, mirror=!left)=>lighting.queue(id+':'+i,mirror);
         const state = rig.update(walking ? {...input,dir:bearing(left)} : input);
-        if (!walking && !crawling) return { id, ...state, sprite:queue(state.frame) };
+        if (!walking && !crawling) return prepareTools(id,input,bearing(left),
+            { id, ...state, sprite:queue(strikeBodyFrame(id,state.frame)) },lighting);
         const skin = (base,n) => lighting.queue(base+':'+n,false);
         const skinId = crawling ? 17 : walking.shared ?? id;
         const joints = {
@@ -40,7 +42,7 @@ export function createGiantMotion(id) {
             pivot:skin(skinId,6),
         };
         if (crawling) {
-            const links = state.map(link=>chipPose({...link,size:link.taper*input.scale},link.part===0,queue));
+            const links = fitPinStrike(state,input).map(link=>chipPose({...link,size:link.taper*input.scale},link.part===0,queue));
             const head = links[0];
             links.sort((a,b)=>a.depth-b.depth);
             return { id, sprite:head.sprite, head, links, joints };
@@ -52,9 +54,9 @@ export function createGiantMotion(id) {
         last = input;
         const sequence = walking.cycle;
         const frame = input.attack ? 9-input.attack : sequence[input.reduced ? 0 : Math.floor(phase*sequence.length)];
-        return { id, sprite:queue(frame), legs:state.legs, joints,
+        return prepareTools(id,input,bearing(left),{ id, sprite:queue(frame), legs:state.legs, joints,
             bob:state.bob*PITCH_COS + walking.elevation*input.scale,
-            shoe:walking.shoe && queue(2), fist:walking.fists && queue(3) };
+            shoe:walking.shoe && queue(2), fist:walking.fists && queue(3) },lighting);
     }
     return { id, pose };
 }
@@ -71,7 +73,7 @@ function limb(r,leg,rig,s) {
     const w=s*(pin?2.15:leg.hand?9:id===13?6.4:id===6?4.2:3.8);
     const shoe=leg.hand ? rig.fist : rig.shoe;
     const size=s*(leg.hand ? 18 : walkerParts[id]?.shoe || 0);
-    if (shoe) d.y-=size*.2;
+    if (shoe && !leg.contact) d.y-=size*.2;
     if(id===2) {
         // The damper follows the solved knee and the spring covers its piston.
         strut(r,a,b,w,joints.upper);
@@ -82,7 +84,10 @@ function limb(r,leg,rig,s) {
         strut(r,b,d,w*.9,joints.lower);
         r.sprite(joints.pivot,b.x,b.y,w*(pin ? .86 : 1.27)/joints.pivot.w);
     }
-    if(shoe) {
+    if (leg.contact) {
+        const skin = shoe || joints.pivot;
+        r.sprite(skin,d.x,d.y,2*leg.contact.radius/skin.w,2*leg.contact.radius/skin.h);
+    } else if(shoe) {
         const factor = size / Math.max(shoe.w,shoe.h);
         r.sprite(shoe,d.x,d.y-shoe.h*factor*.26,factor);
     } else {
@@ -113,9 +118,15 @@ export function drawRig(r,pose,drawBody) {
         }
         return;
     }
-    if (!rig.legs) return drawBody();
+    drawTools(r,pose,false);
+    if (!rig.legs) {
+        drawBody();
+        drawTools(r,pose,true);
+        return;
+    }
     const front = leg => leg.hand || (rig.id === 13 && pt(leg.end).depth > rig.depth + 8*s);
     for (const leg of rig.legs) if (!front(leg)) limb(r,leg,rig,s);
     drawBody();
     for (const leg of rig.legs) if (front(leg)) limb(r,leg,rig,s);
+    drawTools(r,pose,true);
 }

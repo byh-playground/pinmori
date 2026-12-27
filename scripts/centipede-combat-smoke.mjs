@@ -32,7 +32,7 @@ function encounter(index, { gap = 56, ram = true, angle = -Math.PI / 2 } = {}) {
     const hp = CONFIG.units.charger.hp * CAMPAIGN_BOSS.hpMultiplier;
     Object.assign(boss, { type: 'charger', boss: true, x, y, homeX: x, homeY: y, dir: angle,
         hp, maxHp: hp, radius: CONFIG.units.charger.radius * unitBodyScale(1, true),
-        hitStopMs: 2000, specialCooldown: TIME.start(2000) });
+        hitStopMs: 2000, hitStopCooldownMs: 2000, specialCooldown: TIME.start(2000) });
     initArticulation(boss);
     assert.equal(boss.chain.length, 6);
     boss.chain.forEach((link, i) => Object.assign(link, {

@@ -61,24 +61,11 @@ export const CAMPAIGN_BOSS = Object.freeze({
 export const unitBodyScale = (level, boss = false) =>
     unitLevelSize(level) * (boss ? CAMPAIGN_BOSS.scale : 1);
 
-const DEFAULT_BOSS_PATTERNS = Object.freeze(['shockwave']);
-const BOSS_PATTERNS_BY_ROLE = Object.freeze({
-    melee: Object.freeze(['sweep', 'shockwave']),
-    ranged: Object.freeze(['line']),
-    shield: Object.freeze(['shockwave', 'sweep']),
-    artillery: Object.freeze(['bombard']),
-    piercer: Object.freeze(['line']),
-    charger: Object.freeze(['sweep']),
-    electric: Object.freeze(['line', 'sweep']),
-    bomber: Object.freeze(['bombard']),
-});
-
-// Each body has a signature move and its native close-range responses.
-// Keep the ordered lists immutable and off the per-frame allocation path.
 const loadouts = Object.fromEntries(Object.entries(GIANTS).map(([id, giant]) => [
-    id, Object.freeze([giant.pattern.id, ...(BOSS_PATTERNS_BY_ROLE[giant.role] ?? DEFAULT_BOSS_PATTERNS)]),
+    id, Object.freeze([giant.pattern.id]),
 ]));
 
 export function bossPatternsFor(unit) {
     return loadouts[giantId(unit)];
 }
+export const giantPattern = unit => GIANTS[giantId(unit)].pattern;

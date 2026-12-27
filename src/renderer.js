@@ -32,7 +32,9 @@ import { unitBodyScale } from './campaign-encounters.js';
 import { createGiantMotion, drawRig } from './giant-motion.js';
 import { giantShadow } from './giant-shadow.js';
 import { giantId } from './giants.js';
-import { BOSS_PATTERN_EFFECT, bossPatternGeometry, bossPatternSpec } from './boss-patterns.js';
+import { drawToolTell } from './giant-tell.js';
+import { drawFieldTell, drawFieldStrike } from './giant-field-art.js';
+import { OPENING_MS, BOSS_PATTERN_EFFECT, bossPatternGeometry, bossPatternSpec } from './boss-patterns.js';
 import {
     ART_ATLAS,
     DECK_REPEAT,
@@ -772,11 +774,12 @@ export class GameRenderer {
         }
         markers.push(...deposits);
         if (this.openCampaign) {
-            const hostile = shown.units.find((unit) => unit.side === 1 && unit.hp > 0 && unit.id === state.order.targetId);
-            if (hostile) {
+            for (const hostile of shown.units) {
+                if (hostile.side !== 1 || hostile.hp <= 0 || (hostile.id !== state.order.targetId &&
+                    !hostile.exposedMs && !hostile.bossAction)) continue;
                 const point = orderedPart(hostile, state.order);
                 const p = this.worldToScreen(point.x, point.y, (point.z ?? 0) + 64 * unitBodyScale(unitLevelOf(hostile), hostile.boss));
-                if (inside(p)) markers.push({ id: 'enemy:' + hostile.id, kind: 'enemy-level', ...p, type: hostile.type, giant: hostile.boss ? giantId(hostile) : null, level: unitLevelOf(hostile) });
+                if (inside(p)) markers.push({ id: 'enemy:' + hostile.id, kind: 'enemy-level', ...p, exposed: hostile.exposedMs > 0, skill: hostile.bossAction?.id, type: hostile.type, giant: hostile.boss ? giantId(hostile) : null, level: unitLevelOf(hostile) });
             }
         }
         return markers;
@@ -1618,11 +1621,10 @@ export class GameRenderer {
     drawBossActionWarning(unit) {
         const area = bossPatternGeometry(unit, unit.bossAction);
         if (!area) return;
+        if (area.activeMs) return drawToolTell(this, unit, unit.bossAction, area);
         const point = project(area.x, area.y);
-        if (!this.visible(point.x, point.y, area.radius + (area.width ?? 0) + 20)) return;
-        const progress = phaseProgress(unit.bossAction);
-        if (area.shape === 'burst') this.drawBossBurstWarning(point, area.radius, progress);
-        else this.drawBossArea(point, area, progress, false);
+        if (this.visible(point.x, point.y, area.radius + (area.width ?? 0) + 20))
+            drawFieldTell(this, unit, area, phaseProgress(unit.bossAction));
     }
 
     drawBossBurstWarning(point, radius, progress) {
@@ -2860,8 +2862,9 @@ export class GameRenderer {
             }
             motion.visible = true;
             rig = motion.pose({
+                unit, action: aim,
                 x: unit.x, y: unit.y, z: height, dir: unit.chain ? unit.dir : dir, chain: unit.chain, now, scale: magnitude,
-                attack: aim || windup ? 1 : attack || charging ? 2 : 0,
+                attack: aim ? (aim.durationMs - aim.remainingMs >= bossPatternSpec(aim.id).warningMs ? 2 : 1) : windup ? 1 : attack || charging ? 2 : 0,
                 airborne: flying, reduced: this.reducedMotion,
             },flip,this.art.giantLighting);
             motion.links = rig.links;
@@ -2961,6 +2964,10 @@ export class GameRenderer {
                 ? Math.min(...pose.rig.links.map(seg=>seg.y - 16 * magnitude))
                 : sy - 49*magnitude;
             this.drawBossHealth(sx, top-10, unit.hp / unit.maxHp);
+            const tell = unit.bossAction;
+            if (unit.exposedMs > 0) this.bar(sx, top-3, 54, unit.exposedMs / OPENING_MS, '#65ffce', 4, this.worldTransform);
+            else if (tell) this.bar(sx, top-3, 54, Math.min(1, (tell.durationMs - tell.remainingMs) /
+                bossPatternSpec(tell.id).warningMs), '#ff6456', 4, this.worldTransform);
         } else if (
             unit.hp > 0 &&
             unit.hp < unit.maxHp &&
@@ -3937,50 +3944,11 @@ export class GameRenderer {
         this.ctx.globalAlpha = 1;
     }
 
-    drawBossShockwave(effect, progress, point) {
-        const { x, y, z = 0, radius } = effect;
-        const { dark, amber, hot } = BOSS_ART;
-        const fades = 1 - progress;
-        const front = this.reducedMotion ? 1 : Math.min(1, 0.28 + progress * 2.5);
-        const wave = radius * front;
-        const ctx = this.ctx;
-        ctx.globalAlpha = fades;
-        this.fxGlow('glow', point.x, point.y, wave, 0.48, PITCH_SIN);
-        this.ring(x, y, wave, dark, 5 + 6 * fades, false, z);
-        this.ring(x, y, wave, amber, 2.5 + 4 * fades, false, z);
-        if (this.reducedMotion) return;
-        const flash = Math.max(0, 1 - progress * 3.5);
-        if (flash > 0) {
-            ctx.globalAlpha = flash;
-            this.ring(x, y, wave * 0.74, hot, 2 + 2 * flash, false, z);
-            this.painter.ellipse(point.x, point.y, radius * 0.24, radius * 0.24 * PITCH_SIN, hot, 16);
-        }
-        ctx.globalAlpha = fades;
-        const phase = idPhase(effect.id);
-        for (let i = 0; i < 10; i++) {
-            const angle = phase + TAU * i / 10;
-            const distance = radius * (0.22 + progress * (0.9 + i % 3 * 0.13));
-            const lift = Math.sin(progress * Math.PI) * (18 + i % 3 * 13);
-            const particle = project(x + Math.cos(angle) * distance, y + Math.sin(angle) * distance, z + lift);
-            const size = (i % 2 ? 3 : 5) * (0.45 + 0.55 * fades);
-            this.painter.tri(
-                particle.x - size,
-                particle.y + size * 0.35,
-                particle.x + size * 0.35,
-                particle.y - size,
-                particle.x + size,
-                particle.y + size * 0.55,
-                i % 2 ? hot : amber,
-            );
-        }
-    }
-
     drawSpecialEffect(effect, progress, point) {
         const { type, attackKind, x, y, z = 0, dir, radius } = effect;
         if (attackKind === BOSS_PATTERN_EFFECT) {
             const pattern = bossPatternSpec(effect.patternId);
-            if (pattern?.shape === 'burst') this.drawBossShockwave(effect, progress, point);
-            else if (pattern) this.drawBossArea(point, { ...pattern, radius, angle: dir }, progress, true);
+            if (pattern) drawFieldStrike(this, effect, progress, point, pattern);
             return;
         }
         if (attackKind === 'fuse') {
@@ -4190,7 +4158,7 @@ export class GameRenderer {
             if (!presentUnit(unit)) continue;
             const height = unit.z ?? 0;
             const p = project(unit.x, unit.y);
-            const authoredMargin = (unit.boss ? 90 : 44) * unitBodyScale(unitLevelOf(unit), unit.boss);
+            const authoredMargin = Math.max((unit.boss ? 90 : 44) * unitBodyScale(unitLevelOf(unit), unit.boss), unit.bossAction ? unit.bossAction.reach + 64 : 0);
             const margin = CONFIG.units[unit.type].renderScale ? Math.max(authoredMargin, unit.radius * 4.4) : authoredMargin;
             if (!this.visible(p.x, p.y, margin) && !(height > 0 && this.visible(p.x, p.y - height * PITCH_COS, margin))) continue;
             if (inCombat(unit)) this.combatUntilMs = now + QUIET_LOOT_MS;
@@ -4289,8 +4257,6 @@ export class GameRenderer {
                     this.drawChargeTracks(unit, Math.atan2(vy, vx), chargeTrailLength(velocity), SPECIAL_ART.charger.accent);
             }
         }
-        // Keep the independent warning outlines legible over native translucent ground markers.
-        for (const unit of bossWarnings) this.drawBossActionWarning(unit);
 
         const base = state.base;
         const p = this.projectVillage(base, this.villageLift(state));
@@ -4334,6 +4300,7 @@ export class GameRenderer {
         if (aiming) this.drawJumpAim(state, options.jumpHeldMs);
         // Gameplay warnings always use one overlay pass.
         this.drawThreats(state);
+        for (const unit of bossWarnings) this.drawBossActionWarning(unit);
         for (const projectile of state.projectiles) this.drawProjectile(projectile);
         for (const effect of this.overlayEffects) this.drawEffect(effect);
         if (options.defeatCollapse) this.drawEffect(options.defeatCollapse);

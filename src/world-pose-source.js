@@ -131,11 +131,13 @@ class BossUnitPose extends AbilityUnitPose {
     static renderSchema = {
         ...AbilityUnitPose.renderSchema,
         boss: this.STEP,
+        exposedMs: this.COUNTDOWN_MS,
         'bossAction.id': this.STATE_KEY,
         'bossAction.radius': this.STEP,
         'bossAction.x': this.STEP,
         'bossAction.y': this.STEP,
         'bossAction.angle': this.STEP,
+        'bossAction.reach': this.STEP,
         'bossAction.durationMs': this.STEP,
         'bossAction.remainingMs': this.COUNTDOWN_MS,
     };

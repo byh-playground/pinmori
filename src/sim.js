@@ -81,9 +81,10 @@ import { occupiesCell, touchesCell } from './grid-patterns.js';
 import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGap, orbitGeometry, orbitTargetClearance } from './orbit.js';
 import { buildRallySlots } from './rally-formation.js';
 import {
-    CAMPAIGN_BOSS, unitBodyScale, bossPatternsFor, campaignGrowthScore,
+    CAMPAIGN_BOSS, unitBodyScale, giantPattern, bossPatternsFor, campaignGrowthScore,
     fighterPower, GROWTH_WEIGHTS,
 } from './campaign-encounters.js';
+import { captureBodies, sweepTools } from './giant-sweep.js';
 import { BOSS_PATTERN_EFFECT, stepBossPatterns, validBossPatterns } from './boss-patterns.js';
 import { bossStrikeTouches, createBossStrikeShape } from './boss-pattern-geometry.js';
 
@@ -206,7 +207,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.72.0',
+    version: '0.73.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -471,7 +472,7 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const MULTIPLAYER_FORMAT = 36;
+export const MULTIPLAYER_FORMAT = 37;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -3535,7 +3536,12 @@ function scanEscort(state, rt) {
     if (danger && travel && !travel.acknowledged && !travel.waiting) travel.held = true;
     // Rally can pull soldiers away from a fight, but it must never suppress
     // the entire garrison while enemies are already in contact with the hull.
-    if (nearby && !TIME.done(state.recallRemaining)) state.recallRemaining = 0;
+    if (nearby && !TIME.done(state.recallRemaining)) {
+        // Respect a fresh retreat through the telegraphed swing, then resume defence.
+        const dodging = TIME.remainingMs(state.recallRemaining) > TIMING.recallDurationMs - 1600 &&
+            rt.bossUnits.some(u => u.bossAction && hostile(base, u) && DISTANCE(base, u) <= radius);
+        if (!dodging) state.recallRemaining = 0;
+    }
 }
 
 function commandVillageJump(state, command) {
@@ -3770,12 +3776,13 @@ function campAlert(state, rt, campId, camp) {
 }
 function opponentTarget(state, rt, unit, response, groupTarget) {
     const def = CONFIG.units[unit.type];
-    const reach = Math.max(unitRange(unit), def.special?.range ?? 0);
+    const reach = unit.boss ? giantPattern(unit).range : Math.max(unitRange(unit), def.special?.range ?? 0);
     const scan = Math.max(COMBAT_AI.scanRadius, reach + MAX_ACTOR_RADIUS, leapScanReach(unit, def.special));
     let chosen = null;
     let best = Infinity;
     const consider = (target, remote = false) => {
         if (!target || target.hp <= 0 || !hostile(unit, target)) return;
+        if (target.isCore && unit.boss && giantPattern(unit).force === 'pull') return;
         const distance = target.isCore ? hullDistance(target, unit) : DISTANCE(target, unit);
         if (!remote && distance > scan) return;
         const inRange = distance <= reach + unit.radius + (target.isCore ? 0 : target.radius);
@@ -4408,6 +4415,14 @@ function combatGoal(state, rt, unit) {
         const reach = unitRange(unit) + unit.radius + targetRadius;
         const longRange = ['artillery', 'piercer'].includes(def.special?.kind) ? def.special.range : 0;
         unit.dir = DMath.atan2(target.y - unit.y, target.x - unit.x);
+        if (unit.boss) {
+            if (canStrike(rt,unit,target,giantPattern(unit).range)) {
+                unit.action='idle';
+                return null;
+            }
+            unit.action='walk';
+            return target.isCore ? hullExterior(target,unit,unit.radius+1) : target;
+        }
         const retreat = rangedRetreat(state, rt, unit, target, reach);
         if (retreat) {
             unit.action = 'walk';
@@ -4752,6 +4767,10 @@ function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
     const def = CONFIG.units[unit.type];
     // Local hit stop suspends this unit's own action, never the world or passive contacts.
     if (unit.hitStopMs > 0 || isAirborne(unit)) return unit;
+    if (unit.exposedMs) {
+        unit.action = 'idle';
+        return unit;
+    }
     if (unit.bossAction) {
         unit.action = 'attack';
         return unit;
@@ -5145,6 +5164,12 @@ function moveBodies(state, rt, dtMs) {
     prepareFormationLayouts(state, rt);
     const live = rt.live;
     const active = rt.links.length ? live.concat(rt.links) : live;
+    if (rt.bossUnits.some(u=>u.bossAction?.hitIds)) {
+        const at=state.elapsedMs-dtMs;
+        captureBodies(rt,active,at);
+        captureBodies(rt,rt.links.map(b=>b.link),at);
+        captureBodies(rt,state.villages.map(v=>v.base),at);
+    }
     const movers = rt.deadImpacts.length ? active.concat(rt.deadImpacts) : active;
     const captureEndpoints = hasOutput(state);
     rt.landings.clear();
@@ -5381,6 +5406,7 @@ function damage(state, target, amount, source, contact = null) {
     if (!target || target.hp <= 0) return;
     const coreHit = target.isCore && rulesOf(state).villageEscort && boardPlayerIds(state).includes(target.villageId);
     if (target.isCore && target.rebuildUntilMs > state.elapsedMs) return;
+    if ((target.ownerUnit ?? target).boss && (target.ownerUnit ?? target).exposedMs > 0 && source && hostile(source, target)) amount *= 2;
     const incoming = amount;
     const hitOrigin = contact?.origin ?? source;
     if (
@@ -5406,7 +5432,7 @@ function damage(state, target, amount, source, contact = null) {
     owner.lastHitFaction = source?.factionId ?? source?.side ?? 0;
     if (owner.hp <= 0 && owner.special?.kind !== 'fuse') {
         delete owner.special;
-        if (CONFIG.units[target.type]?.special?.kind === 'fuse') owner.fuseQueued = true;
+        if (!owner.boss && CONFIG.units[target.type]?.special?.kind === 'fuse') owner.fuseQueued = true;
     }
     if (target === state.base) state.base.hitMs = 150;
     else owner.hitMs = 120;
@@ -6029,7 +6055,7 @@ function giantContact(state, rt, source, target, origin, pattern) {
     const dx = target.x - origin.x, dy = target.y - origin.y;
     const axis = pattern.angle;
     const side = dy * DMath.cos(axis) - dx * DMath.sin(axis) >= 0 ? 1 : -1;
-    const radial = dx || dy ? DMath.atan2(dy, dx) : source.dir;
+    const radial = dx || dy ? DMath.atan2(dy, dx) : axis;
     let angle = radial;
     switch (pattern.force) {
         case 'forward': angle = axis; break;
@@ -6051,7 +6077,7 @@ function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
     const { blastRadius: radius, damage: amount, impulse, kind } = profile;
     const mechanical = pattern?.lift !== undefined;
     const fuse = kind === 'fuse';
-    let unitsHit = 0;
+    let unitsHit = 0, coreHit = false;
     const launch = fuse || profile.launch === true;
     const shape = createBossStrikeShape(pattern);
     const impulseAngle = shape?.shape === 'line' ? shape.angle : undefined;
@@ -6062,7 +6088,7 @@ function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
         if (!hit) return;
         const heightGap = blastHeightGap(origin, target);
         unitsHit++;
-        if (fuse && CONFIG.units[target.type].special?.kind === 'fuse' && !target.special)
+        if (fuse && !target.boss && CONFIG.units[target.type].special?.kind === 'fuse' && !target.special)
             target.fuseQueued = true;
         if (mechanical) giantContact(state, rt, source, target, origin, pattern);
         else damage(state, target, amount, source, {
@@ -6077,6 +6103,7 @@ function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
     for (const v of state.villages) {
         const heightGap = blastHeightGap(origin, v.base);
         if (!hostile(source, v) || !blastCanHit(rt, origin, v.base, radius, heightGap, shape)) continue;
+        if (mechanical && pattern.force !== 'pull') coreHit = true;
         if (mechanical) giantContact(state, rt, source, v.base, origin, pattern);
         else damage(state, v.base, amount, source, { kind: launch ? 'burst' : 'area', origin, speed: impulse });
     }
@@ -6087,6 +6114,7 @@ function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
         durationMs: profile.impactMs ?? 520,
         ...(pattern && { patternId: pattern.id, dir: pattern.angle ?? 0 }),
     });
+    return unitsHit > 0 || coreHit;
 }
 
 function specialPhase(unit, phase, durationMs) {
@@ -6317,6 +6345,7 @@ function releaseSpecial(state, rt, unit, profile) {
 
 function updateSpecialAttacks(state, rt) {
     for (const unit of state.units) {
+        if (unit.boss) continue;
         if (unit.specialCooldown) unit.specialCooldown = TIME.advance(unit.specialCooldown);
         const attack = unit.special;
         if (!attack || (unit.hp <= 0 && attack.kind !== 'fuse')) continue;
@@ -6350,12 +6379,12 @@ function updateSpecialAttacks(state, rt) {
     for (const unit of state.units) {
         // A voluntary leap only lights its fuse on physical touchdown, even
         // if it lost its target or absorbed a shove or a chain hit in flight.
-        if (unit.fuseEntryLeap ? !isAirborne(unit) : unit.fuseQueued)
+        if (!unit.boss && (unit.fuseEntryLeap ? !isAirborne(unit) : unit.fuseQueued))
             beginSpecial(state, rt, unit, CONFIG.units[unit.type].special, null);
     }
     for (const unit of rt.live) {
         const profile = CONFIG.units[unit.type].special;
-        if (!profile || unit.hp <= 0 || unit.bossAction || unit.special || unit.specialCooldown || staggered(unit) || isAirborne(unit) || unit.hitStopMs > 0 ||
+        if (unit.boss || !profile || unit.hp <= 0 || unit.special || unit.specialCooldown || staggered(unit) || isAirborne(unit) || unit.hitStopMs > 0 ||
             (unit.villageId != null && !TIME.done(villageOf(state, unit).recallRemaining)))
             continue;
         const target = combatTarget(state, rt, unit);
@@ -6381,41 +6410,63 @@ function bossPatternTarget(state, rt, unit, range) {
         distance = gap;
     };
     visitWeaponBodies(state, rt, consider);
-    for (const village of state.villages) consider(village.base);
+    if (giantPattern(unit).force !== 'pull') for (const village of state.villages) consider(village.base);
     return nearest?.isCore ? hullExterior(nearest, unit) : nearest;
 }
 
+function strikeContacts(state,rt,source,pattern,action,from,to) {
+    const sweep=sweepTools(rt,source,action,from,to,state.elapsedMs);
+    const accepts=target=>target.hp>0 && hostile(source,target) && sweep(target);
+    function touch(target,hit=accepts(target)) {
+        if (!hit) return;
+        const {part}=hit;
+        action.hitIds.push(target.id);
+        const origin = pattern.force==='swing' ? source : part;
+        giantContact(state,rt,source,target,origin,{...pattern,angle:action.angle});
+    }
+    // Include targets which cross the weapon and end beyond its footprint.
+    const extent = source.chain ? 600 : pattern.range+200;
+    queryHostileUnits(rt,source,source.x,source.y,extent+actorRadiusLimit(state));
+    visitWeaponBodies(state,rt,touch,source,accepts);
+    for(const village of state.villages)touch(village.base);
+}
+
 function updateBossPatterns(state, rt) {
-    if (!rt.bossUnits.length) return;
     for (const unit of rt.bossUnits) {
         if (unit.hp <= 0) {
             delete unit.bossAction;
             continue;
         }
+        const mass=impactMass(unit);
         stepBossPatterns(unit, bossPatternsFor(unit), TIME, {
             grounded: !isAirborne(unit),
             targetInReach(range) {
-                return unit.special ? null : bossPatternTarget(state, rt, unit, range);
+                return bossPatternTarget(state, rt, unit, range);
+            },
+            hop(speed) {
+                unitImpact.applyImpulse(unit,{x:0,y:0,z:mass*speed});
+            },
+            sweep(pattern,action,from,to) {
+                strikeContacts(state,rt,unit,pattern,action,from,to);
             },
             strike(area) {
-                unit.attackMs = 200;
+                let hit = false;
                 const origin = { x: area.x, y: area.y, z: 0 };
-                blastAt(state, rt, origin, {
-                    kind: BOSS_PATTERN_EFFECT,
-                    blastRadius: area.radius,
-                    damage: area.damage && area.damage * unitDamageMultiplier(unit),
-                    impulse: area.impulse,
-                    launch: true,
-                }, unit, unit.id, area);
-                if (area.drive || area.hop) {
-                    const mass = impactMass(unit);
-                    const forward = mass * (area.drive ?? 0);
+                if (!area.activeMs) {
+                    unit.attackMs = 200;
+                    hit = blastAt(state, rt, origin, {
+                        kind: BOSS_PATTERN_EFFECT, blastRadius: area.radius,
+                        impulse: area.impulse, launch: true,
+                    }, unit, unit.id, area);
+                }
+                if (area.drive) {
+                    const forward = mass * area.drive;
                     unitImpact.applyImpulse(unit, {
                         x: DMath.cos(area.angle) * forward, y: DMath.sin(area.angle) * forward,
-                        z: mass * (area.hop ?? 0),
                     });
                 }
                 event(state, 'pulse', '', { x: origin.x, y: origin.y });
+                return hit;
             },
         });
     }
@@ -6538,7 +6589,7 @@ function updateCombat(state, rt, dtMs) {
         if (stopped || stagger) locks.set(unit.id, stopped ? 1 : 2);
     }
     for (const unit of rt.live) {
-        if (unit.type === 'worker' || unit.hp <= 0) continue;
+        if (unit.boss || unit.type === 'worker' || unit.hp <= 0) continue;
         const def = CONFIG.units[unit.type];
         const lock = locks.get(unit.id) ?? 0;
         if (unit.type === 'repair' && !lock) {
@@ -7745,11 +7796,10 @@ function validateSnapshot(snapshot) {
             if (!Number.isInteger(unit.slowRemaining))
                 throw new Error('저장된 감속 시간이 잘못되었습니다.');
         }
-        if ((unit.boss !== undefined || unit.bossAction !== undefined || unit.bossCooldowns !== undefined) && (
+        if ((unit.boss !== undefined || unit.bossAction !== undefined || unit.bossCooldowns !== undefined || unit.exposedMs !== undefined) && (
             unit.boss !== true || !snapshot.openWorld || unit.villageId !== null || unit.factionId !== WILD_FACTION ||
             !CAMPAIGN_BOSS.types.includes(unit.type) ||
             (unit.type === 'worker' && (unit.nodeId != null || unit.carry !== 0)) ||
-
             !validBossPatterns(unit, bossPatternsFor(unit), TIME, maxX, maxY)
         )) throw new Error('저장된 대형 보스가 잘못되었습니다.');
         if (!validChain(unit,chainSpec(unit),maxX,maxY)) throw Error('잘못된 연결 몸체입니다.');
