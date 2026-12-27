@@ -6,13 +6,13 @@ import './lib/game-imports.mjs';
 // read design.villages, which the design did not carry, so advancing the
 // guide after the first jump threw and stopped the game.
 const { createGame } = await import('@game/sim');
-const {CampaignBoards} = await import('@game/board-runtime');
+const { CampaignBoards } = await import('@game/board-runtime');
 const { ExpeditionReadModel } = await import('@game/expedition-read-model');
-const { createGuide, advanceGuide, openingVillage, GUIDE_STEPS } = await import('@game/guide');
+const { ExpeditionGuide, GUIDE_STEPS } = await import('@game/guide');
 
 const live = createGame({ seed: 271828 });
 const def = CampaignBoards.definition(live, 0);
-const site = def.villages.find(v => v.opening);
+const site = def.villages.find((v) => v.opening);
 assert(site, 'opening village site exists');
 const record = CampaignBoards.record(live, 0);
 const slot = record.ecology.villageSlots[site.id];
@@ -27,13 +27,24 @@ const display = new ExpeditionReadModel({
     board: 0,
     focus: { x: live.base.x, y: live.base.y, compactGrid: live.base.compactGrid },
     design: {
-        map: def.map, start: def.start, starts: def.starts, portals: def.portals,
-        strongholds: def.strongholds, deposits: def.deposits, jumpTarget: def.jumpTarget,
-        guardedSites: def.guardedSites, station: def.station,
-        villages: def.villages.map(({ id, zoneId, home, rank, tier, opening }) =>
-            ({ id, zoneId, home, rank, tier, ...(opening && { opening: true }) })),
-        habitats: def.habitats.map(({ id, zoneId, giant, level, home }) =>
-            ({ id, zoneId, giant, level, home })),
+        map: def.map,
+        start: def.start,
+        starts: def.starts,
+        portals: def.portals,
+        strongholds: def.strongholds,
+        deposits: def.deposits,
+        jumpTarget: def.jumpTarget,
+        guardedSites: def.guardedSites,
+        station: def.station,
+        villages: def.villages.map(({ id, zoneId, home, rank, tier, opening }) => ({
+            id,
+            zoneId,
+            home,
+            rank,
+            tier,
+            ...(opening && { opening: true }),
+        })),
+        habitats: def.habitats.map(({ id, zoneId, giant, level, home }) => ({ id, zoneId, giant, level, home })),
     },
 });
 display.openWorld.boards[0].ecology = {
@@ -42,38 +53,49 @@ display.openWorld.boards[0].ecology = {
     villageSlots: record.ecology.villageSlots.map(({ sequence, entityId }) => ({ sequence, entityId })),
     dormantVillages: [],
 };
-display.openWorld.boards[0].villages = [{
-    id: slot.entityId,
-    base: { x: site.home.x, y: site.home.y, hp: 900 },
-    buildings: [],
-    discovered: true,
-}];
-display.buildings = [{ type: 'barracks', invested: { parts: 100 }, cells: [{ col: 0, row: 0 }, { col: 1, row: 0 }] }];
+display.openWorld.boards[0].villages = [
+    {
+        id: slot.entityId,
+        base: { x: site.home.x, y: site.home.y, hp: 900 },
+        buildings: [],
+        discovered: true,
+    },
+];
+display.buildings = [
+    {
+        type: 'barracks',
+        invested: { parts: 100 },
+        cells: [
+            { col: 0, row: 0 },
+            { col: 1, row: 0 },
+        ],
+    },
+];
 display.resources = { parts: 0, energy: 0 };
 display.openedRegions = [0];
 
-const target = openingVillage(display);
+const target = ExpeditionGuide.openingVillage(display);
 assert.equal(target?.id, slot.entityId, 'opening village resolves on display model');
 
-const guide = createGuide();
-guide.jumped = true;
-assert.equal(GUIDE_STEPS[advanceGuide(guide, display)]?.id, 'hunt', 'guide reaches hunt without throwing');
+const guide = new ExpeditionGuide();
+guide.markJumped();
+assert.equal(GUIDE_STEPS[guide.advance(display)]?.id, 'hunt', 'guide reaches hunt without throwing');
 
 // Defeat the opening village: slot entity clears, hunt completes.
 display.openWorld.boards[0].ecology.villageSlots[site.id] = { sequence: 1, entityId: null };
 display.openWorld.boards[0].villages = [];
-assert.equal(openingVillage(display), null);
-assert.notEqual(GUIDE_STEPS[advanceGuide(guide, display)]?.id, 'hunt', 'hunt completes after opening village falls');
+assert.equal(ExpeditionGuide.openingVillage(display), null);
+assert.notEqual(GUIDE_STEPS[guide.advance(display)]?.id, 'hunt', 'hunt completes after opening village falls');
 
 // Map landmarks: habitats and the gate stronghold are always on the map,
 // even with no radar built and nothing scouted yet.
 const { exploration } = await import('@game/exploration');
-assert(!live.buildings.some(b => b.type === 'radar'), 'no radar at start');
+assert(!live.buildings.some((b) => b.type === 'radar'), 'no radar at start');
 const view = exploration(live);
-const bosses = view.threats.filter(t => t.boss);
+const bosses = view.threats.filter((t) => t.boss);
 assert.equal(bosses.length, 4, 'four habitat landmarks without radar');
-assert.deepEqual(bosses.map(t => t.habitat).sort(), [0, 1, 2, 3]);
-assert(bosses.every(t => t.giant != null && Number.isFinite(t.x) && Number.isFinite(t.y)));
+assert.deepEqual(bosses.map((t) => t.habitat).sort(), [0, 1, 2, 3]);
+assert(bosses.every((t) => t.giant != null && Number.isFinite(t.x) && Number.isFinite(t.y)));
 assert(view.stronghold, 'gate stronghold landmark without scouting');
 assert(Number.isFinite(view.stronghold.x) && Number.isFinite(view.stronghold.y));
 
