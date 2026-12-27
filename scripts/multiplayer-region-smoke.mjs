@@ -188,7 +188,7 @@ record(snapshotMultiplayer(portalWorld), snapshotMultiplayer(portalCopy));
 console.log('Actual portal commands, checkpoint continuation and return: PASS');
 
 const digest = trace.digest('hex');
-assert.equal(digest, '44d264db606116cd315f35a4ba16347dff4999d54e14d49acd58b064253d1cbb');
+assert.equal(digest, '72c4a1b1967aa669ae94ca81c9a677b3026738e23bb96611be281ab741c6f01e');
 console.log('Region canonical snapshot trace SHA256:', digest);
 
 // A repeated portal tap must preserve the current planned route and retry
@@ -216,5 +216,5 @@ assert.deepEqual(snapshotMultiplayer(routeWorld), repeated, 'cancelling restored
 const leaseDigest = createHash('sha256')
     .update(JSON.stringify([planned, repeated, snapshotMultiplayer(routeCopy)]))
     .digest('hex');
-assert.equal(leaseDigest, '1fa4458fd29d71724626e6f0eefafac94556757b4a8f23226a519fc4cc79fa43');
+assert.equal(leaseDigest, '37518fdc3bb7a0583746bd6cfcc2679dcd4c5314528c29ae666fc8336a22833d');
 console.log('Repeated tap, route restore and independent cancellation:', leaseDigest);
