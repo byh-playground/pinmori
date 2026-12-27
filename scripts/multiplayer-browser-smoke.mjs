@@ -139,11 +139,30 @@ try {
         assert.equal(await page.locator('#rect-picker [data-place-type]').count(),1);
         assert.equal(await page.evaluate(type => window.__pinVillage.diagnostics().facilities.includes(type),expected),false);
         if (touch) {
-            // The build picker follows the board as the camera settles. A previously
-            // sampled bounding-box center may now hit the canvas. Use a real touch
-            // at the visible, hit-testable option (not a DOM click or force action).
+            await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+            const box = await option(expected).boundingBox();
+            const coords = {x:box.x+box.width/2, y:box.y+box.height/2};
             assert.ok(await option(expected).isEnabled());
-            await option(expected).tap();
+            // Capture actual touch targets and current geometry, not rendered screenshots
+            // or synthetic clicks. If placement fails, this differentiates a moving
+            // panel from a real input defect on a stable button.
+            await page.evaluate(({expected,coords}) => {
+                const name = e => e ? [e.tagName,e.id,e.closest?.('[data-place-type]')?.dataset.placeType] : null;
+                const btn = document.querySelector('#rect-picker [data-place-type="'+expected+'"]');
+                window.pickerTouchProbe = [];
+                const sample = e => {
+                    const p=e?.changedTouches?.[0]??coords, r=btn.getBoundingClientRect();
+                    window.pickerTouchProbe.push({event:e?.type??'before',coords:[p.clientX??p.x,p.clientY??p.y],
+                        target:name(e?.target),hit:name(document.elementFromPoint(coords.x,coords.y)),buttonRect:[r.x,r.y,r.width,r.height],
+                        active:document.contains(btn),locked:btn.dataset.locked});
+                };
+                sample();
+                for(const k of ['touchstart','touchend','touchcancel','click'])window.addEventListener(k,sample,{capture:true,once:true});
+            },{expected,coords});
+            await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[coords]});
+            await page.evaluate(() => new Promise(done => requestAnimationFrame(done)));
+            await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+            console.log('actual mobile picker tap',JSON.stringify(await page.evaluate(()=>window.pickerTouchProbe)));
             await touch.detach();
         } else await option(expected).click();
         await page.locator('#rect-picker').waitFor({state:'hidden'});
