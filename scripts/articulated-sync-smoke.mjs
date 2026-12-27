@@ -4,7 +4,7 @@ const {createMultiplayerWorld,multiplayerPlayer,stepGame,getWorldPortals,
     snapshotMultiplayer,restoreMultiplayer} = await import('@game/sim');
 const {gameCommand} = await import('../src/expedition-replay.js');
 const {acceptsExpeditionCommand} = await import('../src/multiplayer-protocol.js');
-const {savedBoardUnits,boardRecord} = await import('../src/board-runtime.js');
+const {BoardPopulation, CampaignBoards} = await import('../src/board-runtime.js');
 const playerId = 'tail';
 const world = createMultiplayerWorld({seed:1,playerId});
 const v = multiplayerPlayer(world,playerId);
@@ -20,7 +20,7 @@ for(const to of [1,3]){
     stepGame(world,[{type:'portal',to,playerId}]);
     assert.equal(v.boardId,to);
 }
-const boss = savedBoardUnits(boardRecord(v)).find(u=>u.chain);
+const boss = BoardPopulation.units(CampaignBoards.record(v)).find(u=>u.chain);
 assert(boss);
 place({x:boss.x-307,y:boss.y-307});
 stepGame(world,[{type:'recall',playerId}]);

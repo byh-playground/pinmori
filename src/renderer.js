@@ -1,3 +1,4 @@
+import { CampaignNeighborhood } from '@game/board-runtime';
 import { BODY_LAYOUTS } from './body-layout.js';
 import { machineDisplay } from './machine-display.js';
 import { CombatLabelMotion, COMBAT_GLYPH_ADVANCE, COMBAT_LABELS, CombatLabelTracks } from './combat-labels.js';
@@ -11,13 +12,13 @@ import { PrimitivePainter, VectorContext, WebGLDevice } from '@gamekit/rendering
 import { PresentationRuntime } from '@gamekit/multiplayer';
 import { collectWorldPoses, effectDuration, presentUnit } from './world-pose-source.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
-import { CONFIG, FP, getMovePreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, getRegionalStronghold, campaignVisible, campaignDiscovered } from '@game/sim';
+import { CONFIG, FP, getMovePreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, getRegionalStronghold,  } from '@game/sim';
 import { OPEN_WORLD } from '@game/world-ecology';
 import { rulesOf } from './mode-rules.js';
 import { VillageIdentity } from './village-identity.js';
 import { powerConnection, getChargingPad, getCircuitLane, getVillagePath, getCombatAlert } from '@game/sim';
 
-import { boardDefinition, isOpenCampaign } from '@game/board-runtime';
+import { CampaignBoards } from '@game/board-runtime';
 import { BoardLighting } from './board-lighting.js';
 import { SurfaceDetails, surfaceDetailClearings } from '@game/world-scenery';
 import { hasSalvage, presentSalvage } from '@game/salvage';
@@ -381,14 +382,14 @@ export class GameRenderer {
         }
         this.openCampaign = !!state.openWorld;
         this.showFieldWork = this.openCampaign && rulesOf(state).roamingVillages && !multiplayer;
-        this.openBoard = isOpenCampaign(state) ? this.map.boards[0] : null;
+        this.openBoard = CampaignBoards.isOpen(state) ? this.map.boards[0] : null;
         if (this.openBoard && this.sceneryMap !== this.map) {
             this.sceneryMap = this.map;
             this.terrainPresentation = makeTerrainPresentation(this.map, this.viewport.projection);
             this.boardScenery = this.map.scenery.map((item) => ({
                 kind: 'scenery', item, p: project(item.x, item.y),
             }));
-            const definition = boardDefinition(state);
+            const definition = CampaignBoards.definition(state);
             const reserved = [
                 ...(definition.starts ?? [definition.start]).map((p) => ({ ...p, clearance: 250 })),
                 ...definition.portals.map((p) => ({ ...p, clearance: PORTAL.radius + 250 })),
@@ -410,7 +411,7 @@ export class GameRenderer {
     // deciding whether a delayed presentation track exists.
     sees(state, point) {
         return this.onScene(state, point) &&
-            (!this.openCampaign || campaignVisible(state, point));
+            (!this.openCampaign || CampaignNeighborhood.visible(state, point));
     }
 
     capture(state, tickTimeMs, reset = false, connection = null) {
@@ -705,7 +706,7 @@ export class GameRenderer {
             });
         }
         const target = getRegionalStronghold(state);
-        if (target && !target.cleared && (!rulesOf(state).localRadar || campaignVisible(state, target))) {
+        if (target && !target.cleared && (!rulesOf(state).localRadar || CampaignNeighborhood.visible(state, target))) {
             const actual = shown.villages.find((v) => v.id === target.id)?.base ?? target;
             const p = this.worldToScreen(actual.x, actual.y, 120);
             if (inside(p)) markers.push({ ...target, ...p, id: 'stronghold:' + target.boardId, kind: 'stronghold' });
@@ -713,7 +714,7 @@ export class GameRenderer {
         const visibleMines = [];
         const point = this.projectedPoint;
         for (const portal of getWorldPortals(state)) {
-            if (rulesOf(state).localRadar && !campaignVisible(state, portal)) continue;
+            if (rulesOf(state).localRadar && !CampaignNeighborhood.visible(state, portal)) continue;
             const p = this.worldToScreen(portal.x, portal.y, 40);
             if (inside(p)) markers.push({ id: `portal:${portal.to}`, kind: 'portal', ...p, to: portal.to, locked: portal.locked });
         }
@@ -1428,7 +1429,7 @@ export class GameRenderer {
 
     boardSurfaceLight(state, point) {
         if (this.campaignVisibility.sees(point)) return 1;
-        return campaignDiscovered(state, point.x, point.y) ? 0.5 : 0;
+        return CampaignNeighborhood.discovered(state, point.x, point.y) ? 0.5 : 0;
     }
 
     drawCircuitLane(state, now) {

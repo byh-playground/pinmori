@@ -1,7 +1,7 @@
 // 모드별 규칙. sim.js의 틱·명령·판정은 모드 이름이 아니라 이 규칙 데이터를 읽는다.
 // BASE_RULES가 기본 규칙이고, 각 모드는 기본과 다른 항목만 선언한다. 규칙은 상태에 저장하지
 // 않고 state.mode로 조회하므로 저장 형식과 네트워크 형식에는 영향을 주지 않는다.
-import { isOpenCampaign, onPlayerBoard } from './board-runtime.js';
+import { CampaignBoards } from './board-runtime.js';
 import { OPEN_WORLD } from './world-ecology.js';
 import {
     MULTIPLAYER_FORMAT,
@@ -28,7 +28,7 @@ export const BASE_RULES = Object.freeze({
     command: applyCommand,
     replenish: true,
     // Both sessions run the same gameplay over their local player seats.
-    players: state => onPlayerBoard(state) ? [state] : [],
+    players: state => CampaignBoards.onPlayerBoard(state) ? [state] : [],
     judgeOutcome(state) {
         for (const player of this.players(state))
             if (player.base.hp <= 0 && player.status !== 'defeat') defeatPlayer(player);
@@ -56,7 +56,7 @@ export const BASE_RULES = Object.freeze({
     // 모드가 고정한 목표 문구. 없으면 진행도로 정한다.
     objective: null,
     // 저장 형식 번호.
-    schema: (state) => (isOpenCampaign(state) ? OPEN_WORLD.schema : SAVE_FORMAT),
+    schema: (state) => (CampaignBoards.isOpen(state) ? OPEN_WORLD.schema : SAVE_FORMAT),
 });
 
 const extend = (base, additions) => Object.freeze({ ...base, ...additions });

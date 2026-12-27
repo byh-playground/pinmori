@@ -1,6 +1,6 @@
 import { ExpeditionConnectionPublisher } from './expedition-connection.js';
 import { getCampaignBoard } from '@game/sim';
-import { boardDefinition } from '@game/board-runtime';
+import { CampaignBoards } from '@game/board-runtime';
 import { MultiplayerSession } from './multiplayer-net.js';
 import { LocalExpedition } from './expedition-local-provider.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
@@ -93,7 +93,7 @@ export class ExpeditionRuntime {
             station,
             villages,
             habitats,
-        } = boardDefinition(player);
+        } = CampaignBoards.definition(player);
         this.#viewTick = player.tick;
         this.#io.emitFrameBoundary({
             type,

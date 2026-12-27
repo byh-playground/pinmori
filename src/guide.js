@@ -1,13 +1,13 @@
 import { occupiesCell } from './grid-patterns.js';
 import { CONFIG, getDemolitionPreview } from '@game/sim';
-import { boardRecord, boardDefinition } from './board-runtime.js';
+import { CampaignBoards } from './board-runtime.js';
 import { CombatPower } from './combat-power.js';
 import { chunkAt } from './world-ecology.js';
 
 // Point along the opening village's approach. The vein is just off this line.
 export function openingJumpDirection(state) {
     if (!state.openWorld) return null;
-    const { start, jumpTarget } = boardDefinition(state);
+    const { start, jumpTarget } = CampaignBoards.definition(state);
     if (!jumpTarget || Math.hypot(state.base.x - start.x, state.base.y - start.y) > 500) return null;
     return Math.atan2(jumpTarget.y - state.base.y, jumpTarget.x - state.base.x);
 }
@@ -149,9 +149,9 @@ export function huntAdvancing(state, guide) {
 // through those instead of simulation-only village fields.
 function openingSite(state) {
     if (!state.openWorld) return null;
-    const record = boardRecord(state, 0);
+    const record = CampaignBoards.record(state, 0);
     if (!record) return null;
-    const site = boardDefinition(state, 0).villages?.find(v => v.opening);
+    const site = CampaignBoards.definition(state, 0).villages?.find(v => v.opening);
     return site ? { record, site } : null;
 }
 export function openingVillage(state) {

@@ -1,3 +1,4 @@
+import { CampaignNeighborhood } from '../src/board-runtime.js';
 // Reuse the GameKit pin verified by npm run prepare:relay.
 import assert from 'node:assert/strict';
 import './lib/game-imports.mjs';
@@ -172,10 +173,10 @@ assert.throws(() => createForecast(createMultiplayerWorld({ seed: 271828, player
 // The short forecast is a regular engine world with no outside actors or policy recursion.
 const { runBattle, observedDeck, scannedDeck } = await import('../src/battle-forecast.js');
 const { stepStudy, considerRival } = await import('../src/tactical-forecast.js');
-const { boardRecord, savedBoardVillages } = await import('@game/board-runtime');
+const {BoardPopulation, CampaignBoards} = await import('@game/board-runtime');
 const sample = createGame({ seed: 271828 });
 const own = observedDeck(sample, sample.units, true);
-const home = savedBoardVillages(boardRecord(sample)).find(v => v.villageSlot != null);
+const home = BoardPopulation.villages(CampaignBoards.record(sample)).find(v => v.villageSlot != null);
 const observation = {
     cols: home.base.cols, rows: home.base.rows, layout: home.buildings,
     resources: { parts: 99999 }, brain: home.brain,
@@ -210,14 +211,14 @@ assert(brain.study.scenario.b.buildings.every(b => !b.count));
 for (let i = 0; i < 13; i++) stepStudy(brain, sample.elapsedMs);
 const partial = snapshotGame(sample);
 const copied = restoreGame(partial);
-const savedBrain = savedBoardVillages(boardRecord(copied)).find(v => v.id === home.id).brain;
+const savedBrain = BoardPopulation.villages(CampaignBoards.record(copied)).find(v => v.id === home.id).brain;
 assert.equal(savedBrain.study.cursor, 13);
 for (const subject of [brain, savedBrain]) {
     for (let i = 0; i < 23; i++) stepStudy(subject, sample.elapsedMs);
     assert(subject.study.verdict && !subject.study.scenario);
 }
 assert.deepEqual(savedBrain.study, brain.study);
-const broken = savedBoardVillages(partial.openWorld.boards[0]).find(v => v.id === home.id);
+const broken = BoardPopulation.villages(partial.openWorld.boards[0]).find(v => v.id === home.id);
 broken.brain.study.cursor = 100000;
 assert.throws(() => restoreGame(partial));
 view.cores = [];
@@ -228,11 +229,11 @@ console.log('Local battle, fog, input isolation and AI study replay PASS');
 
 // Observe an idle start without giving the player a radar or moving its army.
 // Independent ownership must also hold above the old 32-bit faction boundary.
-const { hostile, campaignVisible } = await import('@game/sim');
+const { hostile } = await import('@game/sim');
 const idle = createGame({ seed: 271828 });
-const record = boardRecord(idle);
-const settlements = savedBoardVillages(record).filter(v => v.villageSlot != null);
-const guard = savedBoardVillages(record).find(v => v.stronghold);
+const record = CampaignBoards.record(idle);
+const settlements = BoardPopulation.villages(record).filter(v => v.villageSlot != null);
+const guard = BoardPopulation.villages(record).find(v => v.stronghold);
 assert.equal(settlements.length, 33); // 32 route villages plus the weak opening village
 assert.equal(new Set(settlements.map(v => v.factionId)).size, settlements.length);
 for (const v of settlements) {
@@ -250,7 +251,7 @@ for (let i = 0; i < 600 && !sawRaid; i++) {
     sawRaid = settlements.some(v => v.brain.tactics?.intent === 'attack' && v.brain.tactics.targetId > 0);
 }
 const moved = settlements.filter(v => Math.hypot(v.base.x - positions.get(v.id).x, v.base.y - positions.get(v.id).y) > 50);
-assert(moved.some(v => !campaignVisible(idle, v.base)));
+assert(moved.some(v => !CampaignNeighborhood.visible(idle, v.base)));
 assert(settlements.some(v => v.buildings.some(b => b.type === 'radar' &&
     b.scan?.villages.some(signal => signal.id !== v.id && signal.power > 0))));
 assert(sawRaid, 'No independent raid during the opening minute');
@@ -288,7 +289,7 @@ assert(close.attack({ ...rival, caution: true }) < close.attack(rival));
 const damaged = expeditionValue({ ...actor, base: { ...actor.base, hp: 1500 }, rivals: [rival] });
 assert(damaged.attack(rival) < damaged.gather(ore));
 const clusters = [0, 1, 2].map(() => []);
-const board = (await import('@game/board-runtime')).boardDefinition(idle);
+const board = (await import('@game/board-runtime')).CampaignBoards.definition(idle);
 for (const site of board.villages.filter(site => !site.opening)) {
     const veins = board.deposits.filter(d => d.clusterId === site.id);
     clusters[site.rank].push(veins.reduce((sum, vein) => sum + vein.perSecond, 0));
@@ -306,8 +307,8 @@ async function checkVillageHistory() {
     const { villageFaction } = await import('@game/content');
     const { sampleRadar } = await import('@game/radar');
     const story = createGame({ seed: 271828 });
-    const field = boardRecord(story);
-    const villages = savedBoardVillages(field).filter(v => v.identity);
+    const field = CampaignBoards.record(story);
+    const villages = BoardPopulation.villages(field).filter(v => v.identity);
     const names = villages.map(v => v.name);
     assert.equal(new Set(names).size, 33);
     for (const v of villages) assert.equal(v.name, VillageIdentity.nameOf(v.identity));
@@ -357,7 +358,7 @@ async function checkVillageHistory() {
     lost.status = 'defeat';
     lost.openWorld.boards[0].villages.find(v => v.id === 0).base.hp = 0;
     const retry = restoreGame(lost);
-    const enemy = savedBoardVillages(boardRecord(retry)).find(v => v.id === rival.id);
+    const enemy = BoardPopulation.villages(CampaignBoards.record(retry)).find(v => v.id === rival.id);
     assert.equal(enemy.identity.rivalry, 1);
     assert.notEqual(enemy.identity, retry.defeatedBy);
     rival.base.lastHitFaction = champ.factionId;
@@ -385,9 +386,9 @@ async function checkVillageHistory() {
     invalidStory.openWorld.boards[0].news[0].subject.code = 256;
     assert.throws(() => restoreGame(invalidStory));
     const oldSave = snapshotGame(createGame({seed: 271828}));
-    for (const v of savedBoardVillages(oldSave.openWorld.boards[0])) delete v.identity;
+    for (const v of BoardPopulation.villages(oldSave.openWorld.boards[0])) delete v.identity;
     const restored = restoreGame(oldSave);
-    const oldICs = savedBoardVillages(boardRecord(restored)).filter(v => v.villageSlot != null);
+    const oldICs = BoardPopulation.villages(CampaignBoards.record(restored)).filter(v => v.villageSlot != null);
     assert(oldICs.every(v => v.identity && !v.identity.wins && !v.identity.rivalry));
     assert.equal(villageNews(restored).length, 0);
     console.log('Names, emblems, radar history, rival attribution and respawn PASS');
@@ -503,7 +504,7 @@ await checkVillageHistory();
     assert(enemy.y > ey && ally.y < ay, 'existing contact solver moves both bodies');
 
     const hit = createGame({ seed });
-    const npc = savedBoardVillages(boardRecord(hit)).find(v => v.villageSlot != null && !v.opening);
+    const npc = BoardPopulation.villages(CampaignBoards.record(hit)).find(v => v.villageSlot != null && !v.opening);
     const halfSum = VillageFrame.shape(hit.base).halfWidth + VillageFrame.shape(npc.base).halfWidth;
     npc.base.x = hit.base.x + halfSum + 6;
     npc.base.y = hit.base.y;
@@ -541,7 +542,7 @@ await checkVillageHistory();
     assert(Math.abs(turning.base.heading - heading) > 0.01, 'ground steering resumes after landing');
 
     const opposing = createGame({ seed });
-    const other = savedBoardVillages(boardRecord(opposing)).find(v => v.villageSlot != null && !v.opening);
+    const other = BoardPopulation.villages(CampaignBoards.record(opposing)).find(v => v.villageSlot != null && !v.opening);
     other.base.x = opposing.base.x + 365;
     other.base.y = opposing.base.y;
     other.base.heading = other.base.dir = Math.PI;
@@ -569,7 +570,7 @@ await checkVillageHistory();
     assert.equal(VillageHull.separation(opposing.base, other.base), null);
     assert(opposing.base.x < other.base.x, 'fast hulls do not tunnel');
     const flyover = createGame({ seed });
-    const under = savedBoardVillages(boardRecord(flyover))[1];
+    const under = BoardPopulation.villages(CampaignBoards.record(flyover))[1];
     under.base.x = flyover.base.x + maximum / 2;
     under.base.y = flyover.base.y;
     under.base.heading = under.base.dir = 0;
@@ -592,7 +593,7 @@ await checkVillageHistory();
     assert.equal(under.base.x, ux, 'flyover does not shove the grounded village');
 
     const descent = createGame({ seed });
-    const down = savedBoardVillages(boardRecord(descent))[1];
+    const down = BoardPopulation.villages(CampaignBoards.record(descent))[1];
     down.base.x = descent.base.x + maximum;
     down.base.y = descent.base.y;
     down.base.heading = down.base.dir = 0;
@@ -612,7 +613,7 @@ await checkVillageHistory();
 
     function roundedDrop(sign) {
         const world = createGame({ seed });
-        const lower = savedBoardVillages(boardRecord(world))[1];
+        const lower = BoardPopulation.villages(CampaignBoards.record(world))[1];
         lower.base.x = world.base.x + 650;
         lower.base.y = world.base.y;
         lower.base.dir = lower.base.heading = 0;
@@ -702,7 +703,7 @@ await import('./expedition-goal-smoke.mjs');
 
 {
     const { villageRespawnRange, villageDeath, serviceVillages } = await import('@game/world-ecology');
-    const { boardDefinition, boardRecord } = await import('@game/board-runtime');
+    const {BoardPopulation, CampaignBoards} = await import('@game/board-runtime');
     const { joinMultiplayer, TIME } = await import('@game/sim');
     for (const [age, range] of [
         [0, [100000, 200000]],
@@ -714,7 +715,7 @@ await import('./expedition-goal-smoke.mjs');
     ]) {
         assert.deepEqual(villageRespawnRange(age), range);
         const sim = createGame({ seed: 271828 });
-        const def = boardDefinition(sim), ecology = boardRecord(sim).ecology;
+        const def = CampaignBoards.definition(sim), ecology = CampaignBoards.record(sim).ecology;
         const slot = ecology.villageSlots[0];
         const resident = slot.entityId ?? 10;
         slot.entityId = resident;
@@ -740,7 +741,7 @@ await import('./expedition-goal-smoke.mjs');
     assert.equal(joinMultiplayer(shared, 'rookie').base.joinedAtMs, 600000,
         'late join starts its own survival clock');
     const sim = createGame({ seed: 271828 });
-    const board = boardRecord(sim), def = boardDefinition(sim);
+    const board = CampaignBoards.record(sim), def = CampaignBoards.definition(sim);
     const dormant = board.ecology.dormantVillages.find(({ village }) => village.villageSlot != null);
     assert(dormant, 'opening world has an authored roaming village');
     const home = def.villages[dormant.village.villageSlot].home;
@@ -762,12 +763,12 @@ await import('./expedition-goal-smoke.mjs');
 {
     const { TIME } = await import('@game/sim');
     const { OPEN_WORLD, survivalWait } = await import('@game/world-ecology');
-    const { boardRecord } = await import('@game/board-runtime');
+    const {BoardPopulation, CampaignBoards} = await import('@game/board-runtime');
     const { raidIntervalMs } = OPEN_WORLD.villagePressure;
     assert.deepEqual([0, 150000, 300000, 600000].map(age => survivalWait(raidIntervalMs, age)),
         [120000, 90000, 60000, 60000]);
     const sim = createGame({ seed: 271828 });
-    const record = boardRecord(sim);
+    const record = CampaignBoards.record(sim);
     const pulse = ms => {
         sim.tick = Math.round(ms / TIME.stepMs) - 1;
         sim.elapsedMs = TIME.tickToMs(sim.tick);

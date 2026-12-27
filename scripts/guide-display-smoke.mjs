@@ -6,15 +6,15 @@ import './lib/game-imports.mjs';
 // read design.villages, which the design did not carry, so advancing the
 // guide after the first jump threw and stopped the game.
 const { createGame } = await import('@game/sim');
-const { boardDefinition, boardRecord } = await import('@game/board-runtime');
+const {CampaignBoards} = await import('@game/board-runtime');
 const { ExpeditionReadModel } = await import('@game/expedition-read-model');
 const { createGuide, advanceGuide, openingVillage, GUIDE_STEPS } = await import('@game/guide');
 
 const live = createGame({ seed: 271828 });
-const def = boardDefinition(live, 0);
+const def = CampaignBoards.definition(live, 0);
 const site = def.villages.find(v => v.opening);
 assert(site, 'opening village site exists');
-const record = boardRecord(live, 0);
+const record = CampaignBoards.record(live, 0);
 const slot = record.ecology.villageSlots[site.id];
 assert(slot.entityId != null, 'opening village spawned');
 

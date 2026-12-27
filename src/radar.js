@@ -3,11 +3,7 @@ import { CONFIG, hostile } from './sim.js';
 import { CombatPower } from './combat-power.js';
 import { SettlementProfile } from './settlement-profile.js';
 import {
-    boardDefinition,
-    boardPlayerIds,
-    boardRecord,
-    processingBoardId,
-    savedBoardVillages,
+    BoardPopulation, CampaignBoards,
 } from './board-runtime.js';
 import { OPEN_WORLD, sleepingNear } from './world-ecology.js';
 import { ownsRegion } from './multiplayer-region.js';
@@ -22,7 +18,7 @@ export function inScanRange(scan, point) {
 }
 
 export function surveyedDeposits(world, boardId, center) {
-    const spots = boardDefinition(world, boardId).deposits;
+    const spots = CampaignBoards.definition(world, boardId).deposits;
     return rulesOf(world).localRadar ? spots.filter(p => inScanRange(center, p)) : spots;
 }
 
@@ -49,8 +45,8 @@ function scanDesign(state, village) {
 // Only the paid pulse calls this query. Snapshot values, never references to mutable
 // entities. Scanning reads sleeping habitats without waking them or changing fog.
 export function sampleRadar(state) {
-    const boardId = processingBoardId(state);
-    const board = boardRecord(state, boardId);
+    const boardId = CampaignBoards.processingBoard(state);
+    const board = CampaignBoards.record(state, boardId);
     const { x, y } = state.base;
     const radius = CONFIG.buildings.radar.scanRadius;
     const local = (p) => ownsRegion(state.world ?? state, regionZone(boardId, p.x, p.y));
@@ -73,8 +69,8 @@ export function sampleRadar(state) {
     // only. Owned players and settlements use the same local contact radius.
     // Shared sessions never broadcast other players' remote coordinates.
     const scouting = rules.roamingVillages && state.villageSlot != null;
-    const players = boardPlayerIds(state);
-    const villages = savedBoardVillages(board)
+    const players = CampaignBoards.playerIds(state);
+    const villages = BoardPopulation.villages(board)
         .filter(
             (v) => (scouting ? !v.stronghold : !players.includes(v.id)) &&
                 v.base.hp > 0 && hostile(state.base, v.base) && local(v.base) &&

@@ -16,7 +16,7 @@ import {
     getVillageExpansion,
     getVillagePath,
 } from '@game/sim';
-import { campaignVisible, simulationChunks } from '@game/board-runtime';
+import { CampaignNeighborhood } from '@game/board-runtime';
 import { battleTarget, exploration } from './exploration.js';
 import { villageNews } from './village-news.js';
 
@@ -103,7 +103,7 @@ export class ExpeditionObservation {
             ecology: {
                 discovered: record.ecology.discovered,
                 habitats: record.ecology.habitats.map(({ home, generation, giant, entityId }) =>
-                    player.mode === 'campaign' || (home && campaignVisible(player, home))
+                    player.mode === 'campaign' || (home && CampaignNeighborhood.visible(player, home))
                         ? { generation, giant, entityId }
                         : null,
                 ),
@@ -141,7 +141,7 @@ export class ExpeditionObservation {
                           sleepingVillages: record.ecology.dormantVillages.length,
                           projectiles: record.projectiles.length,
                           sleepingProjectiles: record.ecology.dormantProjectiles.length,
-                          activeChunks: boardId === getCampaignBoard(player) ? simulationChunks(player).size : 0,
+                          activeChunks: boardId === getCampaignBoard(player) ? CampaignNeighborhood.simulationChunks(player).size : 0,
                       },
                   ]
                 : [],
