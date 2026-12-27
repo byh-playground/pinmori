@@ -1,4 +1,4 @@
-import { createRegionRecorder, gameCommand } from './expedition-replay.js';
+import { RegionReplayRecorder, gameCommand } from './expedition-replay.js';
 import {
     REGION_COMMAND_FRAME,
     REGION_SEAL_FRAME,
@@ -111,7 +111,7 @@ export class MultiplayerSession {
         this.#onWorld = onWorld;
         this.#onError = onError;
         this.#onQaCommand = onQaCommand;
-        this.#recording = onReplay ? createRegionRecorder(onReplay) : null;
+        this.#recording = onReplay ? new RegionReplayRecorder(onReplay) : null;
         this.#profiles = new MultiplayerPeerProfiles(profile);
         this.#endpoint = new URL(url);
         if (

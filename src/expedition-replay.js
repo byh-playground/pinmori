@@ -38,35 +38,52 @@ export function gameCommand(data, playerId) {
 // Server-issued player UUIDs, region IDs and profile labels have no place in
 // a replay. Use stable slots within this segment only, including portal travel
 // references and region tags on entities which survive a roster change.
-function anonymousSlots() {
-    const aliases = new Map();
-    function slot(id) {
-        if (!aliases.has(id)) aliases.set(id, 'seat-' + (aliases.size + 1));
-        return aliases.get(id);
+class ReplaySeatAliases {
+    #aliases = new Map();
+    slot(id) {
+        if (!this.#aliases.has(id)) this.#aliases.set(id, 'seat-' + (this.#aliases.size + 1));
+        return this.#aliases.get(id);
     }
-    function snapshot(world) {
-        for (const p of world.multiplayer.players) slot(p.id);
+    snapshot(world) {
+        for (const player of world.multiplayer.players) this.slot(player.id);
+        const registry = this;
+        // JSON's replacer deliberately receives the current property's holder as its receiver.
         return serializeMultiplayerCheckpoint(world, function(key, value) {
             if (key === 'id' && this === world.multiplayer.region) return 'region';
-            if (key === 'regionPlayer' || key === 'playerId') return slot(value);
-            if (key === 'id' && aliases.has(value)) return aliases.get(value);
+            if (key === 'regionPlayer' || key === 'playerId') return registry.slot(value);
+            if (key === 'id' && registry.#aliases.has(value)) return registry.#aliases.get(value);
             return value;
         });
     }
-    return { slot, snapshot };
 }
 
 // Called immediately before and after the confirmed simulation step. No compression,
 // network, clock reads or awaits are allowed on the simulation's hot path.
-export function createRegionRecorder(emit) {
-    let current = null;
-    function finish(world, reason) {
-        const part = current;
-        current = null;
+export class RegionReplayRecorder {
+    #current = null;
+    #emit;
+    constructor(emit) { this.#emit = emit; }
+
+    // Recording is observational: failure cannot interrupt a confirmed game tick.
+    #resetOnFailure() { this.#current = null; console.warn('원정 기록을 준비하지 못했습니다.'); }
+    before(world, localId, join, leaving, commands) {
+        try { this.#before(world, localId, join, leaving, commands); } catch { this.#resetOnFailure(); }
+    }
+    after(world) {
+        try {
+            if (this.#current && world.tick - this.#current.start === SEGMENT_TICKS) this.#finish(world, 'interval');
+        } catch { this.#resetOnFailure(); }
+    }
+    finish(world, reason) {
+        try { this.#finish(world, reason); } catch { this.#resetOnFailure(); }
+    }
+    #finish(world, reason) {
+        const part = this.#current;
+        this.#current = null;
         if (!part || !world || world.tick <= part.start) return;
         const final = part.slots.snapshot(world);
         const ticks = world.tick - part.start;
-        emit({
+        this.#emit({
             type: 'region-replay',
             id: part.id,
             replay: {
@@ -77,45 +94,31 @@ export function createRegionRecorder(emit) {
             },
         });
     }
-    function before(world, localId, join, leaving, commands) {
+    #before(world, localId, join, leaving, commands) {
         // Server IDs are ephemeral. Stable roster order elects exactly one recorder;
         // a live join never preempts the current owner.
         const first = world.multiplayer.players.find(p => !leaving?.includes(p.id))?.id ?? join?.playerId;
         if (first !== localId) {
-            if (current) finish(world, 'handoff');
+            if (this.#current) this.#finish(world, 'handoff');
             return;
         }
-        if (!current) {
+        if (!this.#current) {
             const start = world.tick;
-            const slots = anonymousSlots();
+            const slots = new ReplaySeatAliases();
             const initial = slots.snapshot(world);
             // The single elected writer allocates once. GameKit retries the
             // original batch verbatim, even if a new expedition starts at tick 0.
             const id = crypto.randomUUID();
-            current = { id, start, slots, initial, changes: [] };
-            emit({ type: 'region-start', id, seed: world.seed });
+            this.#current = { id, start, slots, initial, changes: [] };
+            this.#emit({ type: 'region-start', id, seed: world.seed });
         }
         if (join || leaving?.length || commands.length) {
-            current.changes.push({
+            this.#current.changes.push({
                 tick: world.tick,
-                ...(join ? { join: { playerId: current.slots.slot(join.playerId), faction: join.faction } } : {}),
-                ...(leaving?.length ? { leave: leaving.map(current.slots.slot) } : {}),
-                ...(commands.length ? { commands: commands.map(c => ({ ...c, playerId: current.slots.slot(c.playerId) })) } : {}),
+                ...(join ? { join: { playerId: this.#current.slots.slot(join.playerId), faction: join.faction } } : {}),
+                ...(leaving?.length ? { leave: leaving.map(id => this.#current.slots.slot(id)) } : {}),
+                ...(commands.length ? { commands: commands.map(c => ({ ...c, playerId: this.#current.slots.slot(c.playerId) })) } : {}),
             });
         }
     }
-    // A failed observer must not terminate a live multiplayer session.
-    function guarded(fn) {
-        return (...args) => {
-            try { fn(...args); }
-            catch { current = null; console.warn('원정 기록을 준비하지 못했습니다.'); }
-        };
-    }
-    return {
-        before: guarded(before),
-        after: guarded(world => {
-            if (current && world.tick - current.start === SEGMENT_TICKS) finish(world, 'interval');
-        }),
-        finish: guarded(finish),
-    };
 }

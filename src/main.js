@@ -50,7 +50,7 @@ import { OPEN_WORLD, EcologyGrid } from '@game/world-ecology';
 import { updateCombatHUD, renderEncounter } from './combat-hud.js';
 import { CampaignBoards, CampaignNeighborhood } from '@game/board-runtime';
 import { hasSalvage, presentSalvage } from '@game/salvage';
-import { startExpeditionMetrics } from './expedition-metrics.js';
+import { ExpeditionMetrics } from './expedition-metrics.js';
 import { ExpeditionClient } from './expedition-client.js';
 import { openParty } from './community/community.generated.js';
 import { bindShowcasePause } from './community/bridge.js';
@@ -5283,7 +5283,7 @@ async function joinMultiplayerUI() {
         multiplayer = new ExpeditionClient({
             url: multiplayerEndpoint,
             partySeat,
-            onReplay: startExpeditionMetrics({
+            onReplay: ExpeditionMetrics.start({
                 version: CONFIG.version, locale: settings.language,
                 isolated: memoryOnly || diagnosticsEnabled || showcaseDemo || activeScreen === 'showcase',
             }),
