@@ -12,6 +12,15 @@ import { battleReports, presentationTimelines, hasOutput } from './simulation-ou
 export class BoardShots {
     #state; #port;
     constructor(state, port) { this.#state = state; this.#port = port; }
+    removeTurret(id) {
+        const state = this.#state;
+        const world = this.#port.worldOf(state);
+        world.projectiles = world.projectiles.filter(shot => shot.buildingId !== id);
+        if (CampaignBoards.isOpen(state)) {
+            const ecology = CampaignBoards.record(state).ecology;
+            ecology.dormantProjectiles = ecology.dormantProjectiles.filter(shot => shot.buildingId !== id);
+        }
+    }
     clearPortalShots(travelers, factionId) {
         const state = this.#state;
         const keep = p => (p.factionId ?? p.side) !== factionId && !travelers.has(p.targetId);

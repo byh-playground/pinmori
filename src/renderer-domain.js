@@ -1,3 +1,4 @@
+import { UnitImpactModel } from './unit-impact.js';
 import { CONFIG, FP } from '@game/sim';
 import { VillageFrame } from '@game/village-footprint';
 import { UnitGrowth } from '@game/unit-growth';
@@ -64,7 +65,7 @@ export class UnitRenderState {
     }
 
     static airborne(unit) {
-        return unit.z > 0 || unit.impact?.vzFP > 0;
+        return UnitImpactModel.isAirborne(unit);
     }
 
     static unitScale(unit) {

@@ -91,3 +91,4 @@ import './player-settings-smoke.mjs';
 await import('./ui-session-smoke.mjs');
 
 await import('./field-guide-session-smoke.mjs');
+import './solo-client-session-smoke.mjs';

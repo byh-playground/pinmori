@@ -33,7 +33,7 @@ import { unitBodyScale } from './campaign-encounters.js';
 import { GiantMotion } from './giant-motion.js';
 import { GiantShadow } from './giant-shadow.js';
 import { giantId } from './giants.js';
-import { drawToolTell } from './giant-tell.js';
+import { GiantToolTell } from './giant-tell.js';
 import { GiantFieldArt } from './giant-field-art.js';
 import { OPENING_MS, BOSS_PATTERN_EFFECT, BossPattern } from './boss-patterns.js';
 import {
@@ -1504,7 +1504,7 @@ export class GameRenderer {
     drawBossActionWarning(unit) {
         const area = BossPattern.geometry(unit, unit.bossAction);
         if (!area) return;
-        if (area.activeMs) return drawToolTell(this, unit, unit.bossAction, area);
+        if (area.activeMs) return (this.giantToolTell ??= new GiantToolTell(this)).draw(unit, unit.bossAction, area);
         const point = project(area.x, area.y);
         if (this.visible(point.x, point.y, area.radius + (area.width ?? 0) + 20))
             this.giantFieldArt.tell(unit, area, RenderScalar.phaseProgress(unit.bossAction));

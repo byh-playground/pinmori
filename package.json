@@ -21,7 +21,7 @@
         "smoke:showcase-zero": "node scripts/showcase-zero-size-smoke.mjs",
         "smoke:challenges": "node scripts/challenge-profile-smoke.mjs && node scripts/construction-browser-smoke.mjs",
         "smoke:construction": "node scripts/construction-browser-smoke.mjs",
-        "smoke:multiplayer": "node scripts/multiplayer-smoke.mjs",
+        "smoke:multiplayer": "node scripts/multiplayer-smoke.mjs && node scripts/multiplayer-roster-owner-smoke.mjs",
         "server:multiplayer": "node server/multiplayer-relay.mjs",
         "ai:multiplayer": "node scripts/multiplayer-ai.mjs",
         "smoke:multiplayer:network": "node scripts/relay-owner-smoke.mjs && node scripts/multiplayer-network-smoke.mjs",

@@ -1,3 +1,4 @@
+import { deterministicMath as DMath } from './simulation-sdk.js';
 import { TIME, CONFIG } from './expedition-config.js';
 import { FactionRelations } from './content.js';
 import { UnitGrowth } from './unit-growth.js';
@@ -22,6 +23,11 @@ class UnitStrike {
     #port;
     constructor(unit, port) { this.#unit = unit; this.#port = port; }
     forgetTargets(removed) { if (removed.has(this.#unit.targetId)) this.#unit.targetId = null; }
+    beginAttack(target, duration) {
+        this.showAction(duration);
+        const unit = this.#unit;
+        unit.dir = DMath.atan2(target.y - unit.y, target.x - unit.x);
+    }
     showAction(duration) { this.#unit.attackMs = duration; }
     advanceAction(dt) { this.#unit.attackMs = Math.max(0, this.#unit.attackMs - dt); }
     chooseTarget(state, rt) {
