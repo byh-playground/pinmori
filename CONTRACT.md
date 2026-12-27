@@ -1206,3 +1206,5 @@ SDK를 수정한 vendor 복사본이나 QA용 대체 렌더러를 제품에 넣�
 - 빈 그룹의 마지막 상태 보유자가 사라진 경우 그 생태 구역만 포기 상태로 만들고 필요해지면 공유 시드로 재생성한다. 살아 있는 플레이어의 병력/자원/연구는 건드리지 않는다. 지속 월드 복구는 별도 계약이다.
 - 첫 진입은 캠페인 안전 지점 근방에서 타 플레이어의 병력과 겹치지 않는 후보를 찾는다. 전투 규칙, 튜토리얼, 성장 수치 자체는 변경하지 않는다.
 - 운영 Worker/DO는 GameKit 공통 CI/CD로 관리한다. 공개 서버 배포 또는 재사용과 입장·퇴장 검증이 성공해야 Pages를 게시한다. [배포 절차](docs/multiplayer-deployment.md).
+
+VillageIdentity, SettlementProfile, and VillageJumpPolicy own the stateless decisions for IC identity, settlement generation and jump safety. The schema-30 save and shared-38/math-1 authority contracts do not change; v0.74.3 publishes a new immutable replay player rather than replacing the previous build.

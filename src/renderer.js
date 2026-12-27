@@ -2,7 +2,7 @@ import { BODY_LAYOUTS } from './body-layout.js';
 import { machineDisplay } from './machine-display.js';
 import { COMBAT_GLYPH_ADVANCE, COMBAT_LABELS, CombatLabelTracks, combatLabelLife, combatLabelPose } from './combat-labels.js';
 import { VILLAGE_JUMP, VillageJump } from './village-jump.js';
-import { clearance as jumpClearance } from './village-jump-policy.js';
+import { VillageJumpPolicy } from './village-jump-policy.js';
 import { createVillageTerrain, hullSeparation } from '@game/village-footprint';
 import { makeTerrainPresentation, terrainTile } from './campaign-terrain-render.js';
 import { distanceToTerrainRect } from './campaign-terrain.js';
@@ -14,7 +14,7 @@ import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { CONFIG, FP, getMovePreview, getBuildingPosition, getBuildingPowerPerSecond, getWorldMap, getCampaignBoard, getWorldPortals, getRegionalStronghold, campaignVisible, campaignDiscovered } from '@game/sim';
 import { OPEN_WORLD } from '@game/world-ecology';
 import { rulesOf } from './mode-rules.js';
-import { insignia } from './village-identity.js';
+import { VillageIdentity } from './village-identity.js';
 import { powerConnection, getChargingPad, getCircuitLane, getVillagePath, getCombatAlert } from '@game/sim';
 import { hullDistance, hullRayDistance } from '@game/village-footprint';
 import { boardDefinition, isOpenCampaign } from '@game/board-runtime';
@@ -555,7 +555,7 @@ export class GameRenderer {
             Object.assign(view, {
                 id,
                 base: pose,
-                crest: pose.identity && insignia(pose.identity),
+                crest: pose.identity && VillageIdentity.insignia(pose.identity),
                 factionId: displayFaction(pose.factionId),
                 elapsedMs: frame.timeMs ?? state.elapsedMs,
                 effects: this.displayEffects,
@@ -1950,7 +1950,7 @@ export class GameRenderer {
         const travel = Math.hypot(end.x - base.x, end.y - base.y);
         const nearby = state.villages.filter(v => v.id !== state.localVillageId && v.base.hp > 0);
         const blocked = travel < distance - 1 || nearby.some(v => hullSeparation(landing, v.base));
-        const threatened = blocked || jumpClearance(landing, {
+        const threatened = blocked || VillageJumpPolicy.clearance(landing, {
             enemies: state.units.filter(unit => unit.side === 1), fortifications: nearby,
         }) <= 0;
         const color = threatened ? danger : this.campaignVisibility.sees(end) ? cyan : sunlight;

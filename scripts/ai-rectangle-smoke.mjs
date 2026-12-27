@@ -15,7 +15,7 @@ registerHooks({
 
 const { CONFIG, createGame, getRectPreview, applyCommand } = await import('../src/sim.js');
 const { combatPower } = await import('../src/combat-power.js');
-const { settlementProfile, settlementLoot } = await import('../src/settlement-profile.js');
+const { SettlementProfile } = await import('../src/settlement-profile.js');
 const { settlementLayout, economyCommand } = await import('../src/settlement-layout.js');
 const { rectangleSizes, rectangleTypes, fitsRectangle } = await import('../src/rect-build.js');
 const { createBrain, validBrain } = await import('../src/village-ai.js');
@@ -31,7 +31,7 @@ const starter = combatPower({ buildings: [{ type: 'barracks', progress: 1 }] }, 
 for (let board = 0; board < 6; board++)
     for (let rank = 0; rank < 4; rank++)
         for (let slot = 0; slot < 24; slot++) {
-            const profile = { ...settlementProfile(board, rank, slot, 271828), roaming: rank < 3 };
+            const profile = { ...SettlementProfile.forCamp(board, rank, slot, 271828), roaming: rank < 3 };
             const layout = settlementLayout(profile, CONFIG);
             const base = { ...profile, hp: 1 };
             const resources = { parts: profile.partsBudget, energy: 0 };
@@ -68,7 +68,7 @@ for (let board = 0; board < 6; board++)
             const power = combatPower({ buildings: layout }, []).full;
             assert.ok(power <= Math.max(starter, profile.targetPower) + 1e-8);
             assert.equal(
-                settlementLoot(profile, layout, Math.min(power, profile.targetPower), CONFIG.buildings),
+                SettlementProfile.loot(profile, layout, Math.min(power, profile.targetPower), CONFIG.buildings),
                 profile.loot,
             );
         }

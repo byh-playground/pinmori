@@ -301,7 +301,7 @@ console.log('Regional resource gradient and shared raid economics PASS');
 async function checkVillageHistory() {
     // A village's identity follows its lifetime, never its current configuration.
     // These observations isolate news formatting from ordinary combat decisions.
-    const { makeIdentity, identityName, insignia, isChampion } = await import('../src/village-identity.js');
+    const { VillageIdentity } = await import('../src/village-identity.js');
     const { noteVillageScan, villageNews, newsText, noteVillageDefeat, noteRival } = await import('../src/village-news.js');
     const { villageFaction } = await import('@game/content');
     const { sampleRadar } = await import('@game/radar');
@@ -310,10 +310,10 @@ async function checkVillageHistory() {
     const villages = savedBoardVillages(field).filter(v => v.identity);
     const names = villages.map(v => v.name);
     assert.equal(new Set(names).size, 33);
-    for (const v of villages) assert.equal(v.name, identityName(v.identity));
+    for (const v of villages) assert.equal(v.name, VillageIdentity.nameOf(v.identity));
     const badges = villages.map(v => {
-        const next = makeIdentity(story.seed, 0, v.villageSlot, v.villageSlot % 3);
-        const crest = insignia(next);
+        const next = VillageIdentity.create(story.seed, 0, v.villageSlot, v.villageSlot % 3);
+        const crest = VillageIdentity.insignia(next);
         return crest.mark + crest.color;
     });
     assert.equal(new Set(badges).size, villages.length);
@@ -324,12 +324,12 @@ async function checkVillageHistory() {
     assert(contact);
     const actual = villages.find(v => v.id === contact.id);
     assert.notEqual(contact.identity, actual.identity);
-    const snapshotName = identityName(contact.identity);
+    const snapshotName = VillageIdentity.nameOf(contact.identity);
     actual.identity = { ...actual.identity, wins: 2, stage: 1 };
-    assert(!isChampion(contact.identity));
-    assert(isChampion(actual.identity));
-    assert.equal(identityName(actual.identity), snapshotName);
-    assert.equal(insignia(actual.identity).tier, 3);
+    assert(!VillageIdentity.isChampion(contact.identity));
+    assert(VillageIdentity.isChampion(actual.identity));
+    assert.equal(VillageIdentity.nameOf(actual.identity), snapshotName);
+    assert.equal(VillageIdentity.insignia(actual.identity).tier, 3);
     actual.identity = { ...contact.identity };
 
     const scanOf = (...sites) => ({
@@ -377,9 +377,9 @@ async function checkVillageHistory() {
     noteVillageDefeat(retry, enemy, notify);
     assert.equal(villageNews(retry)[0].kind, 'revenge');
     assert(newsText(villageNews(retry)[0]).includes(enemy.name));
-    assert(newsText(villageNews(retry)[0], 'en').includes(identityName(enemy.identity, 'en')));
-    const next = makeIdentity(story.seed, 0, rival.villageSlot, 1);
-    assert.notEqual(identityName(next), rival.name);
+    assert(newsText(villageNews(retry)[0], 'en').includes(VillageIdentity.nameOf(enemy.identity, 'en')));
+    const next = VillageIdentity.create(story.seed, 0, rival.villageSlot, 1);
+    assert.notEqual(VillageIdentity.nameOf(next), rival.name);
     assert.equal(next.wins + next.rivalry + next.stage, 0);
     const invalidStory = snapshotGame(retry);
     invalidStory.openWorld.boards[0].news[0].subject.code = 256;

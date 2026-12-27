@@ -1,5 +1,5 @@
 import { boardPlayerIds, boardRecord, campaignVisible, processingBoardId, savedBoardVillages } from './board-runtime.js';
-import { identityName, isChampion, validIdentity } from './village-identity.js';
+import { VillageIdentity } from './village-identity.js';
 import { villageFaction } from './content.js';
 import { combatPower, riskBand } from './combat-power.js';
 import { CONFIG } from './sim.js';
@@ -32,8 +32,8 @@ export function playerIdentity(state, identity) {
 }
 
 export function newsText(item, lang = 'ko') {
-    const a = identityName(item.subject, lang);
-    const b = item.other && identityName(item.other, lang);
+    const a = VillageIdentity.nameOf(item.subject, lang);
+    const b = item.other && VillageIdentity.nameOf(item.other, lang);
     const tr = (ko, en) => lang === 'en' ? en : ko;
     switch (item.kind) {
         case 'threat': return tr('강한 마을 포착 · ' + a + ' · 전력 ', 'Major threat · ' + a + ' · STR ') + item.to;
@@ -93,7 +93,7 @@ export function noteVillageScan(state, scan, notify) {
         const from = Math.min(prior?.power ?? power, power);
         const growth = power - from >= Math.max(8, from * 0.25);
         if (growth) publish(state, notify, 'growth', who, { from, to: power });
-        if (isChampion(who) && !isChampion(prior?.identity)) publish(state, notify, 'rise', who);
+        if (VillageIdentity.isChampion(who) && !VillageIdentity.isChampion(prior?.identity)) publish(state, notify, 'rise', who);
         else if (who.wins > (prior?.identity.wins ?? 0)) publish(state, notify, 'record', who);
         else if (!prior && !who.rivalry && riskBand(own, power) === 'extreme')
             publish(state, notify, 'threat', who, { to: power });
@@ -163,13 +163,13 @@ export function validVillageNews(board, tick) {
     const known = board.sightings ?? [];
     const natural = n => Number.isSafeInteger(n) && n >= 0;
     return Array.isArray(news) && news.length <= limit && news.every(item =>
-        item && validTick(item.tick) && kinds.has(item.kind) && validIdentity(item.subject) &&
-        (['battle','defeat'].includes(item.kind) ? validIdentity(item.other) : item.other === undefined) &&
+        item && validTick(item.tick) && kinds.has(item.kind) && VillageIdentity.isValid(item.subject) &&
+        (['battle','defeat'].includes(item.kind) ? VillageIdentity.isValid(item.other) : item.other === undefined) &&
         (item.kind !== 'threat' || natural(item.to)) &&
         (item.kind !== 'growth' || (natural(item.from) && natural(item.to)))) &&
         Array.isArray(known) && known.length <= board.ecology.villageSlots.length &&
         known.every(point => point == null || (natural(point.id) && validTick(point.tick) &&
-            validIdentity(point.identity) && (point.gone === true || natural(point.power)) &&
+            VillageIdentity.isValid(point.identity) && (point.gone === true || natural(point.power)) &&
             (point.opponent === undefined || natural(point.opponent))));
 }
 
