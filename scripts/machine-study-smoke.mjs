@@ -22,7 +22,7 @@ registerHooks({
 
 const { createBattleWorld, stepGame } = await import('@game/sim');
 const { beginBattle, observedDeck, battleResult } = await import('../src/battle-forecast.js');
-const { beginStudyBattle, considerRival, stepStudy, validStudy } =
+const { TacticalStudies } =
     await import('../src/tactical-forecast.js');
 const { machinePlans, rectangleCells } = await import('../src/rect-build.js');
 
@@ -36,13 +36,13 @@ function deck(type) {
 }
 const plain = { a: deck(), b: deck() };
 const gap = (trial) => trial.world.villages[1].base.x - trial.world.villages[0].base.x;
-assert.equal(gap(beginStudyBattle(plain)), 750);
+assert.equal(gap(TacticalStudies.beginBattle(plain)), 750);
 
 for (const weapon of ['ram', 'ring', 'saw', 'drum', 'vertical'])
     for (const side of ['a', 'b']) {
         const scenario = { ...plain, [side]: deck(weapon) };
         const normal = beginBattle(scenario);
-        const trial = beginStudyBattle(scenario);
+        const trial = TacticalStudies.beginBattle(scenario);
         assert.equal(gap(normal), 750);
         assert(gap(trial) < 750);
         const [ours, theirs] = side === 'a' ? trial.world.villages : [...trial.world.villages].reverse();
@@ -52,13 +52,13 @@ for (const weapon of ['ram', 'ring', 'saw', 'drum', 'vertical'])
         for (let i = 0; i < 36; i++) stepGame(trial.world);
         assert.notEqual(ours.base.x, start);
         assert(theirs.base.hp < hp, weapon + ' must hit the opposing core in a short forecast');
-        const replay = beginStudyBattle(structuredClone(scenario));
+        const replay = TacticalStudies.beginBattle(structuredClone(scenario));
         for (let i = 0; i < 36; i++) stepGame(replay.world);
         assert.deepEqual(battleResult(trial), battleResult(replay));
     }
 
 // A booster needs enough room for its actual drive cycle.
-const boost = beginStudyBattle({ a: deck('boost'), b: deck() });
+const boost = TacticalStudies.beginBattle({ a: deck('boost'), b: deck() });
 assert.equal(gap(boost), 750);
 const start = boost.world.base.x;
 for (let i = 0; i < 10; i++) stepGame(boost.world);
@@ -70,7 +70,7 @@ const [ours, rival] = world.villages;
 const brain = {};
 const contact = { target: rival.base, village: rival, gap: 300, strength: 10 };
 const view = { power: { current: 10 }, allies: [], enemies: [], allowed: () => true, cores: [contact] };
-const observe = () => considerRival(ours, brain, view);
+const observe = () => TacticalStudies.consider(ours, brain, view);
 const unfinished = { ...deck('boost').buildings.at(-1), id: 900, col: 7, row: 1, progress: 0.5 };
 rival.buildings.push(unfinished);
 observe();
@@ -82,15 +82,15 @@ rival.resources.parts += 1;
 unfinished.progress = 0.75;
 observe();
 assert.equal(brain.study, started);
-stepStudy(brain, 100);
+TacticalStudies.advance(brain, 100);
 unfinished.progress = 1;
 observe();
 assert.notEqual(brain.study, started);
 assert.equal(brain.study.cursor, 0);
 assert.equal(brain.study.scenario.b.buildings.length, 3);
-for (let i = 1; i <= 36; i++) stepStudy(brain, i * 100);
+for (let i = 1; i <= 36; i++) TacticalStudies.advance(brain, i * 100);
 assert.ok(brain.study.verdict);
-assert(validStudy(brain.study, world, () => {}));
+assert(TacticalStudies.isValid(brain.study, world, () => {}));
 const completed = brain.study;
 observe();
 assert.equal(brain.study, completed);

@@ -16,10 +16,10 @@ import { ActorMotion } from './actor-motion.js';
 import { VillageIdentity } from './village-identity.js';
 import { noteVillageScan, noteRival, noteVillageDefeat, rememberedContact, validPlayerVillageIntel, validVillageNews } from './village-news.js';
 import { ownedRemoteEncounters, validEncounter } from './remote-encounter.js';
-import { stepFieldStudy, validStudy } from './tactical-forecast.js';
+import { TacticalStudies } from './tactical-forecast.js';
 import { SettlementProfile, SETTLEMENT_STYLES } from './settlement-profile.js';
 import { CombatPower } from './combat-power.js';
-import { settlementLayout } from './settlement-layout.js';
+import { SettlementPlanner } from './settlement-layout.js';
 import {
     hasOutput, suppressOutput, advanceEffects, presentationTimelines, battleReports,
 } from './simulation-output.js';
@@ -771,7 +771,7 @@ function makeSettlement(state, site, profile) {
     const roaming = slotId != null && rulesOf(state).roamingVillages &&
         state.openWorld?.generationVersion === CAMPAIGN_TERRAIN_GENERATION;
     const identity = roaming ? VillageIdentity.create(state.seed, board, slotId, site.sequence) : null;
-    const layout = settlementLayout({ ...profile, roaming }, CONFIG);
+    const layout = SettlementPlanner.generate({ ...profile, roaming }, CONFIG);
     const style = SettlementProfile.styleOf(layout, profile.style);
     const brain = settlementBrain(profile, style, slotId == null || profile.opening);
     const fresh = initialGameState(state.mode, state.seed);
@@ -6693,7 +6693,7 @@ const boardSystems = Object.entries({
         advanceEffects(state, dtMs);
     },
     simEconomy({ state, chunks, rules }) {
-        if (rules.fieldStudy) stepFieldStudy(state);
+        if (rules.fieldStudy) TacticalStudies.advanceBoard(state);
         if ((chunks || rules.expedition) && periodDue(state, TIMING.depositIntervalMs))
             refillDeposits(state, rules.roamingVillages ? null : chunks);
         if (rules.roamingVillages) {
@@ -7353,7 +7353,7 @@ function validateSquads(villages, units, shots, board, world, partialBoard = fal
         if (players.has(village.id) ? village.brain !== undefined : !VillageAI.validBrain(village.brain, village.base))
             throw new Error('저장된 마을 AI 정보가 잘못되었습니다.');
         if (village.brain?.study !== undefined &&
-            (!rulesOf(world).fieldStudy || !validStudy(village.brain.study, world, validateStudyDeck)))
+            (!rulesOf(world).fieldStudy || !TacticalStudies.isValid(village.brain.study, world, validateStudyDeck)))
             throw new Error('저장된 교전 예측 정보가 잘못되었습니다.');
         validateOrbit(village, world.nextId);
         for (const building of village.buildings) {
