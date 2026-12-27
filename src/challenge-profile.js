@@ -1,71 +1,91 @@
 import { CHALLENGES } from './challenges.js';
 
-// Store earned technology separately from the manually saved expedition. A
-// transaction unions the latest on-disk IDs with this tab's new discoveries,
-// so two simultaneous runs cannot replace each other's unlocks.
-const key = 'challenge-profile';
+// Per-browser technology, not expedition save state. Transactions union the newest
+// persisted IDs with discoveries made since this tab read its previous snapshot.
+export class ChallengeProfile {
+    #store;
+    #onError;
+    #unlocked = new Set();
+    #pending = Promise.resolve();
 
-export function createChallengeProfile(adapter, onError) {
-    const unlocked = new Set();
-    let pending = Promise.resolve();
-    const snapshot = () => ({ unlocked: [...unlocked] });
+    constructor(store, onError) {
+        this.#store = store;
+        this.#onError = onError;
+    }
 
-    function merge(value) {
-        if (!Array.isArray(value?.unlocked)) return false;
-        const size = unlocked.size;
-        for (const id of value.unlocked) {
-            if (typeof id === 'string' && Object.hasOwn(CHALLENGES, id)) unlocked.add(id);
+    #snapshot() {
+        return { unlocked: [...this.#unlocked] };
+    }
+
+    #merge(record) {
+        if (!Array.isArray(record?.unlocked)) return false;
+        const size = this.#unlocked.size;
+        for (const id of record.unlocked) {
+            if (typeof id === 'string' && Object.hasOwn(CHALLENGES, id)) this.#unlocked.add(id);
         }
-        return size !== unlocked.size;
+        return size !== this.#unlocked.size;
     }
 
-    function sync() {
-        pending = pending.then(() => adapter.transact(key, stored => {
-            merge(stored);
-            const value = snapshot();
-            const write = value.unlocked.some(id => !stored?.unlocked?.includes(id));
-            return { value, write };
-        })).catch(onError);
-        return pending;
+    #sync() {
+        this.#pending = this.#pending.then(() =>
+            this.#store.transact('challenge-profile', stored => {
+                this.#merge(stored);
+                const value = this.#snapshot();
+                const write = value.unlocked.some(id => !stored?.unlocked?.includes(id));
+                return { value, write };
+            }),
+        ).catch(this.#onError);
+        return this.#pending;
     }
 
-    // A loaded or exported manual snapshot may be older than the profile.
-    // Merge only after the normal campaign validator has accepted the record.
-    function observeSave(save) {
+    static #soloRecord(save) {
         if (!save?.openWorld || save.mode !== 'campaign' || save.multiplayer) return;
         const board = save.openWorld.boards[save.openWorld.currentBoardId];
-        const current = board.villages.find(v => v.id === 0)?.stats?.challenges;
-        if (merge(current)) void sync();
+        return board.villages.find(v => v.id === 0)?.stats?.challenges;
+    }
+
+    observeSave(save) {
+        const current = ChallengeProfile.#soloRecord(save);
+        if (this.#merge(current)) void this.#sync();
         return current;
     }
 
-    return {
-        observeSave,
-        async includeIn(save) {
-            const current = observeSave(save);
-            if (!current) return save;
-            await sync();
-            inheritChallenges(current, snapshot());
-            return save;
-        },
-        // Refresh at every launch, including a new run opened in an old tab.
-        async read() {
-            await sync();
-            return snapshot();
-        },
-        observe(view) {
-            if (view?.mode !== 'campaign' || (view.id ?? 0) !== 0 || view.multiplayer?.players?.length) return;
-            if (merge(view.stats?.challenges)) void sync();
-        },
-        flush: () => pending,
-    };
-}
+    // Detached snapshots only. This pure projection does not edit an existing
+    // session, transfer per-run counters, or import data from another village.
+    static inheritedUnlocks(current, profile) {
+        if (!profile || !current) return current?.unlocked;
+        const unlocked = [...current.unlocked];
+        for (const id of profile.unlocked) {
+            if (Object.hasOwn(CHALLENGES, id) && !unlocked.includes(id)) unlocked.push(id);
+        }
+        return unlocked;
+    }
 
-// The worker runs this only for a solo expedition. Never transfer per-run
-// counters, uncompleted actions, or any part of another village's state.
-export function inheritChallenges(current, profile) {
-    if (!profile || !current) return;
-    for (const id of profile.unlocked) {
-        if (Object.hasOwn(CHALLENGES, id) && !current.unlocked.includes(id)) current.unlocked.push(id);
+    async includeIn(save) {
+        const current = this.observeSave(save);
+        if (!current) return save;
+        await this.#sync();
+        const world = save.openWorld;
+        const board = world.boards[world.currentBoardId];
+        const challenges = { ...current, unlocked: ChallengeProfile.inheritedUnlocks(current, this.#snapshot()) };
+        const villages = board.villages.map(village => village.id === 0
+            ? { ...village, stats: { ...village.stats, challenges } } : village);
+        const boards = world.boards.slice();
+        boards[world.currentBoardId] = { ...board, villages };
+        return { ...save, openWorld: { ...world, boards } };
+    }
+
+    async read() {
+        await this.#sync();
+        return this.#snapshot();
+    }
+
+    observe(view) {
+        if (view?.mode !== 'campaign' || (view.id ?? 0) !== 0 || view.multiplayer?.players?.length) return;
+        if (this.#merge(view.stats?.challenges)) void this.#sync();
+    }
+
+    flush() {
+        return this.#pending;
     }
 }

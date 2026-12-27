@@ -117,12 +117,12 @@ try {
     // Two writers that read the same original state must not drop each
     // other's discoveries. Use independent IndexedDB connections.
     const merged = await page.evaluate(async () => {
-        const { createChallengeProfile } = await import('./src/challenge-profile.js');
+        const { ChallengeProfile } = await import('./src/challenge-profile.js');
         const { indexedDbAdapter } = await import('@gamekit/save');
         const connect = () => indexedDbAdapter({ database: 'pin-village-01', store: 'records' });
         const stores = [connect(), connect()];
         const profiles = stores.map((store) =>
-            createChallengeProfile(store, (error) => {
+            new ChallengeProfile(store, (error) => {
                 throw error;
             }),
         );

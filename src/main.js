@@ -3,7 +3,7 @@ import { deterministicMath as DMath } from './simulation-sdk.js';
 import { machineSlot, mountOwner } from './machine-slots.js';
 import { GIANTS } from './giants.js';
 import { installDebugPanel } from './debug-panel.js';
-import { createChallengeProfile } from './challenge-profile.js';
+import { ChallengeProfile } from './challenge-profile.js';
 import { rectangleBetween, rectangleTypes, rectangleSizes } from './rect-build.js';
 import { RectPicker } from './rect-picker.js';
 import { VillageJumpInput } from './village-jump-input.js';
@@ -679,7 +679,7 @@ const playerStore = memoryOnly
     : indexedDbAdapter({ database: 'pin-village-01', store: 'records' });
 // The challenge ledger is independent of the manual campaign slot and
 // its optimistic revision. Test scenes have no access to this ledger.
-const soloProfile = buildDebug || debugMode || showcaseDemo ? null : createChallengeProfile(playerStore, () => {
+const soloProfile = buildDebug || debugMode || showcaseDemo ? null : new ChallengeProfile(playerStore, () => {
     toast(tr('도전 과제를 저장할 수 없어요. 기록을 파일로 내보내세요.',
         'Cannot store challenges. Export the expedition to keep them.'), true);
 });
