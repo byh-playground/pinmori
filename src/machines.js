@@ -1,8 +1,7 @@
 import { challengeState, progress } from './challenges.js';
 import { noteBossContact } from './challenge-combat.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
-import { UNIT_BASE } from './content.js';
-import { horizontal, vertical, clawMount } from './machine-mounts.js';
+import { horizontal, vertical, clawMount, rotorRate } from './machine-mounts.js';
 import { machinePlans } from './rect-build.js';
 import {
     hullDistance,
@@ -14,14 +13,14 @@ import {
 } from './village-footprint.js';
 
 // Reach starts at the hull, so expanding the deck never buries a front weapon.
-function profile(name, description, reach, intervalMs, power, speed, hits, durationMs, options = {}) {
+function profile(name, description, reach, intervalMs, mass, speed, hits, durationMs, options = {}) {
     return {
         name,
         description,
         machine: Object.freeze({
             reach,
             intervalMs,
-            damage: UNIT_BASE.damage * power,
+            mass,
             speed,
             hits,
             durationMs,
@@ -29,25 +28,9 @@ function profile(name, description, reach, intervalMs, power, speed, hits, durat
         }),
     };
 }
-// Shorter contacts preserve sustained damage. Strike impulse in sim.js is
-// proportional to speed * sqrt(damage), so scale speed by sqrt(period ratio).
-const contactMs = 200;
-function rotor(name, description, reach, oldPeriod, power, speed, hits, options = {}) {
-    const ratio = contactMs / oldPeriod;
-    return profile(
-        name,
-        description,
-        reach,
-        contactMs,
-        power * ratio,
-        speed * Math.sqrt(ratio),
-        hits,
-        contactMs,
-        {
-            rotor: true,
-            ...options,
-        },
-    );
+// Rotors have no damage clock. A single contact lasts until separation.
+function rotor(name, description, reach, hits, options = {}) {
+    return profile(name, description, reach, null, 2, 0, hits, 200, { rotor: true, ...options });
 }
 const nose = 113;
 const saw = horizontal({});
@@ -55,24 +38,18 @@ const drum = { x: 160, r: 38, halfWidth: 90 };
 const bar = { x: 165, r: DMath.hypot(115, 18) };
 const hammerCenter = 133;
 const equipment = {
-    ram: profile('충각', '마을이 전진할 때 앞에 닿은 적을 들이받습니다.', 63, 500, 3, 240, 3, 240),
+    ram: profile('충각', '마을이 전진할 때 앞에 닿은 적을 들이받습니다.', 63, null, null, 0, 3, 240),
     boost: profile('추진기', '목적지를 향해 전진할 때 짧게 가속합니다.', 0, 2000, 0, 0, 0, 500),
     saw: rotor(
         '수평 톱날',
-        '앞쪽 양옆에 닿은 적을 0.2초마다 벱니다.',
+        '양쪽 톱날이 적을 회전 방향으로 튕겨냅니다.',
         DMath.hypot(saw.x - nose, saw.offset) + saw.r,
-        250,
-        1.5,
-        24,
         4,
     ),
     vertical: rotor(
         '수직 톱날',
-        '정면에 닿은 적을 0.2초마다 쳐올립니다.',
+        '정면에서 충돌한 적을 위로 쳐올립니다.',
         DMath.hypot(vertical.x - nose + vertical.r, vertical.halfWidth),
-        750,
-        4,
-        125,
         2,
         { launch: true },
     ),
@@ -91,20 +68,14 @@ const equipment = {
     ),
     bar: rotor(
         '회전 막대',
-        '막대의 회전 범위에 든 적을 0.2초마다 칩니다.',
+        '끝에 가까울수록 더 세게 튕겨냅니다.',
         bar.x - nose + bar.r,
-        750,
-        3,
-        180,
         7,
     ),
     drum: rotor(
         '수직 드럼',
-        '드럼에 닿은 적을 0.2초마다 갈아 올립니다.',
+        '드럼에 부딪힌 적을 위로 날립니다.',
         DMath.hypot(drum.x - nose + drum.r, drum.halfWidth),
-        250,
-        2,
-        65,
         4,
         { launch: true },
     ),
@@ -122,11 +93,11 @@ const equipment = {
             windupMs: 200,
         },
     ),
-    claw: profile('집게', '양옆에서 병사들을 한꺼번에 조입니다.', 128, 1000, 5, 80, 5, 460, {
+    claw: profile('집게', '양옆에서 병사들을 한꺼번에 조입니다.', 128, 1000, 5, 220, 5, 460, {
         windupMs: 200,
         halfWidth: clawMount.h,
     }),
-    crusher: profile('압쇄기', '턱 사이의 적 하나를 강하게 깨뭅니다.', 105, 1250, 14, 25, 1, 480, {
+    crusher: profile('압쇄기', '턱 사이의 적 하나를 강하게 깨뭅니다.', 105, 1250, 14, 420, 1, 480, {
         halfWidth: 55,
         windupMs: 300,
     }),
@@ -134,7 +105,7 @@ const equipment = {
         splash: 67,
         windupMs: 300,
     }),
-    ring: rotor('회전체', '회전하는 외곽에 닿은 적을 0.2초마다 밀어냅니다.', 77, 750, 4, 185, 12),
+    ring: rotor('회전체', '회전하는 외곽에 부딪힌 적을 밀어냅니다.', 77, 12),
 };
 
 export const MACHINE_BUILDINGS = Object.freeze(
@@ -248,7 +219,27 @@ function targets(state, rt, hooks, type, origin, visit) {
         const blades = pair && !target.isCore
             ? (gap(target, pair[0]) <= saw.r ? 1 : 0) | (gap(target, pair[1]) <= saw.r ? 2 : 0)
             : 0;
-        visit(target, point, first, blades);
+        let strike;
+        if (spec.rotor) {
+            // At equal depth the two opposite tangents cancel. A single
+            // body receives only one impulse even if both blades hit it.
+            const side = pair ? Math.sign(gap(target, pair[1]) - gap(target, pair[0])) : 1;
+            const hub = pair ? pair[side < 0 ? 1 : 0] : head ?? origin;
+            const edge = target.isCore ? hullExterior(target, hub) : point;
+            const x = edge.x - hub.x, y = edge.y - hub.y;
+            const distance = DMath.hypot(x, y);
+            const radius = roller ? roller.r : pair ? saw.r : ring ? inner : Math.min(bar.r, distance + (target.isCore ? 0 : target.radius));
+            const speed = rotorRate[type] * radius;
+            // The rim drives along its tangent, while the advancing hull
+            // pushes outward. Rollers lift along Z instead of sideways.
+            const tangent = distance ? side * Math.min(1, distance / radius) / distance : 0;
+            const normal = ring ? DMath.atan2(y, x) : origin.dir;
+            const sweep = type === 'bar' ? 1.5 : 0.8;
+            const angle = roller ? normal : DMath.atan2(
+                DMath.sin(normal) + x * tangent * sweep, DMath.cos(normal) - y * tangent * sweep);
+            strike = { speed, angle };
+        }
+        visit(target, point, first, blades, strike);
         visited.push(target);
     }
     return first;
@@ -306,7 +297,7 @@ function hitAngle(type, origin, point, first) {
         dy = point.y - origin.y;
     const angle = DMath.atan2(dy, dx);
     if (type === 'wire') return angle + Math.PI;
-    if (type === 'bar') return angle + Math.PI / 2;
+    if (type === 'ram' || type === 'flip') return origin.dir;
     if (type === 'claw') {
         const side = dy * DMath.cos(origin.dir) - dx * DMath.sin(origin.dir);
         return origin.dir + ((side > 0 ? -1 : 1) * Math.PI) / 2;
@@ -318,16 +309,20 @@ function hitAngle(type, origin, point, first) {
 
 export function stepMachines(state, rt, hooks) {
     const { base } = state;
-    if (base.jump) return;
     for (const building of state.buildings) {
         const { type } = building;
         const spec = equipment[type]?.machine;
-        if (!spec || building.progress < 1 || type === 'boost' || (type === 'ram' && !base.moving)) continue;
+        if (!spec || building.progress < 1 || type === 'boost') continue;
+        if (base.jump) {
+            delete building.contacts;
+            continue;
+        }
+        const continuous = spec.rotor || type === 'ram';
         const tick = state.tick + (building.id % 31);
         const windup =
             spec.windupMs &&
             hooks.periodDue(state, spec.intervalMs, tick + spec.windupMs / hooks.TIME.stepMs);
-        if (!windup && !hooks.periodDue(state, spec.intervalMs, tick)) continue;
+        if (!continuous && !windup && !hooks.periodDue(state, spec.intervalMs, tick)) continue;
         const mount = machineMount(base, type);
         if (windup) {
             // Telegraph the next cycle. Retest from scratch at impact so an
@@ -339,18 +334,32 @@ export function stepMachines(state, rt, hooks) {
         const source = { ...mount, side: base.side, factionId: state.factionId, sourceId: base.villageId };
         const tracked = challengeState(state);
         let unitsHit = 0, bladeMask = 0;
-        const first = targets(state, rt, hooks, type, mount, (target, point, center, blades) => {
+        const touching = [];
+        let struck = false;
+        const first = targets(state, rt, hooks, type, mount, (target, point, center, blades, strike) => {
+            if (continuous && building.contacts?.includes(target.id)) {
+                touching.push(target.id);
+                return;
+            }
             // Harpooning another village assists our drive; it never hits their core.
-            if (type === 'wire' && target.isCore) return;
+            if (type === 'wire' && target.isCore) {
+                struck = true;
+                return;
+            }
             const hp = target.hp;
             const grounded = !(target.z > 0 || target.impact?.vzFP > 0);
-            hooks.damage(state, target, spec.damage, source, {
+            hooks.impact(state, rt, target, source, {
+                mass: spec.mass ?? base.cols * base.rows,
                 kind: spec.launch ? 'burst' : type === 'ram' ? 'charge' : 'area',
-                speed: spec.speed,
-                impulseAngle: hitAngle(type, mount, point, center),
+                speed: strike?.speed ?? spec.speed,
+                impulseAngle: strike?.angle ?? hitAngle(type, mount, point, center),
+                lift: spec.launch ? 1 : spec.rotor || spec.splash || type === 'ram' ? 0.65 : 0,
                 turret: type,
             });
-            if (!tracked || target.hp >= hp) return;
+            if (target.hp >= hp) return;
+            if (continuous) touching.push(target.id);
+            struck = true;
+            if (!tracked) return;
             if (target.isCore) {
                 if (type === 'ram' && tracked.memory.boostTick === state.tick)
                     progress(state, 'engine', 1);
@@ -364,6 +373,8 @@ export function stepMachines(state, rt, hooks) {
             unitsHit++;
             bladeMask |= blades;
         });
+        if (touching.length) building.contacts = touching;
+        else if (building.contacts) delete building.contacts;
         if (unitsHit) {
             if (type === 'ram') progress(state, 'saw', unitsHit);
             if (type === 'vertical') progress(state, 'drum', unitsHit);
@@ -371,6 +382,6 @@ export function stepMachines(state, rt, hooks) {
             // One body spanning both blades still counts as one victim.
             if (type === 'saw') progress(state, 'bar', bladeMask === 3 && unitsHit >= 2 ? 2 : 1);
         }
-        if (first) signal(state, hooks, building, mount, first, spec.windupMs);
+        if (first && struck) signal(state, hooks, building, mount, first, spec.windupMs);
     }
 }

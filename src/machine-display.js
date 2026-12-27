@@ -1,7 +1,7 @@
 import { localToWorld } from '@game/village-footprint';
 import { drawGear } from './machine-gear.js';
 import { fistPose } from './machine-fist.js';
-import { clawMount } from './machine-mounts.js';
+import { clawMount, rotorRate } from './machine-mounts.js';
 
 // The lab tools were authored on a starting 6×4 deck. Move their hinges out
 // with the hull as it grows, without changing the length of the blades.
@@ -28,7 +28,7 @@ export function machineDisplay(state, shape, lift, reduced) {
         if (type === 'boost') {
             engine = { ...pose(startHalfWidth - shape.halfWidth), boosting: !!fx };
         } else if (type === 'ring') {
-            ring = { ...pose(0), tool: { kind: type, phase, rotorAngle: time * 2.8 },
+            ring = { ...pose(0), tool: { kind: type, phase, rotorAngle: time * rotorRate.ring },
                 ringScale: Math.hypot(shape.halfWidth, shape.halfHeight) / 132 };
         } else {
             nose = { type, phase, fx };
@@ -43,8 +43,8 @@ export function machineDisplay(state, shape, lift, reduced) {
         const target = fx ? { x: fx.tx, y: fx.ty, z: 12 } : null;
         if (kind === 'wire') tool.anchor = target;
         // Two opposed tips sweep the whole circle in one 200 ms hit cycle.
-        if (kind === 'bar') tool.angle = Math.PI / 2 + time * Math.PI * 5;
-        if (kind === 'drum') tool.rotorAngle = time * 8;
+        if (kind === 'bar') tool.angle = Math.PI / 2 + time * rotorRate.bar;
+        if (kind === 'drum') tool.rotorAngle = time * rotorRate.drum;
         if (kind === 'arm') tool.pose = fistPose(front, phase, target);
         if (kind === 'claw') {
             const close = Math.min(1, (fx?.ageMs ?? 0) / 200, (1 - phase) / .32);

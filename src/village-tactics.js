@@ -100,7 +100,7 @@ function observations(v) {
 
 function chooseRival(v, view, traits, remembered, rush, harvestValue) {
     if (!view.allies.some(u => CONFIG.units[u.type].damage || CONFIG.units[u.type].special) &&
-        !v.buildings.some(b => b.progress >= 1 && CONFIG.buildings[b.type].machine?.damage > 0)) return null;
+        !v.buildings.some(b => b.progress >= 1 && CONFIG.buildings[b.type].machine?.hits > 0)) return null;
     const reach = rush ? TACTICS.raidDistance : TACTICS.pursuit * traits.aggression;
     let best = null, bestScore = harvestValue;
     for (const contact of view.rivals) {

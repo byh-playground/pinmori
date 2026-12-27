@@ -42,7 +42,7 @@ for (const [facility, type, parts, cap, hp, speed, damage, range, period] of rol
     const b = CONFIG.buildings[facility], unit = CONFIG.units[type];
     assert.deepEqual([b.cost.parts, b.squad.capacity, unit.hp, unit.speed], [parts, cap, hp, speed], type);
     assert.equal(unit.special?.range ?? unit.range, range, type);
-    if (damage != null) assert.equal(unit.heal?.amount ?? unit.special?.damage ?? unit.damage, damage, type);
+    if (damage != null) assert.equal(unit.heal?.amount ?? unit.special?.referenceDamage ?? unit.special?.damage ?? unit.damage, damage, type);
     if (period != null) assert.equal(unit.special?.cooldownMs ?? unit.attackIntervalMs, period, type);
 }
 assert.equal(CONFIG.units.charger.radius, 20);

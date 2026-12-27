@@ -1,6 +1,6 @@
 import { project, PITCH_SIN, PITCH_COS } from '@game/art';
 import { localToWorld } from '@game/village-footprint';
-import { horizontal, vertical } from './machine-mounts.js';
+import { horizontal, vertical, rotorRate } from './machine-mounts.js';
 import { drawTool } from './machine-tool-art.js';
 import { drawSpecial } from './machine-special-art.js';
 
@@ -149,7 +149,7 @@ export function drawGear(renderer, player, parts, time, pass) {
         stroke(point(105, y, 26), hub, ink, 12);
         stroke(point(105, y, 27), hub, brass, 6);
         rivet(111, y, 28);
-        const phase = sign * time * (renderer.reducedMotion ? 1 : 7);
+        const phase = sign * time * (renderer.reducedMotion ? 1 : rotorRate.saw);
         const blade = (a, radius) => point(x + radius * Math.cos(a), y + radius * Math.sin(a), z);
         disc(point(x, y, z - 5), 32, ink);
         disc(hub, 31, '#a2bad0');
@@ -184,7 +184,7 @@ export function drawGear(renderer, player, parts, time, pass) {
         const wheel = (angle, radius, side) =>
             point(x + Math.cos(angle) * radius, side, z + Math.sin(angle) * radius);
         const axle = (side) => point(x, side, z);
-        const phase = time * (renderer.reducedMotion ? 0.8 : 6.2);
+        const phase = time * (renderer.reducedMotion ? 0.8 : rotorRate.vertical);
         const pitch = tau / 10;
         function fork(sign) {
             const side = sign * (halfWidth + 2);
