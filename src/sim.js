@@ -1,3 +1,4 @@
+import { CombatVitals, StrikePhysics } from './combat-vitals.js';
 import { PortalCrossings } from './portal-crossing.js';
 import { VillageSquads, VillageSquadRegistry } from './village-squads.js';
 import { BoardSpawnSession } from './board-spawn-session.js';
@@ -12,6 +13,7 @@ export { DeckShape };
 export const getVillageLevel=DeckShape.level;
 import { CONFIG, TIMING, MAX_VILLAGE_UNITS, CAMPAIGN_MAP, TIME, COIL, TURRET_PROJECTILE, FP, IMPACT_REMAINDER_SCALE, MAX_TURN_RECOVERIES, VILLAGE_TURN_STALL_MS } from './expedition-config.js';
 export { CONFIG, MAX_VILLAGE_UNITS, TIME, FP };
+export const impulseDamage = StrikePhysics.damage;
 import { VillageWallet, VillageEconomy } from './village-economy.js';
 import { BoardRuntimeRegistry } from './board-physics.js';
 import { HullNavigationAtlas } from './hull-navigation.js';
@@ -109,7 +111,7 @@ const MAX_TURRET_RANGE = Math.max(
 
 const PROJECTILE = { speed: 450, radius: 4, durationMs: 1400 };
 
-const unitImpact = new UnitImpactModel(FP, TIME, CONFIG.impact, impactMass);
+const unitImpact = new UnitImpactModel(FP, TIME, CONFIG.impact, StrikePhysics.mass);
 
 const FOLLOW = Object.freeze({ arrivalMs: 200, settleDistance: 1, bodyGap: 6, hullClearance: 45, goldenAngle: 2.399963229728653 });
 const ATTACK_ADVANCE = { clearance: 100, startMargin: 25 };
@@ -264,8 +266,7 @@ function expandVillage(state, expectedLevel) {
         if (plan.level % 2 === 0) building.row++;
     }
     if (state.identity) state.identity = { ...state.identity, stage: state.identity.stage + 1 };
-    state.base.maxHp += plan.coreHpGain;
-    state.base.hp += plan.coreHpGain;
+    CombatVitals.for(state.base).expand(plan.coreHpGain);
     state.base.stage = Math.min(plan.level, VILLAGE_GROWTH.coreHpGains.length);
     Object.assign(state.base, { cols: plan.nextCols, rows: plan.nextRows, route: null });
     state.base.radius = VillageFrame.shape(state.base).halfWidth;
@@ -601,7 +602,7 @@ function rebuild(state) {
 export function defeatPlayer(state) {
     if (state.openWorld && rulesOf(state).roamingVillages && state.status !== 'defeat')
         VillageIntelligence.of(state).loss(event);
-    state.base.hp = 0;
+    CombatVitals.for(state.base).defeat();
     delete state.base.jump;
     delete state.base.jumpAim;
     delete state.base.recoil;
@@ -1099,7 +1100,7 @@ function deployBattleDeck(v, deck, x, y, heading) {
             const unit = addUnit(v, squad.type, 0, x, y, {
                 buildingId: building.id, formationSlot: roster.length, level: cell.level ?? 1, dir: heading,
             });
-            unit.hp = unit.maxHp * clamp(cell.hpRatio ?? 1, 0, 1);
+            CombatVitals.for(unit).restoreRatio(cell.hpRatio ?? 1);
             roster.push(unit);
             radius = Math.max(radius, unit.radius);
         }
@@ -1150,7 +1151,7 @@ export function createGame({ mode = 'campaign', seed = CONFIG.seed, armySize = 1
         state.base.stage = 2;
         state.base.cols = 10;
         state.base.rows = 6;
-        state.base.hp = state.base.maxHp = 4500;
+        CombatVitals.for(state.base).initializeFull(4500);
         state.resources = { parts: 3000, energy: 200 };
         state.energyCap = 200;
         state.buildings.push(
@@ -2408,7 +2409,7 @@ export function applyCommand(state, command) {
             return;
         }
         villageEconomy.spend(state, cost, 'repair');
-        state.base.hp = Math.min(state.base.maxHp, state.base.hp + CORE_REPAIR_HP);
+        CombatVitals.for(state.base).heal(state.base, CORE_REPAIR_HP);
         FieldChallengeTracker.of(state).repair();
         event(state, 'repair', '코어 수리 완료');
     }
@@ -3918,7 +3919,7 @@ function exchangeVillageMomentum(a, b, na, nb, dtMs, contact) {
     const closing = (bvx - avx) * nx + (bvy - avy) * ny;
     if (closing <= 0) return;
     const ma = a.cols * a.rows, mb = b.cols * b.rows;
-    const impulse = collisionImpulse(ma, closing, mb, (1 + VILLAGE_JUMP.restitution) / (1 + CONFIG.impact.restitution));
+    const impulse = StrikePhysics.collisionImpulse(ma, closing, mb, (1 + VILLAGE_JUMP.restitution) / (1 + CONFIG.impact.restitution));
     for (const [base, sign, mass] of [[a, 1, ma], [b, -1, mb]]) {
         const vx = base.recoil?.vx ?? 0, vy = base.recoil?.vy ?? 0;
         const speed = sign * impulse / mass;
@@ -4221,9 +4222,9 @@ function flushRamContacts(state, rt) {
         if (target.hp <= 0) continue;
         const dir = DMath.atan2(ny, nx);
         const delivered = target.isCore
-            ? collisionImpulse(impactMass(source), closing, target.cols * target.rows, 1) : impulse;
+            ? StrikePhysics.collisionImpulse(StrikePhysics.mass(source), closing, target.cols * target.rows, 1) : impulse;
         if (!(delivered > 0)) continue;
-        damage(state, target, impulseDamage(delivered), source, {
+        damage(state, target, StrikePhysics.damage(delivered), source, {
             kind: 'charge',
             origin: { x, y },
             ...(target.isCore ? { impulseAngle: dir, transferred: delivered } : { solvedImpulse: delivered }),
@@ -4357,7 +4358,7 @@ function moveBodies(state, rt, dtMs) {
         bodies.rx[i] = impact?.remainderX ?? 0;
         bodies.ry[i] = impact?.remainderY ?? 0;
         bodies.radius[i] = unit.radius;
-        bodies.mass[i] = impactMass(unit);
+        bodies.mass[i] = StrikePhysics.mass(unit);
         bodies.key[i] = unit.ownerUnit ? -i-1 : unit.id;
         // A voluntary takeoff keeps the ordinary faction contact policy. Ally recruits
         // share a muzzle, while terrain and hostile bodies remain physically solid.
@@ -4448,7 +4449,7 @@ function moveBodies(state, rt, dtMs) {
             v.y+=(dst.y-part.y)*1000/dtMs;
             return dst;
         },(x,y)=>{
-            const mass=impactMass(head);
+            const mass=StrikePhysics.mass(head);
             unitImpact.body(head).applyImpulse({x:x*mass,y:y*mass});
         });
         rt.spatial.move(rt.bodyIndices.get(head),head.x,head.y);
@@ -4485,8 +4486,8 @@ function moveBodies(state, rt, dtMs) {
     for (const { a, b, impulse } of rt.hullHits) {
         if (!FactionRelations.opponents(a, b) || a.hp <= 0 || b.hp <= 0) continue;
         const hit = { kind: 'charge', solvedImpulse: impulse };
-        damage(state, a, impulseDamage(impulse), b, hit);
-        damage(state, b, impulseDamage(impulse), a, hit);
+        damage(state, a, StrikePhysics.damage(impulse), b, hit);
+        damage(state, b, StrikePhysics.damage(impulse), a, hit);
     }
     flushRamContacts(state, rt);
 }
@@ -4514,16 +4515,7 @@ function damage(state, target, amount, source, contact = null) {
     if (actual > 0) battleReports.strike(state, target, source, actual, incoming - amount, contact?.turret);
     if (actual > 0) recordCombatAlert(state, target, source);
     const impactStrength = actual > 0 ? applyStrikeImpact(target, amount, source, contact) : 0;
-    const owner = target.ownerUnit ?? target;
-    owner.hp -= actual;
-    CombatChallengeTracker.of(state).damage(owner, source, contact, actual);
-    owner.lastHitFaction = source?.factionId ?? source?.side ?? 0;
-    if (owner.hp <= 0 && owner.special?.kind !== 'fuse') {
-        delete owner.special;
-        if (!owner.boss && CONFIG.units[target.type]?.special?.kind === 'fuse') owner.fuseQueued = true;
-    }
-    if (target === state.base) state.base.hitMs = 150;
-    else owner.hitMs = 120;
+    CombatVitals.for(target).takeHit(state, target, source, contact, actual);
     const hitX = source?.originX ?? source?.x;
     const hitY = source?.originY ?? source?.y;
     const heavyHit = ['charge', 'burst', 'area', 'pierce'].includes(contact?.kind);
@@ -4985,30 +4977,9 @@ function projectileImpact(state, rt, shot, target) {
     }
 }
 
-function hitStopUnit(unit) {
-    unit=unit.ownerUnit ?? unit;
-    if (unit.isCore || !Object.hasOwn(CONFIG.units, unit.type) || unit.hitStopCooldownMs > 0) return;
-    unit.hitStopMs = CONFIG.impact.hitStopMs;
-    unit.hitStopCooldownMs = CONFIG.impact.hitStopCooldownMs;
-}
-
-function impactMass(unit) {
-    const mass = unit?.boss ? GIANTS[unit.giant].mass : CONFIG.units[unit?.type]?.mass ?? 1;
-    return mass * UnitGrowth.size(UnitGrowth.levelOf(unit ?? {})) ** 2;
-}
-function impactStrength(amount) {
-    const config = CONFIG.impact;
-    return Math.min(config.maxStrength, Math.sqrt(Math.max(0, amount) / config.referenceDamage));
-}
-function collisionImpulse(mass, speed, targetMass, strength) {
-    // Same reduced-mass impulse equation as Rally Frontier KnockbackRules.
-    return (1 + CONFIG.impact.restitution) * speed * mass * targetMass / (mass + targetMass) * strength;
-}
 // One monotone damage curve for resolved physical impulses. The soft limit
 // keeps a landing by a large village from erasing an entire starting core.
-export function impulseDamage(impulse) {
-    return 480 * impulse / (3000 + impulse);
-}
+
 
 function mechanicalHit(state, rt, target, source, contact, driver = state.base) {
     const { impulseAngle: angle, speed, mass } = contact;
@@ -5019,19 +4990,19 @@ function mechanicalHit(state, rt, target, source, contact, driver = state.base) 
     if (contact.turret === 'ram' && from.x * nx + from.y * ny <= 0) return;
     const closing = speed + approach;
     if (closing <= 0) return;
-    const bodyMass = target.isCore ? target.cols * target.rows : impactMass(target);
+    const bodyMass = target.isCore ? target.cols * target.rows : StrikePhysics.mass(target);
     const limit = target.isCore ? CONFIG.impact.hullKickLimit :
         contact.lift ? CONFIG.impact.launch.maxSpeed : CONFIG.impact.maxSpeed;
-    const impulse = Math.min(bodyMass * limit, collisionImpulse(mass, closing, bodyMass, 1));
-    damage(state, target, impulseDamage(impulse), source, { ...contact, transferred: impulse });
+    const impulse = Math.min(bodyMass * limit, StrikePhysics.collisionImpulse(mass, closing, bodyMass, 1));
+    damage(state, target, StrikePhysics.damage(impulse), source, { ...contact, transferred: impulse });
 }
 
 function recoilUnit(unit, amount, kind) {
     const profile = CONFIG.impact.profiles[kind];
-    const mass = impactMass(unit);
-    const impulse = collisionImpulse(profile.mass * mass, profile.speed, 1, impactStrength(amount));
+    const mass = StrikePhysics.mass(unit);
+    const impulse = StrikePhysics.collisionImpulse(profile.mass * mass, profile.speed, 1, StrikePhysics.strength(amount));
     applyImpulseAlong(unit, unit.dir + Math.PI, impulse * CONFIG.impact.recoilFraction);
-    hitStopUnit(unit);
+    CombatVitals.for().hitStop();
 }
 // Feed momentum into the same terrain and hull sweeps as a landing. A hit
 // cannot cancel a jump, change steering or clamp a faster existing recoil.
@@ -5041,7 +5012,7 @@ function kickHull(base, angle, mass, speed, strength, transferred) {
     const vx = base.recoil?.vx ?? 0, vy = base.recoil?.vy ?? 0;
     const nx = DMath.cos(angle), ny = DMath.sin(angle);
     const closing = Math.max(0, speed - vx * nx - vy * ny);
-    const kick = (transferred ?? collisionImpulse(mass, closing, chassis, strength)) / chassis;
+    const kick = (transferred ?? StrikePhysics.collisionImpulse(mass, closing, chassis, strength)) / chassis;
     if (kick <= 0) return;
     const x = vx + nx * kick, y = vy + ny * kick;
     const limit = Math.max(CONFIG.impact.hullKickLimit, DMath.hypot(vx, vy));
@@ -5050,16 +5021,16 @@ function kickHull(base, angle, mass, speed, strength, transferred) {
 }
 
 function applyStrikeImpact(target, amount, source, contact) {
-    const strength = impactStrength(amount);
+    const strength = StrikePhysics.strength(amount);
     if (!source) return strength;
     if (contact?.solvedImpulse !== undefined) {
         // ContactSolver already exchanged the planar impulse with both bodies.
         // The lifted body receives only the new vertical component here.
         if (target.isCore) return strength;
         const lift = contact.solvedImpulse * CONFIG.impact.launch.liftRatio;
-        if (target.ownerUnit) target.motion.impulse(0,0,lift/impactMass(target),CONFIG.impact.launch.maxSpeed);
+        if (target.ownerUnit) target.motion.impulse(0,0,lift/StrikePhysics.mass(target),CONFIG.impact.launch.maxSpeed);
         else if (lift > 0) unitImpact.body(target).applyImpulse({ x: 0, y: 0, z: lift });
-        hitStopUnit(target);
+        CombatVitals.for().hitStop();
         return strength;
     }
     const kind = contact?.kind ?? 'projectile';
@@ -5080,7 +5051,7 @@ function applyStrikeImpact(target, amount, source, contact) {
     const falloff = contact?.radius
         ? Math.max(CONFIG.impact.edgeStrength, 1 - impactDistance / (contact.radius + target.radius))
         : 1;
-    const mass = profile.mass * (kind === 'melee' || kind === 'charge' ? impactMass(source) : 1);
+    const mass = profile.mass * (kind === 'melee' || kind === 'charge' ? StrikePhysics.mass(source) : 1);
     if (target.isCore) {
         if (contact?.recoil && Object.hasOwn(CONFIG.units, source.type))
             recoilUnit(source, amount, kind);
@@ -5089,13 +5060,13 @@ function applyStrikeImpact(target, amount, source, contact) {
         return strength;
     }
     const gain = kind === 'burst' ? CONFIG.impact.launch.burstGain : 1;
-    const impulse = contact?.transferred ?? collisionImpulse(mass, contact?.speed ?? profile.speed, impactMass(target), strength * falloff * gain);
+    const impulse = contact?.transferred ?? StrikePhysics.collisionImpulse(mass, contact?.speed ?? profile.speed, StrikePhysics.mass(target), strength * falloff * gain);
     if (impulse > 0) {
         applyImpulseAlong(target, angle, impulse, contact?.lift ?? (kind === 'burst' ? 1 : 0));
-        hitStopUnit(target);
+        CombatVitals.for().hitStop();
         if (contact?.recoil && !source.isCore && Object.hasOwn(CONFIG.units, source.type)) {
             applyImpulseAlong(source, angle + Math.PI, impulse * CONFIG.impact.recoilFraction);
-            hitStopUnit(source);
+            CombatVitals.for().hitStop();
         }
     }
     return strength;
@@ -5104,14 +5075,14 @@ function applyStrikeImpact(target, amount, source, contact) {
 function applyImpulseAlong(unit, angle, impulse, lift = 0) {
     const { maxSpeed, liftRatio } = CONFIG.impact.launch;
     if (unit.ownerUnit) {
-        const v = impulse/impactMass(unit);
+        const v = impulse/StrikePhysics.mass(unit);
         unit.motion.impulse(DMath.cos(angle)*v,DMath.sin(angle)*v,Math.min(v,maxSpeed)*liftRatio*lift,maxSpeed);
         return;
     }
     unitImpact.body(unit).applyImpulse({
         x: DMath.cos(angle) * impulse,
         y: DMath.sin(angle) * impulse,
-        z: lift ? Math.min(impulse, impactMass(unit) * maxSpeed) * liftRatio * lift : 0,
+        z: lift ? Math.min(impulse, StrikePhysics.mass(unit) * maxSpeed) * liftRatio * lift : 0,
     });
 }
 
@@ -5154,7 +5125,7 @@ function giantContact(state, rt, source, target, origin, pattern) {
     }
     const hp = target.hp;
     mechanicalHit(state, rt, target, source, {
-        kind: 'area', origin, mass: impactMass(source), speed: pattern.impulse,
+        kind: 'area', origin, mass: StrikePhysics.mass(source), speed: pattern.impulse,
         impulseAngle: angle, lift: pattern.lift,
     }, source);
     if (pattern.slowMs && !target.isCore && target.hp > 0 && target.hp < hp)
@@ -5249,7 +5220,7 @@ function updateChargeLane(state, rt, unit, profile) {
 function startRamMotion(unit) {
     const attack = unit.special;
     const speed = UnitDefinition.chargeSpeed();
-    const mass = impactMass(unit);
+    const mass = StrikePhysics.mass(unit);
     unitImpact.body(unit).applyImpulse({
         x: mass * (DMath.cos(attack.angle) * speed - (unit.impact?.vxFP ?? 0) / FP),
         y: mass * (DMath.sin(attack.angle) * speed - (unit.impact?.vyFP ?? 0) / FP),
@@ -5327,7 +5298,7 @@ function releaseSpecial(state, rt, unit, profile) {
     if (profile.kind === 'fuse') {
         // 자발적인 자폭은 비치명적인 마지막 피해만으로 처치 보상을 만들지 않는다.
         if (unit.hp > 0) delete unit.lastHitFaction;
-        unit.hp = 0;
+        CombatVitals.for(unit).defeat();
         delete unit.special;
         const multiplier = CampaignBoards.isOpen(state) || (unit.villageId != null && playerOwned(villageOf(state, unit))) ? unitDamageMultiplier(unit) : 1;
         blastAt(state, rt, { x: unit.x, y: unit.y, z: unit.z ?? 0 },
@@ -5520,7 +5491,7 @@ function updateBossPatterns(state, rt) {
             BossActionCycle.of(unit).cancel();
             continue;
         }
-        const mass=impactMass(unit);
+        const mass=StrikePhysics.mass(unit);
         BossActionCycle.of(unit).step( bossPatternsFor(unit), TIME, {
             grounded: !UnitImpactModel.isAirborne(unit),
             targetInReach(range) {
@@ -5692,7 +5663,7 @@ function updateCombat(state, rt, dtMs) {
                 const report = battleReports.forFaction(state, unit.factionId ?? unit.side);
                 const recovered = Math.min(t.maxHp - t.hp, healing);
                 report?.heal(recovered);
-                (t.ownerUnit ?? t).hp = Math.min(t.maxHp, t.hp + healing);
+                CombatVitals.for(t).heal(t, healing);
                 unit.fireAcc = TIME.spend(unit.fireAcc, def.attackIntervalMs);
                 unit.attackMs = 180;
                 effect(state, 'repair-beam', unit.x, unit.y, {
