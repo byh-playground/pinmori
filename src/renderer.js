@@ -30,7 +30,7 @@ import { UnitGrowth } from '@game/unit-growth';
 
 import { createFacePainter, projectedAxes, visibleSides } from './facility-face-probe.js';
 import { unitBodyScale } from './campaign-encounters.js';
-import { createGiantMotion, drawRig } from './giant-motion.js';
+import { GiantMotion } from './giant-motion.js';
 import { giantShadow } from './giant-shadow.js';
 import { giantId } from './giants.js';
 import { drawToolTell } from './giant-tell.js';
@@ -2858,7 +2858,7 @@ export class GameRenderer {
             const id = giantId(unit);
             let motion = this.giantMotion.get(unit.id);
             if (motion?.id !== id) {
-                motion = createGiantMotion(id);
+                motion = new GiantMotion(id);
                 this.giantMotion.set(unit.id,motion);
             }
             motion.visible = true;
@@ -2947,7 +2947,7 @@ export class GameRenderer {
         if (!unit.z) this.drawUnitGroundMarks(unit, point, 0, specialArt, magnitude);
         if (unit.hp <= 0) this.ctx.globalAlpha = 0.58;
         else if (pose.coversHead) this.ctx.globalAlpha = 0.42;
-        if (pose.rig) drawRig(this,pose,()=>this.drawUnitBody(unit,point,pose));
+        if (pose.rig) GiantMotion.draw(this,pose,()=>this.drawUnitBody(unit,point,pose));
         else this.drawUnitBody(unit,point,pose);
         if (hit && unit.hp > 0 && !this.reducedMotion)
             this.fxGlow('glow', sx, sy - 16 * magnitude, 18 * magnitude, 0.27, 1);

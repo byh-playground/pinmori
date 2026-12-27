@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import './lib/game-imports.mjs';
 
-const { createGiantGait, giantFeet } = await import('../src/giant-gait.js');
+const { GiantGait } = await import('../src/giant-gait.js');
 const { giantEncounter } = await import('../src/debug-campaign.js');
 const { giantId, GIANTS } = await import('../src/giants.js');
 const { restoreGame, stepGame, TIME } = await import('@game/sim');
@@ -13,11 +13,11 @@ const length = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 for (const id of [2, 6, 7, 10, 13, 17, 19]) {
     const game = restoreGame(giantEncounter(id).save);
     const boss = game.units.find(u => u.boss && giantId(u) === id);
-    const gait = createGiantGait(id);
+    const gait = new GiantGait(id);
     const scale = .86 * unitBodyScale(boss.level, true);
     const home = { x: boss.x, y: boss.y, dir: 2.9, scale, now: 0 };
     const idle = gait.update(home);
-    assert.equal(idle.legs.length, giantFeet(id).length);
+    assert.equal(idle.legs.length, GiantGait.feet(id).length);
     assert(idle.legs.every(f => f.end.z === 0));
     assert.deepEqual(gait.update({ ...home, now: 100 }), idle);
 
