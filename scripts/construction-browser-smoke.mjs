@@ -82,6 +82,7 @@ try {
                 // Simulate a returning player who has unlocked a ram.
                 // All other challenge-locked recipes must still open a hint.
                 fixture.stats.challenges.unlocked=['ram'];
+                fixture.stats.challenges.progress.flip=3;
                 launchCampaign(snapshotGame(fixture));
             },
             loadLowBudget: ()=>{
@@ -127,7 +128,9 @@ try {
         assert.equal(await p.locator('#challenge-list [data-challenge]').count(), 26);
         await activate('[data-challenge-tab="machine"]');
         assert.equal(await p.locator('#challenge-list [data-challenge]').count(), 13);
+        assert.equal(await p.locator('[data-challenge="ram"]').getAttribute('data-status'), 'locked');
         await activate('[data-challenge="ram"]');
+        assert.equal(await p.locator('#challenge-detail').getAttribute('data-status'), 'locked');
         assert.match(await p.locator('#challenge-detail').innerText(), /0\s*\/\s*3/);
         await activate('[data-track="ram"]');
         await p.locator('#challenge-track').waitFor({ state: 'visible' });
@@ -140,6 +143,12 @@ try {
         // fixture isolates total-price quoting from first-run income pacing.
         await p.evaluate(() => pinPlayTest.loadConstructionBudget());
         await p.waitForFunction(() => pinPlayTest.status().parts >= 1000);
+        await activate('#challenge-open');
+        await activate('[data-challenge-tab="machine"]');
+        assert.equal(await p.locator('[data-challenge][data-status="done"]').count(), 1);
+        assert.equal(await p.locator('[data-challenge="ram"]').getAttribute('data-status'), 'done');
+        assert.equal(await p.locator('[data-challenge="flip"]').getAttribute('data-status'), 'progress');
+        await activate('#challenge-close');
         await p.locator('#growth-button').click();
         const target = p.locator('#facility-mode-build');
         if (await target.isVisible()) await target.click();
