@@ -4235,7 +4235,10 @@ function updateMinimapPose(shown, updateView = false) {
     const markerSize=(document.body.classList.contains('map-open')?4.5:2)*minimap.dotScale;
     DomValue.setAttribute(minimap.village.children[2],'transform',`rotate(${angle}) translate(${markerSize} 0) scale(${markerSize*.75})`);
     const expanded = document.body.classList.contains('map-open');
-    if (updateView && usesBoardMinimap()) {
+    // While the player drags the minimap, keep its viewBox still: recentering
+    // on the panning camera would shift the world under the pointer and the
+    // camera would run away from the drag.
+    if (updateView && usesBoardMinimap() && minimap.pointer == null) {
         // Focus the local search area so nearby contacts remain legible and tappable.
         const center = follow ? shown.base : renderer.camera;
         const box = minimap.snapshot
@@ -5452,6 +5455,8 @@ function bindButtons() {
     };
     const mapElement = $('minimap');
     const panMap = (event) => {
+        // Construction keeps the village framing fixed, minimap included.
+        if (activeScreen === 'build') return;
         const matrix = mapElement.getScreenCTM();
         if (!matrix || !minimap.space || minimap.source !== state ||
             minimap.board !== minimapBoardId()) return;
@@ -5469,20 +5474,42 @@ function bindButtons() {
         updateMinimapPose(displayedWorld(), true);
     };
     mapElement.onclick = (event) => {
+        // A drag that already panned the camera must not also select a
+        // contact or jump again on release.
+        if (minimap.dragged) { minimap.dragged = false; return; }
         const portal = event.target.closest('[data-portal-to]');
         if (state.openWorld && event.target.closest('[data-map-stronghold]')) previewStronghold();
         else if (state.openWorld && portal) previewMapPortal(Number(portal.dataset.portalTo));
         else if (!selectMapContact(event)) panMap(event);
     };
+    // Standard minimap control, closed and open alike: press-drag pans the
+    // camera live, a tap jumps to that point (the click handler above).
+    // Pointer capture keeps the drag on the map so it never leaks into
+    // field orders or page scroll; touch-action:none covers touch.
     mapElement.onpointerdown = (event) => {
-        if (!usesBoardMinimap() || event.button !== 0 || event.target.closest('[data-portal-to], [data-map-stronghold], [data-field-ic]')) return;
+        // Markers included: a tap on one still previews via click, a drag
+        // starting on one still pans (the release click is suppressed).
+        if (!usesBoardMinimap() || activeScreen === 'build' || event.button !== 0) return;
         minimap.pointer = event.pointerId;
+        minimap.dragStart = { x: event.clientX, y: event.clientY };
+        minimap.dragged = false;
         mapElement.setPointerCapture(event.pointerId);
+        event.preventDefault();
     };
     mapElement.onpointermove = (event) => {
-        if (minimap.pointer === event.pointerId) panMap(event);
+        if (minimap.pointer !== event.pointerId) return;
+        if (!minimap.dragged &&
+            Math.hypot(event.clientX - minimap.dragStart.x, event.clientY - minimap.dragStart.y) <= 4) return;
+        minimap.dragged = true;
+        panMap(event);
     };
-    mapElement.onpointerup = mapElement.onpointercancel = () => { minimap.pointer = null; };
+    mapElement.onpointerup = mapElement.onpointercancel = (event) => {
+        if (minimap.pointer !== event.pointerId) return;
+        minimap.pointer = null;
+        minimap.dragStart = null;
+        // The viewBox was frozen during the drag; recenter on the camera now.
+        updateMinimapPose(displayedWorld(), true);
+    };
     $('volume').oninput = () => {
         settings.volume = +$('volume').value;
         syncAudio();
