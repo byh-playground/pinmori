@@ -1,5 +1,5 @@
-import { chunkAt, onBoard } from '@game/world-ecology';
-import { playerNeighborhood } from '@game/board-runtime';
+import { EcologyGrid } from '@game/world-ecology';
+import { CampaignNeighborhood } from '@game/board-runtime';
 
 // Use the same neighborhood as the authority, but with interpolated actor
 // positions. Discovery history never depends on camera motion.
@@ -12,13 +12,13 @@ export class CampaignFrameVisibility {
     begin(id, base, units) {
         this.id = id;
         this.base = base;
-        this.chunks = playerNeighborhood(base, units, id);
+        this.chunks = CampaignNeighborhood.playerNeighborhood(base, units, id);
     }
 
     sees(point) {
         if (!this.base) return false;
         if (point.villageId === this.id) return true;
-        return onBoard(point) && this.chunks.has(chunkAt(point.x, point.y));
+        return EcologyGrid.contains(point) && this.chunks.has(EcologyGrid.chunk(point.x, point.y));
     }
 }
 export function retainVisible(items, sees) {

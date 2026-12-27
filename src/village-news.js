@@ -1,4 +1,4 @@
-import { boardPlayerIds, boardRecord, campaignVisible, processingBoardId, savedBoardVillages } from './board-runtime.js';
+import { BoardPopulation, CampaignBoards, CampaignNeighborhood } from './board-runtime.js';
 import { VillageIdentity } from './village-identity.js';
 import { villageFaction } from './content.js';
 import { CombatPower } from './combat-power.js';
@@ -11,8 +11,8 @@ const kinds = new Set([
 ]);
 const prominent = new Set(['rise', 'arrival', 'revenge']);
 function intel(state, create = false) {
-    if (!state.multiplayer) return boardRecord(state);
-    const board = processingBoardId(state);
+    if (!state.multiplayer) return CampaignBoards.record(state);
+    const board = CampaignBoards.processingBoard(state);
     if (create) {
         const byBoard = state.villageIntel ??= {};
         return byBoard[board] ??= {};
@@ -62,7 +62,7 @@ function publish(state, notify, kind, subject, details = {}) {
 // The observation ledger is bounded by board slots. A contact leaving sensor
 // range is not a death. Only a witnessed defeat or the next generation proves it.
 export function noteVillageScan(state, scan, notify) {
-    const board = boardRecord(state);
+    const board = CampaignBoards.record(state);
     const known = intel(state, true).sightings ??= [];
     const interval = CONFIG.buildings.radar.scanIntervalMs / CONFIG.timing.simulationStepMs;
     const seen = new Map();
@@ -115,7 +115,7 @@ export function noteVillageScan(state, scan, notify) {
 }
 
 export function noteRival(state, notify) {
-    const killer = savedBoardVillages(boardRecord(state)).find(v => v.identity && v.factionId === state.base.lastHitFaction);
+    const killer = BoardPopulation.villages(CampaignBoards.record(state)).find(v => v.identity && v.factionId === state.base.lastHitFaction);
     if (!killer) return;
     if (state.multiplayer) {
         const rivals = intel(state, true).rivals ??= {};
@@ -127,21 +127,21 @@ export function noteRival(state, notify) {
 
 export function noteVillageDefeat(state, victim, notify) {
     if (!victim.identity) return;
-    const board = boardRecord(state);
-    const actor = savedBoardVillages(board).find(v => v.factionId === victim.base.lastHitFaction);
+    const board = CampaignBoards.record(state);
+    const actor = BoardPopulation.villages(board).find(v => v.factionId === victim.base.lastHitFaction);
     if (actor?.identity && actor !== victim)
         actor.identity = { ...actor.identity, wins: actor.identity.wins + 1 };
     const players = state.multiplayer
-        ? board.villages.filter(v => boardPlayerIds(state).includes(v.id))
+        ? board.villages.filter(v => CampaignBoards.playerIds(state).includes(v.id))
         : [state];
     for (const player of players) recordObservedDefeat(player, victim, actor, notify);
 }
 
 function recordObservedDefeat(state, victim, actor, notify) {
     const personal = victim.base.lastHitFaction === state.base.factionId;
-    if (!personal && !campaignVisible(state, victim.base)) return;
+    if (!personal && !CampaignNeighborhood.visible(state, victim.base)) return;
     const known = intel(state, true).sightings ??= [];
-    const identified = actor?.identity && campaignVisible(state, actor.base);
+    const identified = actor?.identity && CampaignNeighborhood.visible(state, actor.base);
     if (identified) {
         const winner = known[actor.villageSlot];
         if (winner?.id === actor.id) {

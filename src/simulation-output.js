@@ -1,6 +1,6 @@
 // Local output is a property of an isolated world, never a game mode or a
 // serialized rule. Two branches can run interleaved without changing the live UI.
-import { boardPlayerIds, boardRuntimeKey } from './board-runtime.js';
+import { CampaignBoards } from './board-runtime.js';
 import { rulesOf } from './mode-rules.js';
 import { SETTLEMENT_STYLES } from './settlement-profile.js';
 import { EncounterReport } from './encounters.js';
@@ -16,7 +16,7 @@ export class PresentationTimelines {
     begin(state) {
         if (!hasOutput(state)) return;
         const world = state.world ?? state;
-        const key = boardRuntimeKey(world);
+        const key = CampaignBoards.runtimeKey(world);
         let record = this.#ends.get(key);
         if (!record) {
             record = { tick: world.tick, samples: [] };
@@ -28,13 +28,13 @@ export class PresentationTimelines {
     record(state, kind, source, initialSource, initialTimeMs, endTimeMs) {
         if (!hasOutput(state)) return;
         const world = state.world ?? state;
-        const record = this.#ends.get(boardRuntimeKey(state));
+        const record = this.#ends.get(CampaignBoards.runtimeKey(state));
         if (!record || record.tick !== world.tick || initialTimeMs >= endTimeMs)
             throw new Error('Invalid presentation lifetime');
         record.samples.push({ kind, source, initialSource, initialTimeMs, endTimeMs });
     }
     read(state) {
-        const record = this.#ends.get(boardRuntimeKey(state));
+        const record = this.#ends.get(CampaignBoards.runtimeKey(state));
         return record?.tick === state.tick ? record.samples : NO_PRESENTATION_ENDS;
     }
 }
@@ -67,7 +67,7 @@ export class BattleReportSessions {
     #designs = new WeakMap();
     static #owner(state, faction) {
         if (!Number.isInteger(faction)) return undefined;
-        const players = boardPlayerIds(state);
+        const players = CampaignBoards.playerIds(state);
         return state.villages.find((v) => v.factionId === faction && players.includes(v.id));
     }
     static #key(state) {

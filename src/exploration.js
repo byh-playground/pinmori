@@ -4,8 +4,8 @@ import {
 } from '@game/sim';
 import { expeditionValue } from './expedition-value.js';
 import { CombatPower } from './combat-power.js';
-import { boardDefinition, boardRecord, playerNeighborhood } from '@game/board-runtime';
-import { chunkAt, OPEN_WORLD } from '@game/world-ecology';
+import { CampaignBoards, CampaignNeighborhood } from '@game/board-runtime';
+import { EcologyGrid, OPEN_WORLD } from '@game/world-ecology';
 import { STARTER_ROUTE } from '@game/content';
 import { rulesOf } from './mode-rules.js';
 import { threatSignals, inScanRange } from './radar.js';
@@ -85,7 +85,7 @@ function surveyedVillages(state, reading, own, visible, closing, fresh) {
     for (const v of state.villages) if (v.base.hp > 0 && visible(v.base)) villages.set(v.id, v.base);
     const activeRoles = own.roles.filter(role => role.currentCount > 0);
     const onlyRanged = activeRoles.length === 1 && activeRoles[0].type === 'ranged';
-    const sites = boardDefinition(state).villages;
+    const sites = CampaignBoards.definition(state).villages;
     for (const signal of reading.villages) {
         const live = villages.get(signal.id);
         if (!live && (visible(signal) || battleReports.lastDesign(state)?.id === signal.id)) continue;
@@ -129,7 +129,7 @@ export function battleTarget(state) {
     const order = state.order.type === 'attack' ? state.order : null;
     let target, best = Infinity;
     for (const v of state.villages) {
-        if (!v.style || !hostile(state.base, v.base) || v.base.hp <= 0 || !chunks.has(chunkAt(v.base.x, v.base.y))) continue;
+        if (!v.style || !hostile(state.base, v.base) || v.base.hp <= 0 || !chunks.has(EcologyGrid.chunk(v.base.x, v.base.y))) continue;
         const alert = (state.world ?? state).combatAlerts?.['village:' + v.id];
         const engaged = alert?.factionId === state.base.factionId && alert.expiresMs > state.elapsedMs;
         const gap = distance(state.base, v.base);
@@ -160,12 +160,12 @@ export function exploration(state) {
         return cached;
 
     const owner = state.id ?? 0;
-    const chunks = playerNeighborhood(state.base, state.units, owner);
-    const visible = point => chunks.has(chunkAt(point.x, point.y));
+    const chunks = CampaignNeighborhood.playerNeighborhood(state.base, state.units, owner);
+    const visible = point => chunks.has(EcologyGrid.chunk(point.x, point.y));
     const known = point => visible(point) || (reading && inScanRange(reading, point));
     const gate = getRegionalStronghold(state);
     const pad = getChargingPad(state);
-    const definition = boardDefinition(state);
+    const definition = CampaignBoards.definition(state);
     const deposits = new Map();
     for (const point of reading?.deposits ?? []) deposits.set(keyOf(point), point);
     // Current sight supersedes a stock estimate from the last paid pulse.
@@ -181,7 +181,7 @@ export function exploration(state) {
     // hunt targets are findable. A live sighting below replaces the home
     // marker with the boss's actual position. generation > 0 with no entity
     // means the boss died and is waiting to respawn at the same home.
-    const ecology = boardRecord(state, boardId)?.ecology;
+    const ecology = CampaignBoards.record(state, boardId)?.ecology;
     for (const site of definition.habitats ?? []) {
         const slot = ecology?.habitats?.[site.id];
         threats.set('habitat:' + site.id, {

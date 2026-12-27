@@ -12,7 +12,7 @@ const { createGame,createMultiplayerWorld,joinMultiplayer,multiplayerPlayer,step
     configureMultiplayerRegion,composeMultiplayerRegions,multiplayerRegionReport,recoverAbandonedMultiplayerRegions,
     getWorldPortals,restoreMultiplayer}=await import('../src/sim.js');
 const {ALL_ZONES,planRegionPartitions}=await import('../src/multiplayer-grid.js');
-const {savedBoardUnits,savedBoardVillages}=await import('../src/board-runtime.js');
+const {BoardPopulation}=await import('../src/board-runtime.js');
 const group=(epoch,players)=>({id:'region-'+epoch,epoch,hostId:'relay',hostKind:'server',players});
 function relocate(world,id,x,y){
     const p=multiplayerPlayer(world,id),dx=x-p.base.x,dy=y-p.base.y;
@@ -23,8 +23,8 @@ function relocate(world,id,x,y){
 function entityIds(w){
     const ids=[];
     for(const b of w.openWorld.boards)if(b){
-        for(const v of savedBoardVillages(b)){ids.push(v.id,...v.buildings.map(x=>x.id));}
-        ids.push(...savedBoardUnits(b).map(x=>x.id),...b.nodes.map(x=>x.id),...b.projectiles.map(x=>x.id),...b.ecology.dormantProjectiles.map(x=>x.id),...b.effects.map(x=>x.id));
+        for(const v of BoardPopulation.villages(b)){ids.push(v.id,...v.buildings.map(x=>x.id));}
+        ids.push(...BoardPopulation.units(b).map(x=>x.id),...b.nodes.map(x=>x.id),...b.projectiles.map(x=>x.id),...b.ecology.dormantProjectiles.map(x=>x.id),...b.effects.map(x=>x.id));
     }
     assert.equal(new Set(ids).size,ids.length,'Entity IDs must remain globally unique');
     return ids.sort((a,b)=>a-b);

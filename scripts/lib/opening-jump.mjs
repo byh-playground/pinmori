@@ -1,4 +1,4 @@
-import { boardDefinition } from '../../src/board-runtime.js';
+import { CampaignBoards } from '../../src/board-runtime.js';
 
 // Shared input sequence for fresh expeditions. Tick numbers precede stepGame.
 // The first jump lands by the survey vein; the village then closes to jump
@@ -7,7 +7,7 @@ import { boardDefinition } from '../../src/board-runtime.js';
 export function openingJump(state) {
     if (![3, 18, 60, 100, 115, 140, 320].includes(state.tick)) return;
     if (state.tick === 320) {
-        const mine = boardDefinition(state).jumpMine;
+        const mine = CampaignBoards.definition(state).jumpMine;
         return { type: 'move', x: mine.x, y: mine.y };
     }
     const opening = state.villages.find(village => village.opening);

@@ -99,9 +99,9 @@ console.log('AI jump policy: opener %s, escape %dms/%du, finish %dms/%du; blocke
 // ordinary shared sim provider. The fixture merely places the observing core
 // nearby; the same charge, free flight and landing run in both game modes.
 const { createGame, createMultiplayerWorld, applyCommand, stepGame } = await import('@game/sim');
-const { boardRecord, savedBoardVillages } = await import('@game/board-runtime');
+const {BoardPopulation, CampaignBoards} = await import('@game/board-runtime');
 function observeMotion(world) {
-    const site = savedBoardVillages(boardRecord(world)).filter(v => v.brain && !v.stronghold)
+    const site = BoardPopulation.villages(CampaignBoards.record(world)).filter(v => v.brain && !v.stronghold)
         .sort((a, b) => distance(a.base, world.base) - distance(b.base, world.base))[0];
     const spot = { x: site.base.x - 500, y: site.base.y };
     for (const u of world.units.filter(u => u.villageId === world.base.id)) {

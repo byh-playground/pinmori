@@ -1225,4 +1225,7 @@ VillageTerrain owns immutable route envelopes and its working MotionResult; Terr
 
 The Node and Durable Object room adapters instantiate the same MultiplayerRelayCore. RelayAdmissions owns capacity and tickets; RelayPeers owns socket membership; LiveRegionMembership owns the observer handoff, and RelayCounters / RelayDiagnostics own telemetry. The relay coordinates receipts only; no simulation rules or public protocol fields moved to the server.
 GameKit's named createSimulationRuntime is the sole required factory adapter: it constructs ExpeditionRuntime. That instance owns pump, source lifetime and visibility; ExpeditionConnectionPublisher owns telemetry cadence. ExpeditionPoseCodec and ExpeditionObservation only project versioned presentation data, never change game state.
+
 - 0.74.7: giant habitats and the board gate stronghold are always-on map landmarks; radar keeps scouting villages, deposits and enemy forces. Save schema 30 and shared simulation 38 are unchanged.
+
+0.74.8: CampaignBoards owns map definitions and the scoped processing-board override per simulation branch. BoardPopulation owns wake/sleep transitions per board record. Forks share immutable initialized definitions, never mutable population or override state. Replay identity changes with player bytes; schema 30, shared simulation 38 and existing saves stay unchanged.

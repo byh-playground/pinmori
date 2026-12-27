@@ -31,9 +31,9 @@ const { CombatPower } = await import('../src/combat-power.js');
 const { createBrain } = await import('../src/village-ai.js');
 const { settlementLayout, economyCommand } = await import('../src/settlement-layout.js');
 const { isUnlocked, challengeState } = await import('../src/challenges.js');
-const { boardDefinition, boardRecord, savedBoardVillages, savedBoardUnits } =
+const {BoardPopulation, CampaignBoards} =
     await import('../src/board-runtime.js');
-const { createEcology, serviceHabitats, serviceVillages } = await import('../src/world-ecology.js');
+const {WorldEcology} = await import('../src/world-ecology.js');
 
 // Exercise actual site selection, deployment and the seeded encounter roles.
 // No synthetic player money or unlocks enter the world generator.
@@ -41,11 +41,11 @@ for (const seed of [271828, 42, 8]) {
     for (const world of [createGame({ seed }), createMultiplayerWorld({ seed, playerId: 'challenge' })]) {
         const bosses = new Set();
         for (let board = 0; board < CONFIG.boards.length; board++) {
-            const def = boardDefinition(world, board);
-            const ecology = createEcology(def);
+            const def = CampaignBoards.definition(world, board);
+            const ecology = WorldEcology.initial(def);
             const targets = new Set();
             let next = 1;
-            serviceVillages(def, ecology, 0, {
+            WorldEcology.for(ecology).serviceVillages(def, 0, {
                 canPlace: () => true,
                 create(site) {
                     const { profile, specialty } = site;
@@ -71,7 +71,7 @@ for (const seed of [271828, 42, 8]) {
             if (board >= 1) assert(targets.has('bomberHall'));
             if (board >= 4) assert(targets.has('vertical'));
             let habitats = 0;
-            serviceHabitats(def, ecology, 0, {
+            WorldEcology.for(ecology).serviceHabitats(def, 0, {
                 canPlace: () => true,
                 create(site, point, generation) {
                     assert.equal(generation, 1);
@@ -105,16 +105,16 @@ for (const to of [0, 1, 2, 4, 3, 4, 5]) {
         stepGame(solo, [{ type: 'portal', to }]);
     }
     assert.equal(getCampaignBoard(solo), to);
-    const record = boardRecord(solo);
-    const villages = savedBoardVillages(record);
-    for (const site of boardDefinition(solo).villages.filter((v) => v.specialty)) {
+    const record = CampaignBoards.record(solo);
+    const villages = BoardPopulation.villages(record);
+    for (const site of CampaignBoards.definition(solo).villages.filter((v) => v.specialty)) {
         const v = villages.find((v) => v.villageSlot === site.id);
         assert(
             v?.buildings.some((b) => b.type === site.specialty && b.progress === 1),
             site.specialty,
         );
     }
-    for (const u of savedBoardUnits(record)) if (u.boss) species.add(u.giant);
+    for (const u of BoardPopulation.units(record)) if (u.boss) species.add(u.giant);
 }
 assert.equal(species.size, 16);
 restoreGame(snapshotGame(solo));

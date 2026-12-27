@@ -6,7 +6,7 @@ const { TIME, CONFIG, createBattleWorld, createGame, stepGame, snapshotGame, res
 const { GIANTS, giantId } = await import('../src/giants.js');
 const { bossPatternsFor } = await import('../src/campaign-encounters.js');
 const { validBossPatterns, bossPatternSpec, stepBossPatterns } = await import('../src/boss-patterns.js');
-const { boardRecord, savedBoardUnits } = await import('../src/board-runtime.js');
+const {BoardPopulation, CampaignBoards} = await import('../src/board-runtime.js');
 const { createForecast } = await import('../src/forecast.js');
 
 const ids = Object.keys(GIANTS).map(Number);
@@ -31,7 +31,7 @@ for (let seed = 1; seed <= 24 && found.size < ids.length; seed++) {
             stepGame(campaign, [{ type: 'portal', to }]);
         }
         assert.equal(getCampaignBoard(campaign), to);
-        for (const u of savedBoardUnits(boardRecord(campaign))) {
+        for (const u of BoardPopulation.units(CampaignBoards.record(campaign))) {
             if (!u.boss) continue;
             const id = giantId(u);
             assert.equal(GIANTS[id].role, u.type);
@@ -41,13 +41,13 @@ for (let seed = 1; seed <= 24 && found.size < ids.length; seed++) {
     if (seed === 1) {
         // A frozen habitat giant's warning must survive a full campaign round-trip.
         const board = campaign.openWorld.boards[1];
-        const boss = savedBoardUnits(board).find(u => u.boss);
+        const boss = BoardPopulation.units(board).find(u => u.boss);
         stepBossPatterns(boss, bossPatternsFor(boss), TIME, {
             grounded: true, targetInReach: () => ({ x: boss.x + 1, y: boss.y }),
         });
         assert.equal(boss.bossAction.id, GIANTS[giantId(boss)].pattern.id);
         const restored = restoreGame(snapshotGame(campaign));
-        const after = savedBoardUnits(restored.openWorld.boards[1]).find(u => u.id === boss.id);
+        const after = BoardPopulation.units(restored.openWorld.boards[1]).find(u => u.id === boss.id);
         assert.equal(giantId(after), giantId(boss));
         assert.deepEqual(after.bossAction, boss.bossAction);
     }

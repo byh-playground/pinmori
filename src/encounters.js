@@ -1,4 +1,4 @@
-import { campaignVisible } from './board-runtime.js';
+import { CampaignNeighborhood } from './board-runtime.js';
 
 // Session-only, just like the cumulative defeat report. A running skirmish
 // belongs to one opposing IC, even when multiple armies are in range.
@@ -79,7 +79,7 @@ export class EncounterReport {
         }
         // Long-range fire can start a fight before the opposing core is visible.
         // Keep a detached snapshot once we identify the attacker in direct sight.
-        if (enemy && campaignVisible(world, enemy.base)) {
+        if (enemy && CampaignNeighborhood.visible(world, enemy.base)) {
             fight.name = enemy.name;
             fight.style = enemy.style;
             if (enemy.identity) fight.identity = { ...enemy.identity };

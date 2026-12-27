@@ -43,11 +43,10 @@ import {
     getCampaignBoard,
     getWorldPortals,
     getPortalTravel,
-    campaignVisible, campaignDiscovered,
 } from '@game/sim';
-import { OPEN_WORLD, chunkAt } from '@game/world-ecology';
+import { OPEN_WORLD, EcologyGrid } from '@game/world-ecology';
 import { updateCombatHUD, renderEncounter } from './combat-hud.js';
-import { boardRecord, isOpenCampaign, simulationChunks } from '@game/board-runtime';
+import { CampaignBoards, CampaignNeighborhood } from '@game/board-runtime';
 import { hasSalvage, presentSalvage } from '@game/salvage';
 import { startExpeditionMetrics } from './expedition-metrics.js';
 import { ExpeditionClient } from './expedition-client.js';
@@ -475,7 +474,7 @@ function performanceReport() {
         sleepingVillages: record.ecology.dormantVillages.length,
         projectiles: record.projectiles.length,
         sleepingProjectiles: record.ecology.dormantProjectiles.length,
-        activeChunks: boardId === state.openWorld.currentBoardId ? simulationChunks(state).size : 0,
+        activeChunks: boardId === state.openWorld.currentBoardId ? CampaignNeighborhood.simulationChunks(state).size : 0,
     }] : []) ?? [];
     const renderingFrames = completed.filter((frame) => frame.counts.renderedFrames > 0);
     const renderStats = Object.fromEntries(renderCounters.map((name) => {
@@ -581,7 +580,7 @@ function getSalvageApproach(current, node) {
     return activeExpeditionClient()?.observe('salvage', { nodeId: id, point: { id, x, y, parts, force } });
 }
 
-const sees = point => state?.openWorld ? campaignVisible(state,point) :
+const sees = point => state?.openWorld ? CampaignNeighborhood.visible(state,point) :
     state?.mode !== 'campaign' || getCampaignBoard(state, point.x) === getCampaignBoard(state);
 const DEFAULT_COMMAND = 'attack';
 let activeScreen = 'main',
@@ -1976,16 +1975,16 @@ function reconPoint(view, rejected) {
     const dangers = [...view.villages, view.stronghold].filter(enemy => enemy && !enemy.cleared &&
         enemy.power && enemy.power.full > view.power.troops * 1.2);
     const safe = point => clearGroundPoint(map, point, gap) &&
-        !rejected.has(chunkAt(point.x, point.y)) &&
+        !rejected.has(EcologyGrid.chunk(point.x, point.y)) &&
         !dangers.some(enemy => DMath.hypot(enemy.x - point.x, enemy.y - point.y) < simulationChunk);
-    const unknown = point => !view.chunks.has(chunkAt(point.x, point.y)) && safe(point);
+    const unknown = point => !view.chunks.has(EcologyGrid.chunk(point.x, point.y)) && safe(point);
     // Choose the nearest unmapped lane rather than sending the player to a random compass heading.
     let best = null, nearest = Infinity;
     for (let y = simulationChunk / 2; y < height; y += simulationChunk) {
         for (let x = simulationChunk / 2; x < width; x += simulationChunk) {
             const distance = DMath.hypot(x - state.base.x, y - state.base.y);
             if (distance < activeRadius || distance >= nearest ||
-                campaignDiscovered(state, x, y) || !unknown({ x, y })) continue;
+                CampaignNeighborhood.discovered(state, x, y) || !unknown({ x, y })) continue;
             best = { x, y };
             nearest = distance;
         }
@@ -2007,12 +2006,12 @@ function scoutingDestination(view, visit) {
         if (!busy && !settling) {
             if (sees(point)) visit.recon = null;
             else if (point.issued != null && !state.base.target) {
-                visit.rejected.add(chunkAt(point.x, point.y));
+                visit.rejected.add(EcologyGrid.chunk(point.x, point.y));
                 visit.recon = null;
             }
         }
     }
-    const search = `${chunkAt(state.base.x, state.base.y)}:${view.chunks.size}:${view.reading?.tick}:${visit.rejected.size}`;
+    const search = `${EcologyGrid.chunk(state.base.x, state.base.y)}:${view.chunks.size}:${view.reading?.tick}:${visit.rejected.size}`;
     if (!visit.recon && search !== visit.lastScoutSearch) {
         visit.lastScoutSearch = search;
         visit.recon = reconPoint(view, visit.rejected);
@@ -3343,7 +3342,7 @@ function previewStronghold() {
         return;
     }
     follow = false;
-    if (campaignDiscovered(state, target.x, target.y)) renderer.focus(target.x, target.y, true);
+    if (CampaignNeighborhood.discovered(state, target.x, target.y)) renderer.focus(target.x, target.y, true);
     else focusVillage();
     updateMinimapPose(displayedWorld(), true);
 }
@@ -3353,7 +3352,7 @@ function previewMapPortal(to) {
     minimap.selectedTo = to;
     if (!portal.locked) trackExpeditionGoal('portal', portal);
     follow = false;
-    if (campaignDiscovered(state, portal.x, portal.y)) renderer.focus(portal.x, portal.y, true);
+    if (CampaignNeighborhood.discovered(state, portal.x, portal.y)) renderer.focus(portal.x, portal.y, true);
     else focusVillage();
     updateMinimapPose(displayedWorld(), true);
     updateMapPortalControls();
@@ -3527,7 +3526,7 @@ function buildMinimap(map) {
 }
 // Radar contacts never reveal terrain or affect live visibility.
 function currentRadar() {
-    if (!isOpenCampaign(state) || state.base.hp <= 0) return null;
+    if (!CampaignBoards.isOpen(state) || state.base.hp <= 0) return null;
     return state.buildings.find(b => b.type === 'radar' && b.progress >= 1);
 }
 function radarReading(building = currentRadar()) {
@@ -4207,7 +4206,7 @@ function drawMinimapResources(shown, snapshot) {
     let index = 0;
     // Expedition deposits already live in the unified contact layer.
     const nodes = snapshot ? shown.nodes.filter(node => node.deposit === undefined && sees(node))
-        : state.openWorld ?[...shown.nodes.filter(n=>n.deposit===undefined),...state.nodes.filter(n=>n.deposit!==undefined&&campaignDiscovered(state,n.x,n.y))]:shown.nodes;
+        : state.openWorld ?[...shown.nodes.filter(n=>n.deposit===undefined),...state.nodes.filter(n=>n.deposit!==undefined&&CampaignNeighborhood.discovered(state,n.x,n.y))]:shown.nodes;
     for (const node of nodes) {
         const deposit = node.deposit !== undefined;
         if (!presentSalvage(node) || (!state.openWorld && !known?.has(node.id))) continue;
@@ -4285,14 +4284,14 @@ function updateMinimap() {
         setAttribute(dot, 'fill', fill);
         setAttribute(dot, 'opacity', opacity);
     };
-    const hostileChunks = !snapshot && isOpenCampaign(state) ? new Map() : null;
+    const hostileChunks = !snapshot && CampaignBoards.isOpen(state) ? new Map() : null;
     if (!snapshot) for (const unit of shown.units) {
         if (unit.hp <= 0 || unit.board > state.unlockedBoard) continue;
         if (onlinePlayers?.has(unit.villageId)) {
             const fill = unit.villageId === shown.localVillageId ? '#a7dcf5' : '#dd8f85';
             markEnemy(unit.x, unit.y, 1, fill, 0.8);
         } else if (unit.side === 1 && hostileChunks) {
-            const key = chunkAt(unit.x, unit.y);
+            const key = EcologyGrid.chunk(unit.x, unit.y);
             const entry = hostileChunks.get(key) ?? { x: 0, y: 0, count: 0 };
             entry.x += unit.x;
             entry.y += unit.y;

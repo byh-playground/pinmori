@@ -34,7 +34,7 @@ const {
     validCargoMarks,
 } = await import('../src/challenge-field.js');
 const { noteDamage, noteBossContact } = await import('../src/challenge-combat.js');
-const { boardRecord, savedBoardUnits } = await import('../src/board-runtime.js');
+const {BoardPopulation, CampaignBoards} = await import('../src/board-runtime.js');
 
 const fresh = (seed = 271828) => createGame({ mode: 'campaign', seed });
 function holdJump(s, x, y, heldMs = 1500) {
@@ -72,7 +72,7 @@ console.log('Unmodified openings: ram at tick', first.tick, 'and flip at', large
 // habitat, then use the ordinary attack order and save between species.
 let hunter = fresh();
 for (const giant of [6, 4]) {
-    const boss = savedBoardUnits(boardRecord(hunter)).find((u) => u.boss && u.giant === giant);
+    const boss = BoardPopulation.units(CampaignBoards.record(hunter)).find((u) => u.boss && u.giant === giant);
     assert(boss, 'habitat giant ' + giant);
     const dx = boss.x - 435 - hunter.base.x, dy = boss.y - hunter.base.y;
     hunter.base.x += dx; hunter.base.y += dy;

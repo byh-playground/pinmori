@@ -1,7 +1,7 @@
 import { deterministicMath as DMath } from './simulation-sdk.js';
 // Off-screen encounters lease actual existing villages. The stable owner zone
 // travels with both participants across a sealed authority handoff.
-import { chunkAt } from './world-ecology.js';
+import { EcologyGrid } from './world-ecology.js';
 import { boardZones } from './multiplayer-grid.js';
 
 const engagement = 1400;
@@ -48,7 +48,7 @@ export function ownedRemoteEncounters(record, visible, now, { ownerOf, canOwn, c
     const ec = record.ecology;
     const all = record.villages.concat(ec.dormantVillages.map(e => e.village))
         .filter(v => v.villageSlot != null && v.base.hp > 0 && canOwn(ownerOf(v)));
-    const available = all.filter(v => canStep(v) && !visible.has(chunkAt(v.base.x, v.base.y)));
+    const available = all.filter(v => canStep(v) && !visible.has(EcologyGrid.chunk(v.base.x, v.base.y)));
     const stores = ec.encountersByOwner ??= {};
     const byId = new Map(all.map(v => [v.id, v]));
     const free = new Set(available.map(v => v.id)), selected = [], blocked = new Set();

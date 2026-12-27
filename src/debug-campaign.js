@@ -1,6 +1,6 @@
 import { CHALLENGES } from './challenges.js';
 import { GIANTS, GIANT_HABITATS, giantId } from './giants.js';
-import { boardRecord, savedBoardUnits } from './board-runtime.js';
+import { BoardPopulation, CampaignBoards } from './board-runtime.js';
 import { CONFIG, applyCommand, createGame, getVillageExpansion, getWorldMap, getWorldPortals, stepGame, snapshotGame } from './sim.js';
 
 function integer(value, low, high, field) {
@@ -73,7 +73,7 @@ export function giantEncounter(id) {
         relocate(getWorldPortals(state).find(p=>p.to === to));
         stepGame(state,[{type:'portal',to}]);
     }
-    const boss = savedBoardUnits(boardRecord(state)).find(u=>u.boss && giantId(u) === id);
+    const boss = BoardPopulation.units(CampaignBoards.record(state)).find(u=>u.boss && giantId(u) === id);
     if (!boss) throw Error('Giant habitat did not spawn');
     const map = getWorldMap(state);
     for (let i=0; i<16; i++) {
