@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import './lib/game-imports.mjs';
 
 const { CONFIG, FP, createBattleWorld, restoreGame, snapshotGame, stepGame, TIME } = await import('@game/sim');
-const { createForecast } = await import('@game/forecast');
+const { ForecastBranch } = await import('@game/forecast');
 const { rectangleCells } = await import('@game/rect-build');
 const { VillageFrame, VillageHull } = await import('@game/village-footprint');
 const { chainSpec, contactBodies, initArticulation } = await import('../src/articulated-body.js');
@@ -65,7 +65,7 @@ function strike(index) {
     assert(link.vx > (boss.impact?.vxFP ?? 0) / FP, 'the head must not take the tail impulse');
     if (index !== 6) return;
 
-    const branch = createForecast(world);
+    const branch = new ForecastBranch(world);
     const twin = bossOf(branch.state);
     assert.notEqual(twin.chain[5], link);
     let tail = 0, neighbor = 0, body = 0, head = 0;
@@ -150,7 +150,7 @@ for (let index = 0; index <= 6; index++) strike(index);
     activeBoss(corrupt).chain.at(-1).vx = Infinity;
     assert.throws(() => restoreGame(corrupt), 'invalid tail velocity must be rejected');
     const restored = restoreGame(structuredClone(saved));
-    const forecast = createForecast(state);
+    const forecast = new ForecastBranch(state);
     assert.deepEqual(bodyState(bossOf(restored)), bodyState(boss));
     for (let i = 0; i < 30; i++) {
         stepGame(state);

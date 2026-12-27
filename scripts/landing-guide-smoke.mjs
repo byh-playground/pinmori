@@ -4,10 +4,10 @@ import './lib/game-imports.mjs';
 const { createGame, CONFIG, stepGame, SALVAGE, getRectPreview, snapshotGame, restoreGame } = await import('@game/sim');
 const { createGuide, squadPlan, radarPlan, openingJumpDirection } = await import('@game/guide');
 const {CampaignBoards} = await import('@game/board-runtime');
-const { createForecast } = await import('@game/forecast');
+const { ForecastBranch } = await import('@game/forecast');
 
 for (const [seed, heldMs] of [[271828, 1500], [11, 1050], [1, 1500]]) {
-    const run = createForecast(createGame({ seed }));
+    const run = new ForecastBranch(createGame({ seed }));
     const s = run.state;
     const { deposits, jumpMine } = CampaignBoards.definition(s);
     assert.equal(deposits.length, 64);

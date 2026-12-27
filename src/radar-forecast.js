@@ -2,100 +2,134 @@ import { CONFIG, getCampaignBoard } from './sim.js';
 import { rulesOf } from './mode-rules.js';
 import { observedDeck, scannedDeck } from './battle-forecast.js';
 
-// One worker per open map. Only the current selection and recommendation can
-// occupy the queue. Obsolete replies never change a newer card or game state.
-let session;
 const running = Object.freeze({ status: 'running' });
 const unavailable = Object.freeze({ status: 'unavailable' });
 
-export function resetRadarForecast() {
-    if (!session) return;
-    clearTimeout(session.timer);
-    session.worker?.terminate();
-    session = null;
-}
+// The map owns one disposable worker session. Detached replies/timers cannot mutate its successor.
+export class RadarForecastController {
+    #session;
+    reset() {
+        this.#session?.dispose();
+        this.#session = null;
+    }
+    prune(ids) {
+        if (!ids.length) this.reset();
+        else this.#session?.prune(ids);
+    }
+    forecast(state, point, { cachedOnly = false } = {}) {
+        if (!state?.openWorld || !rulesOf(state).soloExpedition || !point?.layout || state.status !== 'playing')
+            return null;
+        const board = getCampaignBoard(state);
+        const facility = state.buildings.find((b) => b.type === 'radar' && b.progress === 1);
+        const scan = facility?.scan;
+        if (
+            !scan ||
+            scan.boardId !== board ||
+            (state.tick - scan.tick) * CONFIG.timing.simulationStepMs >= CONFIG.buildings.radar.scanIntervalMs
+        )
+            return null;
+        const reading = scan.villages.find((v) => v.id === point.id && v.layout === point.layout);
+        if (!reading) return null;
 
-export function pruneRadarForecast(ids) {
-    if (!session) return;
-    if (!ids.length) return resetRadarForecast();
-    for (const id of session.pending.keys()) if (!ids.includes(id)) session.pending.delete(id);
-}
-
-function dispatch(s) {
-    if (s !== session || s.busy || s.failed || !s.pending.size) return;
-    const [target, job] = s.pending.entries().next().value;
-    s.pending.delete(target);
-    const id = ++s.id;
-    s.busy = { id, key: job.key };
-    s.timer = setTimeout(() => fail(s), 15000);
-    try {
-        s.worker.postMessage({ id, scenario: job.scenario });
-    } catch {
-        fail(s);
+        if (!this.#session?.matches(state, board, facility)) {
+            if (cachedOnly) return null;
+            this.reset();
+            this.#session = new RadarForecastSession(state, board, facility);
+        }
+        return this.#session.forecast(state, point, reading, cachedOnly);
     }
 }
-
-function fail(s) {
-    if (s !== session) return;
-    clearTimeout(s.timer);
-    s.worker?.terminate();
-    s.failed = true;
-    s.pending.clear();
-}
-
-function start(state, board, facility) {
-    resetRadarForecast();
-    const s = session = { state, board, facility, pending: new Map(), results: new Map(), id: 0 };
-    try {
-        const url = new URL('./battle-worker.js', import.meta.url);
-        url.searchParams.set('sdk', import.meta.resolve('@gamekit/deterministic'));
-        s.worker = new Worker(url, { type: 'module', name: 'pinmori-battle' });
-        s.worker.onerror = s.worker.onmessageerror = () => fail(s);
-        s.worker.onmessage = ({ data }) => {
-            if (session !== s || s.failed || data.id !== s.busy?.id) return;
-            clearTimeout(s.timer);
-            const { key } = s.busy;
-            if (s.results.size >= 24) s.results.delete(s.results.keys().next().value);
-            s.results.set(key, data.error ? unavailable : { status: 'ready', ...data.result });
-            s.busy = null;
-            dispatch(s);
-        };
-    } catch {
-        fail(s);
+export class RadarForecastSession {
+    #state;
+    #board;
+    #facility;
+    #worker;
+    #timer;
+    #busy;
+    #queries;
+    #own;
+    #tick;
+    #revision;
+    #pending = new Map();
+    #results = new Map();
+    #id = 0;
+    #failed = false;
+    #closed = false;
+    constructor(state, board, facility) {
+        this.#state = state;
+        this.#board = board;
+        this.#facility = facility;
+        try {
+            const url = new URL('./battle-worker.js', import.meta.url);
+            url.searchParams.set('sdk', import.meta.resolve('@gamekit/deterministic'));
+            this.#worker = new Worker(url, { type: 'module', name: 'pinmori-battle' });
+            this.#worker.onerror = this.#worker.onmessageerror = () => this.#fail();
+            this.#worker.onmessage = ({ data }) => this.#receive(data);
+        } catch {
+            this.#fail();
+        }
     }
-    return s;
-}
-
-export function radarForecast(state, point, { cachedOnly = false } = {}) {
-    if (!state?.openWorld || !rulesOf(state).soloExpedition || !point?.layout || state.status !== 'playing') return null;
-    const board = getCampaignBoard(state);
-    const facility = state.buildings.find(b => b.type === 'radar' && b.progress === 1);
-    const scan = facility?.scan;
-    if (!scan || scan.boardId !== board || (state.tick - scan.tick) * CONFIG.timing.simulationStepMs >= CONFIG.buildings.radar.scanIntervalMs) return null;
-    const reading = scan.villages.find(v => v.id === point.id && v.layout === point.layout);
-    if (!reading) return null;
-    const attached = session?.state === state && session.board === board && session.facility === facility;
-    if (cachedOnly && !attached) return null;
-    const s = attached ? session : start(state, board, facility);
-    if (s.failed) return unavailable;
-    if (s.tick !== state.tick || s.revision !== state.revision) {
-        s.tick = state.tick;
-        s.revision = state.revision;
-        s.own = observedDeck(state, state.units, true);
-        s.queries = new Map();
+    matches(state, board, facility) {
+        return this.#state === state && this.#board === board && this.#facility === facility;
     }
-    if (!s.queries.has(reading)) {
-        const scenario = { a: s.own, b: scannedDeck(reading) };
-        s.queries.set(reading, { scenario, key: JSON.stringify(scenario) });
+    dispose() {
+        this.#closed = true;
+        clearTimeout(this.#timer);
+        this.#worker?.terminate();
     }
-    const job = s.queries.get(reading);
-    const cached = s.results.get(job.key);
-    if (cachedOnly) return cached ?? null;
-    if (cached || s.busy?.key === job.key) {
-        s.pending.delete(point.id);
-        return cached ?? running;
+    prune(ids) {
+        for (const id of this.#pending.keys()) if (!ids.includes(id)) this.#pending.delete(id);
     }
-    s.pending.set(point.id, job);
-    dispatch(s);
-    return running;
+    #dispatch() {
+        if (this.#closed || this.#busy || this.#failed || !this.#pending.size) return;
+        const [target, job] = this.#pending.entries().next().value;
+        this.#pending.delete(target);
+        const id = ++this.#id;
+        this.#busy = { id, key: job.key };
+        this.#timer = setTimeout(() => this.#fail(), 15000);
+        try {
+            this.#worker.postMessage({ id, scenario: job.scenario });
+        } catch {
+            this.#fail();
+        }
+    }
+    #fail() {
+        if (this.#closed) return;
+        clearTimeout(this.#timer);
+        this.#worker?.terminate();
+        this.#failed = true;
+        this.#pending.clear();
+    }
+    #receive(data) {
+        if (this.#closed || this.#failed || data.id !== this.#busy?.id) return;
+        clearTimeout(this.#timer);
+        const { key } = this.#busy;
+        if (this.#results.size >= 24) this.#results.delete(this.#results.keys().next().value);
+        this.#results.set(key, data.error ? unavailable : { status: 'ready', ...data.result });
+        this.#busy = null;
+        this.#dispatch();
+    }
+    forecast(state, point, reading, cachedOnly) {
+        if (this.#failed) return unavailable;
+        if (this.#tick !== state.tick || this.#revision !== state.revision) {
+            this.#tick = state.tick;
+            this.#revision = state.revision;
+            this.#own = observedDeck(state, state.units, true);
+            this.#queries = new Map();
+        }
+        if (!this.#queries.has(reading)) {
+            const scenario = { a: this.#own, b: scannedDeck(reading) };
+            this.#queries.set(reading, { scenario, key: JSON.stringify(scenario) });
+        }
+        const job = this.#queries.get(reading);
+        const cached = this.#results.get(job.key);
+        if (cachedOnly) return cached ?? null;
+        if (cached || this.#busy?.key === job.key) {
+            this.#pending.delete(point.id);
+            return cached ?? running;
+        }
+        this.#pending.set(point.id, job);
+        this.#dispatch();
+        return running;
+    }
 }

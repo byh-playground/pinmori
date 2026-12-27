@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import './lib/game-imports.mjs';
 
 const { createBattleWorld, stepGame, CONFIG, FP, TIME, impulseDamage } = await import('@game/sim');
-const { createForecast } = await import('@game/forecast');
+const { ForecastBranch } = await import('@game/forecast');
 const { rectangleCells, rectangleSizes, rectangleTypes } = await import('@game/rect-build');
 const { VillageFrame } = await import('@game/village-footprint');
 
@@ -55,7 +55,7 @@ function hullStrike(type, cols) {
     const afterHit = b.hp;
     const impulse = Math.hypot(b.recoil.vx, b.recoil.vy) * b.cols * b.rows;
     assert(Math.abs(b.maxHp - b.hp - impulseDamage(impulse)) < 0.1);
-    const forecast = createForecast(world);
+    const forecast = new ForecastBranch(world);
     forecast.advance(5);
     for (let i = 0; i < 5; i++) stepGame(world);
     assert.deepEqual(forecast.state.villages[1].base, b);

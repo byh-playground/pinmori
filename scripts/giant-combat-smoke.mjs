@@ -7,7 +7,7 @@ const { GIANTS, giantId } = await import('../src/giants.js');
 const { bossPatternsFor } = await import('../src/campaign-encounters.js');
 const { validBossPatterns, bossPatternSpec, stepBossPatterns } = await import('../src/boss-patterns.js');
 const {BoardPopulation, CampaignBoards} = await import('../src/board-runtime.js');
-const { createForecast } = await import('../src/forecast.js');
+const { ForecastBranch } = await import('../src/forecast.js');
 
 const ids = Object.keys(GIANTS).map(Number);
 assert.deepEqual(ids, [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 15, 17, 18, 19]);
@@ -78,7 +78,7 @@ for (const id of ids) {
     assert.equal(boss.bossAction?.id, pattern.id);
     assert(validBossPatterns(boss, patterns, TIME));
     assert(!validBossPatterns({ ...boss, bossAction: { ...boss.bossAction, id: 'unknown' } }, patterns, TIME));
-    const escaped = createForecast(game);
+    const escaped = new ForecastBranch(game);
     const [runner, missed] = escaped.state.units;
     runner.y += 450;
     for (let n = 0; n < 32 && missed.bossAction; n++) escaped.step();
@@ -87,7 +87,7 @@ for (const id of ids) {
     assert(validBossPatterns(missed, patterns, TIME));
     for (let n = 0; n < 24; n++) escaped.step();
     assert.equal(missed.exposedMs, undefined);
-    const forecast = createForecast(game);
+    const forecast = new ForecastBranch(game);
     for (let n = 0; n < 32 && boss.bossAction; n++) {
         if (n*TIME.stepMs < pattern.warningMs) assert.equal(target.hp,target.maxHp);
         assert(!boss.special && !game.projectiles.some(p=>p.sourceId===boss.id));

@@ -19,7 +19,7 @@ const {
     stepGame,
 } = await import('@game/sim');
 const { completedChallenges } = await import('./lib/unlocked-fixture.mjs');
-const { createForecast } = await import('@game/forecast');
+const { ForecastBranch } = await import('@game/forecast');
 
 // Start with enough parts for a full squad, and damage to repair on the first tick.
 const live = createGame({ seed: 271828 });
@@ -42,7 +42,7 @@ function gameplay(state) {
 function compare(label, limit, commands, until) {
     const before = gameplay(live);
     const outputs = structuredClone([live.events, live.effects, battleReports.read(live)]);
-    const run = createForecast(live);
+    const run = new ForecastBranch(live);
     const future = run.state;
     assert.notEqual(future, live);
     assert.deepEqual(gameplay(future), before, label + ' fork');
@@ -131,16 +131,16 @@ compare(
 assert(!live.base.jump && !live.base.recoil, 'defeat retires remaining flight/contact momentum');
 assert(live.stats.kills > 0 && live.stats.losses > 0);
 assert(battleReports.read(live)?.latest?.defeat);
-assert.equal(createForecast(live).advance(10), 0);
+assert.equal(new ForecastBranch(live).advance(10), 0);
 
 // Independent siblings can explore incompatible choices at the same tick.
 // Explicit step still honors commands legal after defeat, such as rebuilding.
-const rebuilt = createForecast(live);
+const rebuilt = new ForecastBranch(live);
 rebuilt.step([{ type: 'rebuild' }]);
 assert.equal(rebuilt.state.status, 'playing');
 assert(!rebuilt.state.base.jump && !rebuilt.state.base.recoil, 'rebuilt village starts grounded');
 assert.equal(live.status, 'defeat');
-const sibling = createForecast(rebuilt.state);
+const sibling = new ForecastBranch(rebuilt.state);
 assert.throws(() => sibling.advance(-1), RangeError);
 assert.equal(sibling.advance(0), 0);
 const original = gameplay(rebuilt.state);
@@ -153,7 +153,7 @@ console.log('Rebuild and nested fork isolation PASS');
     const mode = 'showcase';
     const source = createGame({ mode, seed: 271828, armySize: 20 });
     for (let i = 0; i < 8; i++) stepGame(source);
-    const branch = createForecast(source);
+    const branch = new ForecastBranch(source);
     const input = (_, i) => i === 0
         ? [{ type: 'move', x: source.base.x + 150, y: source.base.y }]
         : [];
@@ -165,8 +165,8 @@ console.log('Rebuild and nested fork isolation PASS');
     assert.equal(branch.state.events.length, 0);
     console.log(mode, 'fork PASS');
 }
-assert.throws(() => createForecast(live.villages[0]), TypeError);
-assert.throws(() => createForecast(createMultiplayerWorld({ seed: 271828, playerId: 'a' })), TypeError);
+assert.throws(() => new ForecastBranch(live.villages[0]), TypeError);
+assert.throws(() => new ForecastBranch(createMultiplayerWorld({ seed: 271828, playerId: 'a' })), TypeError);
 
 
 // The short forecast is a regular engine world with no outside actors or policy recursion.
