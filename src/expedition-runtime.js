@@ -1,7 +1,7 @@
 import { getCampaignBoard } from '@game/sim';
 import { boardDefinition } from '@game/board-runtime';
 import { connectMultiplayer } from './multiplayer-net.js';
-import { createLocalExpedition } from './expedition-local-provider.js';
+import { LocalExpedition } from './expedition-local-provider.js';
 import { pinmoriMultiplayer } from './multiplayer-controller.js';
 import { writeExpeditionPoses } from './expedition-poses.js';
 import {
@@ -57,7 +57,7 @@ export function createSimulationRuntime(
               onReplay: recordReplay ? event => io.emit(event) : null,
               ...callbacks,
           })
-        : createLocalExpedition({ hidden, save, soloUnlocks }, callbacks);
+        : new LocalExpedition({ hidden, save, soloUnlocks }, callbacks);
     net.start?.();
 
     function fail(error) {
