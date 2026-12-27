@@ -1,5 +1,12 @@
 # 핀모리 (Pinmori) 실행 계약
 
+## 0.74.7 — 보스 서식지와 관문 마을 지도 상시 표시
+
+- 거대 보스 서식지 네 곳과 기판 관문 마을은 지도 랜드마크다. 레이더 유무·스캔 여부·거리와 무관하게 회로 지도와 미니맵에 상시 표시한다(보스 분홍 ▲+종 이름, 관문 ◆). 레이더 스캔은 마을·광맥·적 병력 탐지 역할을 그대로 유지한다.
+- 보스가 죽어 리스폰 대기 중이면 서식지 마커를 흐리게 표시하고 접촉 목록에 리스폰 대기를 적는다. 살아 있는 보스를 직접 본 경우 마커는 실제 위치를 따른다.
+- 관문 마을 행(◆ 이름·상태·진격 버튼)은 지도 상세 맨 위에 둔다. 접촉 목록 아래에 묻히지 않으며, 지도 마커 클릭으로도 같은 미리보기·목표 추적이 열린다.
+- 저장 스키마 30과 공유 원정 38은 그대로다. 표시 데이터는 기존 exploration observation에 실어 보내며 프로토콜 형태는 바꾸지 않는다.
+
 ## 0.74.2 — 가이드 표시 모델 수정
 
 - 실제 플레이는 워커 시뮬레이션과 표시 모델(`ExpeditionReadModel`)로 도는데, 0.74.0에서 새로 만든 첫 원정 가이드의 약한 마을 판정(`huntDone`/`openingVillage`)이 라이브 시뮬레이션 형태(`design.villages`, `ecology.villageSlots`, 마을 `opening` 플래그)를 읽어 부대 건설 후 점프하는 순간 `TypeError`로 게임이 멈췄다. 런타임 design에 정적 마을·서식지 사이트를 싣고, 생태 observation에 `villageSlots`와 휴면 마을 `opening` 플래그를 실어 데이터 경로를 바로잡았다. 가이드 회귀 테스트 `scripts/guide-display-smoke.mjs`를 추가했다.
@@ -1216,6 +1223,9 @@ EncounterReport owns per-player session-only combat bookkeeping. BattleReportSes
 VillageTerrain owns immutable route envelopes and its working MotionResult; TerrainNavigation owns its map-specific path graphs and lazily-created Uint8Array mask. VillageFrame, VillageHull and VillageRoute group coordinate frames, continuous geometry and route selection respectively. Module-private synchronous hull scratch is reused per realm, not serialized or shared across Workers. 0.74.5 changes replay player bytes, not rules/schema.
 - 0.74.6: unit contact/ballistic mutations now live on one body per simulated unit. Save schema 30 and shared simulation 38 are unchanged; the historical replay player remains immutable.
 
+The Node and Durable Object room adapters instantiate the same MultiplayerRelayCore. RelayAdmissions owns capacity and tickets; RelayPeers owns socket membership; LiveRegionMembership owns the observer handoff, and RelayCounters / RelayDiagnostics own telemetry. The relay coordinates receipts only; no simulation rules or public protocol fields moved to the server.
 GameKit's named createSimulationRuntime is the sole required factory adapter: it constructs ExpeditionRuntime. That instance owns pump, source lifetime and visibility; ExpeditionConnectionPublisher owns telemetry cadence. ExpeditionPoseCodec and ExpeditionObservation only project versioned presentation data, never change game state.
 
-0.74.7: CampaignBoards owns map definitions and the scoped processing-board override per simulation branch. BoardPopulation owns wake/sleep transitions per board record. Forks share immutable initialized definitions, never mutable population or override state. Replay identity changes with player bytes; schema 30, shared simulation 38 and existing saves stay unchanged.
+- 0.74.7: giant habitats and the board gate stronghold are always-on map landmarks; radar keeps scouting villages, deposits and enemy forces. Save schema 30 and shared simulation 38 are unchanged.
+
+0.74.8: CampaignBoards owns map definitions and the scoped processing-board override per simulation branch. BoardPopulation owns wake/sleep transitions per board record. Forks share immutable initialized definitions, never mutable population or override state. Replay identity changes with player bytes; schema 30, shared simulation 38 and existing saves stay unchanged.

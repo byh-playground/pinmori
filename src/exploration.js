@@ -177,6 +177,18 @@ export function exploration(state) {
     const large = new Set(definition.deposits.filter(p => p.max >= STARTER_ROUTE.mineParts).map(keyOf));
     const threats = new Map();
     const threatKey = signal => signal.boss ? 'habitat:' + signal.habitat : keyOf(signal);
+    // Giant habitats are map landmarks: always shown, radar or not, so the
+    // hunt targets are findable. A live sighting below replaces the home
+    // marker with the boss's actual position. generation > 0 with no entity
+    // means the boss died and is waiting to respawn at the same home.
+    const ecology = CampaignBoards.record(state, boardId)?.ecology;
+    for (const site of definition.habitats ?? []) {
+        const slot = ecology?.habitats?.[site.id];
+        threats.set('habitat:' + site.id, {
+            x: site.home.x, y: site.home.y, boss: true, giant: site.giant, habitat: site.id,
+            ...(slot && slot.generation > 0 && slot.entityId == null && { dormant: true }),
+        });
+    }
     for (const signal of reading?.threats ?? []) {
         if (!visible(signal)) threats.set(threatKey(signal), signal);
     }
@@ -202,7 +214,9 @@ export function exploration(state) {
             .filter(point => point.parts > 0),
         threats: Array.from(threats.values()),
         pads: pad && known(pad) ? [pad] : [],
-        stronghold: gate && known(gate) ? { ...gate, ...survey.stronghold } : null,
+        // The gate stronghold is the board objective landmark: always on the
+        // map. Scouting only adds its design/power details via the survey.
+        stronghold: gate ? { ...gate, ...survey.stronghold } : null,
         portals: getWorldPortals(state).filter(known),
     };
     const rivals = result.stronghold?.power ? [...result.villages, result.stronghold] : result.villages;

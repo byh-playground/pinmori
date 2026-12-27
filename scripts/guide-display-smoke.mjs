@@ -65,4 +65,16 @@ display.openWorld.boards[0].villages = [];
 assert.equal(openingVillage(display), null);
 assert.notEqual(GUIDE_STEPS[advanceGuide(guide, display)]?.id, 'hunt', 'hunt completes after opening village falls');
 
+// Map landmarks: habitats and the gate stronghold are always on the map,
+// even with no radar built and nothing scouted yet.
+const { exploration } = await import('@game/exploration');
+assert(!live.buildings.some(b => b.type === 'radar'), 'no radar at start');
+const view = exploration(live);
+const bosses = view.threats.filter(t => t.boss);
+assert.equal(bosses.length, 4, 'four habitat landmarks without radar');
+assert.deepEqual(bosses.map(t => t.habitat).sort(), [0, 1, 2, 3]);
+assert(bosses.every(t => t.giant != null && Number.isFinite(t.x) && Number.isFinite(t.y)));
+assert(view.stronghold, 'gate stronghold landmark without scouting');
+assert(Number.isFinite(view.stronghold.x) && Number.isFinite(view.stronghold.y));
+
 console.log('guide display-model regression PASS');

@@ -139,17 +139,22 @@ try {
         assert.equal(await page.locator('#rect-picker [data-place-type]').count(),1);
         assert.equal(await page.evaluate(type => window.__pinVillage.diagnostics().facilities.includes(type),expected),false);
         if (touch) {
-            // Keep both gestures in the same emulated device. Wait for the
-            // composited frame so the second touch hits the new menu.
-            await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-            const box = await option(expected).boundingBox();
-            assert.ok(await option(expected).isEnabled());
+            const button = option(expected);
+            assert.ok(await button.isEnabled());
+            // Long holds deliberately do not commit. Keep this distinct from a
+            // normal tap; a render-frame wait between raw CDP down/up measured
+            // 2138ms on the hosted runner despite the target remaining under the finger.
+            const box = await button.boundingBox();
             await touch.send('Input.dispatchTouchEvent', {
-                type:'touchStart',
-                touchPoints:[{x:box.x+box.width/2, y:box.y+box.height/2}],
+                type:'touchStart', touchPoints:[{x:box.x+box.width/2, y:box.y+box.height/2}],
             });
-            await page.evaluate(() => new Promise(done => requestAnimationFrame(done)));
+            await new Promise(done => setTimeout(done, 550));
             await touch.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+            assert.ok(await button.isVisible());
+            assert.equal(await page.evaluate(t => window.__pinVillage.diagnostics().facilities.includes(t), expected), false);
+            // Playwright sends a real touchscreen tap without holding across
+            // a throttled render frame. Keep the resulting board/UI assertions below.
+            await button.tap();
             await touch.detach();
         } else await option(expected).click();
         await page.locator('#rect-picker').waitFor({state:'hidden'});
