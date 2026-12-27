@@ -3390,7 +3390,7 @@ const labelPosition = p => labelPositions.get(p) ?? minimap.space.point(p.x, p.y
 function drawFieldVillages(layer, villages, expanded) {
     const size = minimap.dotScale * (expanded ? 1 : 0.4);
     const used = [];
-    const box = expanded && minimap.space.compact(state.base, minimap.span);
+    const box = expanded && minimap.space.full;
     const sorted = expanded ? [...villages].sort((a, b) => a.id - b.id) : villages;
     sorted.forEach((point, i) => {
         let marker = layer.children[i];
@@ -3981,16 +3981,19 @@ function updateMinimap() {
     const snapshot = state.openWorld && rulesOf(state).localRadar ? exploration(state) : null;
     minimap.snapshot = snapshot;
     const expanded = document.body.classList.contains('map-open');
-    // An isometric square spans a wider horizontal field than a circle of the same diameter.
-    // Fit the pulse at ~82% width. Without radar, show the local chunk footprint instead.
+    // Closed, the minimap is a local view around the player. Open, the
+    // circuit map is a whole-board overview: every habitat, the gate and
+    // the player's position stay on it, and a drag can reach the far side.
     const [xx, , xy] = minimap.space.matrix;
     const projectedDiameter = 2 * CONFIG.buildings.radar.scanRadius * Math.hypot(xx, xy);
     minimap.span = snapshot?.reading
         ? projectedDiameter / ((Math.abs(xx) + Math.abs(xy)) * 0.82)
         : OPEN_WORLD.activeRadius * 3;
-    minimap.dotScale = minimap.markerScale * (snapshot
-        ? minimap.span / (expanded ? OPEN_WORLD.boardSize : OPEN_WORLD.activeRadius * 4)
-        : 1);
+    minimap.dotScale = expanded && usesBoardMinimap()
+        ? minimap.markerScale
+        : minimap.markerScale * (snapshot
+            ? minimap.span / (OPEN_WORLD.activeRadius * 4)
+            : 1);
     updatePortalMarkers(snapshot ? snapshot.portals : getWorldPortals(state));
     if (snapshot) updateVisibleTerrain(snapshot.chunks);
     else if(state.openWorld&&minimap.discovered){
@@ -4117,11 +4120,12 @@ function updateMinimapPose(shown, updateView = false) {
     // on the panning camera would shift the world under the pointer and the
     // camera would run away from the drag.
     if (updateView && usesBoardMinimap() && minimap.pointer == null) {
-        // Focus the local search area so nearby contacts remain legible and tappable.
+        // Open: whole-board overview. Closed: local view around the player
+        // (or the camera when not following).
         const center = follow ? shown.base : renderer.camera;
-        const box = minimap.snapshot
-            ? space.compact(shown.base, minimap.span)
-            : expanded ? space.full : space.compact(center, OPEN_WORLD.activeRadius * 4);
+        const box = expanded ? space.full
+            : minimap.snapshot ? space.compact(shown.base, minimap.span)
+            : space.compact(center, OPEN_WORLD.activeRadius * 4);
         DomValue.setAttribute($('minimap'), 'viewBox', minimapViewBox(box));
         updateStrongholdMarker(box, expanded);
         for (const portal of $('minimap').querySelectorAll('[data-portal-to]'))
