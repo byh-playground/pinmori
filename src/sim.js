@@ -1,3 +1,4 @@
+import { VillageSquads, VillageSquadRegistry } from './village-squads.js';
 import { BoardSpawnSession } from './board-spawn-session.js';
 import { SaveNumbers } from './save-numbers.js';
 import { UnitSave } from './unit-save.js';
@@ -279,8 +280,7 @@ function expandVillage(state, expectedLevel) {
     });
 }
 
-export const SQUAD_REFILL_MS = 2000;
-const initialSquadSize = (squad) => Math.ceil(squad.capacity / 2);
+export const SQUAD_REFILL_MS = VillageSquads.refillMs;
 
 // Only completed buildings field a squad. Construction also reserves the safety limit.
 export function capacity(state, includePending = false) {
@@ -443,164 +443,24 @@ function squadFacility(unit) {
 
 const populationOf = (counts) => Object.values(counts).reduce((sum, count) => sum + count, 0);
 
-function canPlaceBirth(state, x, y, radius) {
-    return !state.units.some(u => u.hp > 0 && (
-        DMath.hypot(u.x - x, u.y - y) < u.radius + radius ||
-        (u.deployment && DMath.hypot(u.deployment.landX - x, u.deployment.landY - y) < u.radius + radius)
-    )) &&
-        !state.villages.some(v => VillageHull.distance(v.base, { x, y }) < radius) &&
-        (!CampaignBoards.isOpen(state) || (
-            !CampaignBoards.record(state).ecology.dormantVillages.some(({ village }) => VillageHull.distance(village.base, { x, y }) < radius) &&
-            !WorldEcology.for(CampaignBoards.record(state).ecology).sleepingNear({ x, y }, radius + actorRadiusLimit(state))
-                .some(u => DISTANCE(u, { x, y }) < u.radius + radius)
-        ));
-}
-
-function birthPosition(state, type) {
-    const rt = boardRuntimes.for(state),
-        base = state.base,
-        radius = CONFIG.units[type].radius;
-    const start = (worldOf(state).nextId % (2 ** 32)) * FOLLOW.goldenAngle;
-    // Widen the search in crowded villages. A blocked exit never consumes a reinforcement.
-    for (let k = 0; k < 192; k++) {
-        const angle = start + k * FOLLOW.goldenAngle;
-        const extent = hullExtent(base, DMath.cos(angle), DMath.sin(angle));
-        const distance = extent + Math.max(SPAWN_PADDING, radius + 1) +
-            Math.floor(k / 24) * (radius * 2 + 4);
-        if (!positionFromAnchor(rt, base, base.x + DMath.cos(angle) * distance,
-            base.y + DMath.sin(angle) * distance, radius, extent + radius + 1 / FP)) continue;
-        const { x, y } = rt.motion;
-        if (canPlaceBirth(state, x, y, radius)) return { x, y };
-    }
-    return null;
-}
-
-function squadCounts(state) {
-    const counts = new Map();
-    const owner = ownerId(state);
-    for (const unit of state.units) {
-        if (unit.villageId !== owner || unit.hp <= 0 || unit.buildingId == null) continue;
-        counts.set(unit.buildingId, (counts.get(unit.buildingId) ?? 0) + 1);
-    }
-    return counts;
-}
-
-export function getSquadStatus(state, buildingId) {
-    if (state.expeditionDisplay) return state.squads[buildingId] ?? null;
-    const building = state.buildings.find(b => b.id === buildingId);
-    const squad = building && UnitDefinition.squad(building);
-    if (!squad) return null;
-    const count = squadCounts(state).get(buildingId) ?? 0;
-    return {
-        type: squad.type,
-        count,
-        capacity: squad.capacity,
-        progress: count >= squad.capacity ? 1 : building.replenishMs / SQUAD_REFILL_MS,
-        size: building.cells?.length ?? 1,
-    };
-}
-
-function squadLaunchPlan(state, building, type) {
-    const { base } = state;
-    if (base.jump) return null;
-    const rt = boardRuntimes.for(state), radius = CONFIG.units[type].radius;
-    const origin = getBuildingPosition(base, building);
-    const { halfWidth, halfHeight } = VillageFrame.shape(base);
-    const size = VillageFrame.cellSize(base);
-    const heading = VillageFrame.heading(base);
-    const local = VillageFrame.toLocal(base, origin.x, origin.y);
-    const aim = DMath.hypot(local.x, local.y) >= size / 3 ? DMath.atan2(local.y, local.x) :
-        halfWidth < halfHeight ? 0 : Math.PI / 2;
-    const z = Math.round((VillageJump.deckHeight(base) +
-        squadRoofHeight(CONFIG.buildings[building.type].patternOnly) * size / VILLAGE_CELL.width + 1) * FP) / FP;
-    for (let ring = 0; ring < 7; ring++) {
-        for (let lane = 0; lane < 9; lane++) {
-            const offset = Math.ceil(lane / 2) * Math.PI / 10 * (lane % 2 ? 1 : -1);
-            const angle = aim + offset, ux = DMath.cos(angle), uy = DMath.sin(angle);
-            const pad = radius + 2;
-            const edgeX = Math.abs(ux) < 1e-7 ? Infinity :
-                (Math.sign(ux) * (halfWidth + pad) - local.x) / ux;
-            const edgeY = Math.abs(uy) < 1e-7 ? Infinity :
-                (Math.sign(uy) * (halfHeight + pad) - local.y) / uy;
-            const distance = Math.min(edgeX, edgeY) + 23 + ring * (radius * 2 + 7);
-            const dir = heading + angle;
-            const landX = rt.surface.round(origin.x + DMath.cos(dir) * distance);
-            const landY = rt.surface.round(origin.y + DMath.sin(dir) * distance);
-            if (!rt.field.segmentClear(origin.x, origin.y, landX, landY, radius, null, true, 0) ||
-                !canPlaceBirth(state, landX, landY, radius) ||
-                state.villages.some(v => v.base !== base &&
-                    VillageHull.segmentDistance(v.base, origin.x, origin.y, landX, landY) < radius)) continue;
-            const impact = unitImpact.roofLaunch(landX - origin.x, landY - origin.y, z,
-                clamp(ActorMotion.jumpHeight(distance), SQUAD_LAUNCH.minRise, SQUAD_LAUNCH.maxRise));
-            if (impact) return { ...origin, z, dir, impact, landX, landY };
-        }
-    }
-    return null;
-}
-
-function spawnSquadMember(state, building, launch = true) {
-    const { type } = UnitDefinition.squad(building);
-    if (!launch || type === 'worker') {
-        const exit = birthPosition(state, type);
-        return exit && addUnit(state, type, 0, exit.x, exit.y, { buildingId: building.id });
-    }
-    const plan = squadLaunchPlan(state, building, type);
-    if (!plan) return null;
-    const { x, y, z, dir, impact, landX, landY } = plan;
-    return addUnit(state, type, 0, x, y, {
-        buildingId: building.id, z, dir, impact,
-        deployment: { x, y, z, landX, landY, startedMs: state.elapsedMs },
-    });
-}
-
-function staffFacility(state, building, count, launch = true) {
-    let spawned = 0;
-    while (spawned < count && spawnSquadMember(state, building, launch)) spawned++;
-    return spawned;
-}
-
 // Used only when placing a village with an empty roster.
-function seedSquads(state) {
-    for (const building of state.buildings) {
-        const squad = UnitDefinition.squad(building);
-        if (!squad || building.progress < 1) continue;
-        staffFacility(state, building, initialSquadSize(squad), false);
-    }
-}
-
-function replenishSquads(state, dtMs) {
-    if (!rulesOf(state).replenish || state.base.hp <= 0) return;
-    // The opening village refills slowly so the first battle stays winnable.
-    if (state.opening) dtMs = Math.floor(dtMs / 3);
-    const counts = squadCounts(state);
-    for (const building of state.buildings) {
-        const squad = UnitDefinition.squad(building);
-        if (!squad || building.progress < 1) continue;
-        if ((counts.get(building.id) ?? 0) >= squad.capacity) {
-            building.replenishMs = 0;
-            continue;
-        }
-        building.replenishMs = Math.min(SQUAD_REFILL_MS, building.replenishMs + dtMs);
-        if (building.replenishMs < SQUAD_REFILL_MS) continue;
-        const unit = spawnSquadMember(state, building);
-        if (!unit) {
-            building.replenishMs = Math.max(0, SQUAD_REFILL_MS - SQUAD_LAUNCH.retryMs);
-            continue;
-        }
-        building.replenishMs = 0;
-        state.stats.produced++;
-        effect(state, 'produce', unit.x, unit.y, { side: unit.side, durationMs: 500 });
-        event(state, 'produce', CONFIG.units[unit.type].name + ' 합류', {
-            buildingId: building.id, x: unit.x, y: unit.y,
-        });
-    }
-}
 
 function syncStorage(state) {
     state.energyCap = energyCapacity(powerSources(state));
     VillageWallet.for(state.resources).capEnergy(state.energyCap);
 }
 
+// Persist only the simulation DTOs. This registry derives its per-village session from the
+// authoritative object identity, so restoring or forking a campaign never shares a roster.
+const villageSquads = new VillageSquadRegistry({
+    actorRadiusLimit, worldOf, ownerId, owned, addUnit, dropWorkerCargo, event, effect,
+    hullExtent, getBuildingPosition, positionFromAnchor,
+    goldenAngle: FOLLOW.goldenAngle, spawnPadding: SPAWN_PADDING, impact: unitImpact,
+    runtimeFor: state => boardRuntimes.for(state),
+});
+export function getSquadStatus(state, buildingId) {
+    return villageSquads.for(state).status(buildingId);
+}
 // A dismantled mount no longer owns a valid firing profile.
 function clearTurret(state, id) {
     const world = worldOf(state);
@@ -612,26 +472,6 @@ function clearTurret(state, id) {
     const rt = boardRuntimes.peek(CampaignBoards.runtimeKey(world));
     rt?.turretTargets.delete(id);
     rt?.firedTurrets.delete(id);
-}
-
-function disbandSquad(state, buildingId) {
-    const world = worldOf(state);
-    const former = new Set();
-    world.units = world.units.filter(unit => {
-        if (!owned(state, unit) || unit.buildingId !== buildingId) return true;
-        if (unit.type === 'worker') dropWorkerCargo(state, unit);
-        former.add(unit.id);
-        return false;
-    });
-    if (!former.size) return;
-    // Removing a roster is construction, not combat. No enemy kill,
-    // salvage, pending special or old unit's in-flight attack survives it.
-    const remains = shot => !former.has(shot.sourceId);
-    world.projectiles = world.projectiles.filter(remains);
-    if (CampaignBoards.isOpen(state)) {
-        const ecology = CampaignBoards.record(state).ecology;
-        ecology.dormantProjectiles = ecology.dormantProjectiles.filter(remains);
-    }
 }
 
 const REBUILD_SPAWN_RADIUS = 3 * OPEN_WORLD.simulationChunk;
@@ -748,7 +588,7 @@ function rebuild(state) {
     state.recallRemaining = 0;
     for (const b of state.buildings) if (UnitDefinition.squad(b)) b.replenishMs = 0;
     if (plan) placeRoster(state, roster, plan.positions);
-    else seedSquads(state);
+    else villageSquads.for(state).seed();
     if (plan && rules.multiplayer) state.lastMultiplayerRebuild = {...start,boardId:state.boardId};
     state.status = 'playing';
     delete state.defeatedBy;
@@ -789,7 +629,7 @@ function deploySettlements(state, chunks, remote = []) {
     for (const v of state.villages) {
         if (!v.pendingRoster || (!remote.includes(v.id) && !chunks.has(EcologyGrid.chunk(v.base.x, v.base.y)))) continue;
         delete v.pendingRoster;
-        seedSquads(v);
+        villageSquads.for(v).seed();
     }
 }
 
@@ -830,7 +670,7 @@ function advanceDistantVillages(state) {
         try {
             if (v.pendingRoster) {
                 delete v.pendingRoster;
-                seedSquads(v);
+                villageSquads.for(v).seed();
             }
             for (let i = 0; i < ticks; i++) {
                 v.recallRemaining = TIME.advance(v.recallRemaining);
@@ -1161,7 +1001,7 @@ function initializeOpenBoard(state, id, player = null, preferred = null) {
             player.order = { type: 'follow', x: player.base.x, y: player.base.y, targetId: null };
             player.recallRemaining = 0;
             record.villages.push(player);
-            seedSquads(player);
+            villageSquads.for(player).seed();
         }
         placeBoardDeposits(state, def);
         if (!state.clearedRegions.includes(id))
@@ -1362,7 +1202,7 @@ function initialRoster(buildings) {
         const def = CONFIG.buildings[b.type];
         const squad = def.workers ?? def.squad;
         if (!squad || b.progress < 1) return [];
-        return Array.from({ length: initialSquadSize(squad) }, () => ({
+        return Array.from({ length: VillageSquads.initialSize(squad) }, () => ({
             buildingId: b.id, type: squad.type, radius: CONFIG.units[squad.type].radius,
         }));
     });
@@ -2555,7 +2395,7 @@ export function applyCommand(state, command) {
         }
         const { refund, type } = preview;
         const id = command.buildingId;
-        if (CONFIG.buildings[type].squad) disbandSquad(state, id);
+        if (CONFIG.buildings[type].squad) villageSquads.for(state).disband(id);
         state.buildings = state.buildings.filter((building) => building.id !== id);
         if (CONFIG.buildings[type].weapon) clearTurret(state, id);
         if (type === 'orbit') refreshOrbitSlots(state);
@@ -2586,7 +2426,7 @@ export function applyCommand(state, command) {
 
 function updateEconomy(state, tick = state.tick) {
     // Newly finished buildings start their first full reinforcement interval next tick.
-    replenishSquads(state, TIME.stepMs);
+    villageSquads.for(state).replenish(TIME.stepMs);
     for (const building of state.buildings) {
         if (building.progress >= 1) continue;
         building.buildRemaining = TIME.advance(building.buildRemaining);
@@ -2600,7 +2440,7 @@ function updateEconomy(state, tick = state.tick) {
             if (building.type === 'orbit') refreshOrbitSlots(state);
             if (CONFIG.buildings[building.type].storageCapacity) syncStorage(state);
             const squad = UnitDefinition.squad(building);
-            if (squad) state.stats.produced += staffFacility(state, building, initialSquadSize(squad));
+            if (squad) state.stats.produced += villageSquads.for(state).staff(building, VillageSquads.initialSize(squad));
             event(state, 'build', `${CONFIG.buildings[building.type].name} 완성`, {
                 buildingType: building.type, complete: true,
             });
