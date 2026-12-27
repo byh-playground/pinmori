@@ -4,14 +4,14 @@ import { openingJump } from './lib/opening-jump.mjs';
 
 const { createGame, createMultiplayerWorld, multiplayerPlayer, stepGame, getRectPreview,
     restoreGame, snapshotGame, restoreMultiplayer, snapshotMultiplayer, CONFIG } = await import('../src/sim.js');
-const { CHALLENGES, isUnlocked } = await import('../src/challenges.js');
-const { rectangleTypes, rectangleSizes } = await import('../src/rect-build.js');
+const { CHALLENGES, ChallengeLedger } = await import('../src/challenges.js');
+const { rectangleSizes, FacilityRecipe } = await import('../src/rect-build.js');
 const playerId='test';
 const seed=271828;
 const solo=createGame({seed});
 const shared=createMultiplayerWorld({seed,playerId});
 const seat=multiplayerPlayer(shared,playerId);
-const unlocked = v=>rectangleSizes.flatMap(([w,h])=>rectangleTypes(w,h)).filter(t=>isUnlocked(v,t));
+const unlocked = v=>rectangleSizes.flatMap(([w,h])=>FacilityRecipe.types(w,h)).filter(t=>ChallengeLedger.unlocked(v,t));
 assert.equal(Object.keys(CHALLENGES).length,26);
 for (const v of [solo, seat]) {
     assert.deepEqual(unlocked(v), ['barracks','socket','range','generator','radar']);
@@ -23,9 +23,9 @@ function step(command) {
     stepGame(shared,command ? [{...command,playerId}] : []);
     assert.deepEqual(solo.stats.challenges,seat.stats.challenges);
 }
-for (let i = 0; i < 160 && !isUnlocked(solo, 'ram'); i++) step(openingJump(solo));
+for (let i = 0; i < 160 && !ChallengeLedger.unlocked(solo, 'ram'); i++) step(openingJump(solo));
 for(let i=0;i<30 && solo.base.jump;i++) step();
-assert(isUnlocked(solo,'ram'));
+assert(ChallengeLedger.unlocked(solo,'ram'));
 assert.equal(solo.stats.challenges.progress.flip,4);
 for(const v of [solo,seat]){
     const q=getRectPreview(v,'ram',0,0,2,2);
@@ -34,8 +34,8 @@ for(const v of [solo,seat]){
     assert.equal(q.cost.parts,800);
 }
 assert.equal(shared.events.filter(e=>e.type==='challenge'&&e.villageId===seat.id).length,1);
-assert(isUnlocked(restoreGame(snapshotGame(solo)),'ram'));
-assert(isUnlocked(multiplayerPlayer(restoreMultiplayer(snapshotMultiplayer(shared)),playerId),'ram'));
+assert(ChallengeLedger.unlocked(restoreGame(snapshotGame(solo)),'ram'));
+assert(ChallengeLedger.unlocked(multiplayerPlayer(restoreMultiplayer(snapshotMultiplayer(shared)),playerId),'ram'));
 console.log('Solo and shared: same opening, jump, progress, original price and checkpoint restore PASS');
 
 
@@ -56,8 +56,8 @@ build('socket',1,1);
 const third=build('socket',5,3);
 for(let i=0;i<45;i++) stepGame(grid);
 assert.equal(grid.stats.challenges.progress.coilTurret,2);
-assert(!isUnlocked(grid,'coilTurret'));
+assert(!ChallengeLedger.unlocked(grid,'coilTurret'));
 stepGame(grid,[{type:'moveFacility',buildingId:third.id,col:1,row:2}]);
-assert(isUnlocked(grid,'coilTurret'));
-assert(isUnlocked(restoreGame(snapshotGame(grid)),'coilTurret'));
+assert(ChallengeLedger.unlocked(grid,'coilTurret'));
+assert(ChallengeLedger.unlocked(restoreGame(snapshotGame(grid)),'coilTurret'));
 console.log('Power fortress: 2 links insufficient, 3rd via move, checkpoint PASS');

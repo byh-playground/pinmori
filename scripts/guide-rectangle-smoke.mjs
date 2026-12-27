@@ -21,11 +21,12 @@ registerHooks({
 });
 
 const { createGame, applyCommand, getRectPreview, CONFIG, stepGame } = await import('@game/sim');
-const { createGuide, advanceGuide, GUIDE_STEPS, squadPlan, radarPlan } = await import('@game/guide');
+const { CampaignBoards } = await import('@game/board-runtime');
+const { ExpeditionGuide, GUIDE_STEPS } = await import('@game/guide');
 
 const state = createGame({ mode: 'campaign', seed: 271828 });
-const guide = createGuide();
-const current = () => GUIDE_STEPS[advanceGuide(guide, state)]?.id;
+const guide = new ExpeditionGuide();
+const current = () => GUIDE_STEPS[guide.advance(state)]?.id;
 function build({ type, col, row, w, h, cost }) {
     const before = state.resources.parts;
     assert.equal(getRectPreview(state, type, col, row, w, h).ok, true);
@@ -34,23 +35,25 @@ function build({ type, col, row, w, h, cost }) {
     assert.equal(state.buildings.at(-1).type, type);
 }
 assert.equal(current(), 'squad');
-const squad = squadPlan(state);
+const squad = ExpeditionGuide.squadPlan(state);
 assert.equal(squad.type, 'range');
 assert.equal(squad.w * squad.h, 2);
 const budget = state.resources.parts;
 state.resources.parts = CONFIG.buildings.barracks.cost.parts;
-assert.equal(squadPlan(state).type, 'barracks');
+assert.equal(ExpeditionGuide.squadPlan(state).type, 'barracks');
 state.resources.parts = budget;
 build(squad);
 assert.equal(current(), 'jump');
-guide.jumped = true;
+guide.markJumped();
 assert.equal(current(), 'hunt');
 
-guide.step = GUIDE_STEPS.findIndex(step => step.id === 'radar');
+const opening = CampaignBoards.definition(state, 0).villages.find((site) => site.opening);
+CampaignBoards.record(state, 0).ecology.villageSlots[opening.id].sequence = 2;
+assert.equal(current(), 'radar');
 state.resources.parts = CONFIG.buildings.radar.cost.parts + CONFIG.buildings.socket.cost.parts;
-const first = radarPlan(state, guide);
+const first = guide.radarPlan(state);
 build({ ...first, type: 'socket', w: 1, h: 1, cost: CONFIG.buildings.socket.cost.parts });
-const next = radarPlan(state, guide);
+const next = guide.radarPlan(state);
 assert.notDeepEqual(next, first);
 assert.equal(next.w, 2);
 assert.equal(next.h, 2);
@@ -60,3 +63,24 @@ assert.equal(current(), 'radar');
 for (let i = 0; i < CONFIG.tickRate * 20 && current() === 'radar'; i++) stepGame(state);
 assert.equal(current(), 'scout-fight');
 console.log('Rectangle guide: starter squad, budget fallback, occupied radar slot, completion PASS');
+// Scout identity is stable while a visible target moves; only confirmed victory closes the lesson.
+const victim = { id: 12345, x: state.base.x + 40, y: state.base.y + 20, power: { full: 20 } };
+const view = { reading: true, villages: [victim], power: { troops: 100 }, chunks: new Set() };
+const target = guide.scoutRecommendation(state, view);
+assert.equal(target.id, victim.id);
+victim.x += 12;
+assert.equal(guide.scoutRecommendation(state, view), target);
+assert.equal(target.x, victim.x);
+guide.commitScoutOrder(state, { x: target.x, y: target.y });
+assert.equal(target.order.x, victim.x);
+guide.observeScout({ ...view, villages: [], lastVictory: null });
+assert.equal(current(), 'scout-fight');
+guide.observeScout({ ...view, lastVictory: { id: target.id } });
+assert.equal(current(), undefined);
+assert.equal(guide.scout.won, true);
+guide.announceScout(true);
+assert.equal(guide.scout.announced, true);
+guide.announceScout(false);
+assert.equal(guide.scout.announced, false);
+assert.equal(new ExpeditionGuide(true).step, GUIDE_STEPS.length);
+console.log('Scout lock, movement, order, victory and completion ownership PASS');

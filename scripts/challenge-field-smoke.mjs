@@ -21,19 +21,9 @@ registerHooks({
 });
 
 const { createGame, applyCommand, snapshotGame, restoreGame, stepGame, TIME } = await import('../src/sim.js');
-const { isUnlocked } = await import('../src/challenges.js');
-const {
-    markSiege,
-    noteConquest,
-    noteFieldKill,
-    noteDelivery,
-    notePickup,
-    noteLanding,
-    crateOrigin,
-    validFieldMemory,
-    validCargoMarks,
-} = await import('../src/challenge-field.js');
-const { noteDamage, noteBossContact } = await import('../src/challenge-combat.js');
+const { ChallengeLedger } = await import('../src/challenges.js');
+const { FieldChallengeTracker, CargoChallengeMark, FieldChallengeContract } = await import('../src/challenge-field.js');
+const { CombatChallengeTracker } = await import('../src/challenge-combat.js');
 const {BoardPopulation, CampaignBoards} = await import('../src/board-runtime.js');
 
 const fresh = (seed = 271828) => createGame({ mode: 'campaign', seed });
@@ -59,13 +49,13 @@ function jumpAtOpening(s, approach, heldMs) {
 }
 const first = fresh();
 jumpAtOpening(first, 1300, 1300);
-assert(isUnlocked(first, 'ram'));
+assert(ChallengeLedger.unlocked(first, 'ram'));
 assert.equal(first.stats.challenges.progress.flip, 4);
 assert.equal(first.events.filter((e) => e.type === 'challenge' && e.buildingType === 'ram').length, 1);
-assert(isUnlocked(restoreGame(snapshotGame(first)), 'ram'));
+assert(ChallengeLedger.unlocked(restoreGame(snapshotGame(first)), 'ram'));
 const larger = fresh(11);
 jumpAtOpening(larger, 1200, 1300);
-assert(isUnlocked(larger, 'flip'));
+assert(ChallengeLedger.unlocked(larger, 'flip'));
 console.log('Unmodified openings: ram at tick', first.tick, 'and flip at', larger.tick);
 
 // Melee-only giant hunt: relocate only the observation party to each fixed
@@ -85,7 +75,7 @@ for (const giant of [6, 4]) {
     if (giant === 6) assert.equal(hunter.stats.challenges.progress.chargerHall, 1);
     hunter = restoreGame(snapshotGame(hunter));
 }
-assert(isUnlocked(hunter, 'chargerHall'));
+assert(ChallengeLedger.unlocked(hunter, 'chargerHall'));
 console.log('Two real melee giant kills, save between species, tick', hunter.tick);
 
 // Synthetic combat boundaries use the normal challenge callbacks.
@@ -99,71 +89,71 @@ const hostileVillage = {
     ),
 };
 v.villages.push(hostileVillage);
-noteLanding(v, 0, true);
-assert(!isUnlocked(v, 'boost'));
+FieldChallengeTracker.of(v).landing(0, true);
+assert(!ChallengeLedger.unlocked(v, 'boost'));
 hostileVillage.base.x -= 1;
-noteLanding(v, 0, false);
-assert(!isUnlocked(v, 'boost'));
-noteLanding(v, 0, true);
-assert(isUnlocked(v, 'boost'));
-markSiege(v, hostileVillage.base);
+FieldChallengeTracker.of(v).landing(0, false);
+assert(!ChallengeLedger.unlocked(v, 'boost'));
+FieldChallengeTracker.of(v).landing(0, true);
+assert(ChallengeLedger.unlocked(v, 'boost'));
+FieldChallengeTracker.of(v).markSiege(hostileVillage.base);
 v.stats.losses++;
-noteConquest(v, hostileVillage);
-assert(!isUnlocked(v, 'bomberHall'));
+FieldChallengeTracker.of(v).conquest(hostileVillage);
+assert(!ChallengeLedger.unlocked(v, 'bomberHall'));
 for (const type of ['shieldHall', 'piercerHall', 'orbit', 'missileTurret', 'vertical'])
-    assert(isUnlocked(v, type));
-markSiege(v, hostileVillage.base);
-noteConquest(v, hostileVillage);
-assert(isUnlocked(v, 'bomberHall'));
+    assert(ChallengeLedger.unlocked(v, type));
+FieldChallengeTracker.of(v).markSiege(hostileVillage.base);
+FieldChallengeTracker.of(v).conquest(hostileVillage);
+assert(ChallengeLedger.unlocked(v, 'bomberHall'));
 
 const worker = { type: 'worker', carry: 10, hp: 100, x: v.base.x, y: v.base.y };
-notePickup(v, worker, { x: hostileVillage.base.x, y: v.base.y, deposit: 0 });
-noteDelivery(v, worker);
-assert(!isUnlocked(v, 'wire'));
-notePickup(v, worker, { x: hostileVillage.base.x, y: v.base.y });
-assert(!isUnlocked(v, 'wire'));
-assert(validCargoMarks(worker));
-noteDelivery(v, worker);
-assert(isUnlocked(v, 'wire'));
+FieldChallengeTracker.of(v).pickup(worker, { x: hostileVillage.base.x, y: v.base.y, deposit: 0 });
+FieldChallengeTracker.of(v).delivery(worker);
+assert(!ChallengeLedger.unlocked(v, 'wire'));
+FieldChallengeTracker.of(v).pickup(worker, { x: hostileVillage.base.x, y: v.base.y });
+assert(!ChallengeLedger.unlocked(v, 'wire'));
+assert(FieldChallengeContract.cargo(worker));
+FieldChallengeTracker.of(v).delivery(worker);
+assert(ChallengeLedger.unlocked(v, 'wire'));
 const crate = { coreLoot: true, coreSourceId: 901, coreWinnerId: v.id };
-noteDelivery(v, crate);
-noteDelivery(v, { ...crateOrigin(crate), coreLoot: true });
-noteDelivery(v, { ...crate, coreSourceId: 902, coreWinnerId: 402 });
-assert(!isUnlocked(v, 'magnet'));
-noteDelivery(v, { ...crate, coreSourceId: 902 });
-assert(isUnlocked(v, 'magnet'));
-assert(!validCargoMarks({ coreSourceId: 901, coreWinnerId: 0 }));
+FieldChallengeTracker.of(v).delivery(crate);
+FieldChallengeTracker.of(v).delivery({ ...CargoChallengeMark.origin(crate), coreLoot: true });
+FieldChallengeTracker.of(v).delivery({ ...crate, coreSourceId: 902, coreWinnerId: 402 });
+assert(!ChallengeLedger.unlocked(v, 'magnet'));
+FieldChallengeTracker.of(v).delivery({ ...crate, coreSourceId: 902 });
+assert(ChallengeLedger.unlocked(v, 'magnet'));
+assert(!FieldChallengeContract.cargo({ coreSourceId: 901, coreWinnerId: 0 }));
 
 siege.tick = 100;
 const tagged = { lastWire: { villageId: v.id, tick: 69 }, lastSoldierHit: true };
-noteFieldKill(v, tagged, null, TIME.stepMs);
-assert(!isUnlocked(v, 'claw'));
+FieldChallengeTracker.of(v).kill(tagged, null, TIME.stepMs);
+assert(!ChallengeLedger.unlocked(v, 'claw'));
 tagged.lastWire.tick++;
-noteFieldKill(v, tagged, null, TIME.stepMs);
-assert(isUnlocked(v, 'claw'));
+FieldChallengeTracker.of(v).kill(tagged, null, TIME.stepMs);
+assert(ChallengeLedger.unlocked(v, 'claw'));
 const giant = { boss: true, type: 'melee', giant: 6 };
-noteBossContact(v, giant, 'ram');
-noteFieldKill(v, giant, null, TIME.stepMs);
-assert(isUnlocked(v, 'hammer'));
+CombatChallengeTracker.of(v).bossContact(giant, 'ram');
+FieldChallengeTracker.of(v).kill(giant, null, TIME.stepMs);
+assert(ChallengeLedger.unlocked(v, 'hammer'));
 for (const giantId of [6, 6, 1, 4]) {
-    assert(!isUnlocked(v, 'arm'));
+    assert(!ChallengeLedger.unlocked(v, 'arm'));
     const target = { boss: true, giant: giantId };
-    noteBossContact(v, target, 'hammer');
-    noteFieldKill(v, target, null, TIME.stepMs);
+    CombatChallengeTracker.of(v).bossContact(target, 'hammer');
+    FieldChallengeTracker.of(v).kill(target, null, TIME.stepMs);
 }
-assert(isUnlocked(v, 'arm'));
-assert(validFieldMemory(v.stats.challenges.memory));
-assert(!validFieldMemory({ meleeGiants: [-1] }));
+assert(ChallengeLedger.unlocked(v, 'arm'));
+assert(FieldChallengeContract.memory(v.stats.challenges.memory));
+assert(!FieldChallengeContract.memory({ meleeGiants: [-1] }));
 
 const damaged = fresh(),
     village = damaged.villages[0];
 const { base } = village;
 base.hp = base.maxHp * 0.3;
-noteDamage(damaged, base, { factionId: 901 }, null, 100);
-assert(!isUnlocked(village, 'repairHall'));
+CombatChallengeTracker.of(damaged).damage(base, { factionId: 901 }, null, 100);
+assert(!ChallengeLedger.unlocked(village, 'repairHall'));
 for (let i = 0; i < 3; i++) applyCommand(village, { type: 'repair' });
 assert.equal(base.hp, base.maxHp);
-assert(isUnlocked(village, 'repairHall'));
+assert(ChallengeLedger.unlocked(village, 'repairHall'));
 console.log(
     'Field challenge checks: hull distance, no casualty, loot attribution, giant species, wire, full repair PASS',
 );

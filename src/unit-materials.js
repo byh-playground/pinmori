@@ -1,4 +1,4 @@
-import { drawUnitPose } from '@game/unit-rig';
+import { UnitPose } from '@game/unit-rig';
 
 // Bake a second, aligned pass with the same animated joints as the color sheet.
 // R is relief, G is metal coverage, B is the emission mask. The two teams share
@@ -70,7 +70,7 @@ function poseMask(width, half, placed, part, scale) {
         ctx.clip();
         ctx.translate(x - cell[0] * scale, y - cell[1] * scale);
         ctx.scale(scale, scale);
-        drawUnitPose(ctx, type, motion, ms, sample);
+        new UnitPose(ctx, type, sample).draw(motion, ms);
         ctx.restore();
     }
     return ctx.getImageData(0, 0, width, half).data;

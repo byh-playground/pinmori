@@ -1,9 +1,10 @@
+import { FactionRelations } from './content.js';
 import { VillageMind } from './village-mind.js';
-import { machineApproach } from './machine-tactics.js';
+import { MachineApproach } from './machine-tactics.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
 import { TacticalStudies } from './tactical-forecast.js';
 import { statelessRandom } from './simulation-sdk.js';
-import { CONFIG, SALVAGE, hasFacility, hostile } from './sim.js';
+import { CONFIG, SALVAGE, hasFacility } from './sim.js';
 import { ExpeditionValuation } from './expedition-value.js';
 import { CampaignBoards, CampaignNeighborhood } from './board-runtime.js';
 import { EcologyGrid } from './world-ecology.js';
@@ -15,7 +16,7 @@ import { fighterPower } from './campaign-encounters.js';
 import { rulesOf } from './mode-rules.js';
 import { SettlementProfile } from './settlement-profile.js';
 import { hasSalvage } from './salvage.js';
-import { inScanRange, recentlyFighting } from './radar.js';
+import { RadarSurvey } from './radar.js';
 
 const TACTICS = {
     homeLimit: 2300,
@@ -53,13 +54,13 @@ export class VillageTactics {
                 ? radar.scan
                 : null;
         const allowed = (point) => roaming || !v.home || VillageTactics.#distance(v.home, point) <= TACTICS.homeLimit;
-        const fighting = (id) => roaming && recentlyFighting(CampaignBoards.record(v), id, v.elapsedMs);
+        const fighting = (id) => roaming && RadarSurvey.isFighting(CampaignBoards.record(v), id, v.elapsedMs);
 
         const enemies = [];
         let closest = null,
             nearbyForce = 0;
         for (const unit of v.units) {
-            if (unit.hp <= 0 || !hostile(v, unit) || !sees(unit)) continue;
+            if (unit.hp <= 0 || !FactionRelations.opponents(v, unit) || !sees(unit)) continue;
             enemies.push(unit);
             const gap = VillageHull.distance(v.base, unit);
             if (gap > TACTICS.dangerRange || unit.type === 'worker') continue;
@@ -69,7 +70,7 @@ export class VillageTactics {
         const cores = [],
             fortifications = [];
         for (const other of v.villages) {
-            if (other.base.hp <= 0 || !hostile(v, other) || !sees(other.base)) continue;
+            if (other.base.hp <= 0 || !FactionRelations.opponents(v, other) || !sees(other.base)) continue;
             fortifications.push(other);
             if (roaming && other.stronghold) continue;
             const gap = VillageHull.distance(v.base, other.base) - other.base.radius;
@@ -94,7 +95,7 @@ export class VillageTactics {
         const reports = [];
         if (roaming) {
             for (const { village: other } of CampaignBoards.record(v).ecology.dormantVillages) {
-                if (other.stronghold || other.base.hp <= 0 || !hostile(v, other) || !sees(other.base)) continue;
+                if (other.stronghold || other.base.hp <= 0 || !FactionRelations.opponents(v, other) || !sees(other.base)) continue;
                 const { x, y } = other.base;
                 reports.push({
                     target: { x, y, id: other.id },
@@ -107,7 +108,7 @@ export class VillageTactics {
                 // Direct sight supersedes a ping, including sight of an empty spot.
                 if (
                     sees(point) ||
-                    !inScanRange(v.base, point) ||
+                    !RadarSurvey.contains(v.base, point) ||
                     cores.some((c) => c.target.id === point.id) ||
                     reports.some((c) => c.target.id === point.id)
                 )
@@ -291,7 +292,7 @@ export class VillageTactics {
             if (view.allowed(point)) return move('gather', point, node.id ?? null);
         };
         const closeToTarget = (target) => {
-            const approach = machineApproach(v, view, target);
+            const approach = MachineApproach.target(v, view, target);
             if (approach) {
                 // Small adjustments matter for a blade, but do not replace an
                 // in-progress route every time a soldier takes a single step.
@@ -363,7 +364,7 @@ export class VillageTactics {
 
         const remembered = committed ? prior.targetId : null;
         view.rivals = view.reports.length ? view.cores.concat(view.reports) : view.cores;
-        const distant = view.scan?.deposits.filter((node) => !view.sees(node) && inScanRange(v.base, node));
+        const distant = view.scan?.deposits.filter((node) => !view.sees(node) && RadarSurvey.contains(v.base, node));
         view.sites = (distant?.length ? v.nodes.concat(distant) : v.nodes).filter(
             (node) => hasSalvage(node) && (node.id == null || view.sees(node)) && view.allowed(node),
         );

@@ -5,8 +5,8 @@ const { CentipedeMotion } = await import('../src/centipede-motion.js');
 const { unitBodyScale } = await import('../src/campaign-encounters.js');
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const near = (a, b) => assert(Math.abs(a - b) < 1e-7, a + ' vs ' + b);
-const { initArticulation, chainSpec } = await import('../src/articulated-body.js');
-const spec = chainSpec({ type: 'charger', boss: true, giant: 5, level: 1 });
+const { ArticulatedBody } = await import('../src/articulated-body.js');
+const spec = ArticulatedBody.spec({ type: 'charger', boss: true, giant: 5, level: 1 });
 const start = { x: 5000, y: 32000, scale: 1.17 * unitBodyScale(1, true), dir: 0, now: 0, z: 0 };
 
 // Feed the rig explicit poses on a straight or circular track. It must
@@ -117,7 +117,7 @@ stepGame(scene);
 const boss = scene.units.find(u => u.boss);
 assert(boss, 'habitat boss did not wake');
 Object.assign(boss, { boss: true, giant: 5, type: 'charger', level: 1, dir: 0 });
-initArticulation(boss);
+ArticulatedBody.of(boss).initialize();
 const key = 'unit:' + boss.id;
 const bytes = new Uint8Array(EXPEDITION_POSE_BYTES);
 const runtimes = [0, 1].map(() => new PresentationRuntime({ stepMs: TIME.stepMs, delayMs: TIME.stepMs }));

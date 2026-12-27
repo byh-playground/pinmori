@@ -7,7 +7,7 @@ import { UnitLighting } from './unit-lighting.js';
 import { unitMaterials } from './unit-materials.js';
 import { CONFIG } from '@game/sim';
 import { SQUAD_BUILDINGS, squadRoofHeight } from '@game/content';
-import { drawUnitPose, frameTimes, MOTIONS, RIG_WORLD, UNIT_RIGS } from '@game/unit-rig';
+import { UnitPose, MOTIONS, RIG_WORLD, UNIT_RIGS } from '@game/unit-rig';
 import { VILLAGE_CELL } from '@game/village-footprint';
 
 // Rig parts load from their original PNGs relative to this module.
@@ -1061,7 +1061,7 @@ async function createUnitFrames(device) {
         const w = Math.ceil(cell[2] * scale);
         const h = Math.ceil(cell[3] * scale);
         for (const motion of Object.keys(MOTIONS)) {
-            for (const [index, ms] of frameTimes(type, motion).entries()) {
+            for (const [index, ms] of UnitPose.frameTimes(type, motion).entries()) {
                 if (x + w + 2 > width) {
                     y += rowHeight + 4;
                     x = 2;
@@ -1094,12 +1094,12 @@ async function createUnitFrames(device) {
             ctx.translate(frame.x - cell[0] * scale, top - cell[1] * scale);
             ctx.scale(scale, scale);
             let tip;
-            drawUnitPose(ctx, type, motion, ms, image, (p) => {
+            new UnitPose(ctx, type, image, (p) => {
                 tip = {
                     x: cell[0] * RIG_WORLD + (p.x - frame.x) / UNIT_DENSITY,
                     y: cell[1] * RIG_WORLD + (p.y - top) / UNIT_DENSITY,
                 };
-            });
+            }).draw(motion, ms);
             ctx.restore();
             sprites[`unit:${type}:${motion}:${index}${suffix}`] = {
                 tip,
@@ -1158,7 +1158,7 @@ function unitPortrait(type, cell, part) {
     };
     ctx.translate(pad - cell[0] * scale, pad - cell[1] * scale);
     ctx.scale(scale, scale);
-    drawUnitPose(ctx, type, frame.motion, frame.ms, part);
+    new UnitPose(ctx, type, part).draw(frame.motion, frame.ms);
     const maps = unitMaterials(canvas, [frame], canvas.height, part, scale);
     lightPortrait(maps, 1.55);
     ctx.putImageData(maps.albedo, 0, 0);

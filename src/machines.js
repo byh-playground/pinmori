@@ -1,5 +1,5 @@
-import { challengeState, progress } from './challenges.js';
-import { noteBossContact } from './challenge-combat.js';
+import { ChallengeLedger } from './challenges.js';
+import { CombatChallengeTracker, CombatTargetMarks } from './challenge-combat.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
 import { horizontal, vertical, clawMount, rotorRate } from './machine-mounts.js';
 import { machinePlans } from './rect-build.js';
@@ -282,8 +282,8 @@ export function machineDrive(state, rt, hooks, desired, dtMs) {
         (speedGain * dtMs) / 1000,
         Math.max(0, DMath.hypot(base.target.x - base.x, base.target.y - base.y) - length),
     );
-    const tracked = boosted && extra > 0 && challengeState(state);
-    if (tracked && !tracked.unlocked.includes('engine')) tracked.memory.boostTick = state.tick;
+    const tracked = boosted && extra > 0 && ChallengeLedger.view(state);
+    if (tracked) ChallengeLedger.of(state).markBoost(state.tick);
     return { ...desired, x: desired.x + (dx / length) * extra, y: desired.y + (dy / length) * extra };
 }
 
@@ -327,7 +327,7 @@ export function stepMachines(state, rt, hooks) {
             continue;
         }
         const source = { ...mount, side: base.side, factionId: state.factionId, sourceId: base.villageId };
-        const tracked = challengeState(state);
+        const tracked = ChallengeLedger.view(state);
         let unitsHit = 0, bladeMask = 0;
         const touching = [];
         let struck = false;
@@ -357,13 +357,13 @@ export function stepMachines(state, rt, hooks) {
             if (!tracked) return;
             if (target.isCore) {
                 if (type === 'ram' && tracked.memory.boostTick === state.tick)
-                    progress(state, 'engine', 1);
+                    ChallengeLedger.of(state).progress('engine', 1);
                 return;
             }
             if (type === 'wire' && target.hp > 0 && !tracked.unlocked.includes('claw')) {
-                (target.ownerUnit ?? target).lastWire = { villageId: state.id, tick: state.tick };
+                CombatTargetMarks.of(target.ownerUnit ?? target).wire(state.id, state.tick);
             }
-            noteBossContact(state, target.ownerUnit ?? target, type);
+            CombatChallengeTracker.of(state).bossContact(target.ownerUnit ?? target, type);
             if (type === 'vertical' && (!grounded || !((target.link?.vz ?? target.impact?.vzFP) > 0))) return;
             unitsHit++;
             bladeMask |= blades;
@@ -371,11 +371,11 @@ export function stepMachines(state, rt, hooks) {
         if (touching.length) building.contacts = touching;
         else if (building.contacts) delete building.contacts;
         if (unitsHit) {
-            if (type === 'ram') progress(state, 'saw', unitsHit);
-            if (type === 'vertical') progress(state, 'drum', unitsHit);
-            if (type === 'claw') progress(state, 'crusher', unitsHit);
+            if (type === 'ram') ChallengeLedger.of(state).progress('saw', unitsHit);
+            if (type === 'vertical') ChallengeLedger.of(state).progress('drum', unitsHit);
+            if (type === 'claw') ChallengeLedger.of(state).progress('crusher', unitsHit);
             // One body spanning both blades still counts as one victim.
-            if (type === 'saw') progress(state, 'bar', bladeMask === 3 && unitsHit >= 2 ? 2 : 1);
+            if (type === 'saw') ChallengeLedger.of(state).progress('bar', bladeMask === 3 && unitsHit >= 2 ? 2 : 1);
         }
         if (first && struck) signal(state, hooks, building, mount, first, spec.windupMs);
     }

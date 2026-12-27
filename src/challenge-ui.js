@@ -1,5 +1,5 @@
-import { CHALLENGES, challengeState, isUnlocked } from './challenges.js';
-import { rectangleSizes, rectangleTypes } from './rect-build.js';
+import { CHALLENGES, ChallengeLedger } from './challenges.js';
+import { rectangleSizes, FacilityRecipe } from './rect-build.js';
 
 const trophy =
     '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v5a6 6 0 0 1-12 0z" fill="#ffda61"/><path d="M6 6H2v1q0 5 6 5m10-6h4v1q0 5-6 5m-4 3v5m-5 1h10"/></svg>';
@@ -12,7 +12,7 @@ const pin =
 
 const types = Object.keys(CHALLENGES);
 const sizes = new Map();
-for (const [w, h] of rectangleSizes) for (const type of rectangleTypes(w, h)) sizes.set(type, w + '×' + h);
+for (const [w, h] of rectangleSizes) for (const type of FacilityRecipe.types(w, h)) sizes.set(type, w + '×' + h);
 
 // The game owns completion and progress. A pinned challenge is a local view
 // preference. It never changes the player's controls, recipes or objectives.
@@ -117,13 +117,13 @@ export class ChallengePanel {
     }
 
     static locked(v, type) {
-        return Boolean(CHALLENGES[type] && challengeState(v) && !isUnlocked(v, type));
+        return Boolean(CHALLENGES[type] && ChallengeLedger.view(v) && !ChallengeLedger.unlocked(v, type));
     }
 
     #count(type) {
         const goal = CHALLENGES[type].goal;
         return ChallengePanel.locked(this.#state, type)
-            ? Math.min(goal, challengeState(this.#state).progress[type] ?? 0)
+            ? Math.min(goal, ChallengeLedger.view(this.#state).progress[type] ?? 0)
             : goal;
     }
 
@@ -174,7 +174,7 @@ export class ChallengePanel {
     }
 
     show(type) {
-        if (!challengeState(this.#state)) return;
+        if (!ChallengeLedger.view(this.#state)) return;
         this.#focused = type ?? null;
         this.#current = type ? this.#describe(type).tab : this.#category();
         if (!this.#dialog.open) {
@@ -371,7 +371,7 @@ export class ChallengePanel {
 
     sync(v, screen, language) {
         this.#state = v;
-        const enabled = !!challengeState(v) && (screen === 'play' || screen === 'build') && v.status === 'playing';
+        const enabled = !!ChallengeLedger.view(v) && (screen === 'play' || screen === 'build') && v.status === 'playing';
         this.#opener.hidden = !enabled || screen !== 'play';
         this.#build.hidden = !enabled || screen !== 'build';
         if (!enabled) {
@@ -383,7 +383,7 @@ export class ChallengePanel {
             this.#notice.hidden = true;
             return;
         }
-        const record = challengeState(v);
+        const record = ChallengeLedger.view(v);
         const total = record.unlocked.length;
         const landing = record.progress.ram ?? 0;
         if (

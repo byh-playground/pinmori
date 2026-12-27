@@ -180,14 +180,20 @@ export const MULTIPLAYER_PLAYER_FACTIONS = Object.freeze([
     0, ...Array.from({ length: MULTIPLAYER_MAX_PLAYERS - 1 }, (_, i) => FIRST_GUEST_FACTION + i),
 ]);
 const firstVillageFaction = MULTIPLAYER_PLAYER_FACTIONS.at(-1) + 1;
-export const villageFaction = slot => firstVillageFaction + slot;
-export function factionsHostile(a, b) {
+export class FactionRelations {
+    static of(actor) { return actor.factionId ?? actor.side ?? 0; }
+    static opponents(source, target) { return FactionRelations.hostile(FactionRelations.of(source), FactionRelations.of(target)); }
+static village(slot) { return firstVillageFaction + slot; }
+static hostile(a, b) {
     if (a === b) return false;
     // Only a player may contest a regional objective.
     if (a === GUARD_FACTION || b === GUARD_FACTION)
         return MULTIPLAYER_PLAYER_FACTIONS.includes(a === GUARD_FACTION ? b : a);
     return true;
 }
+}
+
+
 
 // Regional objectives only supply identity and location.
 export const STRONGHOLDS = [
@@ -199,132 +205,140 @@ export const STRONGHOLDS = [
     { board: 5, x: 11580, y: 795, factionId: GUARD_FACTION, name: '변전 거대 IC' },
 ];
 
-export function extendContent(config) {
-    config.worldWidth = 12300;
-    config.landmarks = [
-        [3, 'fixedChip', 560, 330, 1.4, 42],
-        [3, 'resistor', 970, 1050, 1.3, 32],
-        [3, 'spool', 1280, 395, 1.35, 30],
-        [4, 'capBlue', 500, 525, 1.9, 45],
-        [4, 'capTeal', 705, 1000, 1.9, 45],
-        [4, 'capBlue', 1000, 610, 2.1, 50],
-        [4, 'capTeal', 1260, 1080, 1.9, 45],
-        [4, 'capBlue', 1480, 400, 1.8, 42],
-        [5, 'spool', 450, 850, 1.8, 40],
-        [5, 'fixedChip', 745, 370, 1.55, 45],
-        [5, 'spool', 875, 1080, 1.9, 43],
-        [5, 'fixedChip', 1250, 565, 1.5, 42],
-        [5, 'capTeal', 1490, 1050, 1.65, 39],
-    ].map(([board, asset, x, y, scale, r], i) => ({
-        id: i,
-        board,
-        asset,
-        x: board * 2100 + x,
-        y,
-        scale,
-        r,
-    }));
-    const roster = [
-        ['artillery', '곡사포병', '예고한 위치에 곡사탄을 떨어뜨려 적을 밀어냅니다.', '#dca979'],
-        ['piercer', '관통포병', '조준 뒤 일직선의 적들을 관통합니다.', '#8dbbcc'],
-        ['charger', '돌파병', '짧은 돌진으로 접촉한 적 전열을 밀어냅니다.', '#dc9470'],
-        ['electric', '전격병', '가까운 적 사이를 잇는 전격을 방출합니다.', '#81c5ce'],
-        ['repair', '수리병', '다친 아군과 코어에 접근해 전류로 수리합니다.', '#9fbb82'],
-        [
-            'bomber',
-            '자폭병',
-            '적에게 도약해 착지한 뒤 폭발합니다. 도약할 수 없으면 지상에서 점화하며, 폭발은 적에게만 피해와 밀림을 주고 가까운 적 자폭병을 점화합니다.',
-            '#f4c274',
-        ],
-    ];
-    for (const [id, name, description, color] of roster) {
-        const stats = UNIT_STATS[id];
-        config.units[id] = {
-            name,
-            description,
-            ...stats,
-            radius: 10,
-            color,
-            frontOffset: stats.range < 50 ? 45 : -35,
-        };
+// Assembly mutates only its owned fresh definition, never a shared caller-owned config.
+export class CampaignContent {
+    constructor(base) {
+        this.definition=base;
+        this.#populate();
     }
-    for (const [id, facility] of Object.entries(SQUAD_BUILDINGS)) {
-        const { type, capacity } = facility.squad;
-        const unit = config.units[type];
-        config.buildings[id] = {
-            ...facility,
-            description: unit.name + ' ' + capacity + '명 · ' + unit.description,
+    #populate() {
+        const config=this.definition;
+        config.worldWidth = 12300;
+        config.landmarks = [
+            [3, 'fixedChip', 560, 330, 1.4, 42],
+            [3, 'resistor', 970, 1050, 1.3, 32],
+            [3, 'spool', 1280, 395, 1.35, 30],
+            [4, 'capBlue', 500, 525, 1.9, 45],
+            [4, 'capTeal', 705, 1000, 1.9, 45],
+            [4, 'capBlue', 1000, 610, 2.1, 50],
+            [4, 'capTeal', 1260, 1080, 1.9, 45],
+            [4, 'capBlue', 1480, 400, 1.8, 42],
+            [5, 'spool', 450, 850, 1.8, 40],
+            [5, 'fixedChip', 745, 370, 1.55, 45],
+            [5, 'spool', 875, 1080, 1.9, 43],
+            [5, 'fixedChip', 1250, 565, 1.5, 42],
+            [5, 'capTeal', 1490, 1050, 1.65, 39],
+        ].map(([board, asset, x, y, scale, r], i) => ({
+            id: i,
+            board,
+            asset,
+            x: board * 2100 + x,
+            y,
+            scale,
+            r,
+        }));
+        const roster = [
+            ['artillery', '곡사포병', '예고한 위치에 곡사탄을 떨어뜨려 적을 밀어냅니다.', '#dca979'],
+            ['piercer', '관통포병', '조준 뒤 일직선의 적들을 관통합니다.', '#8dbbcc'],
+            ['charger', '돌파병', '짧은 돌진으로 접촉한 적 전열을 밀어냅니다.', '#dc9470'],
+            ['electric', '전격병', '가까운 적 사이를 잇는 전격을 방출합니다.', '#81c5ce'],
+            ['repair', '수리병', '다친 아군과 코어에 접근해 전류로 수리합니다.', '#9fbb82'],
+            [
+                'bomber',
+                '자폭병',
+                '적에게 도약해 착지한 뒤 폭발합니다. 도약할 수 없으면 지상에서 점화하며, 폭발은 적에게만 피해와 밀림을 주고 가까운 적 자폭병을 점화합니다.',
+                '#f4c274',
+            ],
+        ];
+        for (const [id, name, description, color] of roster) {
+            const stats = UNIT_STATS[id];
+            config.units[id] = {
+                name,
+                description,
+                ...stats,
+                radius: 10,
+                color,
+                frontOffset: stats.range < 50 ? 45 : -35,
+            };
+        }
+        for (const [id, facility] of Object.entries(SQUAD_BUILDINGS)) {
+            const { type, capacity } = facility.squad;
+            const unit = config.units[type];
+            config.buildings[id] = {
+                ...facility,
+                description: unit.name + ' ' + capacity + '명 · ' + unit.description,
+            };
+        }
+        config.units.bomber.radius = 9;
+        config.units.charger.radius *= 2;
+        config.units.electric.radius = config.units.charger.radius;
+        // Only the charger is drawn as a heavy body. Collision is independent of art.
+        config.units.charger.renderScale = 0.94 * 2;
+        config.units.repair.heal = { amount: 50, energy: 1 };
+        config.units.artillery.special = {
+            kind: 'artillery',
+            tellMs: 1000,
+            range: 800,
+            minRange: 100,
+            blastRadius: 75,
+            flightMs: 800,
+            shellRadius: 7,
+            recoverMs: 350,
+            cooldownMs: 3000,
+            damage: 150,
+            impulse: 255,
         };
-    }
-    config.units.bomber.radius = 9;
-    config.units.charger.radius *= 2;
-    config.units.electric.radius = config.units.charger.radius;
-    // Only the charger is drawn as a heavy body. Collision is independent of art.
-    config.units.charger.renderScale = 0.94 * 2;
-    config.units.repair.heal = { amount: 50, energy: 1 };
-    config.units.artillery.special = {
-        kind: 'artillery',
-        tellMs: 1000,
-        range: 800,
-        minRange: 100,
-        blastRadius: 75,
-        flightMs: 800,
-        shellRadius: 7,
-        recoverMs: 350,
-        cooldownMs: 3000,
-        damage: 150,
-        impulse: 255,
-    };
-    config.units.charger.special = {
-        kind: 'charger',
-        tellMs: 1000,
-        range: UNIT_BASE.rangedRange,
-        distance: 180,
-        width: 58,
-        chargeMs: 500,
-        recoverMs: 550,
-        cooldownMs: 1500,
-        // Used only for roster valuation. Hits read the solver's impulse.
-        referenceDamage: 100,
-    };
-    config.units.bomber.special = {
-        kind: 'fuse',
-        tellMs: 1000,
-        chainTellMs: 450,
-        range: 60,
-        blastRadius: 75,
-        damage: 75,
-        impulse: 255,
-        leap: { maxDistance: 300, tellMs: 300 },
-    };
-    config.units.piercer.special = {
-        kind: 'piercer',
-        tellMs: 550,
-        range: 600,
-        width: 22,
-        recoverMs: 300,
-        cooldownMs: 2000,
-        damage: 100,
-        penetrations: 5,
-    };
-    for (const [i, name, palette, subtitle] of [
-        [3, '구리 배선 평원', '#ae8260', '돌파병과 자폭병의 돌진 전장'],
-        [4, '커패시터 지대', '#527f91', '곡사포와 전격의 교차 사선'],
-        [5, '전원부 공업지대', '#667078', '관통포와 장갑 전열이 교전하는 기판'],
-    ]) {
-        config.boards.push({ id: i, x: i * 2100, y: 0, w: 1800, h: 1500, name, palette, subtitle });
-    }
-    // 모든 기판 사이에 대형 마을과 병력이 함께 지날 수 있는 통행 폭을 사용한다.
-    const bridgeHeight = 600;
-    config.bridges = config.boards.slice(1).map((board, id) => {
-        const previous = config.boards[id];
-        const x = previous.x + previous.w;
-        return {
-            id,
-            x,
-            y: previous.y + (previous.h - bridgeHeight) / 2,
-            w: board.x - x,
-            h: bridgeHeight,
+        config.units.charger.special = {
+            kind: 'charger',
+            tellMs: 1000,
+            range: UNIT_BASE.rangedRange,
+            distance: 180,
+            width: 58,
+            chargeMs: 500,
+            recoverMs: 550,
+            cooldownMs: 1500,
+            // Used only for roster valuation. Hits read the solver's impulse.
+            referenceDamage: 100,
         };
-    });
+        config.units.bomber.special = {
+            kind: 'fuse',
+            tellMs: 1000,
+            chainTellMs: 450,
+            range: 60,
+            blastRadius: 75,
+            damage: 75,
+            impulse: 255,
+            leap: { maxDistance: 300, tellMs: 300 },
+        };
+        config.units.piercer.special = {
+            kind: 'piercer',
+            tellMs: 550,
+            range: 600,
+            width: 22,
+            recoverMs: 300,
+            cooldownMs: 2000,
+            damage: 100,
+            penetrations: 5,
+        };
+        for (const [i, name, palette, subtitle] of [
+            [3, '구리 배선 평원', '#ae8260', '돌파병과 자폭병의 돌진 전장'],
+            [4, '커패시터 지대', '#527f91', '곡사포와 전격의 교차 사선'],
+            [5, '전원부 공업지대', '#667078', '관통포와 장갑 전열이 교전하는 기판'],
+        ]) {
+            config.boards.push({ id: i, x: i * 2100, y: 0, w: 1800, h: 1500, name, palette, subtitle });
+        }
+        // 모든 기판 사이에 대형 마을과 병력이 함께 지날 수 있는 통행 폭을 사용한다.
+        const bridgeHeight = 600;
+        config.bridges = config.boards.slice(1).map((board, id) => {
+            const previous = config.boards[id];
+            const x = previous.x + previous.w;
+            return {
+                id,
+                x,
+                y: previous.y + (previous.h - bridgeHeight) / 2,
+                w: board.x - x,
+                h: bridgeHeight,
+            };
+        });
+    }
 }
