@@ -47,7 +47,7 @@ function scanDesign(state, village) {
 }
 
 // Only the paid pulse calls this query. Snapshot values, never references to mutable
-// entities. Scanning reads sleeping groups without waking them or changing fog.
+// entities. Scanning reads sleeping habitats without waking them or changing fog.
 export function sampleRadar(state) {
     const boardId = processingBoardId(state);
     const board = boardRecord(state, boardId);
@@ -88,38 +88,39 @@ export function sampleRadar(state) {
             ...(detailed && recentlyFighting(board, v.id, state.elapsedMs) && { fighting: true }),
         }));
 
-    const threats = scouting ? [] : groupSignals(state, board.units, p => inScanRange(state.base, p) && local(p),
+    const threats = scouting ? [] : threatSignals(state, board.units, p => inScanRange(state.base, p) && local(p),
         sleepingNear(board.ecology, state.base, radius));
     return { x, y, deposits, villages, threats };
 }
 
-export function groupSignals(state, units, contains, sleeping = []) {
-    const groups = new Map();
+// Threat signals are giant habitats in detailed (single) radar and village
+// forces in shared radar. A habitat signal carries its species so the map
+// can label the landmark instead of an anonymous dot.
+export function threatSignals(state, units, contains, sleeping = []) {
+    const signals = new Map();
     const detailed = rulesOf(state.world ?? state).localRadar;
     function observe(unit) {
         if (unit.hp <= 0 || unit.type === 'worker' || !hostile(state.base, unit)) return;
         if ((detailed && unit.villageId != null) || !contains(unit)) return;
         const distance = (unit.x - state.base.x) ** 2 + (unit.y - state.base.y) ** 2;
         if (unit.villageId == null && !unit.spawnOrigin) return;
-        const key = unit.villageId ?? -(unit.spawnOrigin.groupId + 1);
-        const candidate = groups.get(key);
-        // A boss takes priority within a group. Resolve ties independently of
-        // the order in which chunks were loaded or replicas were merged.
-        const boss = Boolean(unit.boss);
-        if (candidate) {
-            const better = boss !== candidate.boss
-                ? boss
-                : distance < candidate.distance ||
-                  (distance === candidate.distance && unit.id < candidate.id);
-            if (!better) return;
-        }
-        groups.set(key, { distance, id: unit.id, boss, unit });
+        const key = unit.villageId ?? -(unit.spawnOrigin.habitatId + 1);
+        const candidate = signals.get(key);
+        // Resolve ties independently of the order in which chunks were
+        // loaded or replicas were merged.
+        if (candidate && (distance > candidate.distance ||
+            (distance === candidate.distance && unit.id >= candidate.id))) return;
+        signals.set(key, { distance, id: unit.id, unit });
     }
     units.forEach(observe);
     sleeping.forEach(observe);
     const center = (value) => (Math.floor(value / CELL) + 0.5) * CELL;
-    return Array.from(groups.values())
-        .sort((a, b) => Number(b.boss) - Number(a.boss) || a.distance - b.distance || a.id - b.id)
+    return Array.from(signals.values())
+        .sort((a, b) => Number(Boolean(b.unit.boss)) - Number(Boolean(a.unit.boss)) ||
+            a.distance - b.distance || a.id - b.id)
         .slice(0, RADAR_LIMITS.threats)
-        .map(({ unit, boss }) => ({ x: center(unit.x), y: center(unit.y), boss }));
+        .map(({ unit }) => ({
+            x: center(unit.x), y: center(unit.y), boss: Boolean(unit.boss),
+            ...(unit.boss && { giant: unit.giant, habitat: unit.spawnOrigin.habitatId }),
+        }));
 }

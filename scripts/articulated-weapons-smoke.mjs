@@ -28,6 +28,7 @@ function encounter(type, distance) {
     const boss = world.units.at(-1);
     boss.type = 'charger';
     boss.boss = true;
+    boss.giant = 5;
     const { spacing: stride } = chainSpec(boss);
     const x = origin.x + distance + 6 * stride, y = origin.y;
     Object.assign(boss, { x, y, homeX:x, homeY:y,

@@ -76,7 +76,7 @@ export function createSimulationRuntime(
             portals,
             strongholds,
             deposits,
-            groups,
+            jumpTarget,
             guardedSites,
             station,
         } = boardDefinition(player);
@@ -98,7 +98,7 @@ export function createSimulationRuntime(
                 portals,
                 strongholds,
                 deposits,
-                groups: groups.map(({ starterHome }) => ({ starterHome })),
+                jumpTarget,
                 guardedSites,
                 station,
             },

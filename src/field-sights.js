@@ -5,7 +5,7 @@ import { hasSalvage } from '@game/salvage';
 // evidence that a fight or a delivery is still happening.
 export function fieldSights(shown) {
     const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-    const groups = new Map();
+    const giants = new Map();
     const events = new Map();
     const villages = new Map(shown.villages.filter(v => v.id !== shown.localVillageId && v.base.hp > 0)
         .map(v => [v.id, v]));
@@ -22,32 +22,27 @@ export function fieldSights(shown) {
                 key: 'village:' + village.id, kind: firing ? 'fight' : 'haul',
                 point: u, crest: village.crest, identity: village.base.identity,
             });
-        } else if (u.spawnOrigin && u.villageId == null) {
-            const { groupId, generation } = u.spawnOrigin;
-            const key = 'patrol:' + groupId + ':' + generation;
-            if (!groups.has(key)) groups.set(key, { kind: 'patrol', key, point: u, count: 0, roles: new Map() });
-            const group = groups.get(key);
-            group.count++;
-            group.roles.set(u.type, (group.roles.get(u.type) ?? 0) + 1);
-            if (group.point.type === 'melee' && u.type !== 'melee') group.point = u;
+        } else if (u.boss && u.spawnOrigin && u.villageId == null) {
+            const key = 'giant:' + u.spawnOrigin.habitatId + ':' + u.spawnOrigin.generation;
+            giants.set(key, { kind: 'giant', key, point: u, giant: u.giant });
         }
     }
-    const patrols = [...groups.values()];
+    const giantSites = [...giants.values()];
     const mines = [];
     for (const node of shown.nodes) {
         if (node.deposit == null || !hasSalvage(node) || distance(node, shown.base) <= SALVAGE.villageRadius) continue;
-        // A nearby patrol can move away. The badge is a live sighting, never a permanent mine trait.
+        // A nearby giant can move away. The badge is a live sighting, never a permanent mine trait.
         let guard;
         let gap = SALVAGE.searchRadius;
-        for (const group of patrols) {
-            const d = distance(group.point, node);
+        for (const site of giantSites) {
+            const d = distance(site.point, node);
             if (d > gap) continue;
-            guard = group;
+            guard = site;
             gap = d;
         }
         mines.push({ kind: 'mine', key: 'mine:' + node.id, point: node, guard });
     }
-    const sites = [...mines, ...events.values(), ...patrols];
+    const sites = [...mines, ...events.values(), ...giantSites];
     for (const site of sites) site.distance = distance(shown.base, site.point);
     return sites.sort((a,b) => a.distance - b.distance);
 }
@@ -78,7 +73,7 @@ export function edgeSights(sites, project, width, height) {
     const choices = mine ? [mine] : [];
     const separated = s => choices.every(c =>
         Math.abs(s.edge.x - c.edge.x) >= 106 || Math.abs(s.edge.y - c.edge.y) >= 58);
-    for (const kind of ['fight', 'haul', 'patrol', 'mine']) {
+    for (const kind of ['fight', 'haul', 'giant', 'mine']) {
         if (choices.length === 2) break;
         const next = options.find(s => s.kind === kind && s.key !== mine?.guard?.key && separated(s));
         if (next) choices.push(next);

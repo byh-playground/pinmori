@@ -233,7 +233,7 @@ const idle = createGame({ seed: 271828 });
 const record = boardRecord(idle);
 const settlements = savedBoardVillages(record).filter(v => v.villageSlot != null);
 const guard = savedBoardVillages(record).find(v => v.stronghold);
-assert.equal(settlements.length, 32);
+assert.equal(settlements.length, 33); // 32 route villages plus the weak opening village
 assert.equal(new Set(settlements.map(v => v.factionId)).size, settlements.length);
 for (const v of settlements) {
     assert(!hostile(v, guard) && !hostile(guard, v));
@@ -289,7 +289,7 @@ const damaged = expeditionValue({ ...actor, base: { ...actor.base, hp: 1500 }, r
 assert(damaged.attack(rival) < damaged.gather(ore));
 const clusters = [0, 1, 2].map(() => []);
 const board = (await import('@game/board-runtime')).boardDefinition(idle);
-for (const site of board.villages) {
+for (const site of board.villages.filter(site => !site.opening)) {
     const veins = board.deposits.filter(d => d.clusterId === site.id);
     clusters[site.rank].push(veins.reduce((sum, vein) => sum + vein.perSecond, 0));
 }
@@ -309,7 +309,7 @@ async function checkVillageHistory() {
     const field = boardRecord(story);
     const villages = savedBoardVillages(field).filter(v => v.identity);
     const names = villages.map(v => v.name);
-    assert.equal(new Set(names).size, 32);
+    assert.equal(new Set(names).size, 33);
     for (const v of villages) assert.equal(v.name, identityName(v.identity));
     const badges = villages.map(v => {
         const next = makeIdentity(story.seed, 0, v.villageSlot, v.villageSlot % 3);
@@ -472,11 +472,17 @@ await checkVillageHistory();
     console.log('Village movement resumes after landing; in-flight move and recall take priority: OK');
 
     const push = createGame({ seed });
+    // Wake the weak opening village so its garrison provides the enemy body.
+    const opening = push.villages.find(v => v.opening);
+    const wakeDx = opening.base.x - 700 - push.base.x, wakeDy = opening.base.y - push.base.y;
+    push.base.x += wakeDx; push.base.y += wakeDy;
+    for (const unit of push.units) { unit.x += wakeDx; unit.y += wakeDy; }
+    stepGame(push); stepGame(push);
     const y = push.base.y;
     const landingX = push.base.x + shortDistance;
     const half = villageShape(push.base).halfHeight;
     const ally = push.units.find(u => u.factionId === 0);
-    const enemy = push.units.find(u => u.factionId !== 0);
+    const enemy = push.units.find(u => u.villageId === opening.id && u.type === 'melee');
     assert(ally && enemy);
     push.units.splice(0, push.units.length, ally, enemy);
     for (const [unit, side] of [[ally, -1], [enemy, 1]]) {
@@ -497,7 +503,7 @@ await checkVillageHistory();
     assert(enemy.y > ey && ally.y < ay, 'existing contact solver moves both bodies');
 
     const hit = createGame({ seed });
-    const npc = savedBoardVillages(boardRecord(hit))[1];
+    const npc = savedBoardVillages(boardRecord(hit)).find(v => v.villageSlot != null && !v.opening);
     const halfSum = villageShape(hit.base).halfWidth + villageShape(npc.base).halfWidth;
     npc.base.x = hit.base.x + halfSum + 6;
     npc.base.y = hit.base.y;
@@ -535,7 +541,7 @@ await checkVillageHistory();
     assert(Math.abs(turning.base.heading - heading) > 0.01, 'ground steering resumes after landing');
 
     const opposing = createGame({ seed });
-    const other = savedBoardVillages(boardRecord(opposing))[1];
+    const other = savedBoardVillages(boardRecord(opposing)).find(v => v.villageSlot != null && !v.opening);
     other.base.x = opposing.base.x + 365;
     other.base.y = opposing.base.y;
     other.base.heading = other.base.dir = Math.PI;

@@ -81,7 +81,7 @@ import {
     squadPlan, openingJumpDirection,
     scoutRecommendation,
     scoutOrderMatches,
-    observedPatrols,
+    openingVillage,
 } from '@game/guide';
 
 import { createLoop } from '@gamekit/simloop';
@@ -1940,28 +1940,20 @@ function observedChallenges(view) {
     const rivals = view.villages.filter(point => !point.fighting && !point.interception);
     if (view.stronghold?.power && !view.stronghold.cleared && !view.stronghold.interception)
         rivals.push({ ...view.stronghold, kind: 'gate' });
-    return observedPatrols(state, view).concat(rivals.map(point => ({
+    return rivals.map(point => ({
         ...point, kind: point.kind ?? 'village', strength: point.power.full,
-    })));
+    }));
 }
 
 function refreshChallenge(target, view, observed) {
     if (!target) return null;
-    const contact = observed.find(point => point.kind === target.kind && point.id === target.id &&
-        point.generation === target.generation);
+    const contact = observed.find(point => point.kind === target.kind && point.id === target.id);
     if (contact) {
-        const { x, y, unitId } = contact;
-        Object.assign(target, { x, y, unitId });
+        Object.assign(target, { x: contact.x, y: contact.y });
         target.strength = Math.max(target.strength, contact.strength);
     }
     if (!target.order && scoutOrderMatches(state, target)) target.order = { x: state.order.x, y: state.order.y };
     const atLastPosition = sees(target);
-    if (target.kind === 'patrol') {
-        if (!atLastPosition && !target.order) return target;
-        const group = boardRecord(state).ecology.groups[target.id];
-        const gone = group?.generation !== target.generation || !group.members.some(member => member.entityId != null);
-        return gone ? null : target;
-    }
     if (target.kind === 'gate') return state.clearedRegions.includes(view.boardId) ? null : target;
     if (view.lastVictory?.id === target.id || (atLastPosition && !view.villages.some(point => point.id === target.id)))
         return null;
@@ -1987,9 +1979,6 @@ function reconPoint(view, rejected) {
         !rejected.has(chunkAt(point.x, point.y)) &&
         !dangers.some(enemy => DMath.hypot(enemy.x - point.x, enemy.y - point.y) < simulationChunk);
     const unknown = point => !view.chunks.has(chunkAt(point.x, point.y)) && safe(point);
-    const signals = (view.reading?.threats ?? []).filter(point => !point.boss && unknown(point));
-    if (signals.length) return signals.reduce((best, p) =>
-        DMath.hypot(p.x - state.base.x, p.y - state.base.y) < DMath.hypot(best.x - state.base.x, best.y - state.base.y) ? p : best);
     // Choose the nearest unmapped lane rather than sending the player to a random compass heading.
     let best = null, nearest = Infinity;
     for (let y = simulationChunk / 2; y < height; y += simulationChunk) {
@@ -2128,8 +2117,7 @@ function expeditionGoalContent() {
     };
     if (goal.kind === 'fight') {
         const target = goal.point;
-        const name = target.kind === 'patrol' ? tr('적 순찰대', 'Enemy patrol')
-            : target.kind === 'gate' ? strongholdLabel(target) : compactVillageName(target, false);
+        const name = target.kind === 'gate' ? strongholdLabel(target) : compactVillageName(target, false);
         const warning = !(view.power.troops > 0) ? tr('병력 충원 중', 'Replenishing squads')
             : target.order && target.strength > view.power.troops * 1.2 ? tr('⚠ 병력 감소', '⚠ Reduced forces')
                 : target.routeGate ? tr('다음 기판 개방', 'Opens the next board') : '';
@@ -2168,11 +2156,10 @@ function useExpeditionGoal(presented, action) {
         if (exploration(state).power.troops <= 0) return toast(tr('병력이 충원되는 중이에요.', 'Waiting for reinforcements.'), true);
         const { point } = current;
         point.order = { x: point.x, y: point.y };
-        const id = point.kind === 'patrol' ? point.unitId : point.id;
         selectCommand('attack');
         follow = true;
-        issue({ type: 'attack', ...point.order, targetId: sees(point) ? id : null });
-        if (point.kind !== 'patrol') watchBattle(point);
+        issue({ type: 'attack', ...point.order, targetId: sees(point) ? point.id : null });
+        watchBattle(point);
         return;
     }
     if (current.kind === 'scout') return sendScout(exploration(state), current.point);
@@ -2597,30 +2584,13 @@ function freeCellPoint(type, width = 1) {
     return null;
 }
 function guideHuntTarget() {
-    const shown = displayedWorld(), base = shown?.base ?? state.base;
     if (state.stats.kills && !huntAdvancing(state, guide)) {
         const drop = nearbySalvage().find(node => node.deposit == null && node.force === 1);
         if (drop) return { x: drop.x, y: drop.y, loot: true };
     }
-    const groups = state.openWorld?.boards?.[getCampaignBoard(state)]?.ecology.groups;
-    const lane = getCircuitLane(state);
-    const mine = lane && nearbySalvage().find(node => node.deposit != null && node.force === 1);
-    let camp = null, starterFound = false, best = Infinity;
-    for (const u of shown?.units ?? []) {
-        if (u.side !== 1 || u.hp <= 0 || (state.openWorld && !campaignVisible(state, u))) continue;
-        const d = DMath.hypot(u.x - base.x, u.y - base.y);
-        if (u.id === guide.huntUnitId) {
-            camp = u;
-            break;
-        }
-        const starter = groups?.[u.spawnOrigin?.groupId]?.classId === OPEN_WORLD.starter.classId;
-        const score = mine && starter ? DMath.hypot(u.x - mine.x, u.y - mine.y) : d;
-        if ((starter && !starterFound) || (starter === starterFound && score < best)) {
-            camp = u; starterFound = starter; best = score;
-        }
-    }
-    guide.huntUnitId = camp?.id ?? null;
-    return camp;
+    const target = openingVillage(state);
+    guide.huntVillageId = target?.id ?? null;
+    return target;
 }
 function focusGuideHunt({ allowPaused = false } = {}) {
     if (
@@ -2665,7 +2635,7 @@ function focusGuideParts(includeLoot = false) {
     }
     if (!target) {
         setMapOpen(true);
-        toast(tr('회로 지도에서 광맥이나 적 무리를 찾아요.', 'Look for a deposit or enemy group on the circuit map.'));
+        toast(tr('회로 지도에서 광맥이나 적 마을을 찾아요.', 'Look for a deposit or enemy village on the circuit map.'));
         return;
     }
     guide.salvage = { id: target.node.id, tick: state.tick, target };
@@ -2773,9 +2743,7 @@ function scoutFightContent() {
     };
     const target = scoutRecommendation(state, guide, view);
     if (!target) return scoutSearchContent(view);
-    const name = target.kind === 'village'
-        ? tr('정찰한 적 마을', 'Scouted village')
-        : tr('정찰한 적 무리', 'Scouted enemy group');
+    const name = tr('정찰한 적 마을', 'Scouted village');
     const advancing = scoutOrderMatches(state, target);
     const marker = goalMarker(target);
     return {
@@ -2824,7 +2792,7 @@ function advanceScoutFight(presented) {
     const target = scoutRecommendation(state, guide, view);
     if (!target || target !== presented) return renderGuide();
     if (view.power.troops <= 0) return toast(tr('병영에서 충원 중이에요.', 'Waiting for reinforcements.'), true);
-    const id = target.kind === 'patrol' ? target.unitId : target.id;
+    const id = target.id;
     const point = { x: target.x, y: target.y };
     if (!target.order) target.kills = state.stats.kills;
     target.order = point;
@@ -2949,7 +2917,7 @@ function guideContent(id) {
         };
         return {
             title: hunt.loot ? tr('떨어진 부품 쪽으로 진격하세요', 'Advance toward the dropped parts')
-                : tr('작은 적 무리를 누르세요', 'Tap a small group of enemies'),
+                : tr('약한 적 마을을 누르세요', 'Tap the weak enemy village'),
             detail: goalDirection(hunt, point),
             point, enemyPoint: hunt.loot ? null : point,
             focusHunt: !point,
@@ -2967,7 +2935,7 @@ function renderTrackerAction(button, content) {
     let label = content.actionLabel ?? (action ? tr(...trackerActions[action]) : '');
     guideFocus = use ?? null;
     if (!use && (focusHunt || focusParts || focusCell)) {
-        label ||= focusHunt ? tr('사냥터', 'Hunt site') : focusParts ? tr('부품 위치', 'Find parts') : tr('자리 보기', 'Show cell');
+        label ||= focusHunt ? tr('적 마을', 'Enemy village') : focusParts ? tr('부품 위치', 'Find parts') : tr('자리 보기', 'Show cell');
         guideFocus = focusHunt ? focusGuideHunt : focusParts ? focusGuideParts : focusVillage;
     }
     if (!guideFocus && target) {
@@ -2990,8 +2958,8 @@ function renderTrackerAction(button, content) {
 let inspectedSite = null;
 function sightName(site) {
     if (site.kind === 'mine') return tr('광맥', 'Deposit') + ' · ' + Math.floor(site.point.parts);
-    if (site.kind === 'patrol')
-        return Array.from(site.roles, ([type, count]) => unitName(type) + ' ×' + count).join(' · ');
+    if (site.kind === 'giant')
+        return tr(GIANTS[site.giant].name, GIANTS[site.giant].en);
     const name = site.identity ? identityName(site.identity, settings.language) : tr('다른 마을', 'Rival');
     return joinStatus(name, site.kind === 'fight' ? tr('교전 중', 'Fighting') : tr('운반 중', 'Hauling'));
 }
@@ -3017,28 +2985,17 @@ function inspectSite(key) {
 
 function sightContent(site) {
     const mine = site.kind === 'mine';
-    const patrol = site.kind === 'patrol';
+    const giant = site.kind === 'giant';
     return {
         title: sightName(site),
         detail: site.guard ? sightName(site.guard) : '',
-        action: mine ? 'move' : patrol ? 'advance' : null,
-        use: !mine && !patrol ? null : () => {
+        action: mine ? 'move' : giant ? 'advance' : null,
+        use: !mine && !giant ? null : () => {
             if (scenePaused() || inspectedSite?.key !== site.key) return;
             const current = liveSight(site.key);
             if (!current) return focusVillage();
             if (mine) return moveToDeposit(current.point);
             const { id, x, y } = current.point;
-            const view = exploration(state);
-            const origin = current.point.spawnOrigin;
-            const patrol = observedPatrols(state, view).find(p =>
-                p.id === origin.groupId && p.generation === origin.generation);
-            if (patrol) {
-                const visit = recommendationVisit(view);
-                visit.view = null;
-                visit.target = { ...patrol, x, y, unitId: id, order: { x, y }, selectedStrength: view.power.troops };
-                if (view.reading && !settings.guideOff && GUIDE_STEPS[guide.step]?.id === 'scout-fight')
-                    guide.scout = { ...visit.target, kills: state.stats.kills };
-            }
             selectedCommand = 'attack';
             updateCommandBar();
             issue({ type: 'attack', x, y, targetId: id });
@@ -3096,7 +3053,7 @@ function updateFieldSights() {
         setAttribute(button, 'aria-label', tr('둘러보기 · ', 'Look at ') + title);
         setAttribute(button, 'title', title);
         setText(button.querySelector('b'), kind === 'mine' ? Math.floor(point.parts)
-            : kind === 'patrol' ? site.count : site.crest?.mark ?? tr('마을', 'IC'));
+            : kind === 'giant' ? tr('보스', 'Boss') : site.crest?.mark ?? tr('마을', 'IC'));
         const transform = `translate(${edge.x}px,${edge.y}px) translate(-50%,-50%)`;
         if (button.style.transform !== transform) button.style.transform = transform;
         const bearing = edge.angle.toFixed(2) + 'rad';
@@ -3163,7 +3120,7 @@ function renderGuide() {
     const enemyLabel = $('guide-enemy');
     enemyLabel.hidden = !enemyPoint;
     if (enemyPoint) {
-        setText(enemyLabel.lastElementChild, teaching && id !== 'scout-fight' ? tr('적 무리', 'Enemy group') : '');
+        setText(enemyLabel.lastElementChild, teaching && id !== 'scout-fight' ? tr('약한 적 마을', 'Weak enemy village') : '');
         const x = Math.round(enemyPoint.x);
         const y = Math.round(enemyPoint.y - 8);
         enemyLabel.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`;
@@ -3782,6 +3739,7 @@ function drawRadarSignals(radar, snapshot, reading, expanded) {
 }
 function contactKey(kind, point) {
     if (kind === 'village') return kind + '/' + point.id;
+    if (kind === 'threat' && point.boss) return kind + '/habitat/' + point.habitat;
     return kind + '/' + point.x + '/' + point.y;
 }
 function mapContacts(snapshot, reading, objective) {
@@ -3812,7 +3770,7 @@ function mapContacts(snapshot, reading, objective) {
 function contactName({ kind, point }) {
     if (kind === 'village') return fieldICName(point, false);
     if (kind === 'pad') return tr('ϟ 충전소', 'ϟ Charger');
-    if (kind === 'threat') return point.boss ? tr('▲ 보스', '▲ Boss') : tr('▲ 적 무리', '▲ Enemies');
+    if (kind === 'threat') return point.boss ? '▲ ' + tr(GIANTS[point.giant].name, GIANTS[point.giant].en) : tr('▲ 적 병력', '▲ Enemy forces');
     const name = point.large ? tr('■ 대형 광맥', '■ Rich deposit') : tr('■ 광맥', '■ Deposit');
     return name + (point.parts == null ? '' : ' · ' + Math.floor(point.parts).toLocaleString());
 }

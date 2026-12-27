@@ -15,7 +15,7 @@ function place({x,y}) {
     }
     Object.assign(v.base,{x,y});
 }
-for(const to of [1,2]){
+for(const to of [1,3]){
     place(getWorldPortals(v).find(p=>p.to===to));
     stepGame(world,[{type:'portal',to,playerId}]);
     assert.equal(v.boardId,to);

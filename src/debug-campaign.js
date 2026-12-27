@@ -1,5 +1,5 @@
 import { CHALLENGES } from './challenges.js';
-import { GIANTS, giantId } from './giants.js';
+import { GIANTS, GIANT_HABITATS, giantId } from './giants.js';
 import { boardRecord, savedBoardUnits } from './board-runtime.js';
 import { CONFIG, applyCommand, createGame, getVillageExpansion, getWorldMap, getWorldPortals, stepGame, snapshotGame } from './sim.js';
 
@@ -55,8 +55,8 @@ export function withDebugParts(save, parts) {
     return copy;
 }
 
-// Jump to an actual wild patrol in an isolated debug campaign. Keeping the
-// real group and owner IDs makes these scenes safe to save, fork and replay.
+// Jump to the species' fixed habitat in an isolated debug campaign. Keeping
+// the real habitat and owner IDs makes these scenes safe to save and replay.
 export function giantEncounter(id) {
     if (!Object.hasOwn(GIANTS, id)) throw RangeError('Unknown giant');
     const state = createGame({seed: id === 10 ? 5 : 1});
@@ -67,28 +67,30 @@ export function giantEncounter(id) {
         }
         Object.assign(state.base,{x,y});
     };
-    for (const to of [1,2,4,3,4,5]) {
+    const board = GIANT_HABITATS.findIndex(species => species.includes(id));
+    const routes = { 0: [], 1: [1], 2: [1, 2], 3: [1, 3], 4: [1, 2, 4], 5: [1, 2, 4, 5] };
+    for (const to of routes[board]) {
         relocate(getWorldPortals(state).find(p=>p.to === to));
         stepGame(state,[{type:'portal',to}]);
-        const boss = savedBoardUnits(boardRecord(state)).find(u=>u.boss && giantId(u) === id);
-        if (!boss) continue;
-        const map = getWorldMap(state);
-        for (let i=0; i<16; i++) {
-            const a = Math.PI * (1.25 + i/8);
-            const x = Math.round(boss.x + Math.cos(a)*435);
-            const y = Math.round(boss.y + Math.sin(a)*435);
-            const gap = 155;
-            if (x < gap || y < gap || x > map.width-gap || y > map.height-gap ||
-                map.terrainWalls?.some(w=>x>w.x-gap && x<w.x+w.w+gap && y>w.y-gap && y<w.y+w.h+gap) ||
-                map.landmarks.some(p=>Math.hypot(x-p.x,y-p.y)<p.r+gap)) continue;
-            relocate({x,y});
-            state.stats.challenges.unlocked = Object.keys(CHALLENGES);
-            state.resources.parts = 100000;
-            stepGame(state,[{type:'recall'}]);
-            if (!state.units.includes(boss)) throw Error('Patrol did not wake');
-            return { save:snapshotGame(state), paused:true, build:false, follow:false,
-                camera:{x:(x+boss.x)/2, y:(y+boss.y)/2, zoom:1.05} };
-        }
     }
-    throw Error('No accessible giant patrol');
+    const boss = savedBoardUnits(boardRecord(state)).find(u=>u.boss && giantId(u) === id);
+    if (!boss) throw Error('Giant habitat did not spawn');
+    const map = getWorldMap(state);
+    for (let i=0; i<16; i++) {
+        const a = Math.PI * (1.25 + i/8);
+        const x = Math.round(boss.x + Math.cos(a)*435);
+        const y = Math.round(boss.y + Math.sin(a)*435);
+        const gap = 155;
+        if (x < gap || y < gap || x > map.width-gap || y > map.height-gap ||
+            map.terrainWalls?.some(w=>x>w.x-gap && x<w.x+w.w+gap && y>w.y-gap && y<w.y+w.h+gap) ||
+            map.landmarks.some(p=>Math.hypot(x-p.x,y-p.y)<p.r+gap)) continue;
+        relocate({x,y});
+        state.stats.challenges.unlocked = Object.keys(CHALLENGES);
+        state.resources.parts = 100000;
+        stepGame(state,[{type:'recall'}]);
+        if (!state.units.includes(boss)) throw Error('Giant did not wake');
+        return { save:snapshotGame(state), paused:true, build:false, follow:false,
+            camera:{x:(x+boss.x)/2, y:(y+boss.y)/2, zoom:1.05} };
+    }
+    throw Error('No accessible giant habitat');
 }

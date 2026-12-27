@@ -8,7 +8,7 @@ import { boardDefinition, playerNeighborhood } from '@game/board-runtime';
 import { chunkAt, OPEN_WORLD } from '@game/world-ecology';
 import { STARTER_ROUTE } from '@game/content';
 import { rulesOf } from './mode-rules.js';
-import { groupSignals, inScanRange } from './radar.js';
+import { threatSignals, inScanRange } from './radar.js';
 
 const contacts = new WeakMap();
 const surveyedDesigns = new WeakMap();
@@ -176,12 +176,12 @@ export function exploration(state) {
     }
     const large = new Set(definition.deposits.filter(p => p.max >= STARTER_ROUTE.mineParts).map(keyOf));
     const threats = new Map();
+    const threatKey = signal => signal.boss ? 'habitat:' + signal.habitat : keyOf(signal);
     for (const signal of reading?.threats ?? []) {
-        if (!visible(signal)) threats.set(keyOf(signal), signal);
+        if (!visible(signal)) threats.set(threatKey(signal), signal);
     }
-    for (const signal of groupSignals(state, state.units, visible)) {
-        const key = keyOf(signal);
-        if (!threats.get(key)?.boss) threats.set(key, signal);
+    for (const signal of threatSignals(state, state.units, visible)) {
+        threats.set(threatKey(signal), signal);
     }
     const power = combatPower(state, state.units.filter(u => u.villageId === owner && u.hp > 0));
     const fresh = reading && (state.tick - reading.tick) * CONFIG.timing.simulationStepMs <

@@ -34,58 +34,59 @@ const {
     validCargoMarks,
 } = await import('../src/challenge-field.js');
 const { noteDamage, noteBossContact } = await import('../src/challenge-combat.js');
+const { boardRecord, savedBoardUnits } = await import('../src/board-runtime.js');
 
 const fresh = (seed = 271828) => createGame({ mode: 'campaign', seed });
-function holdJump(s, x, y) {
+function holdJump(s, x, y, heldMs = 1500) {
     applyCommand(s, { type: 'village-jump-aim', x, y });
     for (let i = 0; i < 15; i++) stepGame(s);
-    applyCommand(s, { type: 'village-jump', heldMs: 1500 });
-    for (let i = 0; i < 30 && s.base.jump; i++) stepGame(s);
+    applyCommand(s, { type: 'village-jump', heldMs });
+    for (let i = 0; i < 80 && s.base.jump; i++) stepGame(s);
     assert(!s.base.jump);
 }
 
 // Fully playable openings. No grants, coordinates injected into state, or
-// fabricated enemies. The player only moves, aims, lands and attacks.
-const first = fresh();
-for (let i = 0; i < 3; i++) stepGame(first);
+// fabricated enemies. The player only moves, aims, lands and attacks. The
+// opening village garrison is the clustered first target now.
 const dist = (s, p) => Math.hypot(s.base.x - p.x, s.base.y - p.y);
-const near = first.units.filter((u) => u.spawnOrigin).sort((a, b) => dist(first, a) - dist(first, b))[1];
-holdJump(first, near.x, near.y);
+function jumpAtOpening(s, approach, heldMs) {
+    const opening = s.villages.find((v) => v.opening);
+    assert(opening);
+    applyCommand(s, { type: 'move', x: opening.base.x, y: opening.base.y });
+    for (let i = 0; i < 800 && dist(s, opening.base) > approach; i++) stepGame(s);
+    assert(dist(s, opening.base) <= approach);
+    holdJump(s, opening.base.x, opening.base.y, heldMs);
+}
+const first = fresh();
+jumpAtOpening(first, 1300, 1300);
 assert(isUnlocked(first, 'ram'));
-assert.equal(first.stats.challenges.progress.flip, 3);
+assert.equal(first.stats.challenges.progress.flip, 4);
 assert.equal(first.events.filter((e) => e.type === 'challenge' && e.buildingType === 'ram').length, 1);
 assert(isUnlocked(restoreGame(snapshotGame(first)), 'ram'));
 const larger = fresh(11);
-const packs = new Map();
-for (const u of larger.units)
-    if (u.spawnOrigin) {
-        const key = u.spawnOrigin.groupId;
-        if (!packs.has(key)) packs.set(key, []);
-        packs.get(key).push(u);
-    }
-const pack = [...packs.values()]
-    .filter((list) => list.length >= 5)
-    .sort((a, b) => dist(larger, a[0]) - dist(larger, b[0]))[0];
-const x = pack.reduce((n, u) => n + u.x, 0) / pack.length,
-    y = pack.reduce((n, u) => n + u.y, 0) / pack.length;
-applyCommand(larger, { type: 'move', x, y });
-for (let i = 0; i < 200 && dist(larger, { x, y }) > 1120; i++) stepGame(larger);
-holdJump(larger, x, y);
+jumpAtOpening(larger, 1200, 1300);
 assert(isUnlocked(larger, 'flip'));
 console.log('Unmodified openings: ram at tick', first.tick, 'and flip at', larger.tick);
 
+// Melee-only giant hunt: relocate only the observation party to each fixed
+// habitat, then use the ordinary attack order and save between species.
 let hunter = fresh();
-for (const groupId of [22, 23]) {
-    const target = hunter.units.find((u) => u.spawnOrigin?.groupId === groupId);
-    assert(target);
-    applyCommand(hunter, { type: 'attack', x: target.x, y: target.y, targetId: target.id });
-    for (let i = 0; i < 540 && hunter.units.some((u) => u.spawnOrigin?.groupId === groupId && u.hp > 0); i++)
-        stepGame(hunter);
-    if (groupId === 22) assert.equal(hunter.stats.challenges.progress.chargerHall, 1);
+for (const giant of [6, 4]) {
+    const boss = savedBoardUnits(boardRecord(hunter)).find((u) => u.boss && u.giant === giant);
+    assert(boss, 'habitat giant ' + giant);
+    const dx = boss.x - 435 - hunter.base.x, dy = boss.y - hunter.base.y;
+    hunter.base.x += dx; hunter.base.y += dy;
+    for (const unit of hunter.units.filter((u) => u.villageId === 0)) { unit.x += dx; unit.y += dy; }
+    stepGame(hunter, [{ type: 'recall' }]);
+    assert(hunter.units.includes(boss), 'habitat giant wakes');
+    applyCommand(hunter, { type: 'attack', x: boss.x, y: boss.y, targetId: boss.id });
+    for (let i = 0; i < 1800 && boss.hp > 0; i++) stepGame(hunter);
+    assert.equal(boss.hp, 0, 'melee squad kills giant ' + giant);
+    if (giant === 6) assert.equal(hunter.stats.challenges.progress.chargerHall, 1);
     hunter = restoreGame(snapshotGame(hunter));
 }
 assert(isUnlocked(hunter, 'chargerHall'));
-console.log('Two real melee patrol clears, save between groups, tick', hunter.tick);
+console.log('Two real melee giant kills, save between species, tick', hunter.tick);
 
 // Synthetic combat boundaries use the normal challenge callbacks.
 const siege = fresh(),
@@ -135,24 +136,24 @@ assert(!validCargoMarks({ coreSourceId: 901, coreWinnerId: 0 }));
 
 siege.tick = 100;
 const tagged = { lastWire: { villageId: v.id, tick: 69 }, lastSoldierHit: true };
-noteFieldKill(v, tagged, null, null, TIME.stepMs);
+noteFieldKill(v, tagged, null, TIME.stepMs);
 assert(!isUnlocked(v, 'claw'));
 tagged.lastWire.tick++;
-noteFieldKill(v, tagged, null, null, TIME.stepMs);
+noteFieldKill(v, tagged, null, TIME.stepMs);
 assert(isUnlocked(v, 'claw'));
-const giant = { boss: true, type: 'melee' };
+const giant = { boss: true, type: 'melee', giant: 6 };
 noteBossContact(v, giant, 'ram');
-noteFieldKill(v, giant, null, null, TIME.stepMs);
+noteFieldKill(v, giant, null, TIME.stepMs);
 assert(isUnlocked(v, 'hammer'));
-for (const type of ['melee', 'melee', 'ranged', 'shield']) {
+for (const giantId of [6, 6, 1, 4]) {
     assert(!isUnlocked(v, 'arm'));
-    const target = { boss: true, type };
+    const target = { boss: true, giant: giantId };
     noteBossContact(v, target, 'hammer');
-    noteFieldKill(v, target, null, null, TIME.stepMs);
+    noteFieldKill(v, target, null, TIME.stepMs);
 }
 assert(isUnlocked(v, 'arm'));
 assert(validFieldMemory(v.stats.challenges.memory));
-assert(!validFieldMemory({ meleeKills: [{ key: '0:1:2', mask: -1 }] }));
+assert(!validFieldMemory({ meleeGiants: [-1] }));
 
 const damaged = fresh(),
     village = damaged.villages[0];
@@ -164,5 +165,5 @@ for (let i = 0; i < 3; i++) applyCommand(village, { type: 'repair' });
 assert.equal(base.hp, base.maxHp);
 assert(isUnlocked(village, 'repairHall'));
 console.log(
-    'Field challenge checks: hull distance, no casualty, loot attribution, boss types, wire, full repair PASS',
+    'Field challenge checks: hull distance, no casualty, loot attribution, giant species, wire, full repair PASS',
 );

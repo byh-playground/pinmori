@@ -64,7 +64,7 @@ const separate = multiplayerPlayer(world,'b').buildings.filter(x=>x.type==='barr
 assert.deepEqual(separate.map(x => [x.col,x.row]), [[5,1],[0,1]]);
 assert.equal(world.openWorld.boards[0].nodes.find(n=>n.id===aId)?.parts,aParts);
 assert.equal(world.openWorld.boards[0].nodes.find(n=>n.id===bId)?.parts,bParts);
-assert.equal(world.openWorld.boards[0].ecology.groups.filter(g=>!g.regionAbsent).length,merged.openWorld.boards[0].ecology.groups.length);
+assert.equal(world.openWorld.boards[0].ecology.habitats.filter(h=>!h.regionAbsent).length,merged.openWorld.boards[0].ecology.habitats.length);
 console.log('Sparse split/compose, disjoint resource changes and unique IDs: PASS', {before:initialIds.length,after:entityIds(world).length});
 const ab=parts.find(p=>p.players.includes('a'));
 const survivor=configureMultiplayerRegion(world,group(5,['a']),ab.zones,[0]);
@@ -79,7 +79,7 @@ assert.ok(entrance);
 const campaign=createGame({seed:271828});
 assert.deepEqual(entrance,getWorldPortals(campaign)[0],'Solo and shared use the same seeded entrance and destination');
 assert.deepEqual([entrance.x,entrance.y,entrance.exit.x,entrance.exit.y],[16967,8800,13000,20000]);
-assert.deepEqual([campaign.base.x,campaign.base.y],[12066,8776],'Seed 271828 keeps its terrain-safe start separate from the moved portal');
+assert.deepEqual([campaign.base.x,campaign.base.y],[12051,8722],'Seed 271828 keeps its terrain-safe start separate from the moved portal');
 relocate(portalWorld,'portal-player',entrance.x,entrance.y);
 stepGame(portalWorld,[{playerId:'portal-player',type:'portal',to:entrance.to}]);
 let portalCopy=restoreMultiplayer(snapshotMultiplayer(portalWorld));

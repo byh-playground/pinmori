@@ -93,38 +93,18 @@ export function noteConquest(winner, fallen) {
     if (siege) memory.sieges.splice(memory.sieges.indexOf(siege), 1);
 }
 
-// Patrol replacements reuse their member index. One bit per member avoids
-// counting repeated kills on a single respawn as a complete group.
-function meleePatrol(v, victim, origin, group, tracker) {
-    if (!group || tracker.unlocked.includes('chargerHall')) return;
-    const { memory } = tracker;
-    const home = origin.boardId + ':' + origin.groupId;
-    if (memory.meleeGroups?.includes(home)) return;
-    const key = home + ':' + origin.generation;
-    const marks = (memory.meleeKills ??= []);
-    let mark = marks.find((entry) => entry.key === key);
-    if (!mark) {
-        if (!victim.lastMeleeHit) return;
-        if (marks.length >= RECENT) marks.shift();
-        marks.push((mark = { key, mask: 0 }));
-    }
-    const bit = 1 << origin.memberIndex;
-    if (
-        victim.lastMeleeHit &&
-        !v.units.some((u) => u.villageId === v.id && u.hp > 0 && u.type !== 'worker' && u.type !== 'melee')
-    )
-        mark.mask |= bit;
-    else mark.mask &= ~bit;
-    if (group.members.some((m) => m.entityId != null)) return;
-    marks.splice(marks.indexOf(mark), 1);
-    if (mark.mask !== (1 << group.members.length) - 1) return;
-    const groups = (memory.meleeGroups ??= []);
-    groups.push(home);
-    if (groups.length >= 2) delete memory.meleeKills;
-    progress(v, 'chargerHall', groups.length);
+// Close quarters: melee bots alone bring down two different giant species.
+// The killing blow must come from melee and no other fighter may be fielded.
+function meleeGiant(v, victim, tracker) {
+    if (!victim.boss || !victim.lastMeleeHit || tracker.unlocked.includes('chargerHall')) return;
+    if (v.units.some((u) => u.villageId === v.id && u.hp > 0 && u.type !== 'worker' && u.type !== 'melee')) return;
+    const species = (tracker.memory.meleeGiants ??= []);
+    if (species.includes(victim.giant)) return;
+    species.push(victim.giant);
+    progress(v, 'chargerHall', species.length);
 }
 
-export function noteFieldKill(v, victim, origin, group, tickMs) {
+export function noteFieldKill(v, victim, origin, tickMs) {
     const tracker = challengeState(v);
     if (!tracker || v.base.hp <= 0) return;
     if (
@@ -133,13 +113,13 @@ export function noteFieldKill(v, victim, origin, group, tickMs) {
         (v.tick - victim.lastWire.tick) * tickMs <= 3000
     )
         award(v, 'claw');
-    if (origin) meleePatrol(v, victim, origin, group, tracker);
+    meleeGiant(v, victim, tracker);
     if (!victim.boss) return;
     if (victim.ramBy?.includes(v.id)) award(v, 'hammer');
     if (victim.hammerBy?.includes(v.id) && !tracker.unlocked.includes('arm')) {
         const types = (tracker.memory.hammerTypes ??= []);
-        if (types.includes(victim.type)) return;
-        types.push(victim.type);
+        if (types.includes(victim.giant)) return;
+        types.push(victim.giant);
         progress(v, 'arm', types.length);
     }
 }
@@ -186,7 +166,7 @@ export function resetFieldLife(v) {
     if (!memory) return;
     delete memory.recovery;
     delete memory.sieges;
-    delete memory.meleeKills;
+    delete memory.meleeGiants;
 }
 
 const natural = (n) => Number.isSafeInteger(n) && n >= 0;
@@ -197,20 +177,9 @@ export function validFieldMemory(m) {
         !!m &&
         (m.recovery === undefined || m.recovery === true) &&
         validList(m.sieges, RECENT, (s) => s && natural(s.id) && natural(s.ms) && natural(s.losses)) &&
-        validList(
-            m.meleeKills,
-            RECENT,
-            (s) =>
-                s &&
-                typeof s.key === 'string' &&
-                /^\d+:\d+:\d+$/.test(s.key) &&
-                s.key.length < 52 &&
-                natural(s.mask) &&
-                s.mask <= 255,
-        ) &&
-        validList(m.meleeGroups, 2, (k) => typeof k === 'string' && k.length < 35 && /^\d+:\d+$/.test(k)) &&
+        validList(m.meleeGiants, 2, natural) &&
         validList(m.cores, 2, natural) &&
-        validList(m.hammerTypes, 3, (type) => typeof type === 'string' && type.length < 32)
+        validList(m.hammerTypes, 3, natural)
     );
 }
 

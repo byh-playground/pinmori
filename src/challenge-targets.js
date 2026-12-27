@@ -11,10 +11,6 @@ export const CHALLENGE_TARGETS = Object.freeze([
     { type: 'vertical', rank: 2, board: 4 },
 ]);
 
-// Each leader belongs to that board's roster. Other groups retain their
-// normal boss rolls; no giant is staged on the first board.
-export const GIANT_LEADERS = Object.freeze([null, 'melee', 'ranged', 'shield', 'artillery', 'piercer']);
-
 export function assignChallengeSites(byDepth, boardId) {
     const selected = new Set();
     for (const {type, rank, board} of CHALLENGE_TARGETS) {

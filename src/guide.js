@@ -1,10 +1,10 @@
 import { occupiesCell } from './grid-patterns.js';
-import { CONFIG, campaignVisible, getDemolitionPreview } from '@game/sim';
+import { CONFIG, getDemolitionPreview } from '@game/sim';
 import { boardRecord, boardDefinition } from './board-runtime.js';
-import { fieldGroupPower, riskBand } from './combat-power.js';
+import { riskBand } from './combat-power.js';
 import { chunkAt } from './world-ecology.js';
 
-// Point along the first patrol's approach. The vein is just off this line.
+// Point along the opening village's approach. The vein is just off this line.
 export function openingJumpDirection(state) {
     if (!state.openWorld) return null;
     const { start, jumpTarget } = boardDefinition(state);
@@ -85,23 +85,6 @@ function fitsFieldSquad(view, power) {
     return view.power.troops > 0 && (risk === 'favored' || risk === 'even');
 }
 
-export function observedPatrols(state, view) {
-    const groups = new Map();
-    for (const unit of state.units) {
-        const origin = unit.spawnOrigin;
-        if (!origin || unit.side !== 1 || unit.hp <= 0 || !view.chunks.has(chunkAt(unit.x, unit.y))) continue;
-        if (!groups.has(origin.groupId)) groups.set(origin.groupId, []);
-        groups.get(origin.groupId).push(unit);
-    }
-    return Array.from(groups.values())
-        .filter(units => units.every(unit => !unit.boss))
-        .map(units => {
-            const [unit] = units;
-            return { kind: 'patrol', id: unit.spawnOrigin.groupId, generation: unit.spawnOrigin.generation,
-                x: unit.x, y: unit.y, unitId: unit.id, strength: fieldGroupPower(units) };
-        });
-}
-
 function nearestScout(state, candidates) {
     const distance = target => Math.hypot(target.x - state.base.x, target.y - state.base.y);
     return candidates.reduce((best, target) => !best || distance(target) < distance(best) ? target : best, null);
@@ -110,35 +93,23 @@ function nearestScout(state, candidates) {
 export function scoutRecommendation(state, guide, view) {
     if (!view.reading || guide.scout?.won) return null;
     if (!guide.scout) {
-        const choice = nearestScout(state, observedPatrols(state, view).filter(pack => fitsFieldSquad(view, pack.strength))) ??
-            nearestScout(state, view.villages
-                .filter(point => !point.fighting && !point.approach && fitsFieldSquad(view, point.power.full))
-                .map(point => ({ kind: 'village', id: point.id, x: point.x, y: point.y })));
+        const choice = nearestScout(state, view.villages
+            .filter(point => !point.fighting && !point.approach && fitsFieldSquad(view, point.power.full))
+            .map(point => ({ kind: 'village', id: point.id, x: point.x, y: point.y })));
         if (!choice) return null;
         guide.scout = { ...choice, order: null, kills: state.stats.kills };
     }
     const target = guide.scout;
-    if (target.kind === 'village') {
-        const contact = view.villages.find(point => point.id === target.id);
-        if (contact) Object.assign(target, { x: contact.x, y: contact.y });
-        return target;
-    }
-    // Refresh only the chosen patrol. A jump or a new radar sweep may reorder nearby signals.
-    const units = state.units.filter(unit => unit.hp > 0 && unit.spawnOrigin?.groupId === target.id &&
-        unit.spawnOrigin.generation === target.generation && campaignVisible(state, unit));
-    const member = units.find(unit => unit.id === target.unitId) ?? units[0];
-    if (member) Object.assign(target, { x: member.x, y: member.y, unitId: member.id });
+    const contact = view.villages.find(point => point.id === target.id);
+    if (contact) Object.assign(target, { x: contact.x, y: contact.y });
     return target;
 }
 
 export function scoutOrderMatches(state, target) {
     const order = state.order;
     if (order.type !== 'attack') return false;
-    const id = target.kind === 'patrol' ? target.unitId : target.id;
-    return order.targetId === id ||
-        (target.order && order.x === target.order.x && order.y === target.order.y) ||
-        (target.kind === 'patrol' && state.units.some(unit => unit.id === order.targetId &&
-            unit.spawnOrigin?.groupId === target.id && unit.spawnOrigin.generation === target.generation));
+    return order.targetId === target.id ||
+        (target.order && order.x === target.order.x && order.y === target.order.y);
 }
 
 function scoutWon(state, guide) {
@@ -146,25 +117,16 @@ function scoutWon(state, guide) {
     if (!target) return false;
     const view = guide.scoutView;
     if (!target.order && scoutOrderMatches(state, target)) target.order = { x: state.order.x, y: state.order.y };
+    if (target.order && view?.lastVictory?.id === target.id) return (target.won = true);
+    // An unavailable contact is not a victory. Replace it only with another observed target.
     const canSeeLastPosition = view?.chunks.has(chunkAt(target.x, target.y));
-    if (target.kind === 'village') {
-        if (target.order && view?.lastVictory?.id === target.id) return (target.won = true);
-        // An unavailable contact is not a victory. Replace it only with another observed target.
-        if (canSeeLastPosition && !view.villages.some(point => point.id === target.id)) guide.scout = null;
-        return false;
-    }
-    if (!canSeeLastPosition && !target.order) return false;
-    const group = boardRecord(state).ecology.groups?.[target.id];
-    if (state.expeditionDisplay && state.mode === 'multiplayer' && !group) return false;
-    const gone = group?.generation !== target.generation || !group.members.some(member => member.entityId != null);
-    if (!gone) return false;
-    if (target.order && state.stats.kills > target.kills) return (target.won = true);
-    if (canSeeLastPosition) guide.scout = null;
+    if (canSeeLastPosition && !view.villages.some(point => point.id === target.id)) guide.scout = null;
     return false;
 }
 
-// A defensive kill alone never demonstrates advance. When the fight ended
-// before the tap, let the squad secure the drop instead of forcing a second hunt.
+// The first battle is the weak opening village. It is done when that slot
+// has been defeated once, whether the player finished it during the hunt
+// step or earlier; a respawn does not reopen the lesson.
 export function noteHuntOrder(guide, state, command) {
     if (GUIDE_STEPS[guide.step]?.id !== 'hunt') return;
     if (command.type === 'attack') {
@@ -181,12 +143,23 @@ export function huntAdvancing(state, guide) {
             (order.x === intent.x && order.y === intent.y)));
 }
 
-function huntDone(state, guide) {
-    if (!huntAdvancing(state, guide) || state.stats.kills === 0) return false;
-    const intent = guide.huntOrder;
-    if (state.stats.kills > intent.kills) return true;
-    if (state.tick <= intent.tick || intent.targetId != null) return false;
-    return squadInAction(state);
+export function openingVillage(state) {
+    if (!state.openWorld) return null;
+    const record = boardRecord(state, 0);
+    if (!record) return null;
+    const live = record.villages.find(v => v.opening && v.base.hp > 0);
+    if (live) return { id: live.id, x: live.base.x, y: live.base.y, village: live };
+    const dormant = record.ecology.dormantVillages.find(entry => entry.village.opening);
+    if (dormant) return { id: dormant.village.id, x: dormant.village.base.x, y: dormant.village.base.y, village: dormant.village };
+    return null;
+}
+function huntDone(state) {
+    if (!state.openWorld) return false;
+    const record = boardRecord(state, 0);
+    const site = boardDefinition(state, 0).villages.find(v => v.opening);
+    if (!record || !site) return false;
+    const slot = record.ecology.villageSlots[site.id];
+    return slot.sequence >= 2 || (slot.sequence >= 1 && slot.entityId === null);
 }
 
 export function squadInAction(state) {
@@ -208,7 +181,7 @@ export const createGuide = (completed = false) => ({
     jumped: false,
     jumpLessonShown: false,
     jumpPoint: null,
-    huntUnitId: null,
+    huntVillageId: null,
     huntOrder: null,
     huntFramed: false,
     salvage: null,

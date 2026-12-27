@@ -25,11 +25,10 @@ function prepare(id, range = 100) {
     const [victim, boss] = world.units;
     const { role, pattern } = GIANTS[id];
     Object.assign(boss, {
-        id: 500, type: role, boss: true, x: 2300, y: 1150, dir: 0,
-        radius: CONFIG.units[role].radius * unitBodyScale(1, true),
+        id: 500, type: role, boss: true, giant: id, x: 2300, y: 1150, dir: 0,
+        radius: GIANTS[id].radius,
         specialCooldown: TIME.start(5000), hitStopMs: 5000,
     });
-    while (giantId(boss) !== id && boss.id < 550) boss.id++;
     assert.equal(giantId(boss), id);
     Object.assign(victim, { x: boss.x + range, y: boss.y, hp: 10000, maxHp: 10000, hitStopMs: 5000 });
     stepGame(world);

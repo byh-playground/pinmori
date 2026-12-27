@@ -128,3 +128,21 @@ export function settlementLoot(profile, layout, fullPower, buildings) {
     const bonus = Math.min(1, (strength + construction) / 2);
     return profile.loot + Math.round(profile.loot * bonus / 10) * 10;
 }
+
+// The opening village is deliberately weaker than the player's starting
+// squad: one small deck, a capped budget and a fixed reward. It respawns
+// with the same profile, so the first-battle site stays a soft target.
+export function siteProfile(boardId, site, seed = 0) {
+    const profile = settlementProfile(boardId, site.rank, site.id, seed);
+    if (!site.opening) return profile;
+    return {
+        ...profile,
+        stage: 0,
+        targetPower: 8,
+        partsBudget: 100,
+        loot: 300,
+        coreHp: 900,
+        style: 'mixed',
+        opening: true,
+    };
+}

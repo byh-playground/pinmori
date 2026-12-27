@@ -6,7 +6,7 @@ const { unitBodyScale } = await import('../src/campaign-encounters.js');
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const near = (a, b) => assert(Math.abs(a - b) < 1e-7, a + ' vs ' + b);
 const { initArticulation, chainSpec } = await import('../src/articulated-body.js');
-const spec = chainSpec({ id: 5, type: 'charger', boss: true, level: 1 });
+const spec = chainSpec({ type: 'charger', boss: true, giant: 5, level: 1 });
 const start = { x: 5000, y: 32000, scale: 1.17 * unitBodyScale(1, true), dir: 0, now: 0, z: 0 };
 
 // Feed the rig explicit poses on a straight or circular track. It must
@@ -100,13 +100,23 @@ console.log('Chip Centipede: real collision positions, 28 alternating pins, turn
 
 // Exercise the worker pose codec and the same interpolation schema as a
 // direct frame. Head stays still while the tail is struck and launched.
-const { createGame, TIME } = await import('@game/sim');
+const { createGame, stepGame, TIME } = await import('@game/sim');
 const { collectWorldPoses } = await import('../src/world-pose-source.js');
 const { writeExpeditionPoses, readExpeditionPoses, EXPEDITION_POSE_BYTES } = await import('../src/expedition-poses.js');
 const { PresentationRuntime } = await import('@gamekit/multiplayer');
 const scene = createGame({ seed: 271828 });
-const boss = scene.units.find(u => u.spawnOrigin);
-Object.assign(boss, { boss: true, type: 'charger', level: 1, dir: 0 });
+// Habitat bosses sleep outside the opening chunk. Move the observation
+// party to the first habitat so the real boss wakes through board runtime.
+const habitat = scene.openWorld.boards[0].ecology.habitats[0];
+const dx = habitat.home.x - 1000 - scene.base.x, dy = habitat.home.y - scene.base.y;
+scene.base.x += dx; scene.base.y += dy;
+for (const unit of scene.units) {
+    unit.x += dx; unit.y += dy; unit.homeX += dx; unit.homeY += dy;
+}
+stepGame(scene);
+const boss = scene.units.find(u => u.boss);
+assert(boss, 'habitat boss did not wake');
+Object.assign(boss, { boss: true, giant: 5, type: 'charger', level: 1, dir: 0 });
 initArticulation(boss);
 const key = 'unit:' + boss.id;
 const bytes = new Uint8Array(EXPEDITION_POSE_BYTES);

@@ -14,7 +14,7 @@ import { makeIdentity, validIdentity, identityName } from './village-identity.js
 import { noteVillageScan, noteRival, noteVillageDefeat, rememberedContact, validPlayerVillageIntel, validVillageNews } from './village-news.js';
 import { ownedRemoteEncounters, validEncounter } from './remote-encounter.js';
 import { stepFieldStudy, validStudy } from './tactical-forecast.js';
-import { aiTraits, settlementLoot, settlementProfile, settlementStyle, SETTLEMENT_STYLES, villageGrid } from './settlement-profile.js';
+import { aiTraits, settlementLoot, settlementProfile, siteProfile, settlementStyle, SETTLEMENT_STYLES, villageGrid } from './settlement-profile.js';
 import { combatPower } from './combat-power.js';
 import { settlementLayout } from './settlement-layout.js';
 import { finishFights } from './encounters.js';
@@ -43,8 +43,8 @@ import {
 } from './content.js';
 import { MULTIPLAYER_TICK_MS } from './multiplayer-protocol.js';
 import {
-    OPEN_WORLD, createEcology, worldLoot, zoneAt, fieldDeath, villageDeath, survivalWait,
-    serviceFields, serviceVillages, hasDueFields, hasDueVillages, withinOrigin, fieldGroupRules, fieldGroupHomeAllowed, openingGuards, starterPatrol,
+    OPEN_WORLD, createEcology, worldLoot, zoneAt, habitatDeath, villageDeath, survivalWait,
+    serviceHabitats, serviceVillages, hasDueHabitats, hasDueVillages, withinOrigin,
     createPlacementIndex, sleepingNear, chunkAt, putSleeping,
 } from './world-ecology.js';
 import {
@@ -80,10 +80,8 @@ import { MACHINE_BUILDINGS, stepMachines, machineDrive } from './machines.js';
 import { occupiesCell, touchesCell } from './grid-patterns.js';
 import { ORBIT_CLEARANCE_Z, OrbitMotion, orbitGap, orbitGeometry, orbitTargetClearance } from './orbit.js';
 import { buildRallySlots } from './rally-formation.js';
-import {
-    CAMPAIGN_BOSS, unitBodyScale, giantPattern, bossPatternsFor, campaignGrowthScore,
-    fighterPower, GROWTH_WEIGHTS,
-} from './campaign-encounters.js';
+import { unitBodyScale, giantPattern, bossPatternsFor, fighterPower, FACILITY_DEFENSE_WEIGHTS } from './campaign-encounters.js';
+import { GIANTS } from './giants.js';
 import { captureBodies, sweepTools } from './giant-sweep.js';
 import { BOSS_PATTERN_EFFECT, stepBossPatterns, validBossPatterns } from './boss-patterns.js';
 import { bossStrikeTouches, createBossStrikeShape } from './boss-pattern-geometry.js';
@@ -207,7 +205,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.73.0',
+    version: '0.74.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -468,11 +466,11 @@ const CAMPS = Object.entries(CONFIG.camps);
 const MAX_ACTOR_RADIUS = Math.max(...Object.values(CONFIG.units).map((unit) => unit.radius)) * UNIT_LEVEL.maxSize;
 const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
     MAX_ACTOR_RADIUS,
-    ...CAMPAIGN_BOSS.types.map((type) => CONFIG.units[type].radius * unitBodyScale(UNIT_LEVEL.maxLevel, true)),
+    ...Object.values(GIANTS).map((giant) => giant.radius * unitLevelSize(UNIT_LEVEL.maxLevel)),
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const MULTIPLAYER_FORMAT = 37;
+export const MULTIPLAYER_FORMAT = 38;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -680,7 +678,9 @@ export const SQUAD_REFILL_MS = 2000;
 const initialSquadSize = (squad) => Math.ceil(squad.capacity / 2);
 function squadOf(building) {
     const def = CONFIG.buildings[building.type];
-    return def.workers && building.replenishMs != null ? def.workers : def.squad;
+    const squad = def.workers && building.replenishMs != null ? def.workers : def.squad;
+    if (!squad || building.rosterCap == null) return squad;
+    return { ...squad, capacity: Math.min(squad.capacity, building.rosterCap) };
 }
 
 // Only completed buildings field a squad. Construction also reserves the safety limit.
@@ -825,15 +825,16 @@ function makeSettlement(state, site, profile) {
     const identity = roaming ? makeIdentity(state.seed, board, slotId, site.sequence) : null;
     const layout = settlementLayout({ ...profile, roaming }, CONFIG);
     const style = settlementStyle(layout, profile.style);
-    const brain = settlementBrain(profile, style, slotId == null);
+    const brain = settlementBrain(profile, style, slotId == null || profile.opening);
     const fresh = initialGameState(state.mode, state.seed);
-    const hp = villageMaxHp(stage);
+    const hp = profile.coreHp ?? villageMaxHp(stage);
     const id = nextId(state);
     const v = {
         id, board, boardId: board, factionId, style, brain,
         name: identity ? identityName(identity) : site.name ?? SETTLEMENT_STYLES[style].label[0],
         ...(identity && { identity }),
         ...(slotId == null ? { stronghold: true } : { villageSlot: slotId }),
+        ...(profile.opening && { opening: true }),
         home: { x, y }, discovered: false, policyAcc: 0,
         pendingRoster: true,
     };
@@ -849,6 +850,7 @@ function makeSettlement(state, site, profile) {
         const building = makeBuilding(v, cell.type, cell.col, cell.row);
         if (cell.cells) building.cells = cell.cells.map(c => ({ ...c }));
         if (cell.invested) building.invested = { ...cell.invested };
+        if (cell.rosterCap != null) building.rosterCap = cell.rosterCap;
         v.buildings.push(building);
     }
     syncStorage(v);
@@ -995,6 +997,8 @@ function seedSquads(state) {
 
 function replenishSquads(state, dtMs) {
     if (!rulesOf(state).replenish || state.base.hp <= 0) return;
+    // The opening village refills slowly so the first battle stays winnable.
+    if (state.opening) dtMs = Math.floor(dtMs / 3);
     const counts = squadCounts(state);
     for (const building of state.buildings) {
         const squad = squadOf(building);
@@ -1422,7 +1426,8 @@ function addUnit(state, type, side, x, y, extra = {}) {
     const villageId = resident ? ownerId(state) : null;
     const factionId = resident ? (state.factionId ?? 0) : WILD_FACTION;
     const rank = extra.level ?? 1;
-    const maxHp = unitMaxHp(type, rank) * (extra.boss ? CAMPAIGN_BOSS.hpMultiplier : 1);
+    const species = extra.boss ? GIANTS[extra.giant] : null;
+    const maxHp = species ? species.hp * unitLevelPower(rank) : unitMaxHp(type, rank);
     const unit = {
         id: nextId(state),
         ...entityRegion(worldOf(state), resident ? (state.world ? state : primaryPlayer(state)) : null, {boardId:processingBoardId(state),x,y},extra.spawnOrigin),
@@ -1437,7 +1442,7 @@ function addUnit(state, type, side, x, y, extra = {}) {
         z: 0,
         hp: maxHp,
         maxHp,
-        radius: def.radius * unitBodyScale(rank, extra.boss),
+        radius: species ? species.radius * unitLevelSize(rank) : def.radius * unitBodyScale(rank),
         dir: side === 0 ? 0 : Math.PI,
         action: 'idle',
         hitMs: 0,
@@ -1560,36 +1565,39 @@ function boardSpawnAdapter(state, definition) {
         index().queryCircle(point.x, point.y, radius, near);
         return [...near, ...sleepingNear(record.ecology, point, radius)];
     };
-    const radiusOf = (type, boss = false, level = 1) => CONFIG.units[type].radius * unitBodyScale(level, boss);
-    const canPlace = (point, type, zone, group, boss = false, level = 1) => {
-        const radius = radiusOf(type, boss, level);
-        return point.x >= zone.x + radius && point.x <= zone.x + zone.w - radius &&
-            point.y >= zone.y + radius && point.y <= zone.y + zone.h - radius &&
-            (definition.starter && group.classId === OPEN_WORLD.starter.classId ? definition.portals : definition.reserved)
-                .every(p => DISTANCE(p, point) >= OPEN_WORLD.portalClearance + radius) &&
-            safe(point, radius) && rt.field.pointClear(point.x, point.y, radius) &&
-            villages.every(v => hullDistance(v.base, point) >= radius) &&
-            nearby(point, radius + actorRadiusLimit(state)).every(u => DISTANCE(u, point) >= u.radius + radius);
-    };
+    const habitatRadius = (site) => GIANTS[site.giant].radius * unitLevelSize(site.level);
     return {
-        canPlace,
-        radiusOf,
-        create(type, point, home, level, spawnOrigin, boss = false) {
-            const def = CONFIG.units[type];
-            const unit = addUnit(state, type, 1, point.x, point.y, {
-                level, spawnOrigin, loot: worldLoot(level, def.loot ?? OPEN_WORLD.baseLoot),
-                ...(boss && { boss: true }),
-            });
-            if (boss) initArticulation(unit, (p,r,prior) =>
-                rt.field.pointClear(p.x,p.y,r) &&
-                rt.field.segmentClear(prior.x,prior.y,p.x,p.y,r,null,true,0) &&
-                villages.every(v => hullDistance(v.base,p) >= r));
-            // Real ID and HP exist even when the spawn is outside the active area.
-            if (!simulationChunksForSpawn.has(chunkAt(unit.x, unit.y))) {
-                record.units.pop();
-                putSleeping(record.ecology, unit);
-            } else index().insert(unit, unit.x, unit.y);
-            return unit.id;
+        habitat: {
+            canPlace(point, site) {
+                const radius = habitatRadius(site);
+                const zone = definition.zones[site.zoneId];
+                return point.x >= zone.x + radius && point.x <= zone.x + zone.w - radius &&
+                    point.y >= zone.y + radius && point.y <= zone.y + zone.h - radius &&
+                    definition.reserved.every(p => DISTANCE(p, point) >= OPEN_WORLD.portalClearance + radius) &&
+                    safe(point, radius) && rt.field.pointClear(point.x, point.y, radius) &&
+                    villages.every(v => hullDistance(v.base, point) >= radius) &&
+                    nearby(point, radius + actorRadiusLimit(state)).every(u => DISTANCE(u, point) >= u.radius + radius);
+            },
+            create(site, point, generation) {
+                const species = GIANTS[site.giant];
+                const unit = addUnit(state, species.role, 1, point.x, point.y, {
+                    level: site.level, boss: true, giant: site.giant,
+                    spawnOrigin: { boardId: definition.boardId, zoneId: site.zoneId, habitatId: site.id, generation },
+                    loot: worldLoot(site.level, species.loot),
+                });
+                unit.homeX = site.home.x;
+                unit.homeY = site.home.y;
+                initArticulation(unit, (p,r,prior) =>
+                    rt.field.pointClear(p.x,p.y,r) &&
+                    rt.field.segmentClear(prior.x,prior.y,p.x,p.y,r,null,true,0) &&
+                    villages.every(v => hullDistance(v.base,p) >= r));
+                // Real ID and HP exist even when the spawn is outside the active area.
+                if (!simulationChunksForSpawn.has(chunkAt(unit.x, unit.y))) {
+                    record.units.pop();
+                    putSleeping(record.ecology, unit);
+                } else index().insert(unit, unit.x, unit.y);
+                return unit.id;
+            },
         },
         village: {
             canPlace(point, profile, zone) {
@@ -1597,7 +1605,8 @@ function boardSpawnAdapter(state, definition) {
                 const half = villageShape(shape), radius = DMath.hypot(half.halfWidth, half.halfHeight);
                 return point.x >= zone.x + radius && point.x <= zone.x + zone.w - radius &&
                     point.y >= zone.y + radius && point.y <= zone.y + zone.h - radius &&
-                    definition.reserved.every(p => DISTANCE(p, point) >= OPEN_WORLD.portalClearance + radius) &&
+                    (profile.opening ? definition.portals : definition.reserved)
+                        .every(p => DISTANCE(p, point) >= OPEN_WORLD.portalClearance + radius) &&
                     safe(point, radius) && villageNavigation(rt, shape).terrain.poseClear(shape) &&
                     villages.every(v => !hullSeparation(v.base, shape)) &&
                     nearby(point, radius + actorRadiusLimit(state)).every(u => hullDistance(shape, u) >= u.radius);
@@ -1615,22 +1624,7 @@ function boardSpawnAdapter(state, definition) {
     };
 }
 
-// Growth is derived from authoritative state; not a second progression save or a HUD estimate.
-export function getCampaignGrowthScore(state) {
-    let armyPower = 0;
-    let supportCount = 0;
-    for (const unit of state.units) {
-        if (!owned(state, unit) || unit.hp <= 0) continue;
-        if (unit.type === 'worker' || unit.type === 'repair') supportCount += unitLevelPower(unitLevelOf(unit));
-        else armyPower += fighterPower(CONFIG.units[unit.type], unit.maxHp, unitDamageMultiplier(unit));
-    }
-    return campaignGrowthScore({
-        armyPower, supportCount, buildings: state.buildings,
-        villageLevel: getVillageLevel(state.base),
-    });
-}
-
-function serviceOpenBoard(state, initial = false, chunks = simulationChunks(state), openingPatrol = null) {
+function serviceOpenBoard(state, initial = false, chunks = simulationChunks(state)) {
     const record = boardRecord(state), ecology = record.ecology, now = state.elapsedMs;
     const def = boardDefinition(state);
     const width = OPEN_WORLD.boardSize / OPEN_WORLD.simulationChunk;
@@ -1640,29 +1634,20 @@ function serviceOpenBoard(state, initial = false, chunks = simulationChunks(stat
         (Math.floor(key / width) + 0.5) * OPEN_WORLD.simulationChunk,
     ));
     const near = (point) => chunks.has(chunkAt(point.x, point.y));
-    const fieldEligible = (group) => {
-        if (group.regionAbsent || (worldOf(state).multiplayer && !ownsRegion(worldOf(state),group.regionZone))) return false;
+    const habitatEligible = (habitat) => {
+        if (habitat.regionAbsent || (worldOf(state).multiplayer && !ownsRegion(worldOf(state),habitat.regionZone))) return false;
         if (initial) return true;
-        if (group.home) return near(group.home);
-        return zones.has(group.zoneId);
+        return near(def.habitats[habitat.id].home) || zones.has(habitat.zoneId);
     };
     const roaming = rulesOf(state).roamingVillages;
     const villageEligible = (slot) => !slot.regionAbsent && (!worldOf(state).multiplayer || ownsRegion(worldOf(state),slot.regionZone)) && (initial || roaming || near(def.villages[slot.id].home));
-    const fieldDue = hasDueFields(ecology, now, fieldEligible);
+    const habitatDue = hasDueHabitats(ecology, now, habitatEligible);
     const villageDue = hasDueVillages(ecology, now, villageEligible);
-    if (!fieldDue && !villageDue) return;
+    if (!habitatDue && !villageDue) return;
     const adapter = boardSpawnAdapter(state, def);
-    if (openingPatrol) adapter.openingPatrol = openingPatrol;
     if (villageDue) serviceVillages(def, ecology, now, adapter.village, villageEligible);
     adapter.refreshChunks();
-    if (fieldDue) {
-        let encounter = null;
-        if (!initial && rulesOf(state).fieldPressure && onPlayerBoard(state)) {
-            const force = Math.max(0, ...rulesOf(state).players(state).filter(v => v.base.hp > 0).map(getCampaignGrowthScore));
-            encounter = { near, force };
-        }
-        serviceFields(def, ecology, now, adapter, fieldEligible, encounter);
-    }
+    if (habitatDue) serviceHabitats(def, ecology, now, adapter.habitat, habitatEligible);
 }
 
 function placeBoardDeposits(state, definition) {
@@ -1697,7 +1682,7 @@ function initializeOpenBoard(state, id, player = null, preferred = null) {
         placeBoardDeposits(state, def);
         if (!state.clearedRegions.includes(id))
             for (const site of def.strongholds) placeBoardStronghold(state, def, site);
-        serviceOpenBoard(state, true, simulationChunks(state), preferred?.openingPatrol);
+        serviceOpenBoard(state, true, simulationChunks(state));
         activateNeighborhood(state);
         settleNeighborhood(state, (u) => assignWorkerNode(state, u), true);
     });
@@ -1708,29 +1693,22 @@ function initializeOpenCampaign(state, generation) {
     const player = state.villages[0];
     startCampaignWorld(state, CONFIG, 0, generation);
     const def = boardDefinition(state, 0);
-    const opening = campaignOpening(def);
-    if (opening.openingPatrol)
-        opening.openingPatrol.guards = openingGuards(def, opening.openingPatrol.id);
-    initializeOpenBoard(state, 0, player, opening);
+    initializeOpenBoard(state, 0, player, campaignOpening(def));
     return state;
 }
 
-// The deposit and patrol homes are seed-owned save data. Stage the village
-// and the patrol's first formation on the same side as the nearby mine.
-function campaignOpening({ start, deposits, groups, starter }) {
-    if (!starter) return start;
+// Stage the player a short advance toward the opening village, on the same
+// side as the nearby mine, so the jump lesson and first battle share a line.
+function campaignOpening({ start, deposits, jumpTarget, starter }) {
+    if (!starter || !jumpTarget) return start;
     const mine = deposits.reduce((a, b) => DISTANCE(a, start) <= DISTANCE(b, start) ? a : b);
-    const { id, starterHome: patrol } = starterPatrol(groups, mine);
     const opening = OPEN_WORLD.starter;
     const advance = clamp(DISTANCE(start, mine) - opening.mineClearance, 0, opening.advance);
-    const distance = DISTANCE(start, patrol);
-    const along = radius => ({
-        x: Math.round(start.x + (patrol.x - start.x) * radius / distance),
-        y: Math.round(start.y + (patrol.y - start.y) * radius / distance),
-    });
-    const front = Math.max(opening.distance[0] + OPEN_WORLD.formationSpacing * 2,
-        advance + OPEN_WORLD.exclusion + opening.patrolClearance);
-    return { ...along(advance), openingPatrol: { id, point: along(front) } };
+    const distance = DISTANCE(start, jumpTarget);
+    return {
+        x: Math.round(start.x + (jumpTarget.x - start.x) * advance / distance),
+        y: Math.round(start.y + (jumpTarget.y - start.y) * advance / distance),
+    };
 }
 
 function initialGameState(mode, seed) {
@@ -2436,8 +2414,9 @@ export function getRegionStrongholdName(boardId) {
 export function villageLoot(state, site, layout = site.buildings, fullPower) {
     const board = site.boardId ?? site.board;
     const slot = site.villageSlot;
-    const rank = slot == null ? 3 : boardDefinition(state, board).villages[slot].rank;
-    const profile = settlementProfile(board, rank, slot ?? 0, worldOf(state).seed);
+    const siteDef = slot == null ? null : boardDefinition(state, board).villages[slot];
+    const profile = siteDef ? siteProfile(board, siteDef, worldOf(state).seed)
+        : settlementProfile(board, 3, 0, worldOf(state).seed);
     if (slot == null) return profile.loot;
     return settlementLoot(profile, layout, fullPower ?? combatPower({ buildings: layout }, []).full, CONFIG.buildings);
 }
@@ -3528,7 +3507,7 @@ function scanEscort(state, rt) {
     }
     for (const building of state.buildings)
         if (building.progress >= 1 && CONFIG.buildings[building.type].weapon)
-            defense += GROWTH_WEIGHTS.facility[building.type];
+            defense += FACILITY_DEFENSE_WEIGHTS[building.type] ?? 0;
     const danger = power >= Math.max(ESCORT.dangerFloor, defense);
     COMBAT_RADAR.set(portalKey(state), { x: nearest.x, y: nearest.y, count, nearby, danger });
     // Holding suspends the existing path, not the battle. A second press commits
@@ -3681,10 +3660,10 @@ function playerTarget(state, rt, unit) {
     return target;
 }
 
-// Combat awareness is authoritative and shared by a patrol or village, not a runtime cache.
+// Combat awareness is authoritative and shared by a habitat or village, not a runtime cache.
 // Projectiles retain their actual shooter so a distant hit doesn't look like a nearby attacker.
 function responseKey(state, unit) {
-    if (unit.spawnOrigin) return 'spawn:' + unit.spawnOrigin.groupId;
+    if (unit.spawnOrigin) return 'spawn:' + unit.spawnOrigin.habitatId;
     if (unit.villageId == null)
         return unit.campId ? 'camp:' + unit.campId : 'loose:' + (unit.board ?? boardAt(state, unit.homeX));
     const village = villageOf(state, unit);
@@ -3834,13 +3813,6 @@ function opponentTarget(state, rt, unit, response, groupTarget) {
     return chosen;
 }
 
-function sameFieldGroup(unit, target) {
-    const origin = unit.spawnOrigin;
-    const counterpart = target.spawnOrigin;
-    return origin && counterpart && origin.boardId === counterpart.boardId &&
-        origin.groupId === counterpart.groupId && origin.generation === counterpart.generation;
-}
-
 function repairTarget(state, rt, unit, village) {
     const core = village?.base;
     let target = core && core.hp > 0 && core.hp < core.maxHp && DISTANCE(core, unit) < 350 ? core : null;
@@ -3849,7 +3821,7 @@ function repairTarget(state, rt, unit, village) {
     for (const index of rt.nearby) {
         const t = state.units[index];
         if (t === unit || t.factionId !== unit.factionId || t.hp <= 0 || t.hp >= t.maxHp || DISTANCE(t, unit) >= 350 ||
-            (!village && !sameFieldGroup(unit, t))) continue;
+            !village) continue;
         const health = t.hp / t.maxHp,
             best = target ? target.hp / target.maxHp : Infinity;
         if (health < best || (health === best && t.id < target.id)) target = t;
@@ -3869,14 +3841,14 @@ function think(state, rt) {
         const village = villageOf(state, unit);
         if (unit.villageId != null && !TIME.done(village.recallRemaining)) {
             unit.targetId = null;
-        } else if (unit.type === 'repair' && (unit.villageId != null || unit.boss)) {
+        } else if (unit.type === 'repair' && unit.villageId != null) {
             unit.targetId = repairTarget(state, rt, unit, unit.villageId == null ? null : village)?.id ?? null;
         } else if (unit.villageId != null && playerOwned(village)) {
             unit.targetId = playerTarget(village, rt, unit)?.id ?? null;
         } else {
             const response = combatResponse(state, rt, unit);
             const groupTarget = rt.campAlerts.get(unit.campId);
-            // Preserve the authored idle patrol aggro radius; a hit explicitly overrides it.
+            // Preserve the authored idle camp aggro radius; a hit explicitly overrides it.
             unit.targetId = unit.campId && !response && !groupTarget
                 ? null
                 : opponentTarget(village, rt, unit, response, groupTarget)?.id ?? null;
@@ -4782,7 +4754,7 @@ function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
     const villageWorker = unit.type === 'worker' && unit.villageId != null;
     const goal = villageWorker ? workerGoal(state, rt, unit) : combatGoal(state, rt, unit);
     const assault = unit.villageId == null ? unit.targetId != null : state.order.type === 'attack';
-    let speed = assault ? (def.assaultSpeed ?? def.speed) : def.speed;
+    let speed = unit.boss ? GIANTS[unit.giant].speed : assault ? (def.assaultSpeed ?? def.speed) : def.speed;
     if (unit.villageId != null && state.base.overclock && goal?.followBase && DISTANCE(unit, goal) > FOLLOW.hullClearance)
         speed *= 1 + state.base.overclock * (CONFIG.buildings.engine.speedMultiplier - 1);
     if (goal?.followBase && baseDesired.march) speed *= MARCH.speedMultiplier;
@@ -5905,8 +5877,8 @@ function hitStopUnit(unit) {
 }
 
 function impactMass(unit) {
-    const mass = CONFIG.units[unit?.type]?.mass ?? 1;
-    return mass * unitLevelSize(unitLevelOf(unit ?? {})) ** 2 * (unit?.boss ? CAMPAIGN_BOSS.massMultiplier : 1);
+    const mass = unit?.boss ? GIANTS[unit.giant].mass : CONFIG.units[unit?.type]?.mass ?? 1;
+    return mass * unitLevelSize(unitLevelOf(unit ?? {})) ** 2;
 }
 function impactStrength(amount) {
     const config = CONFIG.impact;
@@ -6595,13 +6567,12 @@ function updateCombat(state, rt, dtMs) {
         if (unit.type === 'repair' && !lock) {
             unit.fireAcc = TIME.charge(unit.fireAcc, def.attackIntervalMs);
             const t = combatTarget(state, rt, unit);
-            const fieldBoss = unit.boss && unit.villageId == null;
-            const v = fieldBoss ? null : villageOf(state, unit);
+            const v = villageOf(state, unit);
             if (
                 t &&
                 unit.factionId === t.factionId &&
                 t.hp < t.maxHp &&
-                (v ? v.resources.energy >= def.heal.energy && TIME.done(v.recallRemaining) : sameFieldGroup(unit, t)) &&
+                v.resources.energy >= def.heal.energy && TIME.done(v.recallRemaining) &&
                 TIME.charged(unit.fireAcc, def.attackIntervalMs) &&
                 canStrike(rt, unit, t, def.range + (t.isCore ? 0 : t.radius) + unit.radius)
             ) {
@@ -6801,10 +6772,8 @@ function cleanDeaths(state, rt) {
         unit.rewarded = true;
         delete unit.special;
         const origin = unit.spawnOrigin;
-        let group;
         if (origin && ecology) {
-            if (fieldDeath(boardDefinition(state), ecology, origin, unit.id, state.elapsedMs))
-                group = ecology.groups[origin.groupId];
+            habitatDeath(boardDefinition(state), ecology, origin, unit.id, state.elapsedMs);
             // The population slot is free as soon as the kill is credited. Only
             // the body remains until landing, and no longer owns that spawn slot.
             if (isAirborneCorpse(unit)) delete unit.spawnOrigin;
@@ -6814,7 +6783,7 @@ function cleanDeaths(state, rt) {
         if (victim) victim.stats.losses++;
         if (killer) {
             killer.stats.kills++;
-            noteFieldKill(killer, unit, origin, group, TIME.stepMs);
+            noteFieldKill(killer, unit, origin, TIME.stepMs);
         }
         if (loot) dropUnitLoot(state, unit);
         effect(state, 'kill', unit.x, unit.y, {
@@ -7097,7 +7066,7 @@ export function getView(state) {
     if (!objective) {
         if (isOpenCampaign(state) && getCampaignBoard(state) === 0 && !state.stats.kills) {
             objective = state.buildings.reduce((count, b) => count + (b.cells && squadOf(b) ? b.cells.length : 0), 0) > 1
-                ? '부대를 진격시켜 작은 적 무리를 사냥하세요.'
+                ? '부대를 진격시켜 약한 적 마을을 공략하세요.'
                 : '병영을 붙여 병종을 바꾸거나, 띄워서 부대를 늘리세요.';
         } else objective = '부품을 모아 부대를 늘리고 적 거점을 공략하세요.';
     }
@@ -7208,9 +7177,12 @@ function assertRemaining(value, name, maxMs, minimum = 0) {
 }
 
 function validLeveledUnit(unit) {
-    return Object.hasOwn(CONFIG.units, unit.type) &&
-        validUnitLevel(unit.level) &&
-        unit.radius === (chainSpec(unit)?.radius ?? CONFIG.units[unit.type].radius * unitBodyScale(unit.level, unit.boss));
+    if (!Object.hasOwn(CONFIG.units, unit.type) || !validUnitLevel(unit.level)) return false;
+    if (unit.boss) return GIANTS[unit.giant]?.role === unit.type &&
+        unit.radius === (chainSpec(unit)?.radius ?? GIANTS[unit.giant].radius * unitLevelSize(unit.level)) &&
+        unit.maxHp === GIANTS[unit.giant].hp * unitLevelPower(unit.level);
+    return unit.giant === undefined &&
+        unit.radius === CONFIG.units[unit.type].radius * unitBodyScale(unit.level);
 }
 function validateUnitAltitude(unit) {
     const z = unit.z === undefined ? 0 : unit.z;
@@ -7402,6 +7374,12 @@ function validateFacilityState(building) {
         Number.isSafeInteger(building.invested?.[key]) && building.invested[key] >= 0))
         throw new Error('저장된 시설 투자 비용이 잘못되었습니다.');
     if (Object.hasOwn(building, 'level')) throw new Error('저장된 시설 형식이 잘못되었습니다.');
+    if (building.rosterCap !== undefined) {
+        const squad = def.squad ?? def.workers;
+        if (!squad || !Number.isSafeInteger(building.rosterCap) ||
+            building.rosterCap < 1 || building.rosterCap > squad.capacity)
+            throw new Error('저장된 시설 편성 상한이 잘못되었습니다.');
+    }
     const { weapon } = building;
     if (!def.weapon) {
         if (weapon !== undefined) throw new Error('포탑이 아닌 시설에 발사 정보가 있습니다.');
@@ -7469,7 +7447,11 @@ function validateRadarScan(building, board, world, owner) {
             validateFacilityLayout({ base, buildings: layout }, true);
         }
     }
-    if (scan.threats.some(signal => typeof signal.boss !== 'boolean'))
+    if (scan.threats.some(signal => typeof signal.boss !== 'boolean' ||
+        (signal.boss
+            ? !GIANTS[signal.giant] || !Number.isSafeInteger(signal.habitat) ||
+                signal.habitat < 0 || signal.habitat >= 4
+            : signal.giant !== undefined || signal.habitat !== undefined)))
         throw new Error('저장된 적 신호가 잘못되었습니다.');
 }
 
@@ -7796,10 +7778,9 @@ function validateSnapshot(snapshot) {
             if (!Number.isInteger(unit.slowRemaining))
                 throw new Error('저장된 감속 시간이 잘못되었습니다.');
         }
-        if ((unit.boss !== undefined || unit.bossAction !== undefined || unit.bossCooldowns !== undefined || unit.exposedMs !== undefined) && (
+        if ((unit.boss !== undefined || unit.giant !== undefined || unit.bossAction !== undefined || unit.bossCooldowns !== undefined || unit.exposedMs !== undefined) && (
             unit.boss !== true || !snapshot.openWorld || unit.villageId !== null || unit.factionId !== WILD_FACTION ||
-            !CAMPAIGN_BOSS.types.includes(unit.type) ||
-            (unit.type === 'worker' && (unit.nodeId != null || unit.carry !== 0)) ||
+            !GIANTS[unit.giant] || GIANTS[unit.giant].role !== unit.type ||
             !validBossPatterns(unit, bossPatternsFor(unit), TIME, maxX, maxY)
         )) throw new Error('저장된 대형 보스가 잘못되었습니다.');
         if (!validChain(unit,chainSpec(unit),maxX,maxY)) throw Error('잘못된 연결 몸체입니다.');
@@ -7920,7 +7901,7 @@ function validateCombatAlerts(world) {
     for (const [key, alert] of Object.entries(alerts)) {
         const known = key.startsWith('camp:') ? Object.hasOwn(CONFIG.camps, key.slice(5))
             : /^loose:[0-5]$/.test(key) || (key.startsWith('village:') && (record ? savedBoardVillages(record) : world.villages).some(v => 'village:' + v.id === key))
-                || (record && key.startsWith('spawn:') && Number.isInteger(Number(key.slice(6))) && !!record.ecology.groups[Number(key.slice(6))]);
+                || (record && key.startsWith('spawn:') && Number.isInteger(Number(key.slice(6))) && !!record.ecology.habitats[Number(key.slice(6))]);
         if (!known || !alert || !validBoardFaction(alert.factionId, record) ||
             (alert.sourceId !== null && (!Number.isSafeInteger(alert.sourceId) || alert.sourceId < 0 || alert.sourceId > world.nextId)) ||
             !Number.isSafeInteger(alert.expiresMs) || alert.expiresMs < 0 ||
@@ -7962,7 +7943,7 @@ function restoreOpenCampaign(snapshot) {
         const record = boardRecord(state), def = boardDefinition(state), ec = record.ecology;
         if (record.boardId !== id || !Array.isArray(record.units) || !Array.isArray(record.nodes) ||
             !Array.isArray(record.villages) || !Array.isArray(record.projectiles) ||
-            !ec || !Array.isArray(ec.groups) || ec.groups.length !== def.groups.length ||
+            !ec || !Array.isArray(ec.habitats) || ec.habitats.length !== def.habitats.length ||
             !Array.isArray(ec.villageSlots) || ec.villageSlots.length !== def.villages.length ||
             !validEncounter(ec, state.elapsedMs, id) || !ec.sleeping || typeof ec.sleeping !== 'object' || Array.isArray(ec.sleeping) ||
             !Array.isArray(ec.dormantVillages) || !Array.isArray(ec.dormantProjectiles) ||
@@ -7987,13 +7968,20 @@ function restoreOpenCampaign(snapshot) {
             if (v !== player) {
                 if (v.lastFieldTick !== undefined && (!deadline(v.lastFieldTick) || v.lastFieldTick > state.tick)) fail();
                 if (v.stronghold ? v.villageSlot != null : !def.villages[v.villageSlot]) fail();
-                const profile = settlementProfile(id, v.stronghold ? 3 : def.villages[v.villageSlot].rank,
-                    v.villageSlot ?? 0, state.seed);
-                if (v.style !== settlementStyle(v.buildings, v.brain.style) ||
+                const profile = v.stronghold ? settlementProfile(id, 3, 0, state.seed)
+                    : siteProfile(id, def.villages[v.villageSlot], state.seed);
+                if ((v.opening === true) !== Boolean(profile.opening) ||
+                    v.style !== settlementStyle(v.buildings, v.brain.style) ||
                     v.brain.seed !== profile.layoutSeed ||
-                    v.brain.limit !== growthLimit(profile, v.brain.style, v.stronghold) ||
+                    v.brain.limit !== growthLimit(profile, v.brain.style, v.stronghold || profile.opening) ||
                     (v.stronghold && (v.base.cols !== profile.cols || v.base.rows !== profile.rows)) ||
                     v.base.cols < profile.cols || v.base.rows < profile.rows ||
+                    (profile.opening
+                        ? v.base.cols !== profile.cols || v.base.rows !== profile.rows ||
+                            v.base.maxHp !== profile.coreHp || v.buildings.length !== 3 ||
+                            v.buildings[0].type !== 'core' || v.buildings[1].type !== 'barracks' ||
+                            v.buildings[1].rosterCap !== 5 || v.buildings[2].type !== 'socket'
+                        : v.buildings.some(b => b.rosterCap !== undefined)) ||
                     (v.pendingRoster !== undefined && (v.pendingRoster !== true ||
                         units.some(u => u.villageId === v.id)))) fail();
             }
@@ -8032,38 +8020,24 @@ function restoreOpenCampaign(snapshot) {
                 (u.hp <= 0 && !awaitingFuseBurst(u) && !isAirborneCorpse(u)) ||
                 String(chunkAt(u.x,u.y))!==key) fail();
         }
-        const guards = openingGuards(def, campaignOpening(def).openingPatrol?.id);
         let occupied=0;
-        ec.groups.forEach((group,index)=>{
-            const template=def.groups[index];
-            if (group.id!==index || group.zoneId!==template.zoneId || group.classId!==template.classId ||
-                !deadline(group.generation) || !deadline(group.attempt) || !deadline(group.dueMs) || !Array.isArray(group.members) ||
-                group.pressure !== undefined || group.level !== undefined || group.growthLevel !== undefined ||
-                group.continuousComposition !== undefined ||
-                (group.growthForce !== undefined && (!Number.isFinite(group.growthForce) ||
-                    group.growthForce < 0 || group.generation < 2))) fail();
-            if (!group.generation) { if(group.members.length || group.home!==null) fail(); return; }
-            const bossCount = group.members.reduce((count, member) => count + Number(member?.boss === true), 0);
-            const { size: [min,max], levels: [lo,hi], pool, maxBosses } = fieldGroupRules(def, group);
-            const size = group.members.length;
-            if (!fieldGroupHomeAllowed(def, group, group.home) ||
-                size < min || size > max || bossCount > maxBosses) fail();
-            group.members.forEach((member,i)=>{
-                if (!member) fail();
-                const validType = i < bossCount
-                    ? member.boss === true && CAMPAIGN_BOSS.types.includes(member.type)
-                    : member.boss === undefined && (pool.includes(member.type) ||
-                        (i === 0 && group.generation === 1 && guards.get(index)?.type === member.type));
-                if (!validType || !validUnitLevel(member.level) || member.level < lo || member.level > hi ||
-                    !deadline(member.dueMs) || !deadline(member.attempt)) fail();
-                if (member.entityId===null) return;
-                const u=byId.get(member.entityId), o=u?.spawnOrigin;
-                if (!u || !o || u.type!==member.type || u.level!==member.level || u.boss !== member.boss ||
-                    o.boardId!==id || o.zoneId!==group.zoneId || o.groupId!==group.id ||
-                    o.generation!==group.generation || o.memberIndex!==i || member.dueMs!==0 ||
-                    (u.hp<=0 && !awaitingFuseBurst(u))) fail();
-                occupied++;
-            });
+        ec.habitats.forEach((habitat,index)=>{
+            const template=def.habitats[index];
+            if (habitat.id!==index || habitat.zoneId!==template.zoneId || habitat.giant!==template.giant ||
+                habitat.home?.x!==template.home.x || habitat.home?.y!==template.home.y ||
+                !deadline(habitat.generation) || !deadline(habitat.attempt) || !deadline(habitat.dueMs)) fail();
+            if (habitat.entityId===null) {
+                // Never spawned yet, or dead and waiting out the respawn.
+                if (habitat.generation && !habitat.dueMs) fail();
+                return;
+            }
+            if (!habitat.generation) fail();
+            const u=byId.get(habitat.entityId), o=u?.spawnOrigin;
+            if (!u || !o || !u.boss || u.giant!==template.giant || u.level!==template.level ||
+                o.boardId!==id || o.zoneId!==habitat.zoneId || o.habitatId!==habitat.id ||
+                o.generation!==habitat.generation || habitat.dueMs!==0 ||
+                (u.hp<=0 && !awaitingFuseBurst(u))) fail();
+            occupied++;
         });
         if (occupied!==units.filter(u=>u.spawnOrigin).length) fail();
         ec.villageSlots.forEach((slot,i)=>{

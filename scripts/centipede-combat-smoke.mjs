@@ -5,14 +5,13 @@ const { CONFIG, FP, createBattleWorld, restoreGame, snapshotGame, stepGame, TIME
 const { createForecast } = await import('@game/forecast');
 const { rectangleCells } = await import('@game/rect-build');
 const { villageShape, hullDistance } = await import('@game/village-footprint');
-const { CAMPAIGN_BOSS, unitBodyScale } = await import('../src/campaign-encounters.js');
 const { chainSpec, contactBodies, initArticulation } = await import('../src/articulated-body.js');
 const { giantEncounter } = await import('../src/debug-campaign.js');
-const { giantId } = await import('../src/giants.js');
+const { GIANTS, giantId } = await import('../src/giants.js');
 
 const bossOf = world => world.units.find(u => u.boss && giantId(u) === 5);
 const bodyState = u => [u.x, u.y, u.z, u.hp, u.impact, u.chain];
-const stride = chainSpec({ type: 'charger', boss: true, level: 1 }).spacing;
+const stride = chainSpec({ type: 'charger', boss: true, giant: 5, level: 1 }).spacing;
 const move = v => [{ type: 'move', x: v.base.x + 450, y: v.base.y }];
 const stop = [{ type: 'recall' }];
 
@@ -29,9 +28,9 @@ function encounter(index, { gap = 56, ram = true, angle = -Math.PI / 2 } = {}) {
     const dx = Math.cos(angle) * stride, dy = Math.sin(angle) * stride;
     const x = world.base.x + villageShape(world.base).halfWidth + gap + dx * index;
     const y = world.base.y + dy * index;
-    const hp = CONFIG.units.charger.hp * CAMPAIGN_BOSS.hpMultiplier;
-    Object.assign(boss, { type: 'charger', boss: true, x, y, homeX: x, homeY: y, dir: angle,
-        hp, maxHp: hp, radius: CONFIG.units.charger.radius * unitBodyScale(1, true),
+    const hp = GIANTS[5].hp;
+    Object.assign(boss, { type: 'charger', boss: true, giant: 5, x, y, homeX: x, homeY: y, dir: angle,
+        hp, maxHp: hp, radius: GIANTS[5].radius,
         hitStopMs: 2000, hitStopCooldownMs: 2000, specialCooldown: TIME.start(2000) });
     initArticulation(boss);
     assert.equal(boss.chain.length, 6);
@@ -135,7 +134,7 @@ for (let index = 0; index <= 6; index++) strike(index);
     assert(hullDistance(world.base, tail) >= tail.radius - 0.1, 'tail left embedded in moving deck');
 }
 
-// Restore a real patrol in motion and advance all three copies independently.
+// Restore a real habitat giant in motion and advance all three copies independently.
 {
     const state = restoreGame(giantEncounter(5).save);
     const boss = bossOf(state);
@@ -161,4 +160,4 @@ for (let index = 0; index <= 6; index++) strike(index);
         assert.deepEqual(bodyState(bossOf(forecast.state)), bodyState(boss), 'live contacts diverged at ' + i);
     }
 }
-console.log('Centipede contact regions, physical hull, shared HP, patrol save and forecast PASS');
+console.log('Centipede contact regions, physical hull, shared HP, habitat save and forecast PASS');
