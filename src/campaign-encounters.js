@@ -1,3 +1,4 @@
+import { GIANTS, giantId } from './giants.js';
 import { UNIT_STATS } from './content.js';
 import { unitLevelPower, unitLevelSize, UNIT_LEVEL } from './unit-growth.js';
 
@@ -72,6 +73,12 @@ const BOSS_PATTERNS_BY_ROLE = Object.freeze({
     bomber: Object.freeze(['bombard']),
 });
 
-export function bossPatternsFor(type) {
-    return BOSS_PATTERNS_BY_ROLE[type] ?? DEFAULT_BOSS_PATTERNS;
+// Each body has a signature move and its native close-range responses.
+// Keep the ordered lists immutable and off the per-frame allocation path.
+const loadouts = Object.fromEntries(Object.entries(GIANTS).map(([id, giant]) => [
+    id, Object.freeze([giant.pattern.id, ...(BOSS_PATTERNS_BY_ROLE[giant.role] ?? DEFAULT_BOSS_PATTERNS)]),
+]));
+
+export function bossPatternsFor(unit) {
+    return loadouts[giantId(unit)];
 }

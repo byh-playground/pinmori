@@ -204,7 +204,7 @@ export const CONFIG = {
     timing: TIMING,
     tickRate: 1000 / TIMING.simulationStepMs,
     seed: 271828,
-    version: '0.69.0',
+    version: '0.70.0',
     villageSpeed: 60,
     units: {
         worker: {
@@ -469,7 +469,7 @@ const MAX_CAMPAIGN_ACTOR_RADIUS = Math.max(
 );
 const actorRadiusLimit = (state) => isOpenCampaign(state) ? MAX_CAMPAIGN_ACTOR_RADIUS : MAX_ACTOR_RADIUS;
 export const SAVE_FORMAT = OPEN_WORLD.schema;
-export const MULTIPLAYER_FORMAT = 34;
+export const MULTIPLAYER_FORMAT = 35;
 export const OUTDATED_SAVE = '이전 버전의 원정 기록은 이어 할 수 없어요. 새 원정을 시작해 주세요.';
 export const TIME = tickTime({ tickRate: CONFIG.tickRate });
 // Tick indices are sequence numbers. Ask GameKit whether the elapsed phase crosses a period,
@@ -4710,6 +4710,10 @@ function desiredUnitMotion(state, rt, unit, baseDesired, dtMs) {
     const def = CONFIG.units[unit.type];
     // Local hit stop suspends this unit's own action, never the world or passive contacts.
     if (unit.hitStopMs > 0 || isAirborne(unit)) return unit;
+    if (unit.bossAction) {
+        unit.action = 'attack';
+        return unit;
+    }
     if (unit.special || staggered(unit)) {
         unit.action = unit.special?.phase === 'warning' || unit.special?.phase === 'charge' ? 'attack' : 'idle';
         return unit;
@@ -5758,9 +5762,9 @@ export function impulseDamage(impulse) {
     return 480 * impulse / (3000 + impulse);
 }
 
-function mechanicalHit(state, rt, target, source, contact) {
+function mechanicalHit(state, rt, target, source, contact, driver = state.base) {
     const { impulseAngle: angle, speed, mass } = contact;
-    const from = rt.contactVelocity.get(state.base);
+    const from = rt.contactVelocity.get(driver);
     const to = rt.contactVelocity.get(target);
     const nx = DMath.cos(angle), ny = DMath.sin(angle);
     const approach = (from.x - to.x) * nx + (from.y - to.y) * ny;
@@ -5878,8 +5882,34 @@ function blastCanHit(rt, origin, target, radius, heightGap, shape) {
     return canStrike(rt, origin, target, sliceRadius + (target.isCore ? 0 : target.radius));
 }
 
+// The warning geometry determines who was touched. Direction is a separate
+// local response, so a fan can either open a lane or close its pincers.
+function giantContact(state, rt, source, target, origin, pattern) {
+    if (target.isCore && pattern.force === 'pull') return;
+    const dx = target.x - origin.x, dy = target.y - origin.y;
+    const axis = pattern.angle;
+    const side = dy * DMath.cos(axis) - dx * DMath.sin(axis) >= 0 ? 1 : -1;
+    const radial = dx || dy ? DMath.atan2(dy, dx) : source.dir;
+    let angle = radial;
+    switch (pattern.force) {
+        case 'forward': angle = axis; break;
+        case 'pull': angle = radial + Math.PI; break;
+        case 'swing': angle = radial + Math.PI / 2; break;
+        case 'pinch': angle = axis - side * Math.PI / 2; break;
+        case 'split': angle = axis + side * Math.PI / 2; break;
+    }
+    const hp = target.hp;
+    mechanicalHit(state, rt, target, source, {
+        kind: 'area', origin, mass: impactMass(source), speed: pattern.impulse,
+        impulseAngle: angle, lift: pattern.lift,
+    }, source);
+    if (pattern.slowMs && !target.isCore && target.hp > 0 && target.hp < hp)
+        target.slowRemaining = Math.max(target.slowRemaining ?? 0, TIME.start(pattern.slowMs));
+}
+
 function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
     const { blastRadius: radius, damage: amount, impulse, kind } = profile;
+    const mechanical = pattern?.lift !== undefined;
     const fuse = kind === 'fuse';
     let unitsHit = 0;
     const launch = fuse || profile.launch === true;
@@ -5894,7 +5924,8 @@ function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
         unitsHit++;
         if (fuse && CONFIG.units[target.type].special?.kind === 'fuse' && !target.special)
             target.fuseQueued = true;
-        damage(state, target, amount, source, {
+        if (mechanical) giantContact(state, rt, source, target, origin, pattern);
+        else damage(state, target, amount, source, {
             kind: launch ? 'burst' : 'area', origin, radius, speed: impulse, heightGap,
             impulseAngle,
         });
@@ -5905,8 +5936,9 @@ function blastAt(state, rt, origin, profile, source, sourceId, pattern = null) {
     }
     for (const v of state.villages) {
         const heightGap = blastHeightGap(origin, v.base);
-        if (hostile(source, v) && blastCanHit(rt, origin, v.base, radius, heightGap, shape))
-            damage(state, v.base, amount, source, { kind: launch ? 'burst' : 'area', origin, speed: impulse });
+        if (!hostile(source, v) || !blastCanHit(rt, origin, v.base, radius, heightGap, shape)) continue;
+        if (mechanical) giantContact(state, rt, source, v.base, origin, pattern);
+        else damage(state, v.base, amount, source, { kind: launch ? 'burst' : 'area', origin, speed: impulse });
     }
     attackEffect(state, 'special-impact', kind, sourceId, origin.x, origin.y, {
         z: origin.z ?? 0,
@@ -6187,7 +6219,7 @@ function updateSpecialAttacks(state, rt) {
     }
     for (const unit of rt.live) {
         const profile = CONFIG.units[unit.type].special;
-        if (!profile || unit.hp <= 0 || unit.special || unit.specialCooldown || staggered(unit) || isAirborne(unit) || unit.hitStopMs > 0 ||
+        if (!profile || unit.hp <= 0 || unit.bossAction || unit.special || unit.specialCooldown || staggered(unit) || isAirborne(unit) || unit.hitStopMs > 0 ||
             (unit.villageId != null && !TIME.done(villageOf(state, unit).recallRemaining)))
             continue;
         const target = combatTarget(state, rt, unit);
@@ -6224,20 +6256,29 @@ function updateBossPatterns(state, rt) {
             delete unit.bossAction;
             continue;
         }
-        stepBossPatterns(unit, bossPatternsFor(unit.type), TIME, {
+        stepBossPatterns(unit, bossPatternsFor(unit), TIME, {
             grounded: !isAirborne(unit),
             targetInReach(range) {
-                return bossPatternTarget(state, rt, unit, range);
+                return unit.special ? null : bossPatternTarget(state, rt, unit, range);
             },
             strike(area) {
+                unit.attackMs = 200;
                 const origin = { x: area.x, y: area.y, z: 0 };
                 blastAt(state, rt, origin, {
                     kind: BOSS_PATTERN_EFFECT,
                     blastRadius: area.radius,
-                    damage: area.damage * unitDamageMultiplier(unit),
+                    damage: area.damage && area.damage * unitDamageMultiplier(unit),
                     impulse: area.impulse,
                     launch: true,
                 }, unit, unit.id, area);
+                if (area.drive || area.hop) {
+                    const mass = impactMass(unit);
+                    const forward = mass * (area.drive ?? 0);
+                    unitImpact.applyImpulse(unit, {
+                        x: DMath.cos(area.angle) * forward, y: DMath.sin(area.angle) * forward,
+                        z: mass * (area.hop ?? 0),
+                    });
+                }
                 event(state, 'pulse', '', { x: origin.x, y: origin.y });
             },
         });
@@ -7568,7 +7609,7 @@ function validateSnapshot(snapshot) {
             !CAMPAIGN_BOSS.types.includes(unit.type) ||
             (unit.type === 'worker' && (unit.nodeId != null || unit.carry !== 0)) ||
             unit.radius !== CONFIG.units[unit.type].radius * unitBodyScale(unitLevelOf(unit), true) ||
-            !validBossPatterns(unit, bossPatternsFor(unit.type), TIME, maxX, maxY)
+            !validBossPatterns(unit, bossPatternsFor(unit), TIME, maxX, maxY)
         )) throw new Error('저장된 대형 보스가 잘못되었습니다.');
         if (!validLeveledUnit(unit)) throw new Error('저장된 유닛 레벨이 잘못되었습니다.');
         validateEnemyAction(unit, snapshot.nextId, maxX, maxY);

@@ -1,8 +1,10 @@
+import { GIANTS } from './giants.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
 // Pattern state advances independently of a unit's native attack state.
 export const BOSS_PATTERN_EFFECT = 'boss-pattern-impact';
 
 const PATTERNS = Object.freeze({
+    ...Object.fromEntries(Object.values(GIANTS).map(({ pattern }) => [pattern.id, pattern])),
     shockwave: Object.freeze({
         shape: 'burst', radius: 165, range: 135, warningMs: 800, cooldownMs: 3000,
         damage: 45, impulse: 620,
@@ -73,7 +75,7 @@ export function stepBossPatterns(unit, patternIds, time, host) {
         if (!time.done(action.remaining)) return;
         delete unit.bossAction;
         (unit.bossCooldowns ??= {})[action.id] = time.start(pattern.cooldownMs);
-        host.strike({ ...bossPatternGeometry(unit, action), damage: pattern.damage, impulse: pattern.impulse });
+        host.strike({ ...pattern, ...bossPatternGeometry(unit, action) });
         return;
     }
 

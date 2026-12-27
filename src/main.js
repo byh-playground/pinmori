@@ -1,6 +1,7 @@
 import { installChallengeUI } from './challenge-ui.js';
 import { deterministicMath as DMath } from './simulation-sdk.js';
 import { machineSlot, mountOwner } from './machine-slots.js';
+import { GIANTS } from './giants.js';
 import { installDebugPanel } from './debug-panel.js';
 import { createChallengeProfile } from './challenge-profile.js';
 import { rectangleBetween, rectangleTypes, rectangleSizes } from './rect-build.js';
@@ -3241,7 +3242,7 @@ function updateWorldLabels() {
             setText(label.text, marker.profile.tag);
             continue;
         }
-        const text = marker.kind === 'stronghold' ? strongholdLabel(marker) : marker.kind === 'enemy-level' ? unitName(marker.type)+' · Lv.'+marker.level : marker.kind === 'portal'
+        const text = marker.kind === 'stronghold' ? strongholdLabel(marker) : marker.kind === 'enemy-level' ? (marker.giant ? tr(GIANTS[marker.giant].name, GIANTS[marker.giant].en) : unitName(marker.type))+' · Lv.'+marker.level : marker.kind === 'portal'
             ? `${boardName(CONFIG.boards[marker.to])}${marker.locked ? tr(' · 잠김', ' · Locked') : ''}`
             : marker.kind === 'energy'
                 ? marker.full
