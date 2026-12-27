@@ -1,3 +1,4 @@
+import { installDebugPanel } from './debug-panel.js';
 import { rectangleBetween, rectangleTypes, machineTypes, rectangleSizes } from './rect-build.js';
 import { RectPicker } from './rect-picker.js';
 import { VillageJumpInput } from './village-jump-input.js';
@@ -407,8 +408,10 @@ function fail(error) {
 const query = new URLSearchParams(location.search);
 const debugMode = query.get('debug') === '1';
 const showcaseDemo = query.get('showcaseDemo') === '1';
+const buildDebug = !showcaseDemo && window.top === window && query.get('debug') === 'build';
+let debugPanel;
 let showcasePaused = false;
-const memoryOnly = showcaseDemo || debugMode || query.get('save') === 'memory';
+const memoryOnly = buildDebug || showcaseDemo || debugMode || query.get('save') === 'memory';
 const diagnosticsEnabled = debugMode || query.get('diagnostics') === '1';
 // Numeric, fixed-capacity SDK rings. Formatting and copying happen only on request.
 const renderCounters = ['drawCalls', 'vertices', 'uploadedBytes', 'textureUploads', 'vectorSubmissions', 'visibleUnits'];
@@ -971,6 +974,9 @@ function syncMusic() {
     }
     music.bed = audio.startBed('score', { fadeMs: 250 });
 }
+// A debug URL describes a fresh campaign. A stale route may reference a
+// facility that does not exist yet, including after reloading in management.
+if (buildDebug && location.hash) history.replaceState(null, '', location.pathname + location.search);
 const navigation = createNavigation({
     normalize: ({ screen, item, query }) => {
         if (!['main', 'play', 'showcase', 'build', 'settings', 'help'].includes(screen))
@@ -1105,7 +1111,7 @@ function setRoute(route) {
     $('speed-button').hidden = multiplayerMode();
     $('pause-button').hidden = multiplayerMode();
     $('sheet-pause').hidden = multiplayerMode();
-    $('expedition-settings').hidden = multiplayerMode();
+    $('expedition-settings').hidden = multiplayerMode() || buildDebug;
 
     $('facility-browser').hidden = facilityMode === 'move';
     $('village-expansion').hidden = facilityMode !== 'manage';
@@ -1205,7 +1211,7 @@ function beginCampaign(next, guideCompleted = false) {
     updateCommandBar();
     updateHUD();
 }
-function launchCampaign(save, completed = false) {
+function launchCampaign(save, completed = false, scene = null) {
     if (startingCampaign) return;
     const previous = campaignClient;
     const next = openExpeditionClient({
@@ -1233,7 +1239,18 @@ function launchCampaign(save, completed = false) {
                 sentLocalControl = null;
                 minimap.firstScan = save ? null : { startedMs: null };
                 beginCampaign(view, completed);
-                if (activeScreen === 'main') navigate('play');
+                if (scene) {
+                    paused = scene.paused ?? true;
+                    navigation.replace({ screen: 'play' });
+                    if (scene.camera) {
+                        renderer.camera.zoom = scene.camera.zoom;
+                        renderer.focus(scene.camera.x, scene.camera.y, true);
+                        follow = scene.follow;
+                    }
+                    if (scene.build) enterPlacement();
+                    syncLocalExpeditionControl();
+                    updatePause();
+                } else if (activeScreen === 'main') navigate('play');
                 community?.ready();
             } else if (campaignClient === client) {
                 if (guideState === state) guidesByState.set(view, guide);
@@ -1264,9 +1281,11 @@ async function startNew() {
         );
         if (!okay) return;
     }
-    launchCampaign(null);
+    if (debugPanel) debugPanel.start();
+    else launchCampaign(null);
 }
 function resumeCampaign() {
+    if (buildDebug && !campaignClient) return;
     if (campaignClient?.player) beginCampaign(campaignClient.player);
     else if (!startingCampaign)
         launchCampaign(savedCampaign, storage.data?.firstExpeditionGuideComplete);
@@ -5183,6 +5202,7 @@ function renderMultiplayerEntry() {
     const availability = multiplayerAvailability?.state;
     const button = $('multiplayer-button');
     const notice = $('multiplayer-entry-status');
+    if (buildDebug) { button.hidden = notice.hidden = true; return; }
     button.disabled = !availability?.canJoin || joinPending;
     notice.hidden = !!availability?.canJoin;
     setText(notice, notice.hidden ? '' : multiplayerAvailabilityLabel(availability?.status));
@@ -5697,6 +5717,7 @@ function render(frameTimeMs) {
         title: activeScreen === 'main',
         reducedMotion: settings.reducedMotion,
     });
+    debugPanel?.frame($('world'));
     frameMetrics.stage('draw', performance.now() - started);
     if (presented) {
         playWorldCues(state, renderer.displayState, presented);
@@ -5953,7 +5974,20 @@ async function boot() {
         // Lightweight ready flag for the showcase host (src/entry.js); the
         // host polls this instead of building the full diagnostics object.
         if (showcaseDemo) document.documentElement.dataset.showcaseReady = '1';
-        if (!showcaseDemo) {
+        if (buildDebug && !community) {
+            settings.guideOff = true;
+            debugPanel = installDebugPanel({
+                available: () => !!campaignClient && !startingCampaign && state?.status === 'playing' &&
+                    !modalOpen && !multiplayer && ['play', 'build'].includes(activeScreen),
+                paused: () => paused,
+                setPaused(value) { if (paused !== value) togglePause(); },
+                state: () => state,
+                snapshot: () => campaignClient.snapshot(),
+                view: () => ({camera: {...renderer.camera}, follow, build: activeScreen === 'build'}),
+                load: scene => launchCampaign(scene.save, true, scene),
+            }, query);
+            debugPanel.start();
+        } else if (!showcaseDemo) {
             configureMultiplayerEntry();
             syncMultiplayerEntry();
         }
