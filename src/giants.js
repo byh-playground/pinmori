@@ -3,11 +3,39 @@
 // troop role it happens to share an engine body with. The role only picks
 // which articulated model family and idle motion the renderer uses.
 // Stats are level-1 values; unit level multiplies HP and loot like troops.
+//
+// One growth table sizes every giant (0.74.11: bodies doubled). Species
+// values below stay authored at the original scale and the factory applies
+// these factors, so each species keeps its own proportions. Attack reach
+// grows less than the body and warnings lengthen, so a telegraph a squad
+// could walk out of before is still escapable; speed is unchanged because
+// a doubled body at the same speed already pressures more.
+export const GIANT_SIZE = Object.freeze({
+    body: 2, // visual model scale and collision radius
+    hp: 1.75,
+    loot: 1.75,
+    mass: 3,
+    reach: 1.5, // pattern radius, range and line width
+    impulse: 1.25,
+    warningMs: 200, // flat addition, keeps warnings on the 100ms tick
+});
 const strikeTime = { plow:300, skitter:300, pincer:300, wings:400, pound:300, wreck:600, press:400, drill:300, solder:300 };
 function giant(role, name, en, skill, stats, id, shape, radius, range, warningMs, cooldownMs, impulse, options) {
+    const scaled = {
+        hp: Math.round(stats.hp * GIANT_SIZE.hp),
+        speed: stats.speed,
+        radius: stats.radius * GIANT_SIZE.body,
+        loot: Math.round(stats.loot * GIANT_SIZE.loot),
+        mass: stats.mass * GIANT_SIZE.mass,
+    };
+    const patternOptions = { ...options };
+    if (patternOptions.width) patternOptions.width *= GIANT_SIZE.reach;
     return Object.freeze({
-        role, name, en, skill, ...stats,
-        pattern: Object.freeze({ id, shape, radius, range, warningMs, cooldownMs, impulse, ...options,
+        role, name, en, skill, ...scaled,
+        pattern: Object.freeze({ id, shape,
+            radius: radius * GIANT_SIZE.reach, range: range * GIANT_SIZE.reach,
+            warningMs: warningMs + GIANT_SIZE.warningMs, cooldownMs,
+            impulse: impulse * GIANT_SIZE.impulse, ...patternOptions,
             ...(strikeTime[id] && { activeMs:strikeTime[id], recoveryMs:200 }) }),
     });
 }

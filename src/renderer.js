@@ -2964,10 +2964,10 @@ export class GameRenderer {
             const top = pose.rig.links
                 ? Math.min(...pose.rig.links.map(seg=>seg.y - 16 * magnitude))
                 : sy - 49*magnitude;
-            this.drawBossHealth(sx, top-10, unit.hp / unit.maxHp);
+            this.drawBossHealth(sx, top-10, unit.hp / unit.maxHp, magnitude);
             const tell = unit.bossAction;
-            if (unit.exposedMs > 0) this.bar(sx, top-3, 54, unit.exposedMs / OPENING_MS, '#65ffce', 4, this.worldTransform);
-            else if (tell) this.bar(sx, top-3, 54, Math.min(1, (tell.durationMs - tell.remainingMs) /
+            if (unit.exposedMs > 0) this.bar(sx, top-3, 30 * magnitude, unit.exposedMs / OPENING_MS, '#65ffce', 4, this.worldTransform);
+            else if (tell) this.bar(sx, top-3, 30 * magnitude, Math.min(1, (tell.durationMs - tell.remainingMs) /
                 bossPatternSpec(tell.id).warningMs), '#ff6456', 4, this.worldTransform);
         } else if (
             unit.hp > 0 &&
@@ -3058,8 +3058,9 @@ export class GameRenderer {
         this.line(x + ux * 0.6, y + uy * 0.6, x - ux * 0.1, y - uy * 0.1, '#fff6ca', 3 * invZoom);
     }
 
-    drawBossHealth(x, y, fraction) {
-        this.bar(x, y, 54, fraction, BOSS_ART.amber, 5, this.worldTransform);
+    drawBossHealth(x, y, fraction, magnitude = 1.8) {
+        // Bar width follows the body so it stays readable on a doubled giant.
+        this.bar(x, y, 30 * magnitude, fraction, BOSS_ART.amber, 5, this.worldTransform);
         const { dark, hot } = BOSS_ART;
         this.painter.quad(x - 6, y - 8, x, y - 14, x + 6, y - 8, x, y - 2, dark);
         this.painter.quad(x - 3.5, y - 8, x, y - 11.5, x + 3.5, y - 8, x, y - 4.5, hot);

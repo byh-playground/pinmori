@@ -1,4 +1,4 @@
-import { GIANTS, giantId } from './giants.js';
+import { GIANTS, GIANT_SIZE, giantId } from './giants.js';
 import { UNIT_STATS } from './content.js';
 import { UnitGrowth } from './unit-growth.js';
 
@@ -18,7 +18,9 @@ export const FACILITY_DEFENSE_WEIGHTS = Object.freeze({
 
 // Visual model scale for giants. Species HP, speed, radius, loot and mass
 // live in giants.js; this only sizes the articulated model and its labels.
-export const GIANT_SCALE = 2.15;
+// The body factor comes from GIANT_SIZE so the model, its strike parts,
+// chain links, shadow and labels all grow with the collision radius.
+export const GIANT_SCALE = 2.15 * GIANT_SIZE.body;
 
 // Boss is an independent role, not another level system.
 export const unitBodyScale = (level, boss = false) =>

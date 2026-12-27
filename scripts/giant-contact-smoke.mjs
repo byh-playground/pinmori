@@ -3,7 +3,7 @@ import './lib/game-imports.mjs';
 
 const { CONFIG, TIME, FP, createBattleWorld, stepGame, restoreGame, snapshotGame, getWorldMap } = await import('@game/sim');
 const { ForecastBranch } = await import('@game/forecast');
-const { GIANTS, giantId } = await import('../src/giants.js');
+const { GIANTS, GIANT_SIZE, giantId } = await import('../src/giants.js');
 const { strikeParts } = await import('../src/giant-strike.js');
 const { unitBodyScale } = await import('../src/campaign-encounters.js');
 const { giantEncounter } = await import('../src/debug-campaign.js');
@@ -46,9 +46,9 @@ function launch(unit) {
 }
 
 function runAttack({ world, victim, boss, pattern }, dodge) {
-    if (dodge === 'side') victim.y += 85;
+    if (dodge === 'side') victim.y += 85 * GIANT_SIZE.body;
     if (dodge === 'far') victim.x += 160;
-    if (dodge === 'inside') victim.x = boss.x + 50;
+    if (dodge === 'inside') victim.x = boss.x + 80; // inside the doubled ball's orbit, outside the body
     const start = world.elapsedMs;
     const limit = start + boss.bossAction.durationMs + TIME.stepMs;
     let hits = 0, when, branch;
@@ -92,7 +92,9 @@ function runAttack({ world, victim, boss, pattern }, dodge) {
 for (const [id, dodge] of [[10, 'side'], [11, 'far']]) {
     const { warningMs, activeMs } = GIANTS[id].pattern;
     const at = runAttack(prepare(id));
-    assert.equal(at, warningMs + (id === 10 ? activeMs : activeMs / 2));
+    // The doubled wrecking ball's wider footprint connects one tick before
+    // its centre crosses the victim at mid-swing.
+    assert.equal(at, warningMs + (id === 10 ? activeMs : activeMs / 2 - TIME.stepMs));
     runAttack(prepare(id), dodge);
     const interrupted = prepare(id);
     for (let ms = 0; ms < warningMs; ms += TIME.stepMs) stepGame(interrupted.world);
@@ -112,7 +114,7 @@ console.log('All mechanical signatures miss airborne targets PASS');
 // Near the outer edge of the blade, only its swept width can connect.
 for (const id of [1, 15]) {
     const scene = prepare(id);
-    scene.victim.y += 38;
+    scene.victim.y += 38 * GIANT_SIZE.body;
     runAttack(scene);
     runAttack(prepare(id), 'side');
 }
@@ -131,9 +133,9 @@ console.log('Wide blade edge hits and outside misses PASS');
 
 // A target standing inside the old fan but between the hub and the ball
 // must be safe. A crossing halfway between two simulation ticks must hit.
-runAttack(prepare(11), 'inside');
+runAttack(prepare(11, 250), 'inside');
 {
-    const scene = prepare(11, 190);
+    const scene = prepare(11, 190 * GIANT_SIZE.reach);
     const { boss, victim, pattern } = scene;
     const crossingMs = pattern.warningMs + pattern.activeMs / 2 - TIME.stepMs / 2;
     const ballAt = (ms) => strikeParts(boss, boss.bossAction, ms)[0];
@@ -155,7 +157,7 @@ for (const id of [10, 11]) {
     const { world, boss, pattern } = prepare(id);
     const branch = new ForecastBranch(world);
     const obstacles = getWorldMap(branch.state).landmarks;
-    obstacles.push({ id: 12345, x: boss.x + 50, y: boss.y, r: 20 });
+    obstacles.push({ id: 12345, x: boss.x + 50, y: boss.y, r: 20 * GIANT_SIZE.body });
     try {
         const [victim, attacker] = branch.state.units;
         runAttack({ world: branch.state, victim, boss: attacker, pattern }, 'wall');
