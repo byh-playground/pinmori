@@ -4,7 +4,7 @@ import './lib/game-imports.mjs';
 const { CONFIG, createBattleWorld, getBuildingPosition, stepGame, TIME } = await import('@game/sim');
 const { ForecastBranch } = await import('@game/forecast');
 const { rectangleSizes, GridRectangle, FacilityRecipe } = await import('@game/rect-build');
-const { chainSpec, contactBodies, initArticulation } = await import('../src/articulated-body.js');
+const { ArticulatedBody } = await import('../src/articulated-body.js');
 const { VillageFrame } = await import('../src/village-footprint.js');
 const { OrbitMotion } = await import('../src/orbit.js');
 
@@ -29,13 +29,23 @@ function encounter(type, distance) {
     boss.type = 'charger';
     boss.boss = true;
     boss.giant = 5;
-    const { spacing: stride } = chainSpec(boss);
+    const { spacing: stride } = ArticulatedBody.spec(boss);
     const x = origin.x + distance + 6 * stride, y = origin.y;
     Object.assign(boss, { x, y, homeX:x, homeY:y,
         dir:0, hp:15000, maxHp:15000, hitStopMs:5000, specialCooldown:TIME.start(5000) });
-    initArticulation(boss);
-    const tail = contactBodies(boss).at(-1);
+    ArticulatedBody.of(boss).initialize();
+    const tail = ArticulatedBody.contacts(boss).at(-1);
     assert(tail.ownerUnit === boss && tail.linkIndex === 6);
+    const restored = structuredClone(boss);
+    const restoredTail = ArticulatedBody.contacts(restored).at(-1);
+    assert.equal(ArticulatedBody.of(restored),ArticulatedBody.of(restored));
+    assert.notEqual(ArticulatedBody.of(restored),ArticulatedBody.of(boss));
+    assert.notEqual(restoredTail.motion,tail.motion);
+    assert(!Object.keys(restoredTail).includes('motion'));
+    const previous = tail.link.vz;
+    restoredTail.motion.impulse(0,0,2,800);
+    assert.equal(restoredTail.link.vz,previous+2);
+    assert.equal(tail.link.vz,previous);
     return { world, boss, tail, weapon };
 }
 
@@ -71,9 +81,9 @@ for (const type of ['socket','missileTurret','coilTurret','capacitorTurret']) {
 {
     const { world, boss, weapon } = encounter('orbit', 0);
     const radius = OrbitMotion.radius(world.base, weapon.idleClearance);
-    const tail = contactBodies(boss).at(-1);
+    const tail = ArticulatedBody.contacts(boss).at(-1);
     const dx = world.base.x + radius - tail.x, dy = world.base.y - tail.y;
-    for (const body of contactBodies(boss)) {
+    for (const body of ArticulatedBody.contacts(boss)) {
         body.x += dx;
         body.y += dy;
     }

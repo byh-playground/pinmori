@@ -1244,3 +1244,5 @@ GiantMotion owns one interpolated gait, suspension or centipede rig per displaye
 VillageMind binds a fresh controller to each restored AI record. Budget reservations, tactical/raid state, and speculative trial scratch have explicit owners; serialization still contains data only.
 
 0.74.12: Per-boss action owners control windup, exposure, cooldown, hits and interruption. Strike-shape, mount, equipment and facility-recipe decisions are shared class-scoped policies. Save schema, shared protocol, effective game rules and archived replays are unchanged.
+
+0.74.13: Articulated giant bodies own their link contacts, and each simulation owns its weapon sweep history. Restored snapshots retain only the original DTO fields; combat geometry, fixed-point impulses, spacing, and damage are unchanged.
