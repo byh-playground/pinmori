@@ -1,16 +1,6 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-
-const root = resolve(import.meta.dirname,'..');
-registerHooks({
-    resolve(spec, context, next) {
-        if (!spec.startsWith('@game/') && !spec.startsWith('@gamekit/')) return next(spec,context);
-        const folder = spec.startsWith('@game/') ? 'src' : '.qa-gamekit';
-        return {url:pathToFileURL(resolve(root,folder,spec.split('/')[1]+'.js')).href, shortCircuit:true};
-    },
-});
+import './lib/game-imports.mjs';
+import { openingJump } from './lib/opening-jump.mjs';
 
 const { createGame, createMultiplayerWorld, multiplayerPlayer, stepGame, getRectPreview,
     restoreGame, snapshotGame, restoreMultiplayer, snapshotMultiplayer, CONFIG } = await import('../src/sim.js');
@@ -33,12 +23,7 @@ function step(command) {
     stepGame(shared,command ? [{...command,playerId}] : []);
     assert.deepEqual(solo.stats.challenges,seat.stats.challenges);
 }
-for(let i=0;i<3;i++) step();
-const distance=u=>Math.hypot(solo.base.x-u.x,solo.base.y-u.y);
-const target=solo.units.filter(u=>u.spawnOrigin).sort((a,b)=>distance(a)-distance(b))[1];
-step({type:'village-jump-aim',x:target.x,y:target.y});
-for(let i=1;i<15;i++) step();
-step({type:'village-jump',heldMs:1500});
+for (let i = 0; i < 48 && !isUnlocked(solo, 'ram'); i++) step(openingJump(solo));
 for(let i=0;i<30 && solo.base.jump;i++) step();
 assert(isUnlocked(solo,'ram'));
 assert.equal(solo.stats.challenges.progress.flip,3);
