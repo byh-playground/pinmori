@@ -83,5 +83,5 @@ assert.ok(landed);
 assert.ok(heights.some((z,i)=>i>0&&z>heights[i-1])&&heights.some((z,i)=>i>0&&z<heights[i-1]));
 assert.ok(landed.every(u=>hullDistance(one.seat.base,u)>=u.radius-0.03));
 // Leaving the launch segment does not alter the roster.
-assert.equal(snapshotGame(one.world).schema,29);
+assert.equal(snapshotGame(one.world).schema,30);
 console.log('Roof origin, upward velocity, separate outward landing sites, real gravity and identical local/online/restored flight PASS',heights);

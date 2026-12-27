@@ -33,7 +33,7 @@ const { settlementLayout, economyCommand } = await import('../src/settlement-lay
 const { isUnlocked, challengeState } = await import('../src/challenges.js');
 const { boardDefinition, boardRecord, savedBoardVillages, savedBoardUnits } =
     await import('../src/board-runtime.js');
-const { createEcology, serviceFields, serviceVillages } = await import('../src/world-ecology.js');
+const { createEcology, serviceHabitats, serviceVillages } = await import('../src/world-ecology.js');
 
 // Exercise actual site selection, deployment and the seeded encounter roles.
 // No synthetic player money or unlocks enter the world generator.
@@ -70,25 +70,26 @@ for (const seed of [271828, 42, 8]) {
                 assert(targets.has(type));
             if (board >= 1) assert(targets.has('bomberHall'));
             if (board >= 4) assert(targets.has('vertical'));
-            serviceFields(def, ecology, 0, {
+            let habitats = 0;
+            serviceHabitats(def, ecology, 0, {
                 canPlace: () => true,
-                create(type, point, home, level, origin, boss) {
-                    if (boss) {
-                        assert(board > 0);
-                        assert(!def.groups[origin.groupId].starterHome);
-                        bosses.add(type);
-                    }
+                create(site, point, generation) {
+                    assert.equal(generation, 1);
+                    assert.deepEqual(point, site.home);
+                    bosses.add(site.giant);
+                    habitats++;
                     return next++;
                 },
             });
+            assert.equal(habitats, 4, 'four fixed giant habitats per board');
         }
-        assert(bosses.size >= 3, 'three different giant types must be huntable');
+        assert.equal(bosses.size, 16, 'all sixteen giant species must own a habitat');
         console.log(world.mode, seed, 'all hunt targets, boss types', bosses.size);
     }
 }
 
 // With actual terrain, navigation and collision checks enabled, inspect
-// the villages and patrols after each portal handoff. Move the observation
+// the villages and habitats after each portal handoff. Move the observation
 // party to the gateway only; leave all spawns and their prices untouched.
 const solo = createGame({ seed: 271828 });
 const species = new Set();
@@ -113,9 +114,9 @@ for (const to of [0, 1, 2, 4, 3, 4, 5]) {
             site.specialty,
         );
     }
-    for (const u of savedBoardUnits(record)) if (u.boss) species.add(u.type);
+    for (const u of savedBoardUnits(record)) if (u.boss) species.add(u.giant);
 }
-assert(species.size >= 3);
+assert.equal(species.size, 16);
 restoreGame(snapshotGame(solo));
 console.log('Natural campaign portal spawns and checkpoint PASS');
 

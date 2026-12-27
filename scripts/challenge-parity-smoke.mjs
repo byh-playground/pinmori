@@ -23,10 +23,10 @@ function step(command) {
     stepGame(shared,command ? [{...command,playerId}] : []);
     assert.deepEqual(solo.stats.challenges,seat.stats.challenges);
 }
-for (let i = 0; i < 48 && !isUnlocked(solo, 'ram'); i++) step(openingJump(solo));
+for (let i = 0; i < 160 && !isUnlocked(solo, 'ram'); i++) step(openingJump(solo));
 for(let i=0;i<30 && solo.base.jump;i++) step();
 assert(isUnlocked(solo,'ram'));
-assert.equal(solo.stats.challenges.progress.flip,3);
+assert.equal(solo.stats.challenges.progress.flip,4);
 for(const v of [solo,seat]){
     const q=getRectPreview(v,'ram',0,0,2,2);
     assert.equal(q.code,'parts');

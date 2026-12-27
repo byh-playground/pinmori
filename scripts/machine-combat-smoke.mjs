@@ -47,7 +47,23 @@ for (const [cols, rows, types] of machinePlans)
         assert.equal(machine.progress, 1);
         const restored = restoreGame(snapshotGame(game));
         assert.deepEqual(restored.buildings.find((b) => b.id === machine.id).cells, machine.cells);
-        const target = game.units.find((u) => u.side === 1 && !u.villageId);
+        // Wake the weak opening village garrison and bring one real melee
+        // unit back to the empty start area for the machine contact check.
+        const opening = game.villages.find((v) => v.opening) ??
+            game.openWorld.boards[0].ecology.dormantVillages.find((entry) => entry.village.opening)?.village;
+        assert(opening, 'opening village missing');
+        const dx = opening.base.x - 700 - game.base.x, dy = opening.base.y - game.base.y;
+        game.base.x += dx; game.base.y += dy;
+        for (const unit of game.units.filter((u) => u.villageId === 0)) { unit.x += dx; unit.y += dy; }
+        for (let i = 0; i < 2; i++) stepGame(game);
+        const target = game.units.find((u) => u.villageId === opening.id && u.type === 'melee');
+        assert(target, 'opening garrison did not wake');
+        game.base.x -= dx; game.base.y -= dy;
+        for (const unit of game.units.filter((u) => u.villageId === 0 || u === target)) {
+            unit.x -= dx; unit.y -= dy;
+        }
+        delete machine.contacts;
+        stepGame(game);
         const mount = machineMount(game.base, 'ram');
         const x = mount.x + (type === 'wire' ? 190 : type === 'hammer' ? 133 : 42),
             y = mount.y;

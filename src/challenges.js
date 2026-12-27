@@ -6,7 +6,7 @@ const task = (ko, en, condition, english, goal = 1, requires = []) => ({
 
 export const CHALLENGES = {
     shieldHall: task('철벽 돌파', 'Break the wall', '방패병영을 갖춘 적 마을을 격파하세요.', 'Defeat a village with a shield barracks.'),
-    chargerHall: task('백병전', 'Close quarters', '돌격봇만으로 서로 다른 야생 무리 2곳을 전멸시키세요.', 'Wipe out two different wild packs using only melee bots.', 2),
+    chargerHall: task('백병전', 'Close quarters', '돌격봇만으로 서로 다른 거대 보스 2종을 격파하세요.', 'Defeat two different giant species using only melee bots.', 2),
     repairHall: task('긴급 복구', 'Emergency repairs', '코어 체력 30% 이하에서 전투를 벗어나 완전히 수리하세요.', 'At 30% core health or less, leave combat and repair to full.'),
     piercerHall: task('사선 돌파', 'Through the line', '관통포병소를 갖춘 적 마을을 격파하세요.', 'Defeat a village with a piercer hall.'),
     artilleryHall: task('일망타진', 'One fell swoop', '포격포 한 발로 적 3기를 동시에 맞히세요.', 'Hit three enemies with one mortar round.', 3, ['capacitorTurret']),

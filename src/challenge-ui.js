@@ -150,8 +150,8 @@ export function installChallengeUI({ describe, tr, fillPictures, hold, category 
             );
         if (type === 'arm' || type === 'hammer')
             return tr(
-                '야생 무리에서 몸집이 큰 보스를 찾으세요.',
-                'Look for oversized bosses among wild packs.',
+                '레이더의 분홍 마커가 거대 보스 서식지예요. 종 이름이 함께 표시돼요.',
+                'Pink radar markers are giant habitats, labelled by species.',
             );
         if (type === 'ram' || type === 'flip')
             return tr(

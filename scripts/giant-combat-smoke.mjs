@@ -4,7 +4,7 @@ import './lib/game-imports.mjs';
 const { TIME, CONFIG, createBattleWorld, createGame, stepGame, snapshotGame, restoreGame,
     getWorldPortals, getCampaignBoard } = await import('@game/sim');
 const { GIANTS, giantId } = await import('../src/giants.js');
-const { bossPatternsFor, CAMPAIGN_BOSS } = await import('../src/campaign-encounters.js');
+const { bossPatternsFor } = await import('../src/campaign-encounters.js');
 const { validBossPatterns, bossPatternSpec, stepBossPatterns } = await import('../src/boss-patterns.js');
 const { boardRecord, savedBoardUnits } = await import('../src/board-runtime.js');
 const { createForecast } = await import('../src/forecast.js');
@@ -13,7 +13,7 @@ const ids = Object.keys(GIANTS).map(Number);
 assert.deepEqual(ids, [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 15, 17, 18, 19]);
 assert.equal(new Set(ids.map(id => GIANTS[id].pattern.id)).size, ids.length);
 
-// Real map generation, including sleeping patrols. Move only the observation
+// Real map generation, including sleeping habitats. Move only the observation
 // party to the portal. No grants, synthetic spawns or hand-picked boss IDs.
 const found = new Set();
 let seeds = 0;
@@ -33,14 +33,13 @@ for (let seed = 1; seed <= 24 && found.size < ids.length; seed++) {
         assert.equal(getCampaignBoard(campaign), to);
         for (const u of savedBoardUnits(boardRecord(campaign))) {
             if (!u.boss) continue;
-            assert(to > 0);
             const id = giantId(u);
             assert.equal(GIANTS[id].role, u.type);
             found.add(id);
         }
     }
     if (seed === 1) {
-        // A frozen patrol's warning must survive a full campaign round-trip.
+        // A frozen habitat giant's warning must survive a full campaign round-trip.
         const board = campaign.openWorld.boards[1];
         const boss = savedBoardUnits(board).find(u => u.boss);
         stepBossPatterns(boss, bossPatternsFor(boss), TIME, {
@@ -67,10 +66,9 @@ for (const id of ids) {
     const game = createBattleWorld({ a: deck, b: deck, distance: 1600 });
     const [target, boss] = game.units;
     Object.assign(boss, {
-        id: 500, type: role, boss: true, x: 2300, y: 1150, dir: 0,
-        radius: CONFIG.units[role].radius * CAMPAIGN_BOSS.scale, specialCooldown: TIME.start(5000),
+        id: 500, type: role, boss: true, giant: id, x: 2300, y: 1150, dir: 0,
+        radius: GIANTS[id].radius, specialCooldown: TIME.start(5000),
     });
-    while (giantId(boss) !== id && boss.id < 550) boss.id++;
     assert.equal(giantId(boss), id);
     Object.assign(target, { x: 2400, y: 1150, hitStopMs: 5000, hp: 10000, maxHp: 10000 });
     boss.hitStopMs = 5000;

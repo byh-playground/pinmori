@@ -46,8 +46,6 @@ export const BASE_RULES = Object.freeze({
     perPlayerState: false,
     // 기판 하나만 쓰는가(지도 전체가 한 기판).
     singleBoard: false,
-    // 필드 생성에 플레이어 전력 압력을 반영하는가.
-    fieldPressure: false,
     // 포털로 기판을 오가고 재건·재생 광맥이 있는 원정 세계인가.
     expedition: false,
     villageJump: false,
@@ -67,7 +65,6 @@ const extend = (base, additions) => Object.freeze({ ...base, ...additions });
 export const CAMPAIGN_RULES = extend(BASE_RULES, {
     challenges: true,
     villageJump: true,
-    fieldPressure: true,
     expedition: true,
     localRadar: true,
     villageEscort: true,
@@ -95,7 +92,6 @@ const BATTLE_RULES = extend(CAMPAIGN_RULES, {
     fieldStudy: false,
     roamingVillages: false,
     singleBoard: true,
-    fieldPressure: false,
     discovery: false,
     regions: false,
     arena: Object.freeze({

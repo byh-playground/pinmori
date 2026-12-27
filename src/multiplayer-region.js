@@ -22,7 +22,7 @@ export function entityRegion(world, state, point, origin = null) {
 }
 export function stampRegionBoard(world, record, definition) {
     const boardId = record.boardId;
-    for (const g of record.ecology.groups) g.regionZone = boardId * ZONES_PER_BOARD + g.zoneId;
+    for (const h of record.ecology.habitats) h.regionZone = boardId * ZONES_PER_BOARD + h.zoneId;
     for (const slot of record.ecology.villageSlots) slot.regionZone = boardId * ZONES_PER_BOARD + definition.villages[slot.id].zoneId;
     const villages = [...record.villages, ...record.ecology.dormantVillages.map(e=>e.village)];
     const byId = new Map(villages.map(v=>[v.id,v]));
@@ -48,7 +48,7 @@ export function stampRegionBoard(world, record, definition) {
     for (const [key,alert] of Object.entries(record.combatAlerts)) {
         if (Number.isInteger(alert.regionZone)) continue;
         const [kind,id]=key.split(':');
-        alert.regionZone = kind==='spawn' ? record.ecology.groups[Number(id)]?.regionZone :
+        alert.regionZone = kind==='spawn' ? record.ecology.habitats[Number(id)]?.regionZone :
             kind==='village' ? byId.get(Number(id))?.regionZone : undefined;
         alert.regionZone ??= regionZone(boardId,alert.x,alert.y);
     }
@@ -105,8 +105,8 @@ export function analyzeRegion(world, extraAreas = []) {
             const fight=lease.encounter;
             if(fight&&fight.until>world.elapsedMs)graph.connect(fight.zones);
         }
-        for (const g of record.ecology.groups) if (!g.regionAbsent&&g.home)
-            graph.connect([g.regionZone,...physical(g.home)]);
+        for (const h of record.ecology.habitats) if (!h.regionAbsent&&h.home)
+            graph.connect([h.regionZone,...physical(h.home)]);
         for (const [key,alert] of Object.entries(record.combatAlerts)) {
             const zone=alert.regionZone;
             if (Number.isInteger(zone)) refs.push([{zone,places:[zone]},[alert.sourceId]]);
@@ -139,9 +139,9 @@ export function analyzeRegion(world, extraAreas = []) {
 }
 const clone = value => JSON.parse(JSON.stringify(value));
 const byId = (a,b)=>a.id-b.id;
-function placeholderGroup(group) {
-    return { id:group.id, zoneId:group.zoneId, classId:group.classId, regionZone:group.regionZone,
-        generation:0,home:null,members:[],attempt:0,dueMs:Number.MAX_SAFE_INTEGER,regionAbsent:true };
+function placeholderHabitat(habitat) {
+    return { id:habitat.id, zoneId:habitat.zoneId, giant:habitat.giant, home:habitat.home, regionZone:habitat.regionZone,
+        generation:0,entityId:null,attempt:0,dueMs:Number.MAX_SAFE_INTEGER,regionAbsent:true };
 }
 function placeholderVillage(slot) {
     return { id:slot.id,regionZone:slot.regionZone,entityId:null,dueMs:Number.MAX_SAFE_INTEGER,sequence:0,regionAbsent:true };
@@ -161,7 +161,7 @@ function projectBoard(board,zones,players,now) {
         if(zones.has(Number(zone))&&lease.encounter?.until>now&&lease.encounter.zones.some(shared=>!zones.has(shared)))
             throw new Error('Cannot project an active encounter without all participant owners');
     }
-    result.ecology={...e,groups:e.groups.map(g=>zones.has(g.regionZone)?g:placeholderGroup(g)),
+    result.ecology={...e,habitats:e.habitats.map(h=>zones.has(h.regionZone)?h:placeholderHabitat(h)),
         villageSlots:e.villageSlots.map(v=>zones.has(v.regionZone)?v:placeholderVillage(v)),
         sleeping:Object.fromEntries(Object.entries(e.sleeping).map(([key,units])=>[key,units.filter(keep).sort(byId)]).filter(([,u])=>u.length)),
         dormantVillages:e.dormantVillages.filter(entry=>keep(entry.village)).map(entry=>({...entry,units:entry.units.filter(keep).sort(byId)})).sort((a,b)=>a.village.id-b.village.id),
@@ -228,7 +228,7 @@ function mergeBoard(boards) {
     const sleeping={};
     for(const b of boards)for(const [key,units] of Object.entries(b.ecology.sleeping)) (sleeping[key]??=[]).push(...units);
     for(const units of Object.values(sleeping))unique(units).sort(byId);
-    board.ecology={...first,encountersByOwner,groups:slots('groups'),villageSlots:slots('villageSlots'),sleeping,
+    board.ecology={...first,encountersByOwner,habitats:slots('habitats'),villageSlots:slots('villageSlots'),sleeping,
         dormantVillages:unique(boards.flatMap(b=>b.ecology.dormantVillages).map(e=>({...e,id:e.village.id}))).sort(byId).map(({id,...e})=>e),
         dormantProjectiles:unique(boards.flatMap(b=>b.ecology.dormantProjectiles)).sort(byId),
         discovered:first.discovered.map((n,i)=>boards.reduce((v,b)=>v|b.ecology.discovered[i],n)>>>0)};

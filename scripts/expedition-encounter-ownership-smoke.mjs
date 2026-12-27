@@ -21,7 +21,7 @@ const blank = () => ({
     combatAlerts: {},
     ecology: {
         discovered: [0],
-        groups: [],
+        habitats: [],
         villageSlots: [0, 1, 2, 3].map(id => ({ id, regionZone: id < 2 ? 0 : 1 })),
         dormantVillages: [],
         dormantProjectiles: [],

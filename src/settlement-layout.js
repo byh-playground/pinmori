@@ -298,6 +298,21 @@ function assemble(profile, config, rng, stats) {
 
 // Try other arrangements under the same power and parts limits.
 export function settlementLayout(profile, config) {
+    if (profile.opening) {
+        // Authored first battle: a small deck, three starting melee fighters
+        // (five at most) and one diode turret. The roster cap is part of the
+        // saved building so radar power and replenishment agree.
+        return [
+            { id: 0, type: 'core', col: 2, row: 1, w: 2, h: 2, progress: 1,
+                replenishMs: 0, invested: { parts: 0, energy: 0 } },
+            { id: 1, type: 'barracks', col: 1, row: 3, w: 1, h: 1, progress: 1,
+                cells: [{ col: 0, row: 0 }], replenishMs: 0, rosterCap: 5,
+                invested: { ...config.buildings.barracks.cost } },
+            { id: 2, type: 'socket', col: 4, row: 3, w: 1, h: 1, progress: 1,
+                cells: [{ col: 0, row: 0 }],
+                invested: { ...config.buildings.socket.cost } },
+        ];
+    }
     const rng = new SeededPRNG(profile.layoutSeed);
     const stats = attributes(config);
     let winner;

@@ -48,7 +48,7 @@ const COLS = OPEN_WORLD.boardSize / SIZE;
 const keyOf = (x, y) => y * COLS + x;
 const distance2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 
-// Thin passive parts along the approach to the opening patrols and around
+// Thin passive parts along the approach to the opening village and around
 // fixed encounters. Blend the density at the edges without tracking actors,
 // so a given part never disappears as a unit or the camera moves past it.
 function clearing(a, b, core, edge) {
@@ -60,12 +60,11 @@ function clearing(a, b, core, edge) {
 }
 
 export function surfaceDetailClearings(definition) {
-    const { start, groups, guardedSites } = definition;
+    const { start, jumpTarget, guardedSites } = definition;
     const clearings = [clearing(start, start, 390, 660)];
-    for (const { starterHome } of groups) {
-        if (!starterHome) continue;
-        clearings.push(clearing(start, starterHome, 275, 510));
-        clearings.push(clearing(starterHome, starterHome, 360, 610));
+    if (jumpTarget) {
+        clearings.push(clearing(start, jumpTarget, 275, 510));
+        clearings.push(clearing(jumpTarget, jumpTarget, 360, 610));
     }
     for (const site of guardedSites) clearings.push(clearing(site, site, 420, 740));
     return clearings;

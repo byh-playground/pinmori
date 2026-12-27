@@ -2,6 +2,7 @@ import { deterministicMath as DMath } from './simulation-sdk.js';
 import { CONFIG } from './sim.js';
 import { UNIT_BASE } from './content.js';
 import { unitLevelOf, unitLevelPower } from './unit-growth.js';
+import { GIANTS } from './giants.js';
 
 // This estimate compares deployed forces. It never feeds the spawn pressure
 // calculation. One healthy level-one melee fighter is the reference.
@@ -87,7 +88,7 @@ export function combatPower(village, units) {
                 value: fighterValue(type),
             });
         }
-        squads.get(type).count += capacity;
+        squads.get(type).count += Math.min(capacity, building.rosterCap ?? capacity);
     }
     for (const unit of units) {
         const role = squads.get(unit.type);
@@ -113,9 +114,10 @@ export function combatPower(village, units) {
     };
 }
 
-export function fieldGroupPower(units) {
-    return units.reduce((power, unit) => power + fighterValue(unit.type)
-        * unitLevelPower(unitLevelOf(unit)) * Math.sqrt(unit.hp / unit.maxHp), 0);
+// Display estimate for a giant habitat, in the same melee-equivalent units
+// as village power. Species HP already encodes how long it survives focus.
+export function giantPower(giant, level = 1) {
+    return GIANTS[giant].hp / 120 * unitLevelPower(level);
 }
 
 export function riskBand(own, enemy) {

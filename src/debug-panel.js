@@ -57,7 +57,7 @@ export function installDebugPanel(api, params) {
         dialog.classList.toggle('giant-view',value);
         select('header strong').textContent = value ? '거대 보스 · 16종' : '원정 디버그';
         select('[data-act=gallery]').textContent = value ? '← 디버그 설정' : '거대 보스 16종 보기';
-        status(value ? '보스를 선택하면 해당 무리 앞에서 새 테스트 원정이 일시정지 상태로 열립니다.' : '');
+        status(value ? '보스를 선택하면 해당 서식지 앞에서 새 테스트 원정이 일시정지 상태로 열립니다.' : '');
         dialog.scrollTop = 0;
     }
     function encounter(id) {

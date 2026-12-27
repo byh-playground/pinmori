@@ -98,7 +98,7 @@ class UnitPose extends RenderObject {
         boardId: this.STEP,
         level: this.STEP,
         carry: this.STEP,
-        'spawnOrigin.groupId': this.STEP,
+        'spawnOrigin.habitatId': this.STEP,
         'spawnOrigin.generation': this.STEP,
         attackMs: this.DECAY,
         hitMs: this.DECAY,
@@ -131,6 +131,7 @@ class BossUnitPose extends AbilityUnitPose {
     static renderSchema = {
         ...AbilityUnitPose.renderSchema,
         boss: this.STEP,
+        giant: this.STEP,
         exposedMs: this.COUNTDOWN_MS,
         'bossAction.id': this.STATE_KEY,
         'bossAction.radius': this.STEP,

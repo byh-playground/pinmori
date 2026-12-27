@@ -228,6 +228,13 @@ export function tacticalDecision(v, brain, options = {}) {
                 TACTICS.commitmentMs, v.base.target ? tolerance : 0);
         }
     };
+    // The opening village is a fixed first-battle landmark: its troops defend
+    // the deck, but the village itself never raids, harvests away or flees.
+    if (v.opening && v.home) {
+        if (distance(v.base, v.home) > TACTICS.movementTolerance) return move('return', v.home);
+        return respond('hold', v.home, null,
+            v.order.type === 'attack' || v.base.target ? { type: 'recall' } : null);
+    }
     if (!view.roaming && v.home && distance(v.base, v.home) > TACTICS.homeLimit) return move('return', v.home);
 
     const hp = v.base.hp / v.base.maxHp;

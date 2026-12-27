@@ -105,9 +105,9 @@ export function readExpeditionView(player) {
         chargingPad: getChargingPad(player),
         ecology: {
             discovered: record.ecology.discovered,
-            groups: record.ecology.groups.map(({ home, generation, classId, members }) =>
+            habitats: record.ecology.habitats.map(({ home, generation, giant, entityId }) =>
                 player.mode === 'campaign' || (home && campaignVisible(player, home))
-                    ? { generation, classId, members: members.map(({ entityId }) => ({ entityId })) }
+                    ? { generation, giant, entityId }
                     : null,
             ),
             dormantVillages: record.ecology.dormantVillages

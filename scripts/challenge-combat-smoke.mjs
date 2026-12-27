@@ -39,9 +39,27 @@ function fixture(type) {
         assert.equal(game.buildings.at(-1).type, type);
     }
     while (game.buildings.at(-1).progress < 1) stepGame(game);
-    const enemies = game.units.filter((u) => u.side === 1 && u.villageId == null && !u.boss).slice(0, 3);
+    // The opening village garrison is the nearest real enemy squad now that
+    // wild packs are gone. Move only the observation party into wake range.
+    const opening = game.villages.find((v) => v.opening);
+    assert(opening);
+    const dx = opening.base.x - 700 - game.base.x, dy = opening.base.y - game.base.y;
+    game.base.x += dx; game.base.y += dy;
+    for (const unit of game.units.filter((u) => u.villageId === 0)) { unit.x += dx; unit.y += dy; }
+    for (let i = 0; i < 2; i++) stepGame(game);
+    const enemies = game.units.filter((u) => u.villageId === opening.id && u.type === 'melee' && u.hp > 0).slice(0, 3);
     assert.equal(enemies.length, 3);
+    // Return to the empty start area so the fixture weapon cannot score the
+    // challenge against the garrison before the controlled strike begins.
+    game.base.x -= dx; game.base.y -= dy;
+    for (const unit of game.units.filter((u) => u.villageId === 0 || enemies.includes(u))) {
+        unit.x -= dx; unit.y -= dy;
+    }
+    delete game.buildings.at(-1).contacts;
     for (const enemy of enemies) enemy.hp = enemy.maxHp = 5000;
+    // Rebuild the spatial index after teleporting the garrison back with us;
+    // otherwise the first controlled tick can miss a target entirely.
+    stepGame(game);
     if (type === 'ram') applyCommand(game, { type: 'move', x: game.base.x + 500, y: game.base.y });
     return { game, tracker, enemies };
 }
@@ -196,6 +214,7 @@ for (const type of ['ram', 'hammer']) {
             u.y = game.base.y;
         }
     enemy.boss = true;
+    enemy.giant = 6;
     enemy.hp = 1;
     for (let n = 0; n < 18 && enemy.hp > 0; n++) {
         const dx = type === 'ram' ? 42 : 133;
