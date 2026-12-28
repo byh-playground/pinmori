@@ -364,7 +364,7 @@ body.map-open #challenge-open,
 }
 #challenge-track {
     right: 8px;
-    top: calc(var(--hud-edge) + 152px);
+    top: max(calc(var(--hud-edge) + 152px), calc(var(--navigation-bottom, 0px) + var(--status-space, 0px)), var(--battle-badge-bottom, 0px));
     z-index: 12;
     max-width: min(244px, calc(100vw - 16px));
     min-height: 44px;

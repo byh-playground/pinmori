@@ -1282,6 +1282,8 @@ input[type='range']::-moz-range-thumb {
         font-size: 21px;
     }
     .setting-row {
+        margin-block: 9px;
+        min-height: 44px;
         font-size: 14px;
         gap: 8px;
     }
@@ -2450,7 +2452,7 @@ body:has(#hud:not([hidden])) #demo-badge {
 }
 @media (max-width: 760px) {
     #multiplayer-hud {
-        --gk-status-font-size: 0.455em;
+        --gk-status-font-size: 11px;
         position: fixed;
         top: max(calc(var(--hud-edge) + 56px), var(--navigation-bottom, 0px));
         left: max(8px, env(safe-area-inset-left));
@@ -2572,7 +2574,7 @@ body.board-map:not(.map-open) .time-controls {
 }
 body.board-map.growth-open:not(.map-open) #hud .minimap-wrap,
 body.board-map.placement-mode:not(.map-open) #hud .minimap-wrap { display: none; }
-@media (max-width: 460px) {
+@media (max-width: 460px) and (orientation: landscape) {
     body.board-map { --navigation-map-width: 60px; }
     body.board-map:not(.map-open) #hud #minimap { height: 45px; }
     .guide-copy { flex-wrap: wrap; gap: 2px 6px; }
@@ -3391,3 +3393,168 @@ body.board-map.map-open #minimap [data-map-stronghold] { cursor: pointer; }
 }
 :lang(en) .facility-mode button .icon { display: none; }
 #village-expansion[hidden], #block-patterns[hidden], #facility-detail[hidden] { display: none !important; }
+
+/* Portrait play reserves one row for navigation and one for thumb controls.
+   Each target keeps a 44px hit area even when its painted surface is smaller. */
+body:not(.board-map) #map-home { display: none; }
+body.board-map.map-open #hud .minimap-heading { gap: 5px; }
+.minimap-heading #map-region { min-width: 0; overflow-wrap: anywhere; }
+.minimap-heading #map-home { flex: none; }
+@media (orientation: portrait) and (max-width: 760px) {
+    body.board-map {
+        --navigation-map-width: 94px;
+        --navigation-top: calc(var(--hud-edge) + 48px);
+    }
+    body.board-map:not(.map-open) #hud .minimap-wrap {
+        flex-direction: row;
+        align-items: center;
+        padding: 0;
+        gap: 2px;
+        border: none;
+        background: transparent;
+        box-shadow: none;
+    }
+    body.board-map:not(.map-open) #hud #minimap {
+        width: 48px;
+        height: 44px;
+        border-radius: 10px;
+    }
+    body.board-map:not(.map-open) #hud #minimap-toggle {
+        width: 44px;
+        flex-direction: column;
+        gap: 1px;
+        background: var(--surface);
+    }
+    body.board-map:not(.map-open) #hud .map-tools { flex: none; }
+    body.board-map:not(.map-open) .camera-actions { top: var(--navigation-top); }
+    body.board-map:not(.map-open) #hud #challenge-open:not([hidden]) {
+        position: fixed;
+        right: 56px;
+        top: var(--hud-edge);
+    }
+    body.board-map:has(#challenge-open:not([hidden])) .resourcebar { max-width: calc(100% - 108px); }
+    .resourcebar, .resourcebar:has(#combat-info:not([hidden])) {
+        gap: 0;
+        background: #fffffff2;
+        border-radius: 12px;
+    }
+    .resourcebar .resource {
+        border: none;
+        box-shadow: none;
+        background: transparent;
+        min-width: 44px;
+        justify-content: center;
+    }
+    .resourcebar .resource[aria-expanded='true'] { background: #dbeaff; }
+    .resourcebar .resource + .resource { border-left: 1px solid #2345661a; }
+
+    .guide-pill {
+        top: calc(var(--hud-edge) + 48px);
+        display: grid;
+        grid-template-columns: minmax(0, auto) auto;
+        align-items: center;
+        gap: 0;
+        padding: 0 0 0 9px;
+        border: none;
+        border-radius: 11px;
+        color: #fff;
+        background: #11333ee8;
+        box-shadow: 0 1px 3px #0a2b3038;
+    }
+    body.board-map.objective-visible:not(.growth-open):not(.placement-mode) .guide-pill {
+        left: calc(12px + var(--navigation-map-width));
+        max-width: min(350px, calc(100vw - var(--navigation-map-width) - 68px));
+    }
+    .guide-copy { gap: 4px; }
+    .guide-copy > div { padding-block: 4px; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.2; }
+    #guide-title { display: block; font-size: 13px; line-height: 1.25; }
+    #guide-detail { font-size: 11px; line-height: 1.3; color: #c2e4e3; }
+    #guide-action:not([hidden]) {
+        padding: 3px 5px;
+        max-width: 42%;
+        border: none;
+        border-radius: 9px;
+        background: #d9f5ff;
+        color: #144b71;
+        line-height: 1.2;
+    }
+    #guide-action[data-action='advance'] { background: #ffe4cc; color: #882724; }
+    #guide-skip, #guide-count {
+        grid-area: 1 / 2;
+        text-align: center;
+        color: #fff;
+    }
+    #guide-skip { padding: 0 4px; }
+    #guide-count:not([hidden]) + #guide-skip { padding-top: 16px; }
+    #guide-count {
+        pointer-events: none;
+        color: #95e6ce;
+        transform: translateY(-8px);
+        font-size: 11px;
+    }
+    #guide-ring:not(.jump-aim) {
+        border-width: 2px;
+        animation: none;
+        box-shadow: 0 0 0 1px var(--primary);
+        border-radius: 14px;
+    }
+    body.board-map:has(#multiplayer-hud:not([hidden])) {
+        --status-space: 34px;
+    }
+    body.board-map #battle-hud {
+        top: calc(max(var(--navigation-top), var(--navigation-bottom, 0px)) + var(--status-space, 0px));
+        padding-block: 0;
+        width: min(340px, calc(100% - 16px));
+    }
+    body.board-map:not(.map-open) .commandbar {
+        right: 104px;
+        padding: 0;
+        gap: 4px;
+        background: transparent;
+        border: none;
+        box-shadow: none;
+    }
+    body.board-map:not(.map-open):has(#speed-button[hidden]) .commandbar {
+        right: auto;
+        width: min(280px, calc(100% - 16px));
+    }
+    body.board-map:not(.map-open) .command-group { gap: 3px; }
+    body.board-map:not(.map-open) .command,
+    body.board-map:not(.map-open) .growth-button {
+        min-width: 44px;
+        height: 44px;
+        padding: 0;
+        gap: 1px;
+    }
+    body.board-map:not(.map-open) .time-controls { bottom: var(--hud-floor); gap: 4px; }
+    body.board-map:not(.map-open) .village-status {
+        bottom: calc(var(--hud-floor) + 51px);
+        min-height: 0;
+        padding: 0 5px;
+        background: #10323eeb;
+        color: white;
+        border: 0;
+    }
+    body.board-map .village-status > div { width: max-content; min-width: 103px; padding: 4px; }
+    body.board-map .village-status .meter { height: 4px; margin-top: 2px; }
+    body.board-map .base-status-head { font-size: 11px; }
+    .settings-dialog .settings-separator { margin-block: 12px; }
+    .settings-dialog #storage-note { margin-block: 8px; }
+    body.board-map #escort-alert, body.board-map #encounter-result {
+        bottom: calc(var(--hud-floor) + 86px);
+        max-width: min(320px, calc(100vw - 16px));
+    }
+    body.board-map:has(#repair-button:not([hidden])) :is(#escort-alert, #encounter-result) {
+        bottom: calc(var(--hud-floor) + 101px);
+    }
+    #growth-panel[data-facility-mode='place'] #build-placement {
+        border: none;
+        background: transparent;
+        padding: 0 3px;
+    }
+    #growth-panel[data-facility-mode='place'] .pattern-header { margin-bottom: 2px; }
+}
+@media (orientation: portrait) and (max-width: 350px) {
+    body.board-map { --navigation-map-width: 44px; }
+    body.board-map .command { font-size: 10px; }
+}

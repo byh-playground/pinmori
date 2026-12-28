@@ -245,5 +245,5 @@ for (const language of ['ko', 'en'])
         });
     }
 const hash = createHash('sha256').update(JSON.stringify(trace)).digest('hex');
-assert.equal(hash, 'faa6643328eff84c78c9d8e1874e69e036677475f7b83d412673028a2a577ad2');
+assert.equal(hash, '950d61f30e1fa732de7e29284e0fa1701833756e853a2079daea851792f353b8');
 console.log('Guide content, action and sight panel exact 36-state parity PASS', hash);

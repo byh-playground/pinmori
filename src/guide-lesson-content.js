@@ -17,26 +17,26 @@ export class GuideLessonContent {
         if (screenSession.screen !== 'play' || !fieldGuide.active.hasSalvage) return controls;
         if (appScenes.state.base.target && appScenes.state.order.type === 'follow')
             return {
-                title: tr('마을이 이동 중이에요', 'Village on the move'),
+                title: tr('마을 이동 중', 'Village on the move'),
                 detail: balance,
             };
         const salvage = guideTargets.guideSalvage();
         if (!salvage) return controls;
         if (!salvage.point)
             return {
-                title: tr('일꾼이 광맥에서 부품을 회수해요', 'Workers collect parts from the deposit'),
+                title: tr('일꾼이 부품 회수 중', 'Workers collect parts from the deposit'),
                 detail: balance,
             };
         if (fieldCommands.selected !== 'move')
             return {
-                title: tr('마을 이동을 선택하세요', 'Select Village Move'),
+                title: tr('마을 이동 선택', 'Select Village Move'),
                 detail: balance,
                 target: '#cmd-move',
             };
         const point = guideTargets.screenPoint(salvage.point.x, salvage.point.y, 0);
         return point && document.elementFromPoint(point.x, point.y) === $('world')
             ? {
-                  title: tr('광맥 옆 표시로 이동하세요', 'Move to the marker by the deposit'),
+                  title: tr('광맥 옆 표시로 이동', 'Move to the marker by the deposit'),
                   detail: balance + ' · ' + tr('일꾼이 자동으로 회수해요', 'Workers collect automatically'),
                   point,
               }
@@ -55,7 +55,7 @@ export class GuideLessonContent {
             facilityCatalog.tab !== (radar ? 'socket' : 'barracks')
         )
             return {
-                title: radar ? tr('레이더를 지으세요', 'Build a radar') : tr('새 부대를 만드세요', 'Add a squad'),
+                title: radar ? tr('레이더 건설', 'Build a radar') : tr('새 부대 만들기', 'Add a squad'),
                 detail: tr(label + ' · 부품 ' + plan.cost, label + ' · ' + plan.cost + ' parts'),
                 target:
                     screenSession.screen !== 'build'
@@ -73,7 +73,7 @@ export class GuideLessonContent {
             title:
                 plan.type === 'barracks'
                     ? tr('빈 한 칸을 누르세요', 'Tap one free cell')
-                    : tr(size + '칸을 드래그하세요', 'Drag over ' + size + ' cells'),
+                    : tr(size + '칸 드래그', 'Drag ' + size + ' cells'),
             detail: tr(label + ' 선택', 'Choose ' + label),
             focusCell: true,
             growthRoute,
@@ -105,7 +105,7 @@ export class GuideLessonContent {
 
         if (screenSession.screen === 'build')
             return {
-                title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
+                title: tr('전장으로 복귀', 'Back to the field'),
                 detail: tr('레이더로 찾은 적을 확인할 차례예요', 'See what the radar has found'),
                 target: '#close-growth',
             };
@@ -153,7 +153,7 @@ export class GuideLessonContent {
         return {
             title: moving
                 ? tr('정찰 중', 'Scouting')
-                : tr('싸울 만한 적을 찾아보세요', 'Find a fight your squad can take'),
+                : tr('상대할 적 찾기', 'Find a fight your squad can take'),
             detail: goalDirection(point),
             action: canScout ? 'scout' : null,
             use: canScout ? () => this.#port.guideActions.advanceScoutSearch(point) : null,
@@ -165,7 +165,7 @@ export class GuideLessonContent {
 
         if (screenSession.screen === 'build')
             return {
-                title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
+                title: tr('전장으로 복귀', 'Back to the field'),
                 target: '#close-growth',
             };
         if (appScenes.state.base.jump)
@@ -180,7 +180,7 @@ export class GuideLessonContent {
         return {
             title: point
                 ? tr('꾹 눌러 점프 조준', 'Hold to aim your jump')
-                : tr('마을 앞 빈 바닥을 꾹 누르기', 'Hold the ground in front of your village'),
+                : tr('마을 앞 땅을 꾹 누르기', 'Hold the ground in front of your village'),
             point,
         };
     }
@@ -254,24 +254,24 @@ export class GuideLessonContent {
             const plan = ExpeditionGuide.squadPlan(appScenes.state);
             if (!plan) return this.fullDeckGuide('barracks') ?? {};
             if (appScenes.state.resources.parts < plan.cost)
-                return this.gatheringGuide(tr('병영을 지을 부품을 모으세요', 'Gather parts for barracks'), plan.cost);
+                return this.gatheringGuide(tr('병영 부품 모으기', 'Gather parts for barracks'), plan.cost);
             return this.buildLesson(plan);
         }
         if (id === 'hunt') return this.#hunt();
     }
     #hunt() {
-        const { appScenes, tr, screenSession, fieldCommands, EN, guideTargets, fieldGuide, goalDirection } = this.#port;
+        const { appScenes, tr, screenSession, fieldCommands, guideTargets, fieldGuide, goalDirection } = this.#port;
 
         if (screenSession.screen === 'build')
             return {
-                title: tr('전장으로 돌아가세요', 'Return to the battlefield'),
+                title: tr('전장으로 복귀', 'Back to the field'),
                 detail: tr('새 부대를 진격시켜 보세요', 'Try advancing your squad'),
                 target: '#close-growth',
             };
         if (fieldCommands.selected !== 'attack')
             return {
-                title: tr('진격을 선택하세요', `Select ${EN.attack}`),
-                detail: tr('부대가 앞장서고 마을이 따라와요', 'Squads lead, the village follows'),
+                title: tr('첫 마을 공격', 'First attack'),
+                detail: tr('부대가 먼저 가요', 'Squads go first'),
                 target: '#cmd-attack',
             };
         const hunt = guideTargets.guideHuntTarget();
@@ -281,18 +281,18 @@ export class GuideLessonContent {
             (appScenes.state.base.moving || ExpeditionGuide.squadInAction(appScenes.state))
         )
             return {
-                title: tr('부대가 진격 중이에요', 'Squads advancing'),
-                detail: tr('부대가 앞장서고 마을이 따라와요', 'Squads lead, the village follows'),
+                title: tr('부대 진격 중', 'Squads advancing'),
+                detail: tr('부대 뒤로 마을이 따라와요', 'Squads lead, the village follows'),
             };
         if (!hunt)
             return {
                 title: tr('빈 땅을 눌러 진격하세요', 'Tap open ground to advance'),
-                detail: tr('부대가 앞장서고 마을이 따라와요', 'Squads lead, the village follows'),
+                detail: tr('부대 뒤로 마을이 따라와요', 'Squads lead, the village follows'),
             };
         return {
             title: hunt.loot
                 ? tr('떨어진 부품 쪽으로 진격하세요', 'Advance toward the dropped parts')
-                : tr('약한 적 마을을 누르세요', 'Tap the weak enemy village'),
+                : tr('약한 마을 누르기', 'Tap the weak village'),
             detail: goalDirection(hunt, point),
             point,
             enemyPoint: hunt.loot ? null : point,
