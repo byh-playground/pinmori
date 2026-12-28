@@ -73,13 +73,17 @@ export class CampaignSavePanel {
     }
 
     async saveGame() {
+        if (this.#host.campaignPending) {
+            this.#host.toast(this.#host.tr('원정이 열린 뒤 저장하세요.', 'Wait for the expedition to load before saving.'), true);
+            return;
+        }
         if (this.#host.slot.issue) {
             this.#host.toast(this.syncSaveNotice(), true);
             return;
         }
         if (this.#host.slot.outdated && !(await this.askToRemoveOutdatedCampaign())) return;
         const button = this.#host.element('save-button');
-        if (button.disabled) return;
+        if (button.disabled || this.#host.campaignPending || this.#host.slot.issue) return;
         button.disabled = true;
         this.#host.frameWindow.requestSave();
         this.#host.frameMetrics.count('manualSave');
@@ -95,7 +99,12 @@ export class CampaignSavePanel {
                     : this.#host.tr('설정을 저장했어요.', 'Settings saved.'),
             );
         } catch (error) {
-            this.saveError(error);
+            const kind = error.kind ?? error.code;
+            if (kind === 'conflict' || kind === 'unreadable') this.saveError(error);
+            else {
+                console.error(error);
+                this.#host.toast(this.#host.tr('저장하지 못했어요. 다시 시도하세요.', 'Save failed. Please try again.'), true);
+            }
         } finally {
             button.disabled = false;
         }

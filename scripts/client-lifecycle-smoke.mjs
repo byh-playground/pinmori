@@ -94,6 +94,7 @@ await import('./field-guide-session-smoke.mjs');
 import './solo-client-session-smoke.mjs';
 
 await import('./main-presentation-session-smoke.mjs');
+await import('./campaign-recovery-smoke.mjs');
 
 await import('./application-scenes-smoke.mjs');
 

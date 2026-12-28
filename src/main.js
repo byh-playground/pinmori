@@ -196,6 +196,7 @@ const confirmRectangle = deckPlacement.confirmRectangle.bind(deckPlacement);
 
 
 const campaignSavePanel = new CampaignSavePanel({
+    get campaignPending() { return !!soloSession.pending; },
     get element() { return $; },
     get appScenes() { return appScenes; },
     get campaignSaveRecord() { return campaignSaveRecord; },
@@ -995,7 +996,10 @@ function beginCampaign(next, guideCompleted = false) {
     updateHUD();
 }
 function launchCampaign(save, completed = false, scene = null) {
-    if (soloSession.pending) return;
+    if (soloSession.pending) {
+        toast(tr('원정을 여는 중이에요. 잠시 후 다시 시도하세요.', 'An expedition is loading. Try again shortly.'), true);
+        return false;
+    }
     const next = new ExpeditionClient({
         save,
         soloProfile,
@@ -1007,7 +1011,8 @@ function launchCampaign(save, completed = false, scene = null) {
         onEffects: handleEvents,
         onError(error) {
             soloSession.fail(next);
-            saveError(error);
+            console.error(error);
+            toast(tr('원정을 열 수 없어요. 다시 시도하세요.', 'Could not load the expedition. Please try again.'), true);
             if (community) return community.fail(tr('원정을 열 수 없어요.', 'Could not load the expedition.'));
             if (!soloSession.active && screenSession.screen !== 'main') screenSession.navigate('main');
         },
@@ -1041,7 +1046,7 @@ function launchCampaign(save, completed = false, scene = null) {
             }
         },
     });
-    soloSession.launch(next);
+    return soloSession.launch(next);
 }
 async function startNew() {
     await audio.unlock();
@@ -1888,6 +1893,7 @@ const syncMultiplayerReturnOverlay = multiplayerEntryPresenter.syncMultiplayerRe
 const joinMultiplayerUI = multiplayerEntryPresenter.joinMultiplayerUI.bind(multiplayerEntryPresenter);
 
 const recordTransfer = new CampaignRecordTransfer(document, {
+    get campaignPending() { return !!soloSession.pending; },
     element: $,
     source: () => appScenes.campaign || slot.campaign,
     campaignSaveRecord,

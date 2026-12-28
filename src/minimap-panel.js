@@ -314,7 +314,10 @@ export class MinimapPanel {
             const shown = this.#host.displayedWorld();
             this.#view.beginDrag(event.pointerId, event.clientX, event.clientY,
                 expanded && shown?.base ? { ...(this.#view.panCenter ?? shown.base) } : null);
-            mapElement.setPointerCapture(event.pointerId);
+            // Mouse clicks target the capture owner. Keep the pressed landmark
+            // as that owner so a tap previews it and drags still bubble to the map.
+            const marker = event.target.closest('[data-map-stronghold], [data-portal-to]');
+            (marker ?? mapElement).setPointerCapture(event.pointerId);
             event.preventDefault();
         };
         mapElement.onpointermove = (event) => {

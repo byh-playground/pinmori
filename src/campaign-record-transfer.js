@@ -15,16 +15,24 @@ export class CampaignRecordTransfer {
         this.#ports.element('import-file').onchange = () => this.importRecord();
     }
     async exportRecord() {
+        if (this.#ports.campaignPending) {
+            this.#ports.toast(this.#ports.tr('원정이 열린 뒤 내보내세요.', 'Wait for the expedition to load before exporting.'), true);
+            return;
+        }
         const source = this.#ports.source();
         if (!source) {
             this.#ports.toast(this.#ports.tr('아직 저장할 원정이 없어요.', 'There is no expedition to export.'), true);
             return;
         }
-        const data = {
-            game: 'pin-village',
-            version: 1,
-            ...await this.#ports.campaignSaveRecord(),
-        };
+        let record;
+        try {
+            record = await this.#ports.campaignSaveRecord();
+        } catch (error) {
+            console.error(error);
+            this.#ports.toast(this.#ports.tr('내보내지 못했어요. 다시 시도하세요.', 'Export failed. Please try again.'), true);
+            return;
+        }
+        const data = { game: 'pin-village', version: 1, ...record };
         const link = this.#document.createElement('a');
         const url = URL.createObjectURL(
             new Blob([JSON.stringify(data)], { type: 'application/json' }),
@@ -39,6 +47,12 @@ export class CampaignRecordTransfer {
         const file = this.#ports.element('import-file').files[0];
         this.#ports.element('import-file').value = '';
         if (!file) return;
+        const button = this.#ports.element('import-button');
+        if (button.disabled || this.#ports.campaignPending || this.#ports.element('save-button').disabled) {
+            this.#ports.toast(this.#ports.tr('원정을 처리 중이에요. 잠시 후 다시 시도하세요.', 'Expedition busy. Try again shortly.'), true);
+            return;
+        }
+        button.disabled = true;
         try {
             // Six populated boards can exceed 5 MB even without expansions.
             if (file.size > 64 * 1024 * 1024)
@@ -59,11 +73,13 @@ export class CampaignRecordTransfer {
                 ))
             )
                 return;
+            if (!(await this.#ports.launchCampaign(data.campaign, data.firstExpeditionGuideComplete))) return;
             this.#ports.element('result-overlay').hidden = true;
-            this.#ports.launchCampaign(data.campaign, data.firstExpeditionGuideComplete);
             this.#ports.toast(this.#ports.tr('원정 기록을 불러왔어요.', 'Expedition imported.'));
         } catch (error) {
             this.#ports.toast(error.message, true);
+        } finally {
+            button.disabled = false;
         }
     }
 }
