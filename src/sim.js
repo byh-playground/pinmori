@@ -2685,10 +2685,31 @@ class CampaignImage {
         });
         return state;
     }
+    static #hasOutdatedGiants(boards) {
+        if (!Array.isArray(boards) || boards.length !== CONFIG.boards.length) return false;
+        // Wild giants roam the board or sleep in a chunk. A mixed population
+        // is not a previous release and must still go through save validation.
+        let scale = null;
+        for (const board of boards) {
+            if (!board) continue;
+            if (!board.ecology?.sleeping) return false;
+            for (const units of [board.units, ...Object.values(board.ecology.sleeping)]) {
+                if (!Array.isArray(units)) return false;
+                for (const unit of units) {
+                    if (unit?.boss !== true) continue;
+                    const match = UnitSave.outdatedGiantScale(unit);
+                    if (!match || (scale !== null && scale !== match)) return false;
+                    scale = match;
+                }
+            }
+        }
+        return scale !== null;
+    }
     static isOutdatedCampaignSave(snapshot) {
         return !!snapshot && snapshot.mode === 'campaign' &&
             (snapshot.schema !== SAVE_FORMAT ||
-                snapshot.openWorld?.generationVersion !== CAMPAIGN_TERRAIN_GENERATION);
+                snapshot.openWorld?.generationVersion !== CAMPAIGN_TERRAIN_GENERATION ||
+                CampaignImage.#hasOutdatedGiants(snapshot.openWorld.boards));
     }
     static restoreGame(snapshot) {
         if (CampaignImage.isOutdatedCampaignSave(snapshot)) throw new Error(OUTDATED_SAVE);

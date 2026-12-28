@@ -230,6 +230,25 @@ try {
         console.log(name, 'habitat marker tap selected', selected);
         assert.ok(selected, name + ' tapping the habitat marker selects its contact');
 
+        // A captured pointer must preserve the pressed SVG marker on click,
+        // while dragging from that same marker must only pan the map.
+        const gateMarker = page.locator('#minimap [data-map-stronghold]');
+        const gateCenter = async () => {
+            const bounds = await gateMarker.boundingBox();
+            return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+        };
+        const startGate = await gateCenter();
+        await drag(page, mobile, startGate, {
+            x: view.rect.x + view.rect.width / 2,
+            y: view.rect.y + view.rect.height / 2,
+        });
+        assert.equal(await gateMarker.getAttribute('data-tracked'), 'false', name + ' marker drag does not track gate');
+        const endGate = await gateCenter();
+        if (mobile) await page.touchscreen.tap(endGate.x, endGate.y);
+        else await page.mouse.click(endGate.x, endGate.y);
+        await page.locator('#minimap [data-map-stronghold][data-tracked="true"]').waitFor({ timeout: 5000 });
+        console.log(name, 'gate marker drag and tap passed');
+
         // My-location returns the map view to the player.
         await page.locator('#map-home').scrollIntoViewIfNeeded();
         const home = await page.locator('#map-home').boundingBox();

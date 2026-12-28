@@ -1521,7 +1521,13 @@ input[type='range']::-moz-range-thumb {
     }
     .placement-mode .camera-actions {
         top: 60px;
-        right: min(304px, calc(44vw + 12px));
+        right: calc(min(322px, 44vw) + 12px);
+    }
+    .placement-mode .guide-pill {
+        /* Reserve the full camera button beside the build sheet. */
+        max-width: min(340px, calc(100vw - min(322px, 44vw) - 72px));
+        flex-wrap: wrap;
+        gap: 0 5px;
     }
     
 }
@@ -2868,6 +2874,11 @@ body.map-open #hud .minimap-wrap:has(#map-radar:not([hidden])) > p { display: no
     body.board-map.map-open #hud #minimap { grid-area: 2 / 1; height: 100%; max-height: none; }
     body.board-map.map-open #map-details { grid-area: 2 / 2 / 3 / -1; }
     body.board-map.map-open #hud .minimap-wrap > p { display: none; }
+}
+
+/* The expanded map has its own Home action. */
+@media (max-width: 404px), (min-width: 520px) and (max-width: 636px) and (max-height: 540px) {
+    body.board-map.map-open .camera-actions { display: none; }
 }
 
 /* Map symbols are informational except the explicit portal hit targets. */

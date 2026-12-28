@@ -4,24 +4,34 @@ export class SoloClientSession {
     #active = null;
     #pending = null;
     #control = null;
-    #previous = null;
+    #finishLaunch = null;
 
     get active() { return this.#active; }
     get pending() { return this.#pending; }
-    launch(client) { this.#previous = this.#active; this.#pending = client; }
+    launch(client) {
+        if (this.#pending) throw new Error('Campaign launch already in progress');
+        this.#pending = client;
+        return new Promise((resolve) => {
+            this.#finishLaunch = resolve;
+        });
+    }
+    #completeLaunch(promoted) {
+        this.#pending = null;
+        this.#finishLaunch(promoted);
+        this.#finishLaunch = null;
+    }
     fail(client) {
-        if (this.#pending === client) { this.#pending = null; this.#previous = null; }
+        if (this.#pending === client) this.#completeLaunch(false);
         if (this.#active === client) this.#active = null;
         client.close();
     }
     promote(client) {
         if (this.#pending !== client) return false;
-        const previous = this.#previous;
-        this.#previous = null;
-        this.#pending = null;
+        const previous = this.#active;
         this.#active = client;
         previous?.close();
         this.#control = null;
+        this.#completeLaunch(true);
         return true;
     }
     control(playing, paused, speed) {

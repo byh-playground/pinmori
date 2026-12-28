@@ -1,6 +1,6 @@
 import { CONFIG, FP, TIME, IMPACT_REMAINDER_SCALE } from './expedition-config.js';
 import { UnitGrowth } from './unit-growth.js';
-import { GIANTS } from './giants.js';
+import { GIANTS, GIANT_SIZE } from './giants.js';
 import { ArticulatedBody } from './articulated-body.js';
 import { unitBodyScale } from './campaign-encounters.js';
 import { SaveNumbers } from './save-numbers.js';
@@ -9,10 +9,25 @@ import { UnitImpactModel } from './unit-impact.js';
 import { UnitDefinition } from './unit-definition.js';
 
 export class UnitSave {
+    static #giantRadius(unit) {
+        return ArticulatedBody.spec(unit)?.radius ?? GIANTS[unit.giant].radius * UnitGrowth.size(unit.level);
+    }
+    // Both earlier giant sizes shipped with schema 30. Match the complete
+    // radius/maximum HP pair, including the per-species rounding before level growth.
+    static outdatedGiantScale(unit) {
+        const giant = GIANTS[unit.giant];
+        if (!giant || giant.role !== unit.type || !UnitGrowth.isValidLevel(unit.level)) return null;
+        const radius = UnitSave.#giantRadius(unit) / GIANT_SIZE.body;
+        const hp = giant.hp / GIANT_SIZE.hp;
+        const power = UnitGrowth.power(unit.level);
+        if (unit.radius === radius && unit.maxHp === hp * power) return 1;
+        if (unit.radius === radius * 2 && unit.maxHp === Math.round(hp * 1.75) * power) return 2;
+        return null;
+    }
     static level(unit) {
         if (!Object.hasOwn(CONFIG.units, unit.type) || !UnitGrowth.isValidLevel(unit.level)) return false;
         if (unit.boss) return GIANTS[unit.giant]?.role === unit.type &&
-            unit.radius === (ArticulatedBody.spec(unit)?.radius ?? GIANTS[unit.giant].radius * UnitGrowth.size(unit.level)) &&
+            unit.radius === UnitSave.#giantRadius(unit) &&
             unit.maxHp === GIANTS[unit.giant].hp * UnitGrowth.power(unit.level);
         return unit.giant === undefined &&
             unit.radius === CONFIG.units[unit.type].radius * unitBodyScale(unit.level);
