@@ -112,6 +112,26 @@ async function run(mobile, name) {
     );
     await page.waitForTimeout(1200);
     assert.equal((await guide(page)).count, '1/5', name + ' guide starts at squad step');
+    if (mobile) {
+        for (const [width, height] of [[320, 568], [360, 640], [430, 932], [390, 844]]) {
+            await page.setViewportSize({ width, height });
+            const issues = await page.evaluate(() => {
+                const bounds = (selector) => document.querySelector(selector).getBoundingClientRect();
+                const errors = [];
+                if (bounds('.guide-pill').height > 46) errors.push('tutorial occupies another row');
+                if (bounds('#pause-button').top !== bounds('#growth-button').top) errors.push('split controls');
+                for (const id of ['guide-action', 'guide-skip', 'focus-button', 'minimap-toggle', 'challenge-open',
+                    'cmd-attack', 'cmd-move', 'cmd-recall', 'growth-button', 'speed-button', 'pause-button']) {
+                    const button = document.getElementById(id);
+                    const { x, y, width, height } = button.getBoundingClientRect();
+                    if (width < 44 || height < 44 || !button.contains(document.elementFromPoint(x + width / 2, y + height / 2)))
+                        errors.push(id);
+                }
+                return errors;
+            });
+            assert.deepEqual(issues, [], 'portrait controls at ' + width);
+        }
+    }
     await shot(page, name + '-guide-1-squad');
 
     // Step 1: build the guide squad.
